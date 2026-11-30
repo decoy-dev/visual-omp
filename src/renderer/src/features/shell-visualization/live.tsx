@@ -18,9 +18,17 @@ const ShellContent = lazyView<LiveShellCommandProps>(
 	({ fallback, retry }) => <>{fallback}<LoadFailedNotice retry={retry} /></>,
 );
 
-/** Offscreen cards retain ordinary output while releasing optional presentation consumers. */
-export function useShellVisibility(ref: RefObject<HTMLElement | null>, open: boolean): boolean {
-	const [visible, setVisible] = useState(true);
+function scrollRoot(node: HTMLElement): Element | null {
+	for (let current = node.parentElement; current && current !== document.body && current !== document.documentElement; current = current.parentElement) {
+		const overflow = getComputedStyle(current).overflowY;
+		if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") return current;
+	}
+	return null;
+}
+
+/** Split viewport culling from hiding/covering so scrolled cards release native workers without flashing fallback text. */
+export function useShellVisibilityState(ref: RefObject<HTMLElement | null>, open: boolean): { inView: boolean; visible: boolean } {
+	const [inView, setInView] = useState(true);
 	const presentationVisible = usePresentationVisible();
 	const [foreground, setForeground] = useState(() => document.visibilityState !== "hidden");
 	useEffect(() => {
@@ -33,12 +41,18 @@ export function useShellVisibility(ref: RefObject<HTMLElement | null>, open: boo
 		if (!node || !open) return;
 		const observer = new IntersectionObserver(entries => {
 			const entry = entries.at(-1);
-			if (entry) setVisible(entry.isIntersecting);
-		}, { rootMargin: "80px" });
+			if (entry) setInView(entry.isIntersecting);
+		}, { root: scrollRoot(node), rootMargin: "600px 0px" });
 		observer.observe(node);
 		return () => observer.disconnect();
 	}, [ref, open]);
-	return open && visible && foreground && presentationVisible;
+	return { inView: open && inView, visible: open && foreground && presentationVisible };
+}
+
+/** Offscreen cards retain ordinary output while releasing optional presentation consumers. */
+export function useShellVisibility(ref: RefObject<HTMLElement | null>, open: boolean): boolean {
+	const { inView, visible } = useShellVisibilityState(ref, open);
+	return inView && visible;
 }
 
 /** Keep the disclosure's measured geometry while its optional consumer releases resources. */

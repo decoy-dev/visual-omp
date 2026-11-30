@@ -11,7 +11,7 @@ import { OMP_DISCOVERY_ISOLATION } from "./discovery-isolation";
 import { createWindowsShellJob, type WindowsShellJob } from "./shell-visualization-windows";
 import { SHELL_WINDOWS_MONITOR } from "./shell-visualization-windows-source";
 
-export const SHELL_WORKER_LIMITS = { startupMs: 15_000, requestMs: 2_000, rssBytes: 512 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, sampleMs: 100, responseBytes: 2 * 1024 * 1024 } as const;
+export const SHELL_WORKER_LIMITS = { startupMs: 15_000, requestMs: 2_000, rssBytes: 1024 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, sampleMs: 100, responseBytes: 2 * 1024 * 1024 } as const;
 export class ShellWorkerFailure extends Error {
 	constructor(readonly reason: ShellFailureReason) { super(`Shell presentation ${reason}`); }
 }

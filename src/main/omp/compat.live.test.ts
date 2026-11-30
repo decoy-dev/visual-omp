@@ -1,10 +1,12 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { COLLAB_PROTO } from "../../renderer/src/collab/wire";
+import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
 import { OMP_BUILTIN_COMMANDS } from "../services/omp-builtin-commands";
 import { parseConfigList, parseModels } from "../services/omp-config";
 import { parseOmpUpdateCheck } from "../services/updates";
@@ -27,6 +29,7 @@ const RPC_BUILTINS_1814 = [
 ];
 const RPC_BUILTINS_1817 = ["unpin"];
 const RPC_BUILTINS_18201 = ["commit"];
+const RPC_BUILTINS_1930 = ["ultrafast"];
 const CommandsSchema = z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), source: z.string() })) });
 const evidence: Record<string, unknown> = {};
 let root = "";
@@ -122,7 +125,12 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 		});
 		const builtin = CommandsSchema.parse(data).commands.filter(command => command.source === "builtin").map(command => command.name).sort();
 		const appNames = new Set(OMP_BUILTIN_COMMANDS.map(command => command.name));
-		const expected = [...RPC_BUILTINS_1814, ...(version && compareSemver(version, "18.17.0") >= 0 ? RPC_BUILTINS_1817 : []), ...(version && compareSemver(version, "18.20.1") >= 0 ? RPC_BUILTINS_18201 : [])];
+		const expected = [
+			...RPC_BUILTINS_1814,
+			...(version && compareSemver(version, "18.17.0") >= 0 ? RPC_BUILTINS_1817 : []),
+			...(version && compareSemver(version, "18.20.1") >= 0 ? RPC_BUILTINS_18201 : []),
+			...(version && compareSemver(version, "19.3.0") >= 0 ? RPC_BUILTINS_1930 : []),
+		];
 		const baseline = new Set(expected);
 		const added = builtin.filter(name => !baseline.has(name));
 		const removed = expected.filter(name => !builtin.includes(name));
@@ -145,6 +153,110 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 		}
 		if (!parsed.managedBy) expect(parsed.currentVersion).toBe(version);
 		return { ...parsed, exitCode: result.code };
+	});
+
+	check("native extension loads and publishes snapshot through omp", async () => {
+		const extDir = await mkdtemp(join(root, "native-ext-"));
+		const extPath = join(extDir, "visual-omp-native.mjs");
+		await Promise.all([
+			writeFile(extPath, NATIVE_EXTENSION_SOURCE, { mode: 0o600 }),
+			writeFile(join(extDir, NATIVE_LEGACY_KEYWORDS_FILENAME), NATIVE_LEGACY_KEYWORDS_SOURCE, { mode: 0o600 }),
+		]);
+		const gotSnapshot = Promise.withResolvers<{ ompVersion?: string }>();
+		void gotSnapshot.promise.catch(() => {});
+		const server = createServer((req, res) => {
+			if (req.method === "POST" && req.url?.endsWith("/snapshot")) {
+				let raw = "";
+				req.on("data", chunk => { raw += String(chunk); });
+				req.on("end", () => {
+					res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+					try { gotSnapshot.resolve(JSON.parse(raw) as { ompVersion?: string }); } catch {}
+				});
+				return;
+			}
+			if (req.method === "GET" && req.url?.endsWith("/requests")) {
+				res.writeHead(200, { "Content-Type": "application/json" }).end("[]");
+				return;
+			}
+			res.writeHead(404).end();
+		});
+		await new Promise<void>(resolveListen => server.listen(0, "127.0.0.1", () => resolveListen()));
+		const addr = server.address();
+		const port = typeof addr === "object" && addr ? addr.port : 0;
+		try {
+			const child = spawn(isolated.bin, [
+				"--mode", "rpc", "--no-session", "--no-lsp", "--no-title", "--no-rules", "--no-skills",
+				"--no-extensions", "--extension", extPath, "--model", "anthropic/claude-sonnet-4-5",
+			], {
+				cwd: root,
+				env: { ...isolated.env, VOMP_NATIVE_BRIDGE: `http://127.0.0.1:${port}/probe` },
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+			let buffer = "";
+			let stderr = "";
+			let initialized = false;
+			let exited = false;
+			const childExit = Promise.withResolvers<void>();
+			const rpcCommands = Promise.withResolvers<{ success?: boolean; count?: number }>();
+			void rpcCommands.promise.catch(() => {});
+			child.once("error", error => {
+				exited = true;
+				childExit.resolve();
+				rpcCommands.reject(error);
+				gotSnapshot.reject(error);
+			});
+			child.once("exit", (code, signal) => {
+				exited = true;
+				childExit.resolve();
+				const error = new Error(`omp exited prematurely (${code ?? signal ?? "unknown"}). stderr=${stderr}`);
+				rpcCommands.reject(error);
+				gotSnapshot.reject(error);
+			});
+			child.stdout.on("data", chunk => {
+				buffer += String(chunk);
+				for (;;) {
+					const newline = buffer.indexOf("\n");
+					if (newline < 0) break;
+					const line = buffer.slice(0, newline).replace(/\r$/, "").trim();
+					buffer = buffer.slice(newline + 1);
+					if (!line) continue;
+					try {
+						const msg = JSON.parse(line) as { type?: string; id?: string; success?: boolean; data?: { commands?: unknown[] } };
+						if (msg.type === "ready" && !initialized) {
+							initialized = true;
+							child.stdin.write(`${JSON.stringify({ id: "cmds", type: "get_available_commands" })}\n`);
+						}
+						if (msg.id === "cmds") rpcCommands.resolve({ success: msg.success, count: msg.data?.commands?.length });
+					} catch {}
+				}
+			});
+			child.stderr.on("data", chunk => { stderr += String(chunk); });
+			const timer = setTimeout(() => {
+				rpcCommands.reject(new Error(`Timed out waiting for RPC extension load. stderr=${stderr}`));
+				gotSnapshot.reject(new Error(`Timed out waiting for extension snapshot. stderr=${stderr}`));
+			}, 30_000);
+			try {
+				const [cmds, snap] = await Promise.all([rpcCommands.promise, gotSnapshot.promise]);
+				expect(stderr).not.toMatch(/Failed to load extension|PiTuiImportError|which omp no longer provides/);
+				expect(cmds.success).toBe(true);
+				expect(cmds.count).toBeGreaterThan(0);
+				expect(snap.ompVersion).toBe(version);
+				return { ompVersion: snap.ompVersion, commands: cmds.count };
+			} finally {
+				clearTimeout(timer);
+				if (!exited && child.exitCode === null && child.signalCode === null) {
+					child.kill("SIGTERM");
+					const killTimer = setTimeout(() => {
+						if (!exited && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+						childExit.resolve();
+					}, 3_000);
+					await childExit.promise;
+					clearTimeout(killTimer);
+				}
+			}
+		} finally {
+			await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+		}
 	});
 
 	it("collab protocol matches the app when matching release source is provided", async context => {

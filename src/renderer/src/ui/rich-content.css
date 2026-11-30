@@ -23,7 +23,8 @@
 		repeating-conic-gradient(var(--panel) 0% 25%, var(--control-border) 0% 50%) 0 / 0.4em 0.4em;
 }
 
-.vomp-chart {
+.vomp-chart,
+.vomp-chart-scope {
 	--muted: var(--fg-muted);
 	--surface: var(--selected);
 	--success: var(--ok);
@@ -35,6 +36,8 @@
 	--c4: var(--syn-type);
 	--c5: var(--syn-string);
 	--c6: var(--syn-operator);
+}
+.vomp-chart {
 	max-width: 100%;
 	margin-block: 12px;
 	overflow-x: auto;

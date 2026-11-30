@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { openOverlay } from "../../../shared/tsp/view-state";
 import { composerFacts } from "./composer";
 import { TspSession } from "./session";
 import { TspStream } from "./stream";
@@ -296,5 +297,53 @@ describe("recorded TSP composer input", () => {
 			expect(submit).toContain('"from":10,"to":10,"text":"","cursor":10,"len":10');
 			expect(writes.some(data => data.includes("\x1b[200~\x1b[201~"))).toBe(false);
 		}
+	});
+
+	it("closes an open modeless mention picker with Escape before sending a prompt", async () => {
+		const writes: string[] = [];
+		let sequence = 1;
+		const session = new TspSession({ cols: 100, dark: false, reduceMotion: true, write: data => {
+			writes.push(data);
+			if (data === "\x1b") receive("f", { sf: "s", s: ++sequence, ops: [["del", "complete"], ["focus", "input"]] });
+		} });
+		const receive = (verb: string, body: unknown) => session.receive({ verb, params: {}, body: JSON.stringify(body) });
+		receive("q", { q: "hello", v: [1], features: ["send", "edit"] });
+		receive("o", { id: "s", mode: "inline", role: "omp.session" });
+		receive("f", { sf: "s", s: sequence, ops: [
+			["add", "main", "s", null, { id: "main", k: "col" }],
+			["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "complete", k: "picker", p: { role: "omp.mention-picker", modal: false, anchor: { caret: "input", query: [0, 4] }, items: [{ id: "file:a", label: "a.ts" }] } }] }],
+			["add", "dock", "s", null, { id: "dock", k: "col", p: { role: "omp.editor" }, c: [{ id: "input", k: "editor", p: { text: "@src", cursor: 4, sendable: true } }] }],
+			["focus", "complete"],
+		] });
+		expect(openOverlay(session.snapshot().surfaces)).toBeNull();
+		expect(session.availability()).toEqual({ available: true, reason: null });
+		expect(composerFacts(session.snapshot().surfaces)).toMatchObject({ sendable: true, blockedBy: null });
+		await session.submit("Ship it");
+		expect(writes).toContain("\x1b");
+		expect(writes.some(write => write.includes('"ev":"send"') && write.includes('"text":"Ship it"'))).toBe(true);
+	});
+
+	it("allows SwipeDeckDialog button actions inside an omp.ask.card", async () => {
+		const writes: string[] = [];
+		const session = new TspSession({ cols: 100, dark: false, reduceMotion: true, write: data => { writes.push(data); } });
+		const receive = (verb: string, body: unknown) => session.receive({ verb, params: {}, body: JSON.stringify(body) });
+		receive("q", { q: "hello", v: [1], features: ["send"] });
+		receive("o", { id: "s", mode: "inline", role: "omp.session" });
+		receive("f", { sf: "s", s: 1, ops: [
+			["add", "main", "s", null, { id: "main", k: "col", c: [
+				{ id: "card", k: "col", p: { role: "omp.ask.card" }, c: [
+					{ id: "b-yes", k: "button", p: { text: "♥", actions: { click: "yes" } } },
+					{ id: "b-no", k: "button", p: { text: "✕", actions: { click: "no" } } },
+					{ id: "b-skip", k: "button", p: { text: "↑", actions: { click: "skip" } } },
+					{ id: "b-undo", k: "button", p: { text: "↺", actions: { click: "undo" } } },
+					{ id: "b-cancel", k: "button", p: { text: "Cancel", actions: { click: "cancel" } } },
+					{ id: "b-submit", k: "button", p: { text: "Submit", actions: { click: "submit" } } },
+				] },
+			] }],
+		] });
+		for (const [id, act] of [["b-yes", "yes"], ["b-no", "no"], ["b-skip", "skip"], ["b-undo", "undo"], ["b-cancel", "cancel"], ["b-submit", "submit"]] as const) {
+			await session.send({ ev: "action", sf: "s", id, act });
+		}
+		expect(writes.filter(write => write.includes('"ev":"action"'))).toHaveLength(6);
 	});
 });

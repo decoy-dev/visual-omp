@@ -48,7 +48,7 @@ function useSavedShellSetting(active: boolean, cwd: string | undefined) {
 }
 
 /** Local inspection has no session host or lease authority, including in read-only chats. */
-export function SavedShellContent({ active, cwd, file, identity, toolCallId, command, fallback, envPrefix, context, onReady, observedCallId }: SavedShellContentProps) {
+export function SavedShellContent({ active, retainFrame = active, cwd, file, identity, toolCallId, command, fallback, envPrefix, context, onReady, observedCallId }: SavedShellContentProps) {
 	const { t } = useDeferredTranslation("shellVisualization");
 	const { sample: setting, refreshSetting } = useSavedShellSetting(active, cwd);
 	const enabled = setting?.enabled;
@@ -84,8 +84,12 @@ export function SavedShellContent({ active, cwd, file, identity, toolCallId, com
 			if (event.scope !== "global" && event.cwd !== cwd) refreshSetting(true);
 		});
 	}, [active, cwd, failure, refreshSetting]);
-	const [shown, setShown] = useState<{ scope: object; frame: ShellFrame }>();
+	const sourceKey = useMemo(() => ({}), [file, identity, toolCallId, observedCallId]);
+	const [shown, setShown] = useState<{ scope: object; sourceKey: object; frame: ShellFrame }>();
 	const scope = useMemo(() => ({}), [active, enabled, file, identity, toolCallId, observedCallId, attempt]);
+	useEffect(() => {
+		if (enabled === false) setShown(undefined);
+	}, [enabled]);
 	const lifetime = useRef<object | null>(null);
 	const dispatch = useRef<((value: string) => void) | null>(null);
 	const updateSource = useRef<(() => void) | null>(null);
@@ -120,7 +124,7 @@ export function SavedShellContent({ active, cwd, file, identity, toolCallId, com
 				|| source.current && next.sourceRevision !== source.current.sourceRevision) return;
 			if (!shellProps(next.props)) { fail("unavailable"); return; }
 			frame = next;
-			setShown({ scope, frame: next });
+			setShown({ scope, sourceKey, frame: next });
 		};
 		const pumpSource = () => {
 			const next = source.current;
@@ -188,7 +192,7 @@ export function SavedShellContent({ active, cwd, file, identity, toolCallId, com
 			frame = result;
 			const reason = invalidated.get(result.handle);
 			if (reason || !shellProps(result.props)) { fail(reason ?? "unavailable"); return; }
-			if (!source.current || result.sourceRevision === source.current.sourceRevision) setShown({ scope, frame: result });
+			if (!source.current || result.sourceRevision === source.current.sourceRevision) setShown({ scope, sourceKey, frame: result });
 			const early = earlyFrames.get(result.handle);
 			if (early) apply(early);
 			earlyFrames.clear(); invalidated.clear();
@@ -202,14 +206,16 @@ export function SavedShellContent({ active, cwd, file, identity, toolCallId, com
 			if (opening) void window.vomp.invoke("shellviz:cancel", requestId).catch(() => {});
 			if (frame) release(frame.handle);
 		};
-	}, [active, enabled, file, toolCallId, scope, failure]);
+	}, [active, enabled, file, toolCallId, scope, sourceKey, failure]);
 	useEffect(() => { updateSource.current?.(); }, [observedSource]);
 	const action = useCallback((value: string) => {
 		if (lifetime.current === scope) dispatch.current?.(value);
 	}, [scope]);
-	const frame = active && enabled && shown?.scope === scope ? shown.frame : null;
-	const ready = active && (enabled === false || !!frame || !!failure);
+	const liveFrame = active && enabled === true && shown?.scope === scope ? shown.frame : null;
+	const retainedFrame = retainFrame && enabled !== false && !failure && shown?.sourceKey === sourceKey ? shown.frame : null;
+	const displayFrame = liveFrame ?? retainedFrame;
+	const ready = active && (enabled === false || !!liveFrame || !!failure);
 	useLayoutEffect(() => { onReady?.(ready); }, [onReady, ready]);
-	if (frame) return <>{envPrefix && <pre className="mb-2 whitespace-pre-wrap break-words font-mono text-code text-fg-muted">{envPrefix}</pre>}<p className="mb-2 text-xs text-fg-muted">{t(observedCallId ? "observed" : "saved.recorded")}</p><ShellView props={frame.props} context={{ cwd: context?.cwd, cdSeparator: frame.cdSeparator ?? context?.cdSeparator, trace: observed?.trace ?? context?.trace }} command={command} onAction={action} showOutput={false} /></>;
+	if (displayFrame) return <>{envPrefix && <pre className="mb-2 whitespace-pre-wrap break-words font-mono text-code text-fg-muted">{envPrefix}</pre>}<p className="mb-2 text-xs text-fg-muted">{t(observedCallId ? "observed" : "saved.recorded")}</p><ShellView props={displayFrame.props} context={{ cwd: context?.cwd, cdSeparator: displayFrame.cdSeparator ?? context?.cdSeparator, trace: observed?.trace ?? context?.trace }} command={command} disabled={!liveFrame} onAction={action} showOutput={false} /></>;
 	return <>{fallback}{active && enabled && failure && failure !== "disabled" && <div className="mt-2 text-xs text-fg-muted"><p role="status">{t(`saved.failure.${failure}`)}</p><Button size="sm" variant="ghost" onClick={() => { setFailure(null); setAttempt(value => value + 1); }}>{t("saved.retry")}</Button></div>}</>;
 }

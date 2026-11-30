@@ -1,0 +1,85 @@
+import toolCards from "./tool-cards-19.4.mjs";
+
+export default {
+  version: "0.8.10",
+  config: { display: { shellVisualization: true } },
+  updateFixture: { ompUpdate: false },
+  models: [
+    { id: "wide-1m", name: "Wide 1M fixture", contextWindow: 1_000_000, reasoning: false },
+    { id: "second", name: "Second fixture", reasoning: false },
+  ],
+  chats: [
+    {
+      id: "send-mentions-commands",
+      title: "01 Send, mentions and commands",
+      pane: "files",
+      setup: "printf '# Release notes\\n\\nChecked on omp 19.4.0.\\n' > notes.md && printf '# Checklist\\n\\n- Native extension loads\\n- Mention picker does not block Send\\n' > release-checklist.md",
+      files: ["notes.md", "release-checklist.md"],
+      prompts: [[
+        "fixture notes",
+        "Check core sending, @ mention completion and new slash commands on omp 19.4.0.",
+        "",
+        "1. Send `fixture notes` in this chat and confirm omp replies right away with no `PiTuiImportError` or `omp did not arm its input observation` error.",
+        "2. Type `@notes` or `fixture notes check @notes.md and #30` in the composer and send it. The modeless `@` mention picker (`omp.mention-picker`) must not block Send or open the omp screen.",
+        "3. Type `/` in the composer to confirm `/ultrafast` and `/schedule` appear alongside updated `/fast`, `/computer`, `/reload-plugins` and `/skills`.",
+        "4. Existing regression checks: send `? fixture notes Quick side check` to open Side questions, and click `notes.md` in Files to open it.",
+      ].join("\n")],
+    },
+    {
+      id: "booldeck-form",
+      title: "02 Booldeck swipe cards and forms",
+      pane: "files",
+      prompts: [[
+        "fixture notes",
+        "Check omp 19.4.0 `<booldeck>` swipe-card forms, `<mark>` highlights, Mermaid context blocks and standard HTML form regressions.",
+        "",
+        "1. Send `fixture booldeck`. Confirm Question 1 of 3 renders the `<mark>Cold starts</mark>` highlight, `<kbd>500ms</kbd>` inline code and the `flowchart LR` Mermaid source block, with `Ship`, `Hold`, `Skip` options and no Other text box.",
+        "2. Advance to Question 2 and confirm `no=\"Skip\"` is disambiguated as `Skip (2)` beside `Skip`. Click **Skip this question**, choose an answer on Question 3 and click **Send answers**.",
+        "3. Send `fixture booldeck` again and press `⌘J` (`Ctrl+J` on Windows) while the card waits to confirm `omp 19.4.0`'s swipe deck is also usable in the omp screen.",
+        "4. Existing regression check: send `fixture form` and complete all 4 fields of the standard HTML form series.",
+      ].join("\n")],
+    },
+    {
+      id: "gitlab-and-tools",
+      title: "03 GitLab and tool cards",
+      pane: "files",
+      recordedTools: toolCards,
+      prompts: [[
+        "fixture notes",
+        "Inspect the synthetic recorded tool cards below (no external GitLab or GitHub requests ran).",
+        "",
+        "1. Expand the first `gitlab` `pipeline_watch` card: check stage labels (`lint`, `test`, `deploy`, `verify`), `nightly-fuzz` with `(allowed to fail)` warning icon `!`, pending hourglass on `deploy: staging`, failed log tail `Verify-types` and unavailable log note `deploy-smoke`.",
+        "2. Expand the `gitlab` `mr_checkout` (`!42` with `reused` badge) and `search_code` cards.",
+        "3. Expand the recorded `ask` `<booldeck>` card to confirm `Ship`, `Hold` and `(no answer)` appear cleanly.",
+        "4. Existing regression check: expand the recorded `github` `run_watch` card (per-job step disclosures) and `bash` nested `grep` card.",
+      ].join("\n")],
+    },
+    {
+      id: "compaction-and-models",
+      title: "04 Compaction 690K ceiling and models",
+      model: "fixture/wide-1m",
+      pane: "files",
+      prompts: [[
+        "fixture notes",
+        "Check omp 19.3.0's 690K default compaction ceiling on 1M-window models and model switching.",
+        "",
+        "1. Send `fixture notes` so omp starts on `Wide 1M fixture` (`1,000,000` context window), then open the composer context ring and confirm **Summarize this chat at** shows `Default: 690K`.",
+        "2. Open **Settings > Models & roles > Compaction limits**, choose `Wide 1M fixture`, and verify blank previews `690K` (`The trigger is fixed.`), while typing `1m` (`850K`), `80%` (`800K`) or `f800k` (`800K`) stays uncapped.",
+        "3. Existing regression check: switch to `Second fixture` and back to `Wide 1M fixture` in the composer's model menu; confirm no modal menu warning appears.",
+      ].join("\n")],
+    },
+    {
+      id: "regressions-plan-bash",
+      title: "05 Plan review, bash steps and About",
+      pane: "files",
+      prompts: [[
+        "fixture bash-visualization",
+        "Check existing Plan Review, Bash step mode and Settings > About alongside omp 19.4.0.",
+        "",
+        "1. Inspect the saved bash visualization cards in Pseudo and Raw views, then send `fixture bash-visualization` again and click steps in the third bash call plus **Show all output**.",
+        "2. Send `/plan fixture plan-review`, test **More options** / **Save plan as...**, then choose **Approve and run** to confirm Plan Review completes cleanly.",
+        "3. Open **Settings > About** and confirm the active engine reports `19.4.0` with no automatic omp update toggle.",
+      ].join("\n")],
+    },
+  ],
+};

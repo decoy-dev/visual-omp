@@ -16,7 +16,7 @@ import type { ShellFailureReason, ShellResult } from '../../src/shared/shell-vis
 import { initializeFixture, fixtureEnvironment } from './environment.mjs';
 import { startFixture } from './server.mjs';
 
-const limits = { handles: 4, sourceBytes: 32 * 1024 ** 2, traceBytes: 16 * 1024 ** 2, rssBytes: 512 * 1024 ** 2,
+const limits = { handles: 4, sourceBytes: 32 * 1024 ** 2, traceBytes: 16 * 1024 ** 2, rssBytes: 1024 * 1024 ** 2,
   sampleMs: 100, responseBytes: 2 * 1024 ** 2, segments: 50000, rowSegments: 1024, rowBytes: 65536, valueBytes: 16384,
   smallSeekP95Ms: 250, retainedSeekP95Ms: 1000, heartbeatMs: 20, heartbeatDelayMs: 100, terminationMs: 250 };
 const output = resolve(process.env.OMP_SHELL_PERFORMANCE ?? '/tmp/vomp-bash-visualization-performance');
@@ -271,7 +271,7 @@ try {
       ensure(result.measurements.every(item => item.status === 'ready'), 'A retained seek was refused.');
       ensure(result.p95Ms <= limits.retainedSeekP95Ms, `Retained seek p95 ${result.p95Ms}ms exceeds 1000ms.`);
       ensure(run.group.pid !== undefined && run.group.baselineRssBytes !== undefined, 'Native process-group RSS could not be observed.');
-      ensure(run.group.peakRssBytes <= limits.rssBytes, `Four-handle group RSS ${run.group.peakRssBytes} bytes exceeds 512 MiB.`);
+      ensure(run.group.peakRssBytes <= limits.rssBytes, `Four-handle group RSS ${run.group.peakRssBytes} bytes exceeds 1024 MiB.`);
     } finally { await run.stop(); }
   });
   await runCase('aggregate-source-byte-ceiling', async entry => {

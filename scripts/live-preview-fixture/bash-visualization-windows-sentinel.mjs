@@ -38,7 +38,7 @@ function publish() {
 }
 if (omp) omp.once('spawn', publish); else publish();
 pressure = setInterval(() => {
-  if (role === 'node' && existsSync(join(directory, 'pressure-start')) && retained.length < 16) {
+  if (role === 'node' && existsSync(join(directory, 'pressure-start')) && retained.length < 32) {
     retained.push(Buffer.alloc(32 * 1024 * 1024, 127));
     publish();
   }

@@ -18,6 +18,7 @@ const env = vi.hoisted(() => ({
 	setting: true as boolean | undefined, covered: false,
 	action: undefined as ((value: string) => void) | undefined,
 	observers: new Set<(entries: { isIntersecting: boolean }[]) => void>(),
+	observerOptions: [] as (IntersectionObserverInit | undefined)[],
 }));
 vi.hoisted(() => { Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", on: () => () => {}, invoke: async () => undefined } }); });
 vi.mock("../../i18n", () => ({ useDeferredTranslation: () => ({ t: (key: string) => key }) }));
@@ -27,9 +28,9 @@ vi.mock("../../registry/lazy", () => ({
 	lazyView: (load: () => unknown) => load.toString().includes("SavedShellContent") ? SavedShellContent : () => null,
 	LoadFailedNotice: () => null,
 }));
-vi.mock("./ShellView", () => ({ ShellView: ({ props, context, onAction, showOutput }: { props: TspShellProps; context?: ShellCommandContext; onAction(value: string): void; showOutput: boolean }) => {
+vi.mock("./ShellView", () => ({ ShellView: ({ props, context, disabled, onAction, showOutput }: { props: TspShellProps; context?: ShellCommandContext; disabled?: boolean; onAction(value: string): void; showOutput: boolean }) => {
 	env.action = onAction;
-	return createElement("section", { "data-shell": "", "data-output": String(showOutput), "data-cwd": props.cwd ?? context?.cwd, "data-cd-separator": context?.cdSeparator },
+	return createElement("section", { "data-shell": "", "data-disabled": String(Boolean(disabled)), "data-output": String(showOutput), "data-cwd": props.cwd ?? context?.cwd, "data-cd-separator": context?.cdSeparator },
 		props.presentation.rows[0]?.segments[0]?.text,
 		createElement("button", { onClick: () => onAction("view:raw") }, "Raw"),
 		createElement("button", { onClick: () => onAction("play") }, "Play"));
@@ -81,9 +82,12 @@ beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	file = "/saved/exact.jsonl"; identity = "branch:result"; running = false; open = true; visible = true; call = "call-exact";
 	hasResult = true; observing = false; activeTools.clear(); backgroundTools.clear(); sourceListeners.clear();
-	env.setting = true; env.covered = false; env.action = undefined; env.listeners.clear(); env.observers.clear();
+	env.setting = true; env.covered = false; env.action = undefined; env.listeners.clear(); env.observers.clear(); env.observerOptions = [];
 	vi.stubGlobal("IntersectionObserver", class {
-		constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) { env.observers.add(callback); }
+		constructor(private callback: (entries: { isIntersecting: boolean }[]) => void, options?: IntersectionObserverInit) {
+			env.observers.add(callback);
+			env.observerOptions.push(options);
+		}
 		observe() {} disconnect() { env.observers.delete(this.callback); }
 	});
 	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -327,6 +331,63 @@ describe("saved shell command capability", () => {
 		expect(element.querySelector('[style*="min-height"]')).toBeNull();
 		expect(element.querySelector("[data-shell]")).not.toBeNull();
 		measure.mockRestore();
+	});
+	it("retains the rendered frame read-only across offscreen scroll and restore without flashing ordinary fallback", async () => {
+		const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 480 } as DOMRect);
+		try {
+			await render();
+			expect(element.querySelector("[data-shell]")?.getAttribute("data-disabled")).toBe("false");
+			await act(async () => { for (const callback of env.observers) callback([{ isIntersecting: false }]); });
+			expect(calls("shellviz:release")).toHaveLength(1);
+			expect(element.querySelector<HTMLElement>('[style*="min-height"]')?.style.minHeight).toBe("480px");
+			expect(element.querySelector("[data-shell]")?.getAttribute("data-disabled")).toBe("true");
+			expect(element.textContent).toContain("recorded command");
+			expect(element.textContent).not.toContain("ordinary command");
+			await act(async () => element.querySelectorAll("button")[1]!.click());
+			expect(calls("shellviz:action")).toHaveLength(0);
+
+			const pending = deferred<ShellResult>();
+			env.invoke.mockImplementation(async (channel: string) => channel === "config:get" ? { key: "display.shellVisualization", type: "boolean", value: true } : channel === "shellviz:open" ? pending.promise : channel === "shellviz:action" ? ready("restored", 2, "local raw") : undefined);
+			measure.mockReturnValue({ height: 20 } as DOMRect);
+			await act(async () => { for (const callback of env.observers) callback([{ isIntersecting: true }]); });
+			expect(element.querySelector<HTMLElement>('[style*="min-height"]')?.style.minHeight).toBe("480px");
+			expect(element.querySelector("[data-shell]")?.getAttribute("data-disabled")).toBe("true");
+			expect(element.textContent).toContain("recorded command");
+			expect(element.textContent).not.toContain("ordinary command");
+
+			await act(async () => pending.resolve(ready("restored", 1, "restored command")));
+			expect(element.querySelector('[style*="min-height"]')).toBeNull();
+			expect(element.querySelector("[data-shell]")?.getAttribute("data-disabled")).toBe("false");
+			expect(element.textContent).toContain("restored command");
+			await act(async () => element.querySelectorAll("button")[1]!.click());
+			expect(calls("shellviz:action")).toEqual([["shellviz:action", "restored", "play"]]);
+		} finally { measure.mockRestore(); }
+	});
+	it("clears the retained frame and returns to ordinary fallback if config:get disables visualization after scroll-back", async () => {
+		await render();
+		expect(element.textContent).toContain("recorded command");
+		await act(async () => { for (const callback of env.observers) callback([{ isIntersecting: false }]); });
+		const pendingSetting = deferred<{ key: string; type: string; value: boolean }>();
+		env.invoke.mockImplementation(async (channel: string) => channel === "config:get" ? pendingSetting.promise : channel === "shellviz:open" ? ready("unexpected") : undefined);
+		await act(async () => { for (const callback of env.observers) callback([{ isIntersecting: true }]); });
+		expect(element.querySelector("[data-shell]")?.getAttribute("data-disabled")).toBe("true");
+		await act(async () => pendingSetting.resolve({ key: "display.shellVisualization", type: "boolean", value: false }));
+		expect(element.querySelector("[data-shell]")).toBeNull();
+		expect(element.textContent).toBe("ordinary commandordinary result output");
+		expect(calls("shellviz:open")).toHaveLength(1);
+	});
+	it("observes scroll visibility against the enclosing overflow-y scroller with a 600px vertical margin", async () => {
+		const scroller = document.createElement("div");
+		scroller.style.overflowY = "auto";
+		document.body.append(scroller);
+		scroller.append(element);
+		try {
+			await render();
+			expect(env.observerOptions.at(-1)).toEqual({ root: scroller, rootMargin: "600px 0px" });
+		} finally {
+			document.body.append(element);
+			scroller.remove();
+		}
 	});
 	it("releases source replacements and refuses captured callbacks and events", async () => {
 		await render(); const oldAction = env.action;

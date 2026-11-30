@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { UsageLimit, UsageLimitsSnapshot, UsageReport } from "@shared/contracts/usage";
 import realSnapshot from "../../../../../main/features/usage/fixtures/usage-limits.json";
 import litellmSnapshot from "../../../../../main/features/usage/fixtures/usage-litellm-18.18.7.json";
-import { chatModel, modelsInUse, parseModelSelector, parseWindowDuration, planLimits, planUsage, providerSummary, rememberModels, type SeenModels, soonestExpiry, withSeenProviders } from "./planUsage";
+import { chatModel, modelsInUse, parseModelSelector, parseWindowDuration, planLimits, planUsage, providerName, providerSummary, rememberModels, type SeenModels, soonestExpiry, withSeenProviders } from "./planUsage";
 import { formatBarlessAmount } from "./PlanLimits";
 import { i18n } from "@/i18n";
 
@@ -543,4 +543,34 @@ describe("providerSummary", () => {
 		expect(formatBarlessAmount({ kind: "remaining", value: 5, unit: "unknown" }, "en-US", t)).toBe("5 remaining");
 	});
 
+	it("names omp 19.3/19.4 providers and preserves Copilot AI Credits rows", () => {
+		expect(providerName("kimi-code-global")).toBe("Kimi Global");
+		expect(providerName("arkanecloud")).toBe("ArkaneCloud");
+		const providers = planLimits(
+			snapshot([
+				report("github-copilot", [
+					{
+						id: "github-copilot:ai_credits",
+						label: "Copilot AI Credits",
+						scope: { provider: "github-copilot", windowId: "monthly", shared: true },
+						window: { id: "monthly", label: "Monthly", resetsAt: 2_000 },
+						amount: { used: 42, limit: 1000, remaining: 958, usedFraction: 0.042, unit: "credits" },
+						status: "ok",
+					},
+					{
+						id: "github-copilot:ai_credits_pool",
+						label: "Copilot AI Credits Pool",
+						scope: { provider: "github-copilot", windowId: "monthly", shared: true },
+						amount: { remaining: 250, unit: "credits" },
+						status: "ok",
+					},
+				]),
+			]),
+		);
+		const copilot = providers.find(provider => provider.provider === "github-copilot")!;
+		expect(copilot.accounts[0]?.rows[0]).toMatchObject({ id: "github-copilot:ai_credits", fraction: 0.042, amount: null, state: "ok" });
+		expect(copilot.accounts[0]?.rows[1]).toMatchObject({ id: "github-copilot:ai_credits_pool", fraction: null, amount: { kind: "remaining", value: 250, unit: "credits" } });
+		const t = i18n.getFixedT("en", "extensions");
+		expect(formatBarlessAmount(copilot.accounts[0]?.rows[1]?.amount ?? null, "en-US", t)).toBe("250 credits remaining");
+	});
 });

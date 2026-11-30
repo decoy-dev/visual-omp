@@ -62,6 +62,38 @@ describe("compaction previews", () => {
 		});
 		expect(planCompaction(model, "f400k", policy).appliesWhenEnabled).toBe(false);
 	});
+	it("caps the bare default trigger at 690K on omp 19.3+ while leaving older engines and explicit overrides uncapped", () => {
+		const modern = { ...policy, extendedContext: true, ompVersion: "19.3.0" };
+		expect(planCompaction(model, "", modern)).toMatchObject({
+			window: 1_000_000,
+			tokens: 690_000,
+			basis: "fixed",
+			base: null,
+			percent: null,
+		});
+		expect(planCompaction(model, "", { ...modern, ompVersion: "19.4.0" })).toMatchObject({
+			window: 1_000_000,
+			tokens: 690_000,
+			basis: "fixed",
+		});
+		expect(planCompaction(model, "", { ...modern, ompVersion: "19.2.1" })).toMatchObject({
+			window: 1_000_000,
+			tokens: 850_000,
+			basis: "window",
+			base: 1_000_000,
+		});
+		expect(planCompaction(model, "", { ...policy, extendedContext: true })).toMatchObject({
+			window: 1_000_000,
+			tokens: 850_000,
+			basis: "window",
+			base: 1_000_000,
+		});
+		expect(planCompaction(model, "", { ...policy, ompVersion: "19.4.0" })).toMatchObject({ window: 200_000, tokens: 170_000, basis: "window", base: 200_000 });
+		expect(planCompaction(model, "1m", modern)).toMatchObject({ window: 1_000_000, tokens: 850_000, basis: "window", base: 1_000_000 });
+		expect(planCompaction(model, "900k", modern)).toMatchObject({ window: 1_000_000, tokens: 765_000, basis: "base", base: 900_000 });
+		expect(planCompaction(model, "80%", modern)).toMatchObject({ window: 1_000_000, tokens: 800_000, basis: "window" });
+		expect(planCompaction(model, "f800k", modern)).toMatchObject({ window: 1_000_000, tokens: 800_000, basis: "fixed" });
+	});
 	it("selects the exact entry before the longest wildcard prefix and ignores cleared entries", () => {
 		const entries = { "local/*": "80%", "local/te*": 90_000, "local/test": "f100000" };
 		expect(matchingCompactionEntry(entries, model.selector)).toEqual({ key: "local/test", entry: "f100000" });
@@ -82,6 +114,8 @@ describe("chat and global compaction points", () => {
 
 	it("previews the chat's point over omp's settings, and a model's own limit over both", () => {
 		const defaults = settings({ "compaction.enabled": true });
+		expect(chatCompactionPreview(opus, defaults, null, "19.4.0")).toMatchObject({ source: "settings", tokens: 690_000, enabled: true });
+		expect(chatCompactionPreview(opus, defaults, null, "19.2.1")).toMatchObject({ source: "settings", tokens: 850_000, enabled: true });
 		expect(chatCompactionPreview(opus, defaults, null)).toMatchObject({ source: "settings", tokens: 850_000, enabled: true });
 		expect(chatCompactionPreview(opus, settings({ "compaction.thresholdTokens": 600_000 }), 400_000)).toMatchObject({ source: "chat", tokens: 400_000 });
 		const withModel = settings({ "compaction.modelThresholds": { "anthropic/opus": "f300000" } });

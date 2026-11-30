@@ -38,8 +38,9 @@ export function AskSeriesCard({ session, series, closing = false }: { session: S
 	const custom = answer.custom;
 	const savedText = answer.text === undefined ? {} : { text: answer.text };
 	const field = question.formField;
+	const context = field?.context ?? question.formCard?.context;
 	const formText = field?.kind === "text";
-	const allowOther = field ? field.kind === "choice" && field.other === true : true;
+	const allowOther = field ? field.kind === "choice" && field.other === true : !question.formCard;
 	const skipReason = isForm ? formSkipReason(question) : null;
 	const skipReasonText = skipReason ? t(`question.series.skipUnavailable.${skipReason}`) : undefined;
 	const activeIndex = question.multi || custom.trim() || answer.selected.length === 0 ? -1 : (answer.selected[0] ?? -1);
@@ -105,7 +106,7 @@ export function AskSeriesCard({ session, series, closing = false }: { session: S
 			</div>
 			<PresenceSwap swapKey={index} variant="slide" direction={direction}>
 				<div ref={focusOnArrival} className={cn(questions.length > 1 && "@max-[26rem]/askcard:pt-9")}>
-					{field?.context.length ? <div className={clearOfCorner}><FormContext blocks={field.context} question={question.question} /></div> : null}
+					{context?.length ? <div className={clearOfCorner}><FormContext blocks={context} question={question.question} /></div> : null}
 					<Heading icon={<Question className="text-accent" />}>
 						<p id={titleId} className={cn("selectable text-base font-medium wrap-anywhere text-fg", clearOfCorner)}>
 							<ColorText text={question.question} inlineCode />

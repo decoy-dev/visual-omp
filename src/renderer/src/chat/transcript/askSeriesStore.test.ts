@@ -332,6 +332,24 @@ describe("AskSeriesDriver", () => {
 		expect(driver.getSnapshot()).toBeNull();
 	});
 
+	it("replays booldeck cards and uses Skip when skipping a card", async () => {
+		const deckArgs = {
+			html: `<form><booldeck yes="Ship" no="Hold"><card name="canary"><p>Ship canary?</p></card><card name="docs"><p>Publish docs?</p></card></booldeck></form>`,
+		};
+		const card1: CollabUiRequestDraft = { kind: "select", title: "Ship canary?", options: ["Ship", "Hold", "Skip"], selectionMarker: "radio" };
+		const card2: CollabUiRequestDraft = { kind: "select", title: "Publish docs?", options: ["Ship", "Hold", "Skip"], selectionMarker: "radio" };
+		const chat = new FakeChat([card2], deckArgs, card1);
+		const driver = new AskSeriesDriver(chat);
+		expect(driver.getSnapshot()).toMatchObject({ phase: "editing", index: 0, formHtml: deckArgs.html });
+		driver.skipQuestion();
+		expect(driver.getSnapshot()).toMatchObject({ index: 1, answers: [{ selected: [2] }, { selected: [] }] });
+		driver.setAnswer(1, { selected: [0], custom: "", text: "" });
+		driver.submit();
+		await chat.run();
+		expect(chat.sent).toEqual([[1, "Skip"], [2, "Ship"]]);
+		expect(driver.getSnapshot()).toBeNull();
+	});
+
 	it("hands a re-ask after the last answer to the live card without answering it", async () => {
 		const reask: CollabUiRequestDraft = { kind: "editor", title: "Release note (Please fill out this field.)", prefill: "" };
 		const chat = new FakeChat([FORM_NOTE, reask], FORM_ARGS, FORM_FIRST);

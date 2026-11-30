@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import type { TspButtonProps, TspNode } from "@shared/tsp";
 import { isKnownAction } from "@shared/tsp/roles";
-import { ArrowClockwise, ArrowSquareOut, Check, Copy, Info, Play, Plus, Trash, Warning, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowSquareOut, ArrowUp, ArrowUUpLeft, Check, Copy, Info, Play, Plus, Trash, Warning, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { Button, IconButton, type ButtonVariant } from "../../../ui/Button";
 import { Spinner } from "../../../ui/Spinner";
@@ -11,6 +12,12 @@ import { shortcutKeyName } from "../../../ui/shortcuts";
 
 const variants: Record<NonNullable<TspButtonProps["variant"]>, ButtonVariant> = {
 	default: "secondary", primary: "primary", quiet: "ghost", danger: "danger",
+};
+const swipeActions: Readonly<Record<string, { variant: ButtonVariant; icon: (disabled: boolean) => ReactNode }>> = {
+	yes: { variant: "primary", icon: () => <Check aria-hidden className="size-4 shrink-0" /> },
+	no: { variant: "secondary", icon: disabled => <X aria-hidden className={cn("size-4 shrink-0", !disabled && "text-err")} /> },
+	skip: { variant: "ghost", icon: () => <ArrowUp aria-hidden className="size-4 shrink-0" /> },
+	undo: { variant: "ghost", icon: () => <ArrowUUpLeft aria-hidden className="size-4 shrink-0" /> },
 };
 function buttonIcon(name: string) {
 	const Icon = /close|cancel|^x$/.test(name) ? X : /refresh|reload/.test(name) ? ArrowClockwise : /copy/.test(name) ? Copy
@@ -30,6 +37,16 @@ export function PushButton({ node, context }: { node: Extract<TspNode, { k: "but
 	const icon = p?.busy ? <Spinner size={14} tone="current" /> : p?.icon ? buttonIcon(p.icon) : undefined;
 	const onClick = () => { if (!disabled) context.send({ ev: "action", sf: context.sf, id: node.id, act: action }); };
 	const className = cn("max-w-full", p?.on && "bg-selected text-fg");
+	const swipe = context.inSwipeButtons ? swipeActions[action] : undefined;
+	if (swipe) {
+		// omp pairs a glyph text with "Label  Shortcut" in title; show the human label in the button.
+		const swipeLabel = p?.title?.replace(/\s{2,}\S.*$/, "").trim() || p?.text || label;
+		const swipeIcon = p?.busy ? <Spinner size={14} tone="current" /> : swipe.icon(disabled);
+		return <Button variant={swipe.variant} size={p?.size ?? "md"} className={cn(className, "min-h-8")} icon={swipeIcon}
+			aria-label={p?.aria ?? swipeLabel} aria-pressed={p?.on} aria-busy={p?.busy || undefined} disabled={disabled} title={title} onClick={onClick}>
+			{swipeLabel}
+		</Button>;
+	}
 	// Key-only close buttons retain their visible keycaps and accessible name.
 	if (!p?.text && p?.icon && !p.keys?.length) return <IconButton label={label} tooltip={title} title={title} icon={icon} size={p.size ?? "md"}
 		variant={p.variant === "quiet" ? "ghost" : p.variant === "danger" ? "danger-ghost" : "secondary"}

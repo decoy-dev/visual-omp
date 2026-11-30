@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatSlotProps } from "@/registry/slots";
 import { useVisualSnapshot } from "@/state/visualSnapshot";
+import { useApp } from "@/state/app";
 import { Button, Slider, toast } from "@/ui";
 import { ipcErrorMessage } from "../manage/shared";
 import { chatCompactionPreview, compactionTicks } from "../manage/roles/compactionModel";
@@ -18,6 +19,8 @@ export function ChatCompaction({ session }: ChatSlotProps) {
 	const { t } = useTranslation("composer");
 	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
 	const host = view.host;
+	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
+	const ompVersion = host?.ompVersion ?? installedOmpVersion;
 	const contextWindow = view.guest?.state?.contextUsage?.contextWindow ?? null;
 	const { settings, failed, retry } = useCompactionSettings(session.projectPath);
 	const { models } = useChatModels(session.projectPath);
@@ -32,8 +35,8 @@ export function ChatCompaction({ session }: ChatSlotProps) {
 	if (target !== destination) { setTarget(destination); setDraft(null); }
 	if (!contextWindow) return null;
 	const { min, max, step, ticks } = compactionTicks(contextWindow);
-	const inherited = model && settings ? chatCompactionPreview(model, settings, null) : null;
-	const preview = model && settings ? chatCompactionPreview(model, settings, draft ?? saved) : null;
+	const inherited = model && settings ? chatCompactionPreview(model, settings, null, ompVersion) : null;
+	const preview = model && settings ? chatCompactionPreview(model, settings, draft ?? saved, ompVersion) : null;
 	const point = draft ?? saved;
 	const position = Math.min(max, Math.max(min, point ?? inherited?.tokens ?? max));
 	const disabled = view.readOnly || !host?.sessionId || host.phase === "exited" || busy;

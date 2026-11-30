@@ -208,4 +208,28 @@ describe("AskSeriesCard", () => {
 			host.remove();
 		}
 	});
+
+	it("renders booldeck card context and omits the Other input", () => {
+		const deckHtml = `<form><booldeck yes="Ship" no="Hold"><card name="canary"><p>Ship canary?</p><p><mark>Critical</mark> rollout check.</p></card></booldeck></form>`;
+		const question = parseAskFormQuestions(deckHtml)![0]!;
+		const series: AskSeriesState = {
+			toolCallId: "deck-call",
+			room: { hostId: "host-1", generation: 1, client: {} },
+			heldReqId: 1,
+			questions: [question],
+			answers: [defaultAnswer(question)],
+			formHtml: deckHtml,
+			index: 0,
+			phase: "editing",
+			cursor: { question: 0, awaiting: "select", steps: 0 },
+			fallbackReason: null,
+			fallbackWhileSending: false,
+		};
+		const root = document.createElement("div");
+		root.innerHTML = renderToStaticMarkup(<TooltipProvider><AskSeriesCard session={{} as SessionController} series={series} /></TooltipProvider>);
+		expect(root.querySelector("[data-form-context] mark")?.textContent).toBe("Critical");
+		expect(root.querySelector("input[aria-label]")).toBeNull();
+		const skip = [...root.querySelectorAll("button")].find(button => button.textContent?.trim() === "Skip and send answers");
+		expect(skip?.disabled).toBe(false);
+	});
 });

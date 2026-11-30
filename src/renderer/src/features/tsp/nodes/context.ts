@@ -11,6 +11,7 @@ export interface NodeContext {
 	readOnly: boolean;
 	closing?: boolean;
 	role?: string;
+	inSwipeButtons?: boolean;
 	questionMatches?: QuestionMatch[];
 	answer?(answer: TspHookAnswer): Promise<void>;
 	hook?: { id: string; draft: string; setDraft(text: string): void; fieldId?: string; declaredButtons: boolean };

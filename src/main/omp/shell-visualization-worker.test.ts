@@ -328,7 +328,8 @@ describe("POSIX presentation worker sampling", () => {
 		const intervals = vi.spyOn(globalThis, "setInterval");
 		const loss = vi.fn(); const worker = await start(loss);
 		const pid = state.children[0]!.pid;
-		state.observePs = callback => callback(null, `${pid} ${300 * 1024}\n${pid} ${220 * 1024}\n999999 999999999\n`);
+		const memberKiB = Math.ceil(SHELL_WORKER_LIMITS.rssBytes / 1024 / 2) + 1024;
+		state.observePs = callback => callback(null, `${pid} ${memberKiB}\n${pid} ${memberKiB}\n999999 999999999\n`);
 		const tick = intervals.mock.calls.find(([, ms]) => ms === SHELL_WORKER_LIMITS.sampleMs)![0] as () => void;
 		tick();
 		expect(loss).toHaveBeenCalledExactlyOnceWith("memory");
@@ -579,10 +580,10 @@ describe("safe presentation environment", () => {
 describe("Windows native-tree and fixed-monitor watchdogs", () => {
 	beforeEach(() => { vi.stubGlobal("process", new Proxy(process, { get: (target, key) => key === "platform" ? "win32" : Reflect.get(target, key) })); });
 
-	it("keeps a below-limit native tree alive when its separately capped monitor makes the aggregate exceed 512 MiB", async () => {
+	it("keeps a below-limit native tree alive when its separately capped monitor makes the aggregate exceed 1024 MiB", async () => {
 		const intervals = vi.spyOn(globalThis, "setInterval");
 		const loss = vi.fn(); const worker = await start(loss);
-		state.rss = 500 * 1024 ** 2; state.monitorRss = 150 * 1024 ** 2;
+		state.rss = SHELL_WORKER_LIMITS.rssBytes - 12 * 1024 ** 2; state.monitorRss = 150 * 1024 ** 2;
 		const tick = intervals.mock.calls.find(([, ms]) => ms === SHELL_WORKER_LIMITS.sampleMs)![0] as () => void;
 		tick(); await Promise.resolve(); await Promise.resolve();
 		expect(loss).not.toHaveBeenCalled();
@@ -599,8 +600,8 @@ describe("Windows native-tree and fixed-monitor watchdogs", () => {
 		expect(state.windowsJobs[0]!.stop).toHaveBeenCalledOnce();
 	});
 
-	it("retains the exact 512 MiB native-tree and 160 MiB per-window monitor thresholds", () => {
-		expect(SHELL_WORKER_LIMITS.rssBytes).toBe(512 * 1024 ** 2);
+	it("retains the exact 1024 MiB native-tree and 160 MiB per-window monitor thresholds", () => {
+		expect(SHELL_WORKER_LIMITS.rssBytes).toBe(1024 * 1024 ** 2);
 		expect(SHELL_WORKER_LIMITS.monitorRssBytes).toBe(160 * 1024 ** 2);
 	});
 });

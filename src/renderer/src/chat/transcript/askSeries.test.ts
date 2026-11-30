@@ -13,6 +13,7 @@ import {
 	formSkipReason,
 	isAskRunning,
 	isAskRequest,
+	isComplete,
 	isSeriesStart,
 	parseAskFormQuestions,
 	parseAskQuestions,
@@ -20,6 +21,7 @@ import {
 	type ReplayCursor,
 	type ReplayStep,
 	replayStep,
+	skippedFormAnswer,
 	waitingAskCalls,
 } from "./askSeries";
 
@@ -543,5 +545,40 @@ describe("findSeriesAsk", () => {
 			expect(isSeriesStart(formQuestions, req)).toBe(true);
 			expect(replayStep(formQuestions, [{ selected: [0], custom: "", text: "" }, { selected: [], custom: "", text: "ok" }], REPLAY_START, req)).toMatchObject({ kind: "answer", value: "One" });
 		}
+	});
+
+	it("parses and replays booldeck cards after form fields and resolves Skip collisions", () => {
+		const html = `<form>
+			<label>Release note<input name="note" value="v19.4"></label>
+			<booldeck yes="Approve" no="Skip">
+				<card name="cache"><p>Keep SQLite cache?</p><p>Speeds up boot.</p></card>
+				<card name="docs" yes="Publish" no="Defer"><p>Publish docs?</p></card>
+			</booldeck>
+		</form>`;
+		const questions = parseAskFormQuestions(html)!;
+		expect(questions.map(question => question.id)).toEqual(["note:0", "card:cache:0", "card:docs:1"]);
+		expect(questions[1]?.options.map(option => option.label)).toEqual(["Approve", "Skip (2)", "Skip"]);
+		expect(questions[2]?.options.map(option => option.label)).toEqual(["Publish", "Defer", "Skip"]);
+		expect(defaultAnswer(questions[1]!)).toEqual({ selected: [], custom: "", text: "" });
+		expect(skippedFormAnswer(questions[1]!)).toEqual({ selected: [2], custom: "", text: "" });
+		expect(isComplete(questions[1]!, defaultAnswer(questions[1]!))).toBe(false);
+		expect(isComplete(questions[1]!, skippedFormAnswer(questions[1]!))).toBe(true);
+		expect(formSkipReason(questions[1]!)).toBeNull();
+
+		const deckOnly = parseAskFormQuestions(`<form><booldeck yes="Ship" no="Hold"><card name="a"><p>Ship now?</p></card></booldeck></form>`)!;
+		const deckStart: CollabUiRequest = { reqId: 1, kind: "select", title: "Ship now?", options: ["Ship", "Hold", "Skip"], selectionMarker: "radio" };
+		expect(isSeriesStart(deckOnly, deckStart)).toBe(true);
+		expect(replayStep(deckOnly, [{ selected: [0], custom: "", text: "" }], REPLAY_START, deckStart)).toEqual({
+			kind: "answer",
+			value: "Ship",
+			cursor: { question: 1, awaiting: "select", steps: 0 },
+			done: true,
+		});
+		expect(replayStep(deckOnly, [skippedFormAnswer(deckOnly[0]!)], REPLAY_START, deckStart)).toEqual({
+			kind: "answer",
+			value: "Skip",
+			cursor: { question: 1, awaiting: "select", steps: 0 },
+			done: true,
+		});
 	});
 });

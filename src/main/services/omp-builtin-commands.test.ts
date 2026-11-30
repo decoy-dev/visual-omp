@@ -38,18 +38,29 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 	it("offers each command only to the omp versions that have it", () => {
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "commit")).toMatchObject({ description: "Commit only the changes this agent and its subagents made", hint: "[instructions]" });
 		const offered = (name: string, version: string | null) => builtinCommandsFor(version).some(entry => entry.name === name);
-		// omp 18.17.0 added /unpin and omp 18.20.1 added /commit; omp 18.20.3 removed /seance.
+		// omp 18.17.0 added /unpin, 18.20.1 added /commit, 19.3.0 added /ultrafast, 19.4.0 added /schedule; 18.20.3 removed /seance.
 		expect([offered("unpin", "18.16.9"), offered("unpin", "18.17.0")]).toEqual([false, true]);
 		expect([offered("commit", "18.15.0"), offered("commit", "18.20.0"), offered("commit", "18.20.1")]).toEqual([false, false, true]);
+		expect([offered("ultrafast", "19.2.1"), offered("ultrafast", "19.3.0"), offered("ultrafast", "19.4.0")]).toEqual([false, true, true]);
+		expect([offered("schedule", "19.2.1"), offered("schedule", "19.3.0"), offered("schedule", "19.4.0")]).toEqual([false, false, true]);
 		expect([offered("seance", "18.15.0"), offered("seance", "18.20.2"), offered("seance", "18.20.3"), offered("seance", "18.22.0")]).toEqual([true, true, false, false]);
 		// A version omp did not report keeps the whole catalog.
 		expect(builtinCommandsFor(null)).toEqual(OMP_BUILTIN_COMMANDS);
-		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
+		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 	});
-	it("offers 18.15 Ultrafast service and retains the upstream jobs and compact syntax", () => {
+	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
 		const fast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "fast")!;
-		expect(fast.hint).toBe("[on|ultra|off|status]");
-		expect(fast.subcommands.find(entry => entry.name === "ultra")?.description).toBe("Enable Ultrafast (OpenAI API, or Codex and relay models that offer it)");
+		expect(fast.description).toBe("Toggle fast service (priority tier)");
+		expect(fast.hint).toBe("[on|off]");
+		expect(fast.subcommands.map(sub => sub.name)).toEqual(["on", "off"]);
+		const ultrafast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "ultrafast")!;
+		expect(ultrafast.hint).toBe("[on|off]");
+		expect(ultrafast.subcommands.map(sub => sub.name)).toEqual(["on", "off"]);
+		const skills = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "skills")!;
+		expect(skills.subcommands.map(sub => sub.name)).toEqual(["search", "install", "installed", "update", "learned", "forget"]);
+		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "setup")?.subcommands.map(sub => sub.name)).toEqual(["providers"]);
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "jobs")).toMatchObject({ description: "Show async background jobs status", hint: "[full|kill <id>|kill all]" });
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "compact")).toMatchObject({ description: "Manually compact the session context", hint: "[soft|remote|snapcompact] [focus]" });
 	});

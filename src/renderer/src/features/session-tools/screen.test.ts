@@ -194,6 +194,17 @@ describe("omp screen readers", () => {
 		});
 	});
 
+	it("reads omp 19.3.0 adaptive effort symbol on the model segment", () => {
+		expect(parseStatusLine([" π ▶ ⬢ Opus 5.5 · ⟳ high ▶ 🗑 …repo ▶─0.3%─┃1M─", "╰─                              ⇧⇥ to change thinking effort"])).toMatchObject({
+			model: "Opus 5.5",
+			thinking: "high",
+		});
+		expect(parseStatusLine([" π ▶ ⬢ Opus 5.5 · ⟳ xhigh ▶ 🗑 …repo ▶─0.3%─┃1M─", "╰─                              ⇧⇥ to change thinking effort"])).toMatchObject({
+			model: "Opus 5.5",
+			thinking: "xhigh",
+		});
+	});
+
 	it("keeps omp 18.22.0's bare Save in order, including when it is the selected row", () => {
 		const lines = [
 			"│ Plan mode - next step │",

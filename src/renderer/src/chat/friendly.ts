@@ -234,7 +234,8 @@ function isCancelledForm(args: Record<string, unknown>, result: ToolResultLike |
 	if (typeof args.html !== "string" || !ASK_CANCELLED.test(resultTextOf(result).trim())) return false;
 	let count = cancelledFormFields.get(args.html);
 	if (count === undefined) {
-		count = parseAskForm(args.html).fields.length;
+		const parsed = parseAskForm(args.html);
+		count = parsed.fields.length + parsed.cards.length;
 		if (cancelledFormFields.size >= 32) cancelledFormFields.delete(cancelledFormFields.keys().next().value!);
 		cancelledFormFields.set(args.html, count);
 	}

@@ -1,14 +1,14 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.2.1 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.4.0 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
  * them at runtime from key bindings (`/loop`, `/switch`, `/effort`); those name the default keys
  * here. The `/effort` and `/compact` subcommands are spelled out from omp's thinking levels and
  * compact modes. Smithery's `/mcp` subcommands are omitted: Smithery shut down its API on October 31,
- * 2026, and omp 18.18.9 removed them. `/unpin` arrived in omp 18.17.0 and `/commit` in omp 18.20.1;
- * omp 18.20.3 removed `/seance`. `addedIn` and `removedIn` keep each one to the omp versions that have
- * it (`builtinCommandsFor`).
+ * 2026, and omp 18.18.9 removed them. `/unpin` arrived in omp 18.17.0, `/commit` in omp 18.20.1,
+ * `/ultrafast` in omp 19.3.0, and `/schedule` in omp 19.4.0; omp 18.20.3 removed `/seance`. `addedIn`
+ * and `removedIn` keep each one to the omp versions that have it (`builtinCommandsFor`).
  *
  * When omp is asked, its own entries replace these by name (`mergeSlashCommands`).
  */
@@ -78,13 +78,21 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "switch", description: "Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level", hint: "[model]" },
 	{
 		name: "fast",
-		description: "Toggle fast service (OpenAI service_tier=priority or ultrafast, Anthropic speed=fast, Google priority)",
-		hint: "[on|ultra|off|status]",
+		description: "Toggle fast service (priority tier)",
+		hint: "[on|off]",
 		subcommands: [
 			{ name: "on", description: "Enable fast mode (priority tier)" },
-			{ name: "ultra", description: "Enable Ultrafast (OpenAI API, or Codex and relay models that offer it)" },
 			{ name: "off", description: "Disable fast mode" },
-			{ name: "status", description: "Show fast mode status" },
+		],
+	},
+	{
+		name: "ultrafast",
+		description: "Toggle Ultrafast service on supported OpenAI-family models",
+		hint: "[on|off]",
+		addedIn: "19.3.0",
+		subcommands: [
+			{ name: "on", description: "Enable Ultrafast mode" },
+			{ name: "off", description: "Disable Ultrafast mode" },
 		],
 	},
 	{
@@ -119,12 +127,11 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	},
 	{
 		name: "computer",
-		description: "Toggle the native computer-use eval prelude for this session",
-		hint: "[on|off|status]",
+		description: "Toggle computer use for this session",
+		hint: "[on|off]",
 		subcommands: [
 			{ name: "on", description: "Enable computer use for this session" },
 			{ name: "off", description: "Disable computer use for this session" },
-			{ name: "status", description: "Show computer use status" },
 		],
 	},
 	{ name: "ratchet", description: "Build (or reuse) an eval for an LLM flow, then hillclimb it unattended", hint: "[flow and goal]" },
@@ -211,6 +218,16 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	},
 	{ name: "copy", description: "Pick text or code from the conversation to copy" },
 	{ name: "open", description: "Open the last link from the conversation in your browser (or pick one with /copy)" },
+	{
+		name: "schedule",
+		description: "Send a prompt later: after a duration, at a time, or when the rate limit resets",
+		hint: "[<when> <prompt>|list|cancel]",
+		addedIn: "19.4.0",
+		subcommands: [
+			{ name: "list", description: "List scheduled prompts" },
+			{ name: "cancel", description: "Cancel a scheduled prompt", usage: "<id>|all" },
+		],
+	},
 	{
 		name: "todo",
 		description: "View or modify the agent's todo list",
@@ -415,15 +432,17 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "disable", description: "Disable an installed plugin", usage: "<plugin>" },
 		],
 	},
-	{ name: "reload-plugins", description: "Reload all plugins (skills, commands, hooks, tools, agents, MCP)" },
+	{ name: "reload-plugins", description: "Reload plugin skills, commands, agents, and MCP (restart for extension hooks/tools)" },
 	{
 		name: "skills",
-		description: "Search, install, and update skills from the skills.omp.sh registry",
+		description: "Search, install, and update registry skills; review learned skills",
 		subcommands: [
 			{ name: "search", description: "Search the skill registry", usage: "<query>" },
 			{ name: "install", description: "Install registry skills", usage: "<@scope/name[@range]>… [--global]" },
 			{ name: "installed", description: "List installed registry skills" },
 			{ name: "update", description: "Update registry skills within their ranges", usage: "[@scope/name…] [--global]" },
+			{ name: "learned", description: "Review learned (auto-learn) skills and their provenance" },
+			{ name: "forget", description: "Delete a learned skill", usage: "<name>" },
 		],
 	},
 	{ name: "force", aliases: ["force:"], description: "Force next turn to use a specific tool", hint: "<tool-name> [prompt]" },

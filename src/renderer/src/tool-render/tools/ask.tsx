@@ -168,8 +168,13 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	if (typeof args.html === "string" || Array.isArray(detailsRecord(result)?.answers)) {
 		const form = typeof args.html === "string" ? parseAskForm(args.html) : null;
 		const answers = detailsRecord(result)?.answers;
-		const count = form?.fields.length ?? (Array.isArray(answers) ? answers.length : 0);
-		return <><span><ColorText text={truncateInlineCode(form?.legends.join(", ") || form?.fields[0]?.question || "Form", 70)} inlineCode /></span><Badge>{count} {count === 1 ? "field" : "fields"}</Badge>{isAskClosedByMessage(result) && <Badge>Closed after a message</Badge>}</>;
+		const fieldCount = form?.fields.length ?? 0;
+		const cardCount = form?.cards.length ?? 0;
+		const formCount = fieldCount + cardCount;
+		const count = formCount > 0 ? formCount : (Array.isArray(answers) ? answers.length : 0);
+		const unit = fieldCount === 0 && cardCount > 0 ? (count === 1 ? "card" : "cards") : (count === 1 ? "field" : "fields");
+		const title = form?.legends.join(", ") || form?.fields[0]?.question || form?.cards[0]?.question || "Form";
+		return <><span><ColorText text={truncateInlineCode(title, 70)} inlineCode /></span><Badge>{count} {unit}</Badge>{isAskClosedByMessage(result) && <Badge>Closed after a message</Badge>}</>;
 	}
 	const questions = questionsOf(args);
 	const first = questions[0];
@@ -237,11 +242,17 @@ function FormBody({ args, result }: ToolRenderProps): ReactNode {
 			{notes.filter(note => note.name === answer.name && note.question === answer.question).map((note, noteIndex) =>
 				<Note key={noteIndex}>✎ <ColorText text={`${note.option}: ${note.text}`} /></Note>,
 			)}
-		</div>) : form?.fields.map((field, index) => <div className="tv-list" key={index}>
-			<Row><ColorText text={form.legends.includes(field.question) ? field.name.replace(/[_-]+/g, " ") : field.question} inlineCode /></Row>
-			{field.options.map((option, optionIndex) => <Row key={optionIndex} k={field.multi ? (option.selected ? "■" : "□") : option.selected ? "●" : "○"}><ColorText text={option.label} inlineCode />{option.selected && <> <Badge tone="accent">preselected</Badge></>}</Row>)}
-			{field.value && <Row k="value"><ColorText text={field.value} /></Row>}
-		</div>)}
+		</div>) : form ? <>
+			{form.fields.map((field, index) => <div className="tv-list" key={`field:${index}`}>
+				<Row><ColorText text={form.legends.includes(field.question) ? field.name.replace(/[_-]+/g, " ") : field.question} inlineCode /></Row>
+				{field.options.map((option, optionIndex) => <Row key={optionIndex} k={field.multi ? (option.selected ? "■" : "□") : option.selected ? "●" : "○"}><ColorText text={option.label} inlineCode />{option.selected && <> <Badge tone="accent">preselected</Badge></>}</Row>)}
+				{field.value && <Row k="value"><ColorText text={field.value} /></Row>}
+			</div>)}
+			{form.cards.map((card, index) => <div className="tv-list" key={`card:${index}`}>
+				<Row><ColorText text={card.question} inlineCode /></Row>
+				<Row k="choices"><Badge tone="ok">{card.yes}</Badge> <Badge tone="err">{card.no}</Badge></Row>
+			</div>)}
+		</> : null}
 		{form?.images.map((alt, index) => <Row key={`image:${index}`}><ColorText text={alt} /></Row>)}
 		{details?.timedOut === true && <Note tone="warn">Submitted the current values after the timeout.</Note>}
 		{isAskClosedByMessage(result) ? <Note>Question closed after a message. The reply can continue.</Note> : !answers && <ResultText result={result} maxLines={10} />}

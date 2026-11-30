@@ -135,6 +135,31 @@ Second line</textarea>
 		}
 		expect(render({ answers, notes: malformed })).toBe(original);
 	});
+	it("renders Summary card counts and pending booldeck cards with custom yes/no badges", () => {
+		const deckHtml = `<form>
+			<booldeck yes="Ship" no="Hold">
+				<card name="canary"><p>Deploy \`canary\` build?</p></card>
+				<card name="docs"><p>Publish docs?</p></card>
+			</booldeck>
+		</form>`;
+		const summaryHtml = renderToStaticMarkup(createElement(askRenderer.Summary, { name: "ask", args: { html: deckHtml } }));
+		expect(summaryHtml).toContain("Deploy ");
+		expect(summaryHtml).toContain(">canary</code>");
+		expect(summaryHtml).toContain("2 cards");
+		const bodyHtml = renderToStaticMarkup(createElement(askRenderer.Body!, { name: "ask", args: { html: deckHtml } }));
+		expect(bodyHtml).toContain("Deploy ");
+		expect(bodyHtml).toContain("Publish docs?");
+		expect(bodyHtml).toContain("Ship");
+		expect(bodyHtml).toContain("Hold");
+
+		const mixedHtml = `<form><label>Note<input name="note" type="text"></label><booldeck><card name="ok"><p>Confirm?</p></card></booldeck></form>`;
+		const mixedSummary = renderToStaticMarkup(createElement(askRenderer.Summary, { name: "ask", args: { html: mixedHtml } }));
+		expect(mixedSummary).toContain("2 fields");
+		const mixedBody = renderToStaticMarkup(createElement(askRenderer.Body!, { name: "ask", args: { html: mixedHtml } }));
+		expect(mixedBody).toContain("Confirm?");
+		expect(mixedBody).toContain("Yes");
+		expect(mixedBody).toContain("No");
+	});
 	it("attributes every recorded request to its live form without starting legacy replay", () => {
 		const source = { activeTools: new Map([[call.id, { toolCallId: call.id, toolName: "ask", args: call.arguments }]]), entries: [], stream: null, working: true };
 		for (const stage of evidence.stages) if (stage.request) {

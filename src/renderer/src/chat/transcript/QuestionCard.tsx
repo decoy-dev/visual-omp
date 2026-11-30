@@ -10,7 +10,7 @@ import { deliver } from "../composer/send";
 import { pendingAsk, questionPresentation, type SessionController } from "../../state/session";
 import { Button, cn, MenuItem, Textarea, toast } from "../../ui";
 import { AskSeriesCard } from "./AskSeriesCard";
-import { ASK_CHAT, ASK_NEXT, ASK_OTHER, CUSTOM_ANSWER_PREFIX, defaultAnswer, formSkipReason, parseAskFormQuestions, replayStep, REPLAY_START, toolCallState, type AskQuestion, type ReplayCursor, type RunningFormAsk } from "./askSeries";
+import { ASK_CHAT, ASK_NEXT, ASK_OTHER, CUSTOM_ANSWER_PREFIX, formSkipReason, parseAskFormQuestions, replayStep, REPLAY_START, skippedFormAnswer, toolCallState, type AskQuestion, type ReplayCursor, type RunningFormAsk } from "./askSeries";
 import { useAskSeries, type AskSeriesState } from "./askSeriesStore";
 import { CardActionsMenu, ChoiceGrid, cardClass, Heading, otherInputClass } from "./QuestionChoices";
 import { FormContext } from "./FormContext";
@@ -18,7 +18,7 @@ import { useTsp } from "../../state/tsp/useTsp";
 import { usePresentationClaim, type PresentationTarget } from "../../state/tsp/presentation-claims";
 import { useApp } from "../../state/app";
 import { ColorText } from "../../transcript/ColorText";
-import { askFormFieldForRequest, isAskFormRequest, parseAskForm, type AskForm, type AskFormContextBlock, type AskFormField, type AskFormOption } from "../../tool-render/tools/askForm";
+import { askFormCardForRequest, askFormFieldForRequest, isAskFormRequest, matchesAskFormCard, parseAskForm, type AskForm, type AskFormContextBlock, type AskFormField, type AskFormOption } from "../../tool-render/tools/askForm";
 import { isClaimable, TSP_ROLES } from "@shared/tsp/roles";
 import { walkNodes, type TspNodeTarget } from "@shared/tsp/view-state";
 import type { TspHostSnapshot } from "@shared/tsp-host";
@@ -112,40 +112,59 @@ function isEnteringOtherEditor(form: AskForm, previous: CollabUiRequest | null, 
 }
 
 function nextAskFormFieldIndex(form: AskForm, previous: CollabUiRequest | null, request: CollabUiRequest, fieldIndex: number, submittedReqId: number | null, submittedValue: string | null, otherEditorReqId: number | null): number {
+	if (!previous) return fieldIndex;
 	const currentField = form.fields[fieldIndex];
-	if (!currentField || !previous) return fieldIndex;
-	const validationReask = request.kind === "editor"
-		&& form.fields.some(field => field.kind === "text" && request.title.startsWith(`${field.question} (`));
-	if (validationReask) {
-		const currentValidation = currentField.kind === "text" && submittedReqId === previous.reqId
-			&& request.title.startsWith(`${currentField.question} (`);
-		if (currentValidation) return fieldIndex;
-		let reaskedIndex = -1;
-		for (let index = fieldIndex - 1; index >= 0; index--) {
-			const field = form.fields[index]!;
-			if (field.kind === "text" && request.title.startsWith(`${field.question} (`)) {
-				reaskedIndex = index;
-				break;
+	if (currentField) {
+		const validationReask = request.kind === "editor"
+			&& form.fields.some(field => field.kind === "text" && request.title.startsWith(`${field.question} (`));
+		if (validationReask) {
+			const currentValidation = currentField.kind === "text" && submittedReqId === previous.reqId
+				&& request.title.startsWith(`${currentField.question} (`);
+			if (currentValidation) return fieldIndex;
+			let reaskedIndex = -1;
+			for (let index = fieldIndex - 1; index >= 0; index--) {
+				const field = form.fields[index]!;
+				if (field.kind === "text" && request.title.startsWith(`${field.question} (`)) {
+					reaskedIndex = index;
+					break;
+				}
 			}
+			if (reaskedIndex >= 0) return reaskedIndex;
 		}
-		if (reaskedIndex >= 0) return reaskedIndex;
+		const previousMatches = matchesFormFieldRequest(form, previous, currentField, fieldIndex);
+		const requestMatches = matchesFormFieldRequest(form, request, currentField, fieldIndex);
+		const enteringOtherEditor = isEnteringOtherEditor(form, previous, request, fieldIndex, submittedValue);
+		const returnedToCheckboxField = previous.reqId === otherEditorReqId && currentField.kind === "choice" && currentField.multi && requestMatches;
+		const completedCurrent = previousMatches && submittedReqId === previous.reqId && !enteringOtherEditor && !returnedToCheckboxField;
+		if (enteringOtherEditor || (requestMatches && !completedCurrent)) return fieldIndex;
+		const next = askFormFieldForRequest(form, request, fieldIndex + Number(completedCurrent));
+		if (next) return form.fields.indexOf(next);
+		const nextCard = askFormCardForRequest(form, request, 0);
+		return nextCard ? form.fields.length + form.cards.indexOf(nextCard) : fieldIndex;
 	}
-	const previousMatches = matchesFormFieldRequest(form, previous, currentField, fieldIndex);
-	const requestMatches = matchesFormFieldRequest(form, request, currentField, fieldIndex);
-	const enteringOtherEditor = isEnteringOtherEditor(form, previous, request, fieldIndex, submittedValue);
-	const returnedToCheckboxField = previous.reqId === otherEditorReqId && currentField.kind === "choice" && currentField.multi && requestMatches;
-	const completedCurrent = previousMatches && submittedReqId === previous.reqId && !enteringOtherEditor && !returnedToCheckboxField;
-	if (enteringOtherEditor || (requestMatches && !completedCurrent)) return fieldIndex;
-	const next = askFormFieldForRequest(form, request, fieldIndex + Number(completedCurrent));
-	return next ? form.fields.indexOf(next) : fieldIndex;
+	const cardIndex = fieldIndex - form.fields.length;
+	const currentCard = cardIndex >= 0 ? form.cards[cardIndex] : undefined;
+	if (!currentCard) return fieldIndex;
+	const previousMatches = matchesAskFormCard(currentCard, previous);
+	const requestMatches = matchesAskFormCard(currentCard, request);
+	const completedCurrent = previousMatches && submittedReqId === previous.reqId;
+	if (requestMatches && !completedCurrent) return fieldIndex;
+	const nextCard = askFormCardForRequest(form, request, cardIndex + Number(completedCurrent));
+	return nextCard ? form.fields.length + form.cards.indexOf(nextCard) : fieldIndex;
 }
 function initialFormFieldIndex(html: string, series: AskSeriesState | null, request: CollabUiRequest | null): number {
 	if (!series || series.formHtml !== html || series.questions.length === 0) return 0;
 	const form = parseAskForm(html);
 	const fieldIndexOf = (question: AskQuestion | undefined): number => {
-		if (!question?.formField) return -1;
+		if (!question) return -1;
 		const index = Number(question.id.slice(question.id.lastIndexOf(":") + 1));
-		return Number.isInteger(index) && form.fields[index]?.name === question.formField.name ? index : -1;
+		if (question.formField) {
+			return Number.isInteger(index) && form.fields[index]?.name === question.formField.name ? index : -1;
+		}
+		if (question.formCard) {
+			return Number.isInteger(index) && form.cards[index]?.name === question.formCard.name ? form.fields.length + index : -1;
+		}
+		return -1;
 	};
 	const editing = series.phase === "editing" || (series.phase === "fallback" && !series.fallbackWhileSending);
 	const cursor = Math.min(series.cursor.question, series.questions.length - 1);
@@ -177,7 +196,7 @@ function FormQuestionCard({ session, request, form, context, owner, closing, que
 	const { t } = useTranslation("chat");
 	const parsedForm = useMemo(() => parseAskForm(form.html), [form.html]);
 	const formQuestions = useMemo(() => parseAskFormQuestions(form.html) ?? [], [form.html]);
-	const formAnswers = useMemo(() => formQuestions.map(defaultAnswer), [formQuestions]);
+	const formAnswers = useMemo(() => formQuestions.map(skippedFormAnswer), [formQuestions]);
 	const [skipReplay, setSkipReplay] = useState<FormSkipReplay | null>(null);
 	const [cancelReplay, setCancelReplay] = useState<FormCancelReplay | null>(null);
 	const skipAnsweredReqIds = useRef(new Set<number>());
@@ -221,11 +240,21 @@ function FormQuestionCard({ session, request, form, context, owner, closing, que
 	const validationReask = shown?.kind === "editor" && currentField?.kind === "text" && shown.title.startsWith(`${currentField.question} (`);
 	const matchedField = shown ? validationReask ? currentField : askFormFieldForRequest(parsedForm, shown, displayed.fieldIndex)
 		?? (currentField && shown.kind === "editor" && currentField.kind === "choice" && currentField.other === true && shown.title.startsWith(CUSTOM_ANSWER_PREFIX) ? currentField : null) : null;
-	const fieldIndexForSeries = matchedField ? parsedForm.fields.indexOf(matchedField) : -1;
-	if (shown && fieldIndexForSeries >= 0 && fieldIndexForSeries !== displayed.fieldIndex) {
-		setDisplayed({ ...displayed, fieldIndex: fieldIndexForSeries });
+	const cardStart = Math.max(0, displayed.fieldIndex - parsedForm.fields.length);
+	const matchedCard = !matchedField && shown ? askFormCardForRequest(parsedForm, shown, cardStart) : null;
+	const itemIndexForSeries = matchedField
+		? parsedForm.fields.indexOf(matchedField)
+		: matchedCard
+			? parsedForm.fields.length + parsedForm.cards.indexOf(matchedCard)
+			: -1;
+	if (shown && itemIndexForSeries >= 0 && itemIndexForSeries !== displayed.fieldIndex) {
+		setDisplayed({ ...displayed, fieldIndex: itemIndexForSeries });
 	}
-	const formQuestionIndex = matchedField ? formQuestions.findIndex(question => question.id === `${matchedField.name}:${fieldIndexForSeries}`) : -1;
+	const formQuestionIndex = matchedField
+		? formQuestions.findIndex(question => question.id === `${matchedField.name}:${itemIndexForSeries}`)
+		: matchedCard
+			? formQuestions.findIndex(question => question.id === `card:${matchedCard.name}:${itemIndexForSeries - parsedForm.fields.length}`)
+			: -1;
 	const formQuestion = formQuestionIndex >= 0 ? formQuestions[formQuestionIndex] : undefined;
 	const skipReason = formQuestion ? formSkipReason(formQuestion) : "single";
 	const skipReasonText = skipReason ? t(`question.series.skipUnavailable.${skipReason}`) : undefined;
@@ -350,7 +379,7 @@ function FormQuestionCard({ session, request, form, context, owner, closing, que
 			}}>
 			{shown && <QuestionCard key={form.toolCallId} session={session} request={shown} note={note} presentation={false} disabled={waiting} steadyControls={questionPending}
 				formRequest formSkipReason={skipReasonText} onFormSkip={skipFormQuestion} onFormCancel={cancelForm}
-				formContext={matchedField?.context} formOptions={matchedField?.options} formHasOther={matchedField?.other}
+				formContext={matchedField?.context ?? matchedCard?.context} formOptions={matchedField?.options} formHasOther={matchedField?.other}
 				minimumHeight={held ? minimumHeight.card : 0}
 				onStepSubmitted={markStepSubmitted}
 				formStatus={t(questionPending ? "question.messageCloses" : "question.formClosing")} />}

@@ -2,6 +2,7 @@ import type { ModelInfo } from "@shared/contracts/config";
 import { useState } from "react";
 import { useDeferredTranslation } from "@/i18n";
 import { useLeaveGuard, whenLeaving } from "@/state/leaveGuard";
+import { useApp } from "@/state/app";
 import { Button, Dialog, DialogContent, Input, Notice, SectionHeader } from "@/ui";
 import type { OmpSettings } from "../settings/useOmpSettings";
 import { ModelSelect } from "./ModelSelect";
@@ -9,20 +10,22 @@ import { compactionPolicy, matchingCompactionEntry, planCompaction, thresholdMap
 
 const format = (tokens: number) => tokens.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
-export function CompactionLimits({ models, catalogReady = models !== null, omp, onSaved }: { models: ModelInfo[] | null; catalogReady?: boolean; omp: OmpSettings; onSaved(): void }) {
+export function CompactionLimits({ models, catalogReady = models !== null, omp, ompVersion, onSaved }: { models: ModelInfo[] | null; catalogReady?: boolean; omp: OmpSettings; ompVersion?: string | null; onSaved(): void }) {
 	const { t } = useDeferredTranslation("settings");
+	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
+	const effectiveOmpVersion = ompVersion === undefined ? installedOmpVersion : ompVersion;
 	const [selector, setSelector] = useState<string | null>(null);
 	const model = models?.find(entry => entry.selector === selector);
 	return (
 		<section className="mt-8" aria-labelledby="model-compaction-title">
 			<SectionHeader id="model-compaction-title" title={t("compaction.title")} description={t("compaction.description")} />
 			<ModelSelect models={catalogReady ? models : null} accepts={["chat", "tiny"]} value={selector} onChange={next => void whenLeaving(() => setSelector(next))} autoLabel={t("compaction.choose")} aria-label={t("compaction.model")} className="w-full" disabled={!models} />
-			{model && <CompactionEditor key={`${model.selector}:${omp.scope}`} model={model} catalogReady={catalogReady} omp={omp} onSaved={onSaved} />}
+			{model && <CompactionEditor key={`${model.selector}:${omp.scope}`} model={model} catalogReady={catalogReady} omp={omp} ompVersion={effectiveOmpVersion} onSaved={onSaved} />}
 		</section>
 	);
 }
 
-function CompactionEditor({ model, catalogReady, omp, onSaved }: { model: ModelInfo; catalogReady: boolean; omp: OmpSettings; onSaved(): void }) {
+function CompactionEditor({ model, catalogReady, omp, ompVersion, onSaved }: { model: ModelInfo; catalogReady: boolean; omp: OmpSettings; ompVersion: string | null; onSaved(): void }) {
 	const { t } = useDeferredTranslation("settings");
 	const setting = omp.byKey.get("compaction.modelThresholds");
 	const own = thresholdMap(omp.scope === "global" ? setting?.globalValue : setting?.projectValue);
@@ -36,7 +39,7 @@ function CompactionEditor({ model, catalogReady, omp, onSaved }: { model: ModelI
 	if (saved !== stored && input === saved) { setInput(stored); setSaved(stored); }
 	const dirty = input.trim() !== saved;
 	useLeaveGuard(dirty, () => setInput(saved));
-	const policy = compactionPolicy(omp.byKey);
+	const policy = compactionPolicy(omp.byKey, ompVersion);
 	const inheritedEntries = { ...thresholdMap(setting?.value) };
 	delete inheritedEntries[model.selector];
 	if (omp.scope === "project") {

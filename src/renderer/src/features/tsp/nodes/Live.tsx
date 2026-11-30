@@ -6,6 +6,8 @@ import { Spinner } from "../../../ui/Spinner";
 import { Progress } from "../../../ui/Progress";
 import { FadeIn } from "../../../ui/motion";
 import { plain } from "../../../state/tsp/labels";
+import type { NodeContext } from "./context";
+import { ScatterChart } from "./ScatterChart";
 
 function Elapsed({ age, stopped }: { age: number; stopped?: number }) {
 	const [now, setNow] = useState(0);
@@ -18,9 +20,10 @@ function Elapsed({ age, stopped }: { age: number; stopped?: number }) {
 	}, [age, stopped]);
 	return <span className="font-mono tabular-nums">{((stopped ?? age + now) / 1000).toFixed(0)}s</span>;
 }
-function ChartNode({ p }: { p?: TspProps<"chart"> }) {
+function ChartNode({ id, p, context }: { id: string; p?: TspProps<"chart">; context: NodeContext }) {
 	const { t } = useTranslation("palette");
 	if (!p) return null;
+	if (p.kind === "scatter") return <ScatterChart id={id} p={p} context={context} />;
 	const points = p.series ?? [];
 	const cells = p.cells ?? [];
 	const columns = cells.reduce((width, row) => Math.max(width, row.length), 0);
@@ -45,7 +48,7 @@ function ChartNode({ p }: { p?: TspProps<"chart"> }) {
 		</table>
 	</div>;
 }
-export function Live({ node }: { node: TspNode }) {
+export function Live({ node, context }: { node: TspNode; context: NodeContext }) {
 	const { t } = useTranslation("palette");
 	switch (node.k) {
 		case "spinner": return <FadeIn className="flex items-center gap-2"><Spinner size={14} /><span>{plain(node.p?.label)}</span></FadeIn>;
@@ -53,7 +56,7 @@ export function Live({ node }: { node: TspNode }) {
 		case "elapsed": return <Elapsed age={node.p?.age ?? 0} stopped={node.p?.stopped} />;
 		case "progress": case "meter": return <Progress aria-label={plain(node.p?.label) || node.p?.aria || t("tsp.progress")} value={node.p?.value == null ? undefined : node.p.value * 100} showValue />;
 		case "rate": return <span className="font-mono tabular-nums">{node.p?.value} {node.p?.unit}</span>;
-		case "chart": return <ChartNode p={node.p} />;
+		case "chart": return <ChartNode id={node.id} p={node.p} context={context} />;
 		default: return null;
 	}
 }

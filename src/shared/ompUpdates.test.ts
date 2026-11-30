@@ -7,7 +7,10 @@ import {
 
 describe("omp update support ceiling", () => {
 	it("treats versions up to MAX_SUPPORTED_OMP_VERSION as eligible and fails closed on unparseable versions", () => {
+		expect(MAX_SUPPORTED_OMP_VERSION).toBe("19.4.0");
 		expect(isOmpVersionSupportedForUpdate(MAX_SUPPORTED_OMP_VERSION)).toBe(true);
+		expect(isOmpVersionSupportedForUpdate("19.4.0")).toBe(true);
+		expect(isOmpVersionSupportedForUpdate("19.4.1")).toBe(false);
 		expect(isOmpVersionSupportedForUpdate("19.2.1-canary.1", "19.2.1")).toBe(true);
 		expect(isOmpVersionSupportedForUpdate("19.1.1", "19.2.1")).toBe(true);
 		expect(isOmpVersionSupportedForUpdate("19.2.2", "19.2.1")).toBe(false);

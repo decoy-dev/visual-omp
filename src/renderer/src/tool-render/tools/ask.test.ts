@@ -63,3 +63,12 @@ it("keeps a summary code span whole when the 70-character cutoff crosses it", ()
 	expect(root.querySelector(".tv-sum code")?.textContent).toBe("task.agentModelOverrides");
 	expect(root.querySelector(".tv-sum")?.textContent).not.toContain("`");
 });
+
+it("summarizes cancelled multi-card booldeck forms with plural form-cancel summary", () => {
+	const deckHtml = `<form><booldeck><card name="a"><p>First?</p></card><card name="b"><p>Second?</p></card></booldeck></form>`;
+	const cancelled = { content: [{ type: "text", text: "Ask input was cancelled" }], isError: true };
+	expect(friendlySummary({ name: "ask", args: { html: deckHtml }, result: cancelled, running: false }).key).toBe("ask.formCancelled");
+	const html = renderToStaticMarkup(createElement(ToolView, { name: "ask", args: { html: deckHtml }, defaultOpen: false }));
+	expect(html).toContain("First?");
+	expect(html).toContain("2 cards");
+});

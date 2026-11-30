@@ -20,6 +20,20 @@
 /* Inside the card, each fold's rule already separates the answers, and omp's spacer would only indent the action row. */
 .tsp-ask-card .tsp-list { max-height: none; border-block: 0; }
 .tsp-ask-card [data-tsp-kind="spacer"] { display: none; }
+.tsp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-toolbar); }
+.tsp-ask-card .tsp-actions { justify-content: flex-end; padding-block-start: var(--spacing-stack); border-block-start: 1px solid var(--border); }
+.tsp-ask-card .tsp-actions > :is([data-tsp-role="omp.ask.summary"], [data-tsp-role="omp.ask.note"], [data-tsp-kind="elapsed"]) { margin-inline-end: auto; }
+.tsp-swipe-deck { display: grid; gap: var(--spacing-stack); padding-block-start: var(--spacing-stack); border-block-start: 1px solid var(--border); }
+.tsp-swipe-card { display: grid; gap: var(--spacing-stack); }
+.tsp-swipe-media { display: grid; gap: var(--spacing-toolbar); }
+.tsp-swipe-copy { display: grid; gap: var(--spacing-toolbar); }
+.tsp-swipe-title { font-size: var(--text-base); font-weight: 600; color: var(--fg); }
+.tsp-swipe-pips { text-align: center; font-size: var(--text-sm); letter-spacing: 0.15em; }
+.tsp-swipe-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--spacing-toolbar); }
+.tsp-swipe-done { display: grid; justify-items: center; gap: var(--spacing-toolbar); padding-block: var(--spacing-toolbar); text-align: center; }
+.tsp-swipe-done-title { font-size: var(--text-base); font-weight: 600; color: var(--fg); }
+.tsp-swipe-done-tally { font-size: var(--text-md); font-weight: 500; }
+.tsp-swipe-done-keys { display: grid; justify-items: center; gap: 2px; font-size: var(--text-sm); color: var(--fg-muted); }
 .tsp-option-mark { display: inline-flex; flex-shrink: 0; width: 1rem; color: var(--accent); }
 
 /* Transcript table anatomy, with a compact density and one shared two-column measure. */

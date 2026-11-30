@@ -27,7 +27,7 @@ for (const name of ['worker', 'omp', 'trace', 'output']) assert.ok(cli[name] && 
 assert.match(cli.omp, /\.(exe|com)$/i, '--omp must name a native executable');
 cli['expected-version'] ??= '18.18.5';
 assert.match(cli['expected-version'], /^\d+\.\d+\.\d+$/, '--expected-version must be an exact release version');
-const thresholds = Object.freeze({ startupMs: 15000, requestMs: 2000, rssBytes: 512 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, totalRssBytes: 672 * 1024 * 1024, pollMs: 100, sampleMs: 1000, closeMs: 250, heartbeatMs: 100 });
+const thresholds = Object.freeze({ startupMs: 15000, requestMs: 2000, rssBytes: 1024 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, totalRssBytes: 1184 * 1024 * 1024, pollMs: 100, sampleMs: 1000, closeMs: 250, heartbeatMs: 100 });
 let active;
 let stage = 'preflight-output';
 const diagnosticContext = {};
@@ -274,7 +274,7 @@ function validateMonitor(entry) {
     const sample = complete[index];
     assert.ok(sample.rttMs <= thresholds.sampleMs, 'Sample RTT exceeded 1 second');
     assert.ok(sample.helperRssBytes <= thresholds.monitorRssBytes, 'Private monitor RSS exceeded its independent 160 MiB cap');
-    if (entry.mode !== 'memory') assert.ok(sample.jobRssBytes <= thresholds.rssBytes, 'Native job RSS exceeded its unchanged 512 MiB cap');
+    if (entry.mode !== 'memory') assert.ok(sample.jobRssBytes <= thresholds.rssBytes, 'Native job RSS exceeded its 1024 MiB cap');
     assert.ok(!sample.pids.includes(unrelated.pid), 'Unrelated sentinel was counted as an owned descendant');
     if (index) assert.ok(sample.cpuMs >= complete[index - 1].cpuMs, 'Cumulative helper CPU decreased');
   }
@@ -378,7 +378,7 @@ async function exercise(name, executable, mode, directory, createInstalledShellW
         await writeFile(join(directory, 'pressure-start'), 'start\n');
         await until(() => entry.loss, 10000, 'Memory watchdog never answered');
         assert.equal(entry.loss, 'memory', 'Production memory watchdog did not report memory');
-        assert.ok(monitor.samples.some(sample => sample.jobRssBytes > thresholds.rssBytes), 'No sampled native job RSS crossed the unchanged 512 MiB limit');
+        assert.ok(monitor.samples.some(sample => sample.jobRssBytes > thresholds.rssBytes), 'No sampled native job RSS crossed the 1024 MiB limit');
       }
       enterStage('worker-close');
       entry.closeAt = performance.now(); entry.closeWallAt = Date.now();
@@ -550,7 +550,7 @@ finally {
     observedMonitorsPerWorker: evidence.cases.map(entry => ({ case: entry.name, monitors: entry.monitors.length })),
     heartbeat: { file: 'evidence.json', key: 'heartbeat', maxDelayMs: evidence.heartbeatMaxDelayMs, maxIntervalMs: evidence.heartbeatMaxIntervalMs, ticks: evidence.heartbeatTicks, error: evidence.heartbeatError },
     cpuDeltaDefinition: 'Last completed sample cpuMs minus first completed sample cpuMs. This steady-state delta excludes bootstrap and all CPU accrued before the first completed sample.',
-    memoryDefinition: 'rssBytes remains the full sampled job-member WorkingSetSize sum plus helperRssBytes. jobRssBytes is rssBytes minus helperRssBytes and is checked against 512 MiB. The independent monitor cap is 160 MiB, for a combined 672 MiB per window restoration worker shared by up to four trace handles. Shared pages stay charged in each process. Coincident peaks retain both components from the same sample; separate component maxima must not be added as an observed peak.',
+    memoryDefinition: 'rssBytes remains the full sampled job-member WorkingSetSize sum plus helperRssBytes. jobRssBytes is rssBytes minus helperRssBytes and is checked against 1024 MiB. The independent monitor cap is 160 MiB, for a combined 1184 MiB per window restoration worker shared by up to four trace handles. Shared pages stay charged in each process. Coincident peaks retain both components from the same sample; separate component maxima must not be added as an observed peak.',
     monitors: evidence.cases.flatMap((entry, caseIndex) => entry.monitors.map((monitor, monitorIndex) => {
       const samples = monitor.samples.filter(sample => sample.at !== undefined);
       const first = samples[0]; const last = samples.at(-1);

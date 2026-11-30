@@ -36,7 +36,7 @@ describe("Windows native case CLI construction", () => {
 			"--mode", "rpc", "--no-session", "--no-extensions", "--no-context-files", "--no-rules", "--no-skills", "--no-lsp", "--no-title", "--no-tools",
 			"--model", "fixture/windows-cases", "--thinking", "off", "-e", extension,
 		]);
-		expect(CASE_LIMITS).toMatchObject({ startupMs: 15000, captureMs: 15000, requestMs: 2000, sampleMs: 100, outputBytes: 2 * 1024 ** 2, traceBytes: 16 * 1024 ** 2, jobRssBytes: 512 * 1024 ** 2, monitorRssBytes: 160 * 1024 ** 2 });
+		expect(CASE_LIMITS).toMatchObject({ startupMs: 15000, captureMs: 15000, requestMs: 2000, sampleMs: 100, outputBytes: 2 * 1024 ** 2, traceBytes: 16 * 1024 ** 2, jobRssBytes: 1024 * 1024 ** 2, monitorRssBytes: 160 * 1024 ** 2 });
 	});
 });
 

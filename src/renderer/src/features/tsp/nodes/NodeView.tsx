@@ -1,14 +1,15 @@
-import type { TspKind, TspMenuItem, TspNode } from "@shared/tsp";
+import type { TspKind, TspMenuItem, TspNode, TspText } from "@shared/tsp";
 import { shellProps } from "@shared/tsp/shell";
 import type { TerminalColors } from "@shared/contracts/native";
 import { isHookNode, isKnownAction, isKnownRole, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { HookDialog } from "../interactive/HookDialog";
 import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Warning } from "@phosphor-icons/react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
 import { DiffBlock } from "../../../tool-render/parts";
 import { Button } from "../../../ui/Button";
+import { cn } from "../../../ui/cn";
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../../../ui/Menu";
 import { ansiRuns } from "../ansi";
 import { Choice } from "../interactive/Choice";
@@ -62,7 +63,9 @@ function warnMenuActions(items: readonly TspMenuItem[] | undefined): void {
 }
 function warnUnsupportedActions(node: TspNode): void {
 	const actions = node.p?.actions;
-	const declared = Array.isArray(actions) ? actions.map(action => action.id) : [actions?.click, actions?.dblclick, ...menuEntryActions(actions?.menu)];
+	const declared = Array.isArray(actions)
+		? actions.map(action => action.id)
+		: [actions?.click, actions?.dblclick, ...menuEntryActions(actions?.menu), ...(actions?.swipe ? Object.values(actions.swipe) : [])];
 	for (const action of declared) if (action && !isKnownAction(action)) warnOnce(`action:${action}`);
 	if (node.k === "prefs") for (const section of node.p?.sections ?? []) for (const row of section.rows) {
 		if (row.control.k === "action" && !isKnownAction(row.control.act)) warnOnce(`action:${row.control.act}`);
@@ -101,13 +104,68 @@ function Fallback({ node, context }: NodeProps) {
 	const onFocus = node.k === "rows" || node.k === "ansi" ? undefined : () => { if (!context.readOnly) context.send({ ev: "focus", sf: context.sf, id: node.id }); };
 	return <div className="space-y-2"><pre tabIndex={0} aria-label={node.p?.aria ?? t("tsp.rawOutput")} style={{ color: palette?.foreground, backgroundColor: palette?.background }} className="overflow-auto whitespace-pre-wrap break-words rounded-sm bg-inset p-card font-mono text-code" onFocus={onFocus} onKeyDown={event => { if (context.readOnly) return; const key = rawKey(event); if (key) { event.preventDefault(); event.stopPropagation(); context.keys(key); } }} onPaste={event => { if (!context.readOnly) { event.preventDefault(); context.keys(event.clipboardData.getData("text")); } }}>{ansiRuns(text, palette?.ansi).map((run, i) => <span key={i} style={run.style}>{run.text}</span>)}</pre>{node.c?.map(child => context.render(child))}</div>;
 }
+// Swipe-deck z-stack helpers belong only to Tern's drag canvas, not linear screen layout.
+const hiddenSwipeRoles: ReadonlySet<string | undefined> = new Set([TSP_ROLES.swipeNext, TSP_ROLES.swipeGone, TSP_ROLES.swipeStamp]);
+const colRoleClasses: Readonly<Record<string, string>> = {
+	[TSP_ROLES.askCard]: "tsp-ask-card",
+	[TSP_ROLES.askOpen]: "tsp-ask-open",
+	[TSP_ROLES.swipeDeckContainer]: "tsp-swipe-deck",
+	[TSP_ROLES.swipeCard]: "tsp-swipe-card",
+	[TSP_ROLES.swipeMedia]: "tsp-swipe-media",
+	[TSP_ROLES.swipeCopy]: "tsp-swipe-copy",
+	[TSP_ROLES.swipeDone]: "tsp-swipe-done",
+	[TSP_ROLES.swipeDoneKeys]: "tsp-swipe-done-keys",
+};
+const rowRoleClasses: Readonly<Record<string, string>> = {
+	[TSP_ROLES.askCardHead]: "tsp-ask-head",
+	[TSP_ROLES.swipeButtons]: "tsp-swipe-buttons",
+	[TSP_ROLES.actions]: "tsp-actions",
+};
+const textRoleClasses: Readonly<Record<string, string>> = {
+	[TSP_ROLES.askLegend]: "whitespace-pre-wrap break-words font-semibold",
+	[TSP_ROLES.swipeTitle]: "tsp-swipe-title whitespace-pre-wrap break-words",
+	[TSP_ROLES.swipePips]: "tsp-swipe-pips",
+	[TSP_ROLES.swipeDoneTitle]: "tsp-swipe-done-title whitespace-pre-wrap break-words",
+	[TSP_ROLES.swipeDoneTally]: "tsp-swipe-done-tally whitespace-pre-wrap break-words",
+};
+const spanClasses: Readonly<Record<string, string>> = {
+	strong: "font-semibold",
+	bold: "font-semibold",
+	em: "italic",
+	italic: "italic",
+	underline: "underline",
+	strike: "line-through",
+	accent: "text-accent",
+	muted: "text-fg-muted",
+	dim: "text-fg-faint",
+	success: "text-ok",
+	warning: "text-warn",
+	error: "text-err",
+	info: "text-info",
+};
+function StyledText({ value }: { value: TspText | undefined }) {
+	if (value === undefined) return null;
+	if (typeof value === "string") return <>{plain(value)}</>;
+	return <>{value.map((span, index) => {
+		const tokens = span.s?.split(/\s+/).filter(Boolean) ?? [];
+		if (tokens.includes("hide")) return null;
+		const text = plain(span.t);
+		if (!text) return null;
+		const classes = tokens.map(token => spanClasses[token]).filter((cls): cls is string => !!cls);
+		if (tokens.includes("code")) return <code key={index} className={cn("tr-inline-code", ...classes)}>{text}</code>;
+		if (tokens.includes("mark")) return <mark key={index} className={cn("rounded-sm bg-accent/15 px-1 text-fg", ...classes)}>{text}</mark>;
+		if (classes.length === 0) return <Fragment key={index}>{text}</Fragment>;
+		return <span key={index} className={classes.join(" ")}>{text}</span>;
+	})}</>;
+}
 function Body({ node, context }: NodeProps) {
 	const { t } = useTranslation("palette");
 	const children = node.c?.map(child => context.render(child));
+	const role = node.p?.role;
 	switch (node.k) {
 		case "overlay": return <section role="dialog" aria-label={plain(node.p?.head) || t("tsp.title")} className="space-y-stack">{children}</section>;
-		case "col": return <div className={node.p?.role === TSP_ROLES.askCard ? "tsp-ask-card" : node.p?.role === TSP_ROLES.askOpen ? "tsp-ask-open" : "space-y-stack"}>{children}</div>;
-		case "row": return <div className={node.p?.role === TSP_ROLES.askCardHead ? "tsp-ask-head" : "flex flex-wrap items-center gap-3"}>{children}</div>;
+		case "col": return <div className={(role && colRoleClasses[role]) ?? "space-y-stack"}>{children}</div>;
+		case "row": return <div className={(role && rowRoleClasses[role]) ?? "flex flex-wrap items-center gap-3"}>{children}</div>;
 		case "card": case "section": {
 			const p = node.p;
 			if (p?.collapsible) return <details open={!p.collapsed} onToggle={event => { const collapsed = !event.currentTarget.open; if (!context.readOnly && collapsed !== !!p.collapsed) context.send({ ev: "toggle", sf: context.sf, id: node.id, collapsed }); }}><summary className="cursor-pointer py-2 font-semibold">{plain(p.head)}</summary><div className="space-y-stack">{children}</div></details>;
@@ -115,8 +173,8 @@ function Body({ node, context }: NodeProps) {
 		}
 		case "rule": return <div className="flex items-center gap-3 py-2 text-sm text-fg-muted"><hr className="flex-1 border-border" />{plain(node.p?.label)}{node.p?.label && <hr className="flex-1 border-border" />}</div>;
 		case "spacer": return <div className={node.p?.size === "lg" ? "h-section" : "h-stack"} />;
-		case "text": return <p className={node.p?.role === TSP_ROLES.askLegend ? "whitespace-pre-wrap break-words font-semibold" : "whitespace-pre-wrap break-words"}>{plain(node.p?.spans ?? node.p?.text)}</p>;
-		case "seg": return <span className="whitespace-pre-wrap">{plain(node.p?.spans)}</span>;
+		case "text": return <p className={(role && textRoleClasses[role]) ?? "whitespace-pre-wrap break-words"}><StyledText value={node.p?.spans ?? node.p?.text} /></p>;
+		case "seg": return <span className="whitespace-pre-wrap"><StyledText value={node.p?.spans} /></span>;
 		case "md": case "doc": return <Markdown text={node.p?.text ?? ""} />;
 		case "code": return <Code p={node.p} />;
 		case "shell": {
@@ -203,7 +261,7 @@ function Body({ node, context }: NodeProps) {
 		case "table": return <Table p={node.p} />;
 		case "checklist": return <div className="space-y-stack">{node.p?.phases.map(phase => <section key={phase.id}><h4 className="font-semibold">{plain(phase.title)}</h4><ul>{phase.items.map(item => <li className="flex items-start gap-2 py-1" key={item.id}>{item.status === "done" ? <CheckCircle aria-label={item.status} className="mt-0.5 size-4 text-ok" /> : <Circle aria-label={item.status} className="mt-0.5 size-4 text-fg-muted" />}<span>{plain(item.text)}{item.note && <span className="block text-sm text-fg-muted">{plain(item.note)}</span>}</span></li>)}</ul></section>)}</div>;
 		case "prefs": case "input": case "editor": case "effort": return <Forms node={node} context={context} />;
-		case "spinner": case "shimmer": case "elapsed": case "progress": case "meter": case "rate": case "chart": return <Live node={node} />;
+		case "spinner": case "shimmer": case "elapsed": case "progress": case "meter": case "rate": case "chart": return <Live node={node} context={context} />;
 		case "tool": return <section className="space-y-2 py-2"><h4 className="font-semibold">{plain(node.p?.title) || node.p?.name}</h4>{node.p?.target && <p className="break-words font-mono text-code">{plain(node.p.target)}</p>}{node.p?.status && <p className="text-sm text-fg-muted">{node.p.status}</p>}{children}</section>;
 		case "agent": return <section className="space-y-2 py-2"><h4 className="font-semibold">{node.p?.name}</h4><p>{plain(node.p?.task)}</p><p className="text-sm text-fg-muted">{node.p?.status}{node.p?.model && ` · ${node.p.model}`}</p>{children}</section>;
 		case "json": return <Suspense fallback={<pre className="font-mono text-code">{JSON.stringify(node.p?.value, null, 2)}</pre>}><FieldTree value={node.p?.value} /></Suspense>;
@@ -217,23 +275,24 @@ function Body({ node, context }: NodeProps) {
 export function NodeView({ node, context }: NodeProps) {
 	const { t } = useTranslation("palette");
 	// HookDialog supplies a scoped context on the recursive render.
-	if (node.p?.hidden) return null;
+	if (node.p?.hidden || hiddenSwipeRoles.has(node.p?.role)) return null;
 	if (!isKnownRole(node.p?.role)) warnOnce(`role:${node.p?.role}`);
 	const hook = isHookNode(node);
 	if (hook && context.hook?.id !== node.id) return <HookDialog node={node} context={context} />;
 	const role = node.p?.role ?? context.role;
+	const inSwipeButtons = node.p?.role === TSP_ROLES.swipeButtons || context.inSwipeButtons;
 	const actions = node.p?.actions;
 	warnUnsupportedActions(node);
 	const readOnly = context.readOnly;
-	const childContext: NodeContext = { ...context, role, readOnly, render: (child, ro = readOnly) => <NodeView key={child.id} node={child} context={{ ...context, role, readOnly: ro }} /> };
+	const childContext: NodeContext = { ...context, role, inSwipeButtons, readOnly, render: (child, ro = readOnly) => <NodeView key={child.id} node={child} context={{ ...context, role, inSwipeButtons, readOnly: ro }} /> };
 	const click = !Array.isArray(actions) ? actions?.click : undefined;
 	const unsupportedClick = !!click && !isKnownAction(click);
 	const content = <Body node={node} context={childContext} />;
 	const actionable = click && !["button", "buttons", "menu", "list", "picker", "tree", "item", "tool", "agent", "json", "shell"].includes(node.k);
 	// omp's working row repeats its Esc hint as a click that interrupts the reply; the app's Stop button does that, so
 	// the hint stays text instead of gaining an unavailable button.
-	if (actionable && unsupportedClick && role === TSP_ROLES.workingStop) return <div data-tsp-kind={node.k} data-tsp-id={node.id} className="min-w-0">{content}</div>;
-	if (actionable && unsupportedClick) return <div data-tsp-kind={node.k} data-tsp-id={node.id} className="min-w-0 space-y-stack">{content}<Button variant="secondary" disabled title={t("tsp.unsupportedAction", { action: click })}>{t("tsp.unavailableAction")}</Button></div>;
+	if (actionable && unsupportedClick && role === TSP_ROLES.workingStop) return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="min-w-0">{content}</div>;
+	if (actionable && unsupportedClick) return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="min-w-0 space-y-stack">{content}<Button variant="secondary" disabled title={t("tsp.unsupportedAction", { action: click })}>{t("tsp.unavailableAction")}</Button></div>;
 	const activate = () => {
 		if (click === TSP_ACTIONS.copy) void navigator.clipboard.writeText(copyText(node));
 		else if (click === "toggle") context.send({ ev: "toggle", sf: context.sf, id: node.id, collapsed: node.k === "card" || node.k === "section" ? !node.p?.collapsed : true });
@@ -243,13 +302,13 @@ export function NodeView({ node, context }: NodeProps) {
 	// the answer) follows, so the fold's click never wraps the pills or the answer text.
 	if (actionable && role === TSP_ROLES.askFold) {
 		const [head, ...summary] = node.c ?? [];
-		return <div data-tsp-kind={node.k} data-tsp-id={node.id} className="tsp-ask-fold min-w-0">
+		return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="tsp-ask-fold min-w-0">
 			<div className="tsp-ask-fold-head"><div className="min-w-0">{head && childContext.render(head)}</div><Button size="sm" variant="ghost" disabled={readOnly} onClick={activate}>{node.p?.title ?? t("tsp.openAction")}</Button></div>
 			{summary.map(child => childContext.render(child))}
 		</div>;
 	}
 	// A button inside a button would send both clicks and hide the inner one from assistive technology, so a container
 	// with its own controls keeps them and offers its click as a separate button named by omp's title.
-	if (actionable && hasOwnControls(node)) return <div data-tsp-kind={node.k} data-tsp-id={node.id} className="min-w-0 space-y-stack">{content}<Button size="sm" variant="secondary" disabled={readOnly} onClick={activate}>{node.p?.title ?? t("tsp.openAction")}</Button></div>;
-	return <div data-tsp-kind={node.k} data-tsp-id={node.id} className="min-w-0">{actionable ? <Button variant="secondary" disabled={readOnly} onClick={activate}>{content}</Button> : content}</div>;
+	if (actionable && hasOwnControls(node)) return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="min-w-0 space-y-stack">{content}<Button size="sm" variant="secondary" disabled={readOnly} onClick={activate}>{node.p?.title ?? t("tsp.openAction")}</Button></div>;
+	return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="min-w-0">{actionable ? <Button variant="secondary" disabled={readOnly} onClick={activate}>{content}</Button> : content}</div>;
 }

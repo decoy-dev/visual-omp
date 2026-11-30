@@ -26,6 +26,7 @@ import {
 	REPLAY_START,
 	type ReplayCursor,
 	replayStep,
+	skippedFormAnswer,
 } from "./askSeries";
 
 /** `editing`: the user walks the questions. `sending`: answers are being replayed. `sent`: all replayed, omp is finishing. `fallback`: the rest is answered by hand. */
@@ -127,7 +128,7 @@ export class AskSeriesDriver {
 		if (state?.phase !== "editing" || !state.formHtml) return;
 		const question = state.questions[state.index];
 		if (!question || formSkipReason(question) !== null) return;
-		const answers = state.answers.map((current, at) => at === state.index ? defaultAnswer(question) : current);
+		const answers = state.answers.map((current, at) => at === state.index ? skippedFormAnswer(question) : current);
 		const last = state.index === state.questions.length - 1;
 		if (!last) {
 			this.#set({ ...state, answers, index: state.index + 1 });

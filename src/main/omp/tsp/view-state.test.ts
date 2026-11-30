@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import { TspDocument } from "./apply";
 import { TspStream } from "./stream";
 import type { TspHostSnapshot, TspSurfaceSnapshot } from "../../../shared/tsp-host";
-import type { TspFrame, TspOpen } from "../../../shared/tsp";
-import { composer, openOverlay, screenSurface, unclaimed } from "../../../shared/tsp/view-state";
-import { isClaimed, TSP_ROLES } from "../../../shared/tsp/roles";
+import type { TspFrame, TspNode, TspOpen } from "../../../shared/tsp";
+import { composer, isEditorSuggestion, openOverlay, screenSurface, unclaimed } from "../../../shared/tsp/view-state";
+import { isClaimed, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
 
 function snap(revision = 1): TspHostSnapshot {
 	return { hostId: "host", generation: 1, epoch: 1, availability: { available: true, reason: null }, revision, negotiated: true, lifecycle: "live", documentGeneration: 1, failure: null, surfaces: [{ documentGeneration: 1, open: { id: "s:1", mode: "inline", role: "omp.session" }, sequence: revision, closed: false, focus: "editor", suspended: false, settled: [], document: { id: "s:1", k: "col", c: [{ id: "dock", k: "col", p: { role: "omp.editor" }, c: [{ id: "editor", k: "editor", p: { sendable: true, text: "draft" } }] }] } }] };
@@ -38,4 +38,27 @@ it.each([TSP_ROLES.composerModel, TSP_ROLES.composerEffort, TSP_ROLES.composerMo
 	surface.document = { id: "s:1", k: "col", c: [{ id: "dock", k: "col", c: [node] }] };
 	expect(isClaimed(node)).toBe(true);
 	expect(unclaimed(surface, "dock")).toEqual([]);
+});
+
+it("treats omp 19.3+ modeless mention pickers as editor suggestions instead of blocking overlays", () => {
+	const mention: TspNode = { id: "complete", k: "picker", p: { role: TSP_ROLES.mentionPicker, modal: false, title: "Mention", items: [] } };
+	const surface = snap().surfaces[0]!;
+	surface.document = {
+		id: "s:1", k: "col",
+		c: [
+			{ id: "dock", k: "col", p: { role: "omp.editor" }, c: [{ id: "editor", k: "editor", p: { sendable: true, text: "@src" } }] },
+			{ id: "layer", k: "col", c: [mention] },
+		],
+	};
+	expect(isEditorSuggestion(mention)).toBe(true);
+	expect(openOverlay([surface])).toBeNull();
+	expect(composer([surface])?.node.id).toBe("editor");
+});
+
+it("recognizes omp 19.3 and 19.4 TSP roles, swipe-deck actions, and read-only fleet actions", () => {
+	for (const role of ["omp.mention-picker", "omp.swipe-deck", "omp.swipe.card", "omp.overlay.tape", "omp.usage.session-aiu", "omp.composer.model.provider"]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+	for (const act of ["yes", "no", "skip", "undo"]) expect(isKnownAction(act), act).toBe(true);
+	for (const act of ["agents.open", "fleet.tape", "fleet.thread", "tray.open"]) expect(isReadOnlyAction(act), act).toBe(true);
 });

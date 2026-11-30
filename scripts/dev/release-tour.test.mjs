@@ -21,13 +21,14 @@ import release082 from "./tours/0.8.2.mjs";
 import release083 from "./tours/0.8.3.mjs";
 import release084 from "./tours/0.8.4.mjs";
 import release085 from "./tours/0.8.5.mjs";
+import release0810 from "./tours/0.8.10.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "0.8.5");
+  assert.equal(parseArguments([]).release, "0.8.10");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -205,8 +206,8 @@ test("0.8.4 remains available and checks the form series, pictures in replies, f
   assert.equal(tourLayout(release084.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 4);
 });
 
-test("0.8.5 is the default and checks Send now, omp 19.1 plan review and bash steps, recorded tool cards and the omp screen question card", () => {
-  assert.equal(defaultRelease, "0.8.5");
+test("0.8.5 remains available and checks Send now, omp 19.1 plan review and bash steps, recorded tool cards and the omp screen question card", () => {
+  assert.notEqual(defaultRelease, "0.8.5");
   assert.equal(release085.version, "0.8.5");
   assert.deepEqual(release085.chats.map(chat => chat.id), ["send-now-tray", "plan-review-191", "bash-step-mode", "nested-tools", "question-card-screen"]);
   const byId = Object.fromEntries(release085.chats.map(chat => [chat.id, chat]));
@@ -239,6 +240,34 @@ test("0.8.5 is the default and checks Send now, omp 19.1 plan review and bash st
   assert.match(byId["question-card-screen"].prompts[0], /keeps its own selection.*does not show in the app's question card.*Beta.*Submit.*question card closes/s);
   assert.ok(release085.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
   assert.equal(tourLayout(release085.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 5);
+});
+
+test("0.8.10 is the default and checks omp 19.3 and 19.4 features plus core regressions", async () => {
+  assert.equal(defaultRelease, "0.8.10");
+  assert.equal(release0810.version, "0.8.10");
+  assert.deepEqual(release0810.config, { display: { shellVisualization: true } });
+  assert.deepEqual(release0810.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release0810.models.map(model => [model.id, model.contextWindow]), [["wide-1m", 1_000_000], ["second", undefined]]);
+  assert.deepEqual(release0810.chats.map(chat => chat.id), [
+    "send-mentions-commands",
+    "booldeck-form",
+    "gitlab-and-tools",
+    "compaction-and-models",
+    "regressions-plan-bash",
+  ]);
+  const byId = Object.fromEntries(release0810.chats.map(chat => [chat.id, chat]));
+  assert.deepEqual(byId["send-mentions-commands"].files, ["notes.md", "release-checklist.md"]);
+  assert.match(byId["send-mentions-commands"].prompts[0], /@notes\.md.*\/ultrafast.*\/schedule.*\? fixture notes/s);
+  assert.match(byId["booldeck-form"].prompts[0], /fixture booldeck.*<mark>Cold starts<\/mark>.*<kbd>500ms<\/kbd>.*Skip \(2\).*fixture form/s);
+  assert.deepEqual(byId["gitlab-and-tools"].recordedTools.map(tool => tool.name), ["gitlab", "gitlab", "gitlab", "ask", "github", "bash"]);
+  assert.equal(byId["gitlab-and-tools"].recordedTools[0].result.details.watch.pipelineId, 904);
+  assert.equal(byId["compaction-and-models"].model, "fixture/wide-1m");
+  assert.match(byId["compaction-and-models"].prompts[0], /Default: 690K.*1m.*850K.*Second fixture/s);
+  assert.equal(byId["regressions-plan-bash"].prompts[0].split("\n")[0], "fixture bash-visualization");
+  assert.match(byId["regressions-plan-bash"].prompts[0], /\/plan fixture plan-review.*19\.4\.0/s);
+  assert.ok(release0810.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(byId["gitlab-and-tools"].recordedTools)));
+  assert.equal(tourLayout(release0810.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 5);
 });
 
 test("the small 0.7.10 tour covers XDG discovery and states the room-replacement evidence limit", () => {

@@ -198,6 +198,25 @@ export const FORM_CONTEXT_FORM = [
   "</form>",
 ].join("\n");
 
+export const BOOLDECK_FORM = [
+  "<form>",
+  '<booldeck yes="Ship" no="Hold">',
+  '<card name="cache">',
+  "<p>Keep the SQLite cache?</p>",
+  "<p><mark>Cold starts</mark> stay under <kbd>500ms</kbd>.</p>",
+  '<pre class="mermaid">flowchart LR\n  Cold --&gt; Cache --&gt; Ready</pre>',
+  "</card>",
+  '<card name="defer" yes="Approve" no="Skip">',
+  "<p>Defer the schema migration?</p>",
+  "<p>Choosing the middle option checks Skip label disambiguation.</p>",
+  "</card>",
+  '<card name="docs">',
+  "<p>Publish updated release notes?</p>",
+  "</card>",
+  "</booldeck>",
+  "</form>",
+].join("\n");
+
 /**
  * Local files over the Files viewer's former caps: a 24-second 20 Mbit/s video (about 60 MB), a PNG padded past 20 MB
  * with a valid private chunk (a small raster, so decoding stays cheap), a PDF with a 104 MiB unused stream and a
@@ -387,7 +406,7 @@ export async function startFixture({ root, port = 47831, durationMs = 15000, onR
       const lastUser = messages[userIndex];
       const turnMessages = messages.slice(userIndex);
       const afterTool = messages.at(-1)?.role === "tool";
-      const fixture = /fixture\s+(bash-visualization|grep-patterns|plan-review|bash-trace|timestamps|helper-reply|helper-work|helpers|steps|mentions|colors|form-context|form|bigmedia|many-files|link|embeds|earlier-folder|helper|notes|cache|process|cfg-save|svg|html|png|pdf|image|isolation|video|sequence|progress|prores|proof|docx|xlsx|pptx|regular-video)/i.exec(textOf(lastUser))?.[1]?.toLowerCase();
+      const fixture = /fixture\s+(bash-visualization|grep-patterns|plan-review|bash-trace|timestamps|helper-reply|helper-work|helpers|steps|mentions|colors|form-context|form|booldeck|bigmedia|many-files|link|embeds|earlier-folder|helper|notes|cache|process|cfg-save|svg|html|png|pdf|image|isolation|video|sequence|progress|prores|proof|docx|xlsx|pptx|regular-video)/i.exec(textOf(lastUser))?.[1]?.toLowerCase();
       const htmlNeedsPage = afterTool && fixture === "html" && !turnMessages.some(message =>
         (message.tool_calls ?? []).some(call => {
           try { return call.function?.name === "write" && JSON.parse(call.function.arguments).path === "page.html"; }
@@ -564,6 +583,8 @@ export async function startFixture({ root, port = 47831, durationMs = 15000, onR
         { name: "ask", args: askArgs(body, FORM_CONTEXT_FORM, { questions: [{ id: "proposals", question: "Pick three to build", options: [{ label: "Field context", description: "Keep each explanation beside its question." }, { label: "Compact proposals", description: "Compare the three choices in one list." }, { label: "Reference links", description: "Open the linked guide outside the app window." }] }] }), slow: false },
       ] : fixture === "form" ? [
         { name: "ask", args: askArgs(body, RELEASE_FORM, { questions: [{ id: "channel", question: "Which release channel should the fixture use?", options: [{ label: "Stable" }, { label: "Beta" }] }] }), slow: false },
+      ] : fixture === "booldeck" ? [
+        { name: "ask", args: askArgs(body, BOOLDECK_FORM, { questions: [{ id: "cache", question: "Keep the SQLite cache?", options: [{ label: "Ship" }, { label: "Hold" }] }] }), slow: false },
       ] : fixture === "helper" || fixture === "helpers" || fixture === "steps" ? !afterTool ? [
         fixture === "helper"
           ? { name: "task", args: { i: "Checking release helper conversation", context: "Use the local fixture provider. Do not run tools, checks or edit files.", tasks: [{ name: "TourHelper", task: "fixture helper-reply. Reply with the short release-tour helper check.", solutionSpace: "One fixed reply, no investigation." }] }, slow: false }

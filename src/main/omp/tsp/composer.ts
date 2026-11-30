@@ -1,14 +1,14 @@
 import type { TspComposerFacts, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import type { TspNode } from "../../../shared/tsp";
-import { liveSurfaces, region, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
+import { isEditorSuggestion, liveSurfaces, region, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
 import { isHookNode, TSP_ROLES } from "../../../shared/tsp/roles";
 
 /**
- * omp's editor suggestions (a `#30` in a message offers GitHub references), hoisted from the editor into the layer.
+ * omp's editor suggestions (a `#30` or `@file` mention in a message), hoisted from the editor into the layer.
  * They belong to the main editor, so they are not a menu; the send path closes them first (`TspSession`).
  */
 export function editorSuggestions(surface: TspSurfaceSnapshot): TspNode | undefined {
-	return region(surface, "layer").find(node => !node.p?.hidden && node.p?.role === TSP_ROLES.autocomplete);
+	return region(surface, "layer").find(isEditorSuggestion);
 }
 
 /** Composer ownership is independent of UI claims, which only decide presentation. */
@@ -19,7 +19,7 @@ export function composerFacts(surfaces: readonly TspSurfaceSnapshot[]): TspCompo
 	const ask = nodes.some(node => node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden);
 	const helperFocused = nodes.some(node => node.p?.role === TSP_ROLES.composerFocus);
 	const panel = !!screenSurface(live) || helperFocused
-		|| live.some(surface => region(surface, "layer").some(node => !node.p?.hidden && node.k !== "toast" && node.p?.role !== TSP_ROLES.autocomplete
+		|| live.some(surface => region(surface, "layer").some(node => !node.p?.hidden && node.k !== "toast" && !isEditorSuggestion(node)
 			&& ![...walkNodes(node)].some(child => child.p?.role === TSP_ROLES.approvalChoices)))
 		|| (!approval && nodes.some(isHookNode));
 	let target: { surface: TspSurfaceSnapshot; node: TspNode } | undefined;

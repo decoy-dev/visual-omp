@@ -7,6 +7,7 @@ function InlineRuns({ runs }: { runs: readonly AskFormInlineRun[] }): ReactNode 
 		const children = <InlineRuns runs={run.children} />;
 		if (run.type === "strong") return <strong key={index} className="font-semibold text-fg">{children}</strong>;
 		if (run.type === "em") return <em key={index}>{children}</em>;
+		if (run.type === "mark") return <mark key={index} className="rounded-sm bg-accent/15 px-1 text-fg">{children}</mark>;
 		if (run.type !== "link") return <code key={index} className="rounded-sm bg-inset px-1 font-mono text-code text-fg">{children}</code>;
 		const { href } = run;
 		return <a key={index} href={href} onClick={event => {
@@ -22,6 +23,9 @@ function ContextBlock({ block }: { block: AskFormContextBlock }): ReactNode {
 		const tag = `h${block.level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
 		return createElement(tag, { className: "mb-1 text-md font-medium text-fg" }, <InlineRuns runs={block.runs} />);
 	}
+	if (block.type === "mermaid") {
+		return <pre data-context-mermaid className="mb-2 overflow-x-auto rounded-sm bg-inset p-2 font-mono text-code text-fg last:mb-0">{block.source}</pre>;
+	}
 	const tag = block.ordered ? "ol" : "ul";
 	const markerStyle = block.ordered ? "list-decimal" : "list-disc";
 	return createElement(tag, { className: `mb-2 ms-1 ${markerStyle} list-outside space-y-0.5 ps-5 marker:text-fg-muted last:mb-0`, "data-context-list": block.ordered ? "ordered" : "unordered" }, block.items.map((runs, index) => createElement("li", { key: index, className: "min-w-0 whitespace-normal" }, <InlineRuns runs={runs} />)));
@@ -32,6 +36,7 @@ function textOfRuns(runs: readonly AskFormInlineRun[]): string {
 }
 
 function textOfBlock(block: AskFormContextBlock): string {
+	if (block.type === "mermaid") return block.source;
 	return block.type === "list" ? block.items.map(textOfRuns).join(" ") : textOfRuns(block.runs);
 }
 

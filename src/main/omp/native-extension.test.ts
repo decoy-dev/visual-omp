@@ -466,9 +466,10 @@ describe("exact native prompt observation", () => {
 		}
 	});
 
-	it("keeps all @oh-my-pi imports lazy so removed or moved subpaths cannot break extension loading", () => {
+	it("keeps all @oh-my-pi imports lazy and omits subpaths rejected by omp 19.3+ extension loading", () => {
 		const staticImports = [...NATIVE_EXTENSION_SOURCE.matchAll(/^\s*import\s+[\s\S]*?(?:from\s+)?["']([^"']+)["'];?\s*$/gm)].map(match => match[1] ?? "");
 		expect(staticImports).toEqual(["node:fs", "node:os", "node:path"]);
 		expect(staticImports.some(spec => spec.startsWith("@oh-my-pi/"))).toBe(false);
+		expect(NATIVE_EXTENSION_SOURCE).not.toMatch(/["']@oh-my-pi\/pi-tui\/(?:theme|prompt\/magic-keywords)["']/);
 	});
 });

@@ -14,12 +14,13 @@
  */
 import type { CollabUiRequest, SessionEntry, ToolCallContent, WireMessage } from "@oh-my-pi/pi-wire";
 import { isRecord } from "../../tool-render/util";
-import { isAskFormRequest, parseAskForm, type AskFormField } from "../../tool-render/tools/askForm";
+import { ASK_CARD_SKIP, cardDisplaySides, isAskFormRequest, parseAskForm, type AskFormCard, type AskFormField } from "../../tool-render/tools/askForm";
 
 // Sentinel labels and the custom-answer title prefix appended by omp's guest ask (extension-ui-controller.ts).
 export const ASK_OTHER = "Other (type your own)";
 export const ASK_CHAT = "Chat about this";
 export const ASK_NEXT = "Next →";
+export const ASK_SKIP = ASK_CARD_SKIP;
 export const CUSTOM_ANSWER_PREFIX = "Custom answer: ";
 
 export interface AskOption {
@@ -36,6 +37,7 @@ export interface AskQuestion {
 	multi: boolean;
 	recommended?: number;
 	formField?: AskFormField;
+	formCard?: AskFormCard;
 }
 
 /** One question's answer: option indices, the "Other" text, and a form text value when applicable. */
@@ -90,9 +92,10 @@ export function parseAskQuestions(args: unknown): AskQuestion[] | null {
 	return questions.length > 0 ? questions : null;
 }
 
-/** The HTML form fields that omp will ask through collab, in document order. */
+/** The HTML form fields (or `<booldeck>` cards) that omp will ask through collab, in document order. */
 export function parseAskFormQuestions(html: string): AskQuestion[] | null {
-	const fields = parseAskForm(html).fields;
+	const form = parseAskForm(html);
+	const fields = form.fields;
 	const questions: AskQuestion[] = [];
 	for (const [index, field] of fields.entries()) {
 		const enabled = field.kind === "choice" ? field.options.filter(option => !option.disabled) : [];
@@ -116,6 +119,21 @@ export function parseAskFormQuestions(html: string): AskQuestion[] | null {
 		});
 		questions.push(question);
 	}
+	for (const [index, card] of form.cards.entries()) {
+		if (!card.name) continue;
+		const [yesLabel, noLabel] = cardDisplaySides(card);
+		questions.push({
+			id: `card:${card.name}:${index}`,
+			question: card.question,
+			options: [
+				{ label: yesLabel, requestLabel: yesLabel },
+				{ label: noLabel, requestLabel: noLabel },
+				{ label: ASK_SKIP, requestLabel: ASK_SKIP },
+			],
+			multi: false,
+			formCard: card,
+		});
+	}
 	return questions.length > 0 ? questions : null;
 }
 
@@ -125,6 +143,7 @@ export function initialIndex(question: AskQuestion): number {
 
 /** The answer a question starts with: omp's recommendation or the HTML field's preselected value. */
 export function defaultAnswer(question: AskQuestion): AskAnswer {
+	if (question.formCard) return { selected: [], custom: "", text: "" };
 	const field = question.formField;
 	if (field?.kind === "text") return { selected: [], custom: "", text: field.value ?? "" };
 	if (field?.kind === "choice") {
@@ -137,9 +156,16 @@ export function defaultAnswer(question: AskQuestion): AskAnswer {
 	return { selected: !question.multi && question.options.length > 0 ? [initialIndex(question)] : [], custom: "" };
 }
 
+/** Answer saved when clicking Skip on a form field or booldeck card. */
+export function skippedFormAnswer(question: AskQuestion): AskAnswer {
+	if (question.formCard) return { selected: [2], custom: "", text: "" };
+	return defaultAnswer(question);
+}
+
 /** Whether the answer is ready to replay through omp's form request sequence. */
 export function isComplete(question: AskQuestion, answer: AskAnswer | undefined): boolean {
 	if (!answer) return false;
+	if (question.formCard) return answer.selected.length === 1;
 	const field = question.formField;
 	if (field?.kind === "text") return !field.required || !!answer.text?.trim();
 	if (field?.kind === "choice") {
@@ -154,6 +180,7 @@ export type FormSkipReason = "single" | "checkbox" | "text";
 
 /** Why a form field cannot be left at its default, or null when Skip can use that default. */
 export function formSkipReason(question: AskQuestion): FormSkipReason | null {
+	if (question.formCard) return null;
 	const field = question.formField;
 	if (!field) return null;
 	const answer = defaultAnswer(question);
@@ -240,6 +267,13 @@ function formEditorMismatch(question: AskQuestion, request: CollabUiRequest): st
  */
 export function selectMismatch(question: AskQuestion, request: CollabUiRequest): string | null {
 	if (question.formField) return formSelectMismatch(question, request);
+	if (question.formCard) {
+		if (request.kind !== "select") return `expected a select, got ${request.kind}`;
+		if (request.title !== sanitizeText(question.question)) return "the title is a different question";
+		if ((request.selectionMarker ?? "radio") !== "radio") return "the selection marker differs";
+		if (request.checkedIndices?.length) return "a card request has checked options";
+		return matchRequestOptions(request, question.options.map(option => sanitizeText(option.requestLabel ?? option.label)), []);
+	}
 	if (request.kind !== "select") return `expected a select, got ${request.kind}`;
 	if (request.title !== sanitizeText(question.question)) return "the title is a different question";
 	const count = question.options.length;
@@ -255,6 +289,9 @@ export function selectMismatch(question: AskQuestion, request: CollabUiRequest):
 export function isSeriesStart(questions: readonly AskQuestion[], request: CollabUiRequest): boolean {
 	const first = questions[0];
 	if (!first) return false;
+	if (first.formCard) {
+		return request.kind === "select" && selectMismatch(first, request) === null && (request.initialIndex ?? 0) === 0;
+	}
 	if (first.formField) {
 		const field = first.formField;
 		if (field.kind === "text") return formEditorMismatch(first, request) === null && request.kind === "editor" && (request.prefill ?? "") === (field.value ?? "");
@@ -372,6 +409,14 @@ export function replayStep(
 		return { kind: "mismatch", reason: "an answer points past the options" };
 	}
 	if (question.formField) return replayFormStep(questions, question, answer, cursor, request);
+	if (question.formCard) {
+		const mismatch = selectMismatch(question, request);
+		if (mismatch) return { kind: "mismatch", reason: mismatch };
+		if (request.kind !== "select") return { kind: "mismatch", reason: "expected a select" };
+		const label = optionLabel(request, answer.selected[0] ?? 2);
+		if (label === undefined) return { kind: "mismatch", reason: "the chosen option is missing" };
+		return advance(cursor, questions.length, label);
+	}
 	const custom = answer.custom.trim();
 
 	if (cursor.awaiting === "editor") {

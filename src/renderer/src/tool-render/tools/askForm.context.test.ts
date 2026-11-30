@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { askFormFieldForRequest, isAskFormRequest, parseAskForm, type AskFormContextBlock, type AskFormInlineRun } from "./askForm";
+import { askFormCardForRequest, askFormFieldForRequest, cardDisplaySides, isAskFormRequest, parseAskForm, type AskFormContextBlock, type AskFormInlineRun } from "./askForm";
 
 function textOfRuns(runs: readonly AskFormInlineRun[]): string {
 	return runs.map(run => run.type === "text" ? run.text : textOfRuns(run.children)).join("");
 }
 
 function textOfBlocks(blocks: readonly AskFormContextBlock[]): string[] {
-	return blocks.map(block => block.type === "list" ? block.items.map(textOfRuns).join(" | ") : textOfRuns(block.runs));
+	return blocks.map(block => block.type === "mermaid" ? block.source : block.type === "list" ? block.items.map(textOfRuns).join(" | ") : textOfRuns(block.runs));
 }
 
 const contextForm = `<form>
@@ -116,5 +116,63 @@ describe("ask form context parsing", () => {
 		const runs = form.fields[0]?.context[0]?.type === "paragraph" ? form.fields[0].context[0].runs : [];
 		expect(runs.filter(run => run.type === "link").map(run => run.href)).toEqual(["https://example.test/a", "mailto:help@example.test"]);
 		expect(textOfRuns(runs)).toBe("unsafe relative web email");
+	});
+
+	it("parses mark highlights, kbd/samp/tt inline code and mermaid pre blocks", () => {
+		const form = parseAskForm(`<form>
+			<p><mark>Check</mark> <kbd>Enter</kbd>, <samp>ok</samp>, and <tt>raw</tt>.</p>
+			<pre class="mermaid">graph TD
+				A --&gt; B</pre>
+			<pre><code class="language-mermaid">sequenceDiagram
+				Alice-&gt;&gt;Bob: Hi</code></pre>
+			<input name="answer" type="text">
+		</form>`);
+		const context = form.fields[0]?.context ?? [];
+		expect(context[0]).toMatchObject({
+			type: "paragraph",
+			runs: [
+				{ type: "mark", children: [{ type: "text", text: "Check" }] },
+				{ type: "text", text: " " },
+				{ type: "code", children: [{ type: "text", text: "Enter" }] },
+				{ type: "text", text: ", " },
+				{ type: "code", children: [{ type: "text", text: "ok" }] },
+				{ type: "text", text: ", and " },
+				{ type: "code", children: [{ type: "text", text: "raw" }] },
+				{ type: "text", text: "." },
+			],
+		});
+		expect(context[1]).toEqual({ type: "mermaid", source: "graph TD\n\t\t\t\tA --> B" });
+		expect(context[2]).toEqual({ type: "mermaid", source: "sequenceDiagram\n\t\t\t\tAlice->>Bob: Hi" });
+	});
+
+	it("parses booldeck cards separately from fields and disambiguates Skip collisions", () => {
+		const html = `<form>
+			<p>Outer intro</p>
+			<label>Outer field<input name="outer" type="text"></label>
+			<booldeck yes="Approve" no="Reject">
+				<card name="cache">
+					<p>Keep SQLite cache?</p>
+					<p>Reduces cold start latency.</p>
+					<input name="ignored_inner" type="text">
+				</card>
+				<card name="skipCollision" yes="Skip" no="Skip">
+					<p>Defer migration?</p>
+				</card>
+			</booldeck>
+		</form>`;
+		const form = parseAskForm(html);
+		expect(form.fields.map(field => field.name)).toEqual(["outer"]);
+		expect(form.fields[0]?.context).toHaveLength(1);
+		expect(form.cards).toHaveLength(2);
+		expect(form.cards[0]).toMatchObject({
+			name: "cache",
+			question: "Keep SQLite cache?",
+			yes: "Approve",
+			no: "Reject",
+		});
+		expect(form.cards[0]?.context).toHaveLength(2);
+		expect(cardDisplaySides(form.cards[1]!)).toEqual(["Skip (2)", "Skip (3)"]);
+		expect(isAskFormRequest(html, { kind: "select", title: "Keep SQLite cache?", options: ["Approve", "Reject", "Skip"] })).toBe(true);
+		expect(askFormCardForRequest(form, { kind: "select", title: "Defer migration?", options: ["Skip (2)", "Skip (3)", "Skip"] })).toBe(form.cards[1]);
 	});
 });

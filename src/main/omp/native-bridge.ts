@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { ModeRequestSchema, ModeResultSchema, NativeSnapshotSchema, SessionAccountsSchema, type ModeRequest, type ModeResult, type NativeSnapshot, type SessionAccounts } from "@shared/contracts/native";
 import type { ComposerAssist, ComposerAssistRequest, EditorDraftRequest, EditorDraftResult } from "@shared/contracts/composer";
 import { broadcast } from "../ipc";
-import { NATIVE_EXTENSION_SOURCE } from "./native-extension";
+import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
 
 export interface NativePromptWatch { id: string; sessionId: string; text: string; images?: number; classicEditor?: { expected: string } }
 export interface NativePromptWatchResult { emptyResume: boolean }
@@ -191,7 +191,10 @@ export class NativeBridge {
 		this.snapshot = { ...this.snapshot, ompVersion: undefined, sessionAccounts: null, asyncJobs: [], asyncJobsGeneration: generation };
 	}
 	async start(): Promise<void> {
-		await writeFile(this.extensionPath, NATIVE_EXTENSION_SOURCE, { mode: 0o600 });
+		await Promise.all([
+			writeFile(this.extensionPath, NATIVE_EXTENSION_SOURCE, { mode: 0o600 }),
+			writeFile(join(dirname(this.extensionPath), NATIVE_LEGACY_KEYWORDS_FILENAME), NATIVE_LEGACY_KEYWORDS_SOURCE, { mode: 0o600 }),
+		]);
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		this.#server.once("error", reject);
 		this.#server.listen(0, "127.0.0.1", () => { this.#server.off("error", reject); resolve(); });

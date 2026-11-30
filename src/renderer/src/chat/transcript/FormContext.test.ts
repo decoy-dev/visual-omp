@@ -70,6 +70,17 @@ describe("FormContext", () => {
 		expect(container.textContent).not.toContain(question);
 	});
 
+	it("renders mark highlights and mermaid pre blocks without crashing", () => {
+		const html = renderToStaticMarkup(createElement(FormContext, { blocks: [
+			{ type: "paragraph", runs: [{ type: "mark", children: [{ type: "text", text: "highlighted" }] }] },
+			{ type: "mermaid", source: "flowchart LR\n  A --> B" },
+		] }));
+		const container = document.createElement("div");
+		container.innerHTML = html;
+		expect(container.querySelector("mark")?.textContent).toBe("highlighted");
+		expect(container.querySelector("[data-context-mermaid]")?.textContent).toBe("flowchart LR\n  A --> B");
+	});
+
 	it("opens approved links through the transcript external-link action without navigating", async () => {
 		const invoke = vi.fn(async () => undefined);
 		Object.defineProperty(window, "vomp", { configurable: true, value: { invoke } });

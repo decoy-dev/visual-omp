@@ -12,7 +12,24 @@ export const TSP_ROLES = {
 	editorBash: "omp.editor.bash", editorPython: "omp.editor.python", editorBtw: "omp.editor.btw", editorBtwAsk: "omp.editor.btw-ask",
 	editorAsk: "omp.editor.ask", editorAskHidden: "omp.editor.ask.hidden", askCard: "omp.ask.card",
 	askCardHead: "omp.ask.card.head", askFold: "omp.ask.fold", askOpen: "omp.ask.open", askLegend: "omp.ask.legend", workingStop: "omp.working.stop",
+	actions: "omp.actions",
 	autocomplete: "omp.autocomplete",
+	mentionPicker: "omp.mention-picker",
+	swipeDeck: "omp.swipe-deck",
+	swipeDeckContainer: "omp.swipe.deck",
+	swipeButtons: "omp.swipe.buttons",
+	swipeCard: "omp.swipe.card",
+	swipeNext: "omp.swipe.next",
+	swipeGone: "omp.swipe.gone",
+	swipeStamp: "omp.swipe.stamp",
+	swipeTitle: "omp.swipe.title",
+	swipeCopy: "omp.swipe.copy",
+	swipeMedia: "omp.swipe.media",
+	swipePips: "omp.swipe.pips",
+	swipeDone: "omp.swipe.done",
+	swipeDoneTitle: "omp.swipe.done.title",
+	swipeDoneTally: "omp.swipe.done.tally",
+	swipeDoneKeys: "omp.swipe.done.keys",
 	askForm: "omp.ask.form", askSection: "omp.ask.section", askField: "omp.ask.field",
 	askText: "omp.ask.text", askHeading: "omp.ask.heading", askLabel: "omp.ask.label",
 	askOptions: "omp.ask.options", askOption: "omp.ask.option", askCheck: "omp.ask.check",
@@ -57,6 +74,7 @@ export const TSP_ACTIONS = {
 	btwFollowUp: "follow-up", btwSend: "send", btwDiscard: "discard", btwStop: "stop", btwCopy: "copy-answer", btwInject: "inject",
 	context: "status.context", cost: "status.cost", model: "status.model", path: "status.path", usage: "status.usage", tree: "status.tree",
 	unpin: "unpin", follow: "follow",
+	undo: "undo", skip: "skip",
 	shellViz: "shell-viz",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
@@ -92,7 +110,10 @@ export function isKnownAction(action: string): boolean {
 }
 /** Recorded actions without an app interaction path stay display-only. */
 // The BTW note controls (omp 18.21.0) stay omp's own: the app opens the side-question history with `/btw` instead.
-export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = { external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-focus": true, "btw-stop": true };
+export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = {
+	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-focus": true, "btw-stop": true,
+	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "agent.fold": true, "agent.steer": true,
+};
 /**
  * omp 19.0.0's ask card in the transcript opens a folded question (`open:<question>`) and picks or flips an option pill
  * (`pick:<question>:<option>`) without submitting. The omp screen sends them only for the control inside a visible card
@@ -303,6 +324,22 @@ const knownRoles: ReadonlySet<string> = new Set([
 	"omp.tray.tail", "omp.tray.ev", "omp.tray.ev.tool", "omp.tray.ev.text",
 	// omp 19.2.1 additions: native prefs search input.
 	"omp.prefs.search",
+	// omp 19.3.0-19.4.0 additions: modeless mention picker, session/provider pickers, fleet tape/receipts, ask figures/swipe deck, live call/dictation/schedule/AIU.
+	"omp.mention-picker", "omp.picker.sessions",
+	"omp.provider-icon", "omp.provider-icon.grid", "omp.provider-icon.preview", "omp.provider-icon.tile",
+	"omp.ask.figure", "omp.figure.chart.pending",
+	"omp.swipe-deck", "omp.swipe.buttons", "omp.swipe.card", "omp.swipe.copy", "omp.swipe.deck",
+	"omp.swipe.done", "omp.swipe.done.keys", "omp.swipe.done.tally", "omp.swipe.done.title",
+	"omp.swipe.gone", "omp.swipe.media", "omp.swipe.next", "omp.swipe.pips", "omp.swipe.stamp", "omp.swipe.title",
+	"omp.agent.acts", "omp.agent.ev", "omp.agent.out", "omp.agent.tail",
+	"omp.composer.to", "omp.composer.to.doing", "omp.composer.to.name",
+	"omp.fleet.receipt", "omp.fleet.receipt.acts", "omp.fleet.receipt.glyph", "omp.fleet.receipt.head",
+	"omp.fleet.receipt.line", "omp.fleet.receipt.meta", "omp.fleet.receipt.name", "omp.fleet.receipt.verb",
+	"omp.fleet.sent", "omp.fleet.sent.to",
+	"omp.job.acts", "omp.overlay.tape", "omp.tape", "omp.tape.lane", "omp.tape.span",
+	"omp.tray.acts", "omp.tray.why",
+	"omp.app.live.dot", "omp.app.live.phase", "omp.app.live.transcript", "omp.app.live.wave",
+	"omp.composer.dictation.wave", "omp.composer.model.provider", "omp.schedule", "omp.stop", "omp.usage.session-aiu",
 ]);
 export function isKnownRole(role?: string): boolean {
 	return !role || knownRoles.has(role) || role.startsWith(`${TSP_ROLES.planToc}.`) || isReplicatedRole(role) || isHookDialog(role) || hookPartPrefixes.some(prefix => role === prefix || role.startsWith(`${prefix}.`));

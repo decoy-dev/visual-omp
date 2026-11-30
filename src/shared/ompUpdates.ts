@@ -1,7 +1,7 @@
 import { compareSemver, parseSemver } from "./semver";
 
 /** Newest omp version verified and offered for in-app updates by this visual-omp release. */
-export const MAX_SUPPORTED_OMP_VERSION = "19.2.1";
+export const MAX_SUPPORTED_OMP_VERSION = "19.4.0";
 
 /** True when `version` parses as semver and does not exceed `maxSupportedVersion`. */
 export function isOmpVersionSupportedForUpdate(

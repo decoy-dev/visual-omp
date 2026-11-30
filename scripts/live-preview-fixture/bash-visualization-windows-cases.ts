@@ -16,7 +16,7 @@ export const evidenceExtensionSource = `export default ${visualizationEvidence.t
 
 export const CASE_LIMITS = {
 	startupMs: 15_000, captureMs: 15_000, requestMs: 2_000, sampleMs: 100,
-	jobRssBytes: 512 * 1024 ** 2, monitorRssBytes: 160 * 1024 ** 2,
+	jobRssBytes: 1024 * 1024 ** 2, monitorRssBytes: 160 * 1024 ** 2,
 	outputBytes: 2 * 1024 ** 2, presentationBytes: 2 * 1024 ** 2, traceBytes: 16 * 1024 ** 2,
 	bridgeBytes: 32 * 1024 ** 2,
 } as const;

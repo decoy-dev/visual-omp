@@ -1,4 +1,5 @@
 import type { JsonValue, ModelInfo, SettingInfo } from "@shared/contracts/config";
+import { compareSemver, parseSemver } from "@shared/semver";
 
 export type CompactionEntry = number | string;
 export interface CompactionPolicy {
@@ -8,6 +9,7 @@ export interface CompactionPolicy {
 	thresholdPercent: number;
 	thresholdTokens: number;
 	reserveTokens?: number;
+	ompVersion?: string | null;
 }
 export interface CompactionPlan {
 	entry: CompactionEntry | null;
@@ -63,7 +65,7 @@ export function compactionTicks(window: number): { min: number; max: number; ste
 }
 
 /** omp's compaction policy from its effective settings. */
-export function compactionPolicy(byKey: ReadonlyMap<string, SettingInfo>): CompactionPolicy {
+export function compactionPolicy(byKey: ReadonlyMap<string, SettingInfo>, ompVersion?: string | null): CompactionPolicy {
 	const number = (key: string, fallback: number) => typeof byKey.get(key)?.value === "number" ? byKey.get(key)!.value as number : fallback;
 	return {
 		enabled: byKey.get("compaction.enabled")?.value !== false && byKey.get("compaction.strategy")?.value !== "off",
@@ -72,6 +74,7 @@ export function compactionPolicy(byKey: ReadonlyMap<string, SettingInfo>): Compa
 		thresholdPercent: number("compaction.thresholdPercent", -1),
 		thresholdTokens: number("compaction.thresholdTokens", -1),
 		reserveTokens: typeof byKey.get("compaction.reserveTokens")?.value === "number" ? number("compaction.reserveTokens", 16_384) : undefined,
+		ompVersion,
 	};
 }
 
@@ -89,8 +92,8 @@ export interface ChatCompactionPreview {
  * Where omp summarizes a chat on `model`. The chat's point is omp's fixed `compaction.thresholdTokens` in the
  * chat's overlay, so a matching per-model limit still replaces it, as it replaces the global point.
  */
-export function chatCompactionPreview(model: ModelInfo, byKey: ReadonlyMap<string, SettingInfo>, chatTokens: number | null): ChatCompactionPreview {
-	const policy = compactionPolicy(byKey);
+export function chatCompactionPreview(model: ModelInfo, byKey: ReadonlyMap<string, SettingInfo>, chatTokens: number | null, ompVersion?: string | null): ChatCompactionPreview {
+	const policy = compactionPolicy(byKey, ompVersion);
 	if (chatTokens !== null) policy.thresholdTokens = chatTokens;
 	const entry = policy.modelThresholdsEnabled ? matchingCompactionEntry(thresholdMap(byKey.get("compaction.modelThresholds")?.value), model.selector) : null;
 	const plan = planCompaction(model, "", policy, entry?.entry ?? null);
@@ -117,7 +120,18 @@ export function matchingCompactionEntry(entries: Record<string, JsonValue>, sele
 	return key ? { key, entry: entries[key] as CompactionEntry } : null;
 }
 
-/** pi-agent-core 18.14 promptBudgetTokens, including its small-window reserve recovery. */
+/**
+ * Ceiling on the bare default compaction trigger (`thresholdPercent`/`thresholdTokens` and base unset).
+ * Matches omp 19.3.0 (`packages/agent/src/compaction/compaction.ts`).
+ */
+export const DEFAULT_THRESHOLD_CEILING_TOKENS = 690_000;
+export const DEFAULT_THRESHOLD_CEILING_MIN_OMP_VERSION = "19.3.0";
+
+export function usesDefaultThresholdCeiling(ompVersion: string | null | undefined): boolean {
+	return Boolean(ompVersion && parseSemver(ompVersion) && compareSemver(ompVersion, DEFAULT_THRESHOLD_CEILING_MIN_OMP_VERSION) >= 0);
+}
+
+/** pi-agent-core promptBudgetTokens, including its small-window reserve recovery. */
 function promptBudget(window: number, reserve: number | undefined): number {
 	const proportional = Math.max(1, Math.floor(window * 0.15));
 	const floor = Math.max(Math.floor(window * 0.15), reserve ?? 16_384);
@@ -151,10 +165,26 @@ export function planCompaction(model: ModelInfo, input: string, policy: Compacti
 		plan.basis = plan.tokens < fixedTokens ? "capped" : "fixed";
 	} else {
 		const scaledFrom = base ? Math.min(base, window) : window;
-		plan.tokens = percent > 0 ? Math.floor(scaledFrom * Math.min(99, Math.max(1, percent)) / 100) : promptBudget(scaledFrom, policy.reserveTokens);
-		plan.basis = base && base < window ? "base" : "window";
-		plan.base = scaledFrom;
-		plan.percent = percent > 0 ? Math.min(99, Math.max(1, percent)) : plan.tokens / scaledFrom * 100;
+		if (percent > 0) {
+			const clampedPercent = Math.min(99, Math.max(1, percent));
+			plan.tokens = Math.floor(scaledFrom * clampedPercent / 100);
+			plan.basis = base && base < window ? "base" : "window";
+			plan.base = scaledFrom;
+			plan.percent = clampedPercent;
+		} else {
+			const budget = promptBudget(scaledFrom, policy.reserveTokens);
+			if (!base && usesDefaultThresholdCeiling(policy.ompVersion) && budget > DEFAULT_THRESHOLD_CEILING_TOKENS) {
+				plan.tokens = DEFAULT_THRESHOLD_CEILING_TOKENS;
+				plan.basis = "fixed";
+				plan.base = null;
+				plan.percent = null;
+			} else {
+				plan.tokens = budget;
+				plan.basis = base && base < window ? "base" : "window";
+				plan.base = scaledFrom;
+				plan.percent = budget / scaledFrom * 100;
+			}
+		}
 	}
 	const premium = model.cost?.longContext?.inputThreshold;
 	if (plan.opensExtended && premium !== undefined && plan.tokens > premium) plan.premiumFrom = premium;

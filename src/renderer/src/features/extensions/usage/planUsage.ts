@@ -50,6 +50,8 @@ const PROVIDER_NAMES: Record<string, string> = {
 	anthropic: "Claude",
 	"openai-codex": "Codex",
 	"kimi-code": "Kimi",
+	"kimi-code-global": "Kimi Global",
+	arkanecloud: "ArkaneCloud",
 	"github-copilot": "Copilot",
 	"google-gemini-cli": "Gemini",
 	"google-antigravity": "Antigravity",

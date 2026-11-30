@@ -1,12 +1,13 @@
 export type AskFormInlineRun =
 	| { type: "text"; text: string }
-	| { type: "strong" | "em" | "code"; children: AskFormInlineRun[] }
+	| { type: "strong" | "em" | "code" | "mark"; children: AskFormInlineRun[] }
 	| { type: "link"; href: string; children: AskFormInlineRun[] };
 
 export type AskFormContextBlock =
 	| { type: "paragraph"; runs: AskFormInlineRun[] }
 	| { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; runs: AskFormInlineRun[] }
-	| { type: "list"; ordered: boolean; items: AskFormInlineRun[][] };
+	| { type: "list"; ordered: boolean; items: AskFormInlineRun[][] }
+	| { type: "mermaid"; source: string };
 
 export interface AskFormOption {
 	label: string;
@@ -29,7 +30,16 @@ export interface AskFormField {
 	value?: string;
 	other?: boolean;
 }
-export interface AskForm { legends: string[]; fields: AskFormField[]; images: string[] }
+export interface AskFormCard {
+	name: string;
+	question: string;
+	yes: string;
+	no: string;
+	context: AskFormContextBlock[];
+}
+export interface AskForm { legends: string[]; fields: AskFormField[]; cards: AskFormCard[]; images: string[] }
+
+export const ASK_CARD_SKIP = "Skip";
 
 export interface AskFormRequest {
 	kind: "select" | "editor";
@@ -103,7 +113,8 @@ function inlineRuns(nodes: readonly Node[]): AskFormInlineRun[] {
 		const children = [...node.childNodes].flatMap(visit);
 		if (tag === "strong" || tag === "b") return children.length ? [{ type: "strong", children }] : [];
 		if (tag === "em" || tag === "i") return children.length ? [{ type: "em", children }] : [];
-		if (tag === "code") return children.length ? [{ type: "code", children }] : [];
+		if (tag === "code" || tag === "kbd" || tag === "samp" || tag === "tt") return children.length ? [{ type: "code", children }] : [];
+		if (tag === "mark") return children.length ? [{ type: "mark", children }] : [];
 		if (tag === "a") {
 			const href = contextHref(node.getAttribute("href"));
 			return href && children.length ? [{ type: "link", href, children }] : children;
@@ -188,7 +199,21 @@ function splitOptionLabel(label: Element, control: Element, raw: string, request
 	return before && description ? { label: before, description, requestLabel } : { label: raw };
 }
 
-function collectContext(root: Node): LocatedContextBlock[] {
+function mermaidSource(pre: Element): string | undefined {
+	const code = pre.children.length === 1 && pre.children[0]!.localName === "code" ? pre.children[0] : undefined;
+	const classes = `${pre.getAttribute("class") ?? ""} ${code?.getAttribute("class") ?? ""}`;
+	return /(?:^|\s)(?:language-)?mermaid(?:\s|$)/i.test(classes) ? (pre.textContent ?? "").trim() : undefined;
+}
+
+function sideLabel(element: Element, name: "yes" | "no"): string | undefined {
+	return element.getAttribute(name)?.replace(/\s+/g, " ").trim() || undefined;
+}
+
+function inlinePlain(runs: readonly AskFormInlineRun[]): string {
+	return runs.map(run => run.type === "text" ? run.text : inlinePlain(run.children)).join("");
+}
+
+function collectContext(root: Node, skipTags: Record<string, true> = { booldeck: true, card: true }): LocatedContextBlock[] {
 	const located: LocatedContextBlock[] = [];
 	const add = (block: AskFormContextBlock, anchor: Node, fieldset: Element | null) => located.push({ block, anchor, fieldset });
 	const walk = (parent: Node, fieldset: Element | null) => {
@@ -206,6 +231,10 @@ function collectContext(root: Node): LocatedContextBlock[] {
 			}
 			if (!(child instanceof Element)) continue;
 			const tag = child.localName;
+			if (Object.hasOwn(skipTags, tag)) {
+				flush();
+				continue;
+			}
 			if (tag === "legend") {
 				flush();
 				const runs = inlineRuns([...child.childNodes]);
@@ -215,6 +244,14 @@ function collectContext(root: Node): LocatedContextBlock[] {
 			if (Object.hasOwn(unsafeContextElements, tag) || Object.hasOwn(controls, tag) || tag === "label") {
 				flush();
 				continue;
+			}
+			if (tag === "pre") {
+				const source = mermaidSource(child);
+				if (source) {
+					flush();
+					add({ type: "mermaid", source }, child, fieldset);
+					continue;
+				}
 			}
 			if (tag === "fieldset") {
 				flush();
@@ -287,6 +324,7 @@ export function parseAskForm(html: string): AskForm {
 		if (section && !fieldsetFields.has(section)) fieldsetFields.set(section, field);
 	};
 	for (const control of root.querySelectorAll("input,select,textarea")) {
+		if (control.closest("card")) continue;
 		const name = control.getAttribute("name") ?? "";
 		const type = (control.getAttribute("type") ?? "text").toLowerCase();
 		if (!name || ["hidden", "button", "file", "image", "reset", "submit"].includes(type)) continue;
@@ -347,9 +385,33 @@ export function parseAskForm(html: string): AskForm {
 		owner.context.push(entry.block);
 	}
 
+	const cards: AskFormCard[] = [];
+	for (const deck of root.querySelectorAll("booldeck")) {
+		if (deck.closest("card")) continue;
+		const deckYes = sideLabel(deck, "yes") ?? "Yes";
+		const deckNo = sideLabel(deck, "no") ?? "No";
+		for (const card of deck.querySelectorAll("card")) {
+			const outerCard = card.parentElement?.closest("card");
+			if (outerCard && deck.contains(outerCard)) continue;
+			const name = card.getAttribute("name") ?? "";
+			const context = collectContext(card, {}).map(entry => entry.block);
+			const textBlock = context.find(block => block.type === "paragraph" || block.type === "heading");
+			const mediaAlt = [...card.querySelectorAll("img,svg")].map(media => media.getAttribute("alt") || media.getAttribute("aria-label") || plain(media.querySelector("title"))).find(Boolean) ?? "";
+			const question = (textBlock ? inlinePlain(textBlock.runs) : mediaAlt || name).replace(/\s+/g, " ").trim();
+			cards.push({
+				name,
+				question,
+				yes: sideLabel(card, "yes") ?? deckYes,
+				no: sideLabel(card, "no") ?? deckNo,
+				context,
+			});
+		}
+	}
+
 	return {
 		legends: [...root.querySelectorAll("legend")].map(plain).filter(Boolean),
 		fields,
+		cards,
 		images: [...root.querySelectorAll("img,svg")].map(node => node.getAttribute("alt") || node.getAttribute("aria-label") || plain(node.querySelector("title"))).filter(Boolean),
 	};
 }
@@ -400,7 +462,37 @@ export function askFormFieldForRequest(form: AskForm, request: AskFormRequest, f
 	return null;
 }
 
-/** Match only fields from a live form; option rows keep omp's disambiguation and sentinels. */
+export function cardDisplaySides(card: Pick<AskFormCard, "yes" | "no">): [string, string] {
+	const taken = new Set<string>([ASK_CARD_SKIP]);
+	const pick = (raw: string) => {
+		const base = raw.includes("\r") ? raw.replaceAll("\r\n", "\n").replace(/\r+/g, " ") : raw;
+		let candidate = base;
+		for (let suffix = 2; taken.has(candidate); suffix++) candidate = `${base} (${suffix})`;
+		taken.add(candidate);
+		return candidate;
+	};
+	return [pick(card.yes), pick(card.no)];
+}
+
+export function matchesAskFormCard(card: AskFormCard, request: AskFormRequest): boolean {
+	if (!card.name || request.kind !== "select") return false;
+	const question = card.question.includes("\r") ? card.question.replaceAll("\r\n", "\n").replace(/\r+/g, " ") : card.question;
+	if (request.title !== question) return false;
+	const expected = [...cardDisplaySides(card), ASK_CARD_SKIP];
+	const actual = request.options?.map(option => typeof option === "string" ? option : option.label) ?? [];
+	return expected.length === actual.length && expected.every((label, index) => label === actual[index]);
+}
+
+export function askFormCardForRequest(form: AskForm, request: AskFormRequest, cardIndex = 0): AskFormCard | null {
+	for (let index = Math.max(0, cardIndex); index < form.cards.length; index++) {
+		const card = form.cards[index]!;
+		if (matchesAskFormCard(card, request)) return card;
+	}
+	return null;
+}
+
+/** Match only fields or booldeck cards from a live form; option rows keep omp's disambiguation and sentinels. */
 export function isAskFormRequest(html: string, request: AskFormRequest): boolean {
-	return askFormFieldForRequest(parseAskForm(html), request) !== null;
+	const form = parseAskForm(html);
+	return askFormFieldForRequest(form, request) !== null || askFormCardForRequest(form, request) !== null;
 }

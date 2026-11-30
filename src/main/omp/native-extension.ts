@@ -4,6 +4,10 @@ import { expandedPromptTextMatches } from "../../shared/prompt-input";
 import { sessionAccountSnapshot } from "./native-accounts";
 import { readComposerAssist } from "./native-composer";
 
+export const NATIVE_LEGACY_KEYWORDS_FILENAME = "visual-omp-legacy-keywords.mjs";
+export const NATIVE_LEGACY_KEYWORDS_SOURCE = 'export { magicKeywordRanges } from "@oh-my-pi/pi-tui/prompt/magic-keywords";\n';
+const legacyKeywordsModule = "./" + NATIVE_LEGACY_KEYWORDS_FILENAME;
+
 /** Written into each app-hosted chat's private directory. Optional omp SDK and pi-tui exports load lazily at runtime. */
 export const NATIVE_EXTENSION_SOURCE = String.raw`
 import { existsSync } from "node:fs";
@@ -40,6 +44,7 @@ export default function visualOmpNative(pi) {
 	let autocomplete;
 	let keywordEngine;
 	// Optional host exports resolve dynamically so omp subpath moves never block extension load or prompt submission.
+	const legacyKeywords = ${JSON.stringify(legacyKeywordsModule)};
 	const sdkModule = typeof ompSdk === "object" && ompSdk ? Promise.resolve(ompSdk) : import("@oh-my-pi/pi-coding-agent").catch(() => ({}));
 	const themeHelpers = (async () => {
 		const sdk = await sdkModule;
@@ -49,8 +54,7 @@ export default function visualOmpNative(pi) {
 		const colors = typeof themeColor === "object" && themeColor
 			? themeColor
 			: await import("@oh-my-pi/pi-tui/theme/color").catch(() => undefined);
-		const legacyTheme = typeof sdk.getCurrentThemeName === "function" ? undefined : await import("@oh-my-pi/pi-tui/theme").catch(() => undefined);
-		const themeRuntime = typeof sdk.getCurrentThemeName === "function" || typeof legacyTheme?.getCurrentThemeName === "function"
+		const themeRuntime = typeof sdk.getCurrentThemeName === "function"
 			? undefined
 			: await import("@oh-my-pi/pi-tui/theme/runtime").catch(() => undefined);
 		const themeValues = typeof colors?.resolveVarRefs === "function"
@@ -60,11 +64,9 @@ export default function visualOmpNative(pi) {
 			loadTheme: typeof themeLoader?.loadThemeJson === "function" ? themeLoader.loadThemeJson : undefined,
 			getCurrentThemeName: typeof sdk.getCurrentThemeName === "function"
 				? sdk.getCurrentThemeName
-				: typeof legacyTheme?.getCurrentThemeName === "function"
-					? legacyTheme.getCurrentThemeName
-					: typeof themeRuntime?.currentTheme === "function"
-						? () => themeRuntime.currentTheme()?.name ?? null
-						: undefined,
+				: typeof themeRuntime?.currentTheme === "function"
+					? () => themeRuntime.currentTheme()?.name ?? null
+					: undefined,
 			resolveVar: typeof colors?.resolveVarRefs === "function"
 				? colors.resolveVarRefs
 				: typeof themeValues?.resolveColorValue === "function"
@@ -81,7 +83,7 @@ export default function visualOmpNative(pi) {
 		import("@oh-my-pi/pi-coding-agent/modes/magic-keywords"),
 		import("@oh-my-pi/pi-coding-agent/modes/settings"),
 		sdkModule,
-		import("@oh-my-pi/pi-coding-agent/session/magic-keywords").catch(() => import("@oh-my-pi/pi-tui/prompt/magic-keywords")),
+		import("@oh-my-pi/pi-coding-agent/session/magic-keywords").catch(() => import(legacyKeywords)),
 	]).then(([words, handles, sdk, prose]) => {
 		if (!Array.isArray(words.MAGIC_KEYWORDS) || typeof prose.magicKeywordRanges !== "function" || typeof handles.cfgMagicKeywordsEnabled?.get !== "function" || !handles.cfgMagicKeyword) return;
 		keywordEngine = {

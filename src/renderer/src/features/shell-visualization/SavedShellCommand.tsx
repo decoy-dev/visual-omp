@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { LoadFailedNotice, lazyView } from "../../registry/lazy";
 import { useApp } from "../../state/app";
 import { ShellViewBoundary } from "./boundary";
-import { useShellHeight, useShellVisibility } from "./live";
+import { useShellHeight, useShellVisibilityState } from "./live";
 import type { ShellCommandContext } from "../../tool-render/types";
 
 export interface SavedShellCommandProps {
@@ -16,7 +16,7 @@ export interface SavedShellCommandProps {
 	envPrefix?: string;
 	context?: ShellCommandContext;
 }
-export interface SavedShellContentProps extends SavedShellCommandProps { active: boolean; onReady?(ready: boolean): void }
+export interface SavedShellContentProps extends SavedShellCommandProps { active: boolean; retainFrame?: boolean; onReady?(ready: boolean): void }
 const SavedContent = lazyView<SavedShellContentProps>(
 	() => import("./SavedShellContent").then(module => module.SavedShellContent),
 	({ fallback }) => fallback,
@@ -26,13 +26,14 @@ const SavedContent = lazyView<SavedShellContentProps>(
 /** The card body owns this boundary; closed cards never mount a restore consumer. */
 export function SavedShellCommand(props: SavedShellCommandProps) {
 	const ref = useRef<HTMLDivElement>(null);
-	const visible = useShellVisibility(ref, true);
+	const { inView, visible } = useShellVisibilityState(ref, true);
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
-	const active = visible && !covered;
+	const shown = visible && !covered;
+	const active = shown && inView;
 	const [ready, setReady] = useState(false);
 	const style = useShellHeight(ref, active && ready);
 	const mounted = useRef(false);
 	if (active) mounted.current = true;
 	// Keep a failed attempt until explicit retry, including across temporary view hiding.
-	return <div ref={ref} style={style}>{mounted.current ? <ShellViewBoundary fallback={props.fallback}><SavedContent {...props} active={active} onReady={setReady} /></ShellViewBoundary> : props.fallback}</div>;
+	return <div ref={ref} style={style}>{mounted.current ? <ShellViewBoundary fallback={props.fallback}><SavedContent {...props} active={active} retainFrame={shown} onReady={setReady} /></ShellViewBoundary> : props.fallback}</div>;
 }

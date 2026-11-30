@@ -87,3 +87,264 @@ it("keeps omp's Esc hint in the working row as text, without an unavailable butt
 	await act(async () => root.unmount());
 	vi.unstubAllGlobals();
 });
+
+it("renders omp 19.3 scatter charts with log axes, Pareto frontier, size, groups, and selection", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const send = vi.fn();
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const context: NodeContext = { sf: "surface", readOnly: false, send, keys: vi.fn(), render: () => null };
+	const scatter: TspNode = {
+		id: "chart-1",
+		k: "chart",
+		p: {
+			kind: "scatter",
+			summary: "Model cost vs quality",
+			xLabel: "$/M",
+			yLabel: "Score",
+			xUnit: "$",
+			yUnit: "%",
+			xLog: true,
+			frontier: "up-left",
+			selected: "p1",
+			points: [
+				{ id: "p0", x: 0, y: 99, label: "Invalid log" },
+				{ id: "p1", x: 1, y: 70, size: 10, label: "Fast", group: "small", tag: "best", tone: "success" },
+				{ id: "p2", x: 10, y: 85, size: 100, label: "Mid", group: "frontier" },
+				{ id: "p3", x: 10, y: 75, size: 25, label: "Dominated", group: "small" },
+				{ id: "p4", x: 100, y: 95, size: 50, label: "Top", group: "frontier" },
+			],
+		},
+	};
+	try {
+		await act(async () => root.render(createElement(NodeView, { node: scatter, context })));
+		expect(container.querySelector('[data-scatter-point="p0"]')).toBeNull();
+		const circle = (id: string) => container.querySelectorAll<SVGCircleElement>(`[data-scatter-point="${id}"] circle`)[id === "p1" ? 1 : 0]!;
+		const cx1 = Number(circle("p1").getAttribute("cx"));
+		const cx2 = Number(circle("p2").getAttribute("cx"));
+		const cx4 = Number(circle("p4").getAttribute("cx"));
+		expect(Math.abs((cx2 - cx1) - (cx4 - cx2))).toBeLessThan(0.01);
+		expect(Number(circle("p2").getAttribute("r"))).toBeGreaterThan(Number(circle("p1").getAttribute("r")));
+		expect(circle("p1").getAttribute("fill")).not.toBe(circle("p2").getAttribute("fill"));
+		expect(circle("p3").getAttribute("fill-opacity")).toBe("0.35");
+		expect(container.querySelector('[data-scatter-frontier]')?.getAttribute("points")).toContain(`${cx1.toFixed(2)},`);
+		expect(container.querySelector('[data-scatter-frontier]')?.getAttribute("points")).toContain(`${cx2.toFixed(2)},`);
+		expect(container.querySelector('[data-scatter-frontier]')?.getAttribute("points")).toContain(`${cx4.toFixed(2)},`);
+		expect(container.querySelector('[data-scatter-selected="p1"]')).not.toBeNull();
+		expect(container.querySelector('[data-scatter-point="p1"]')?.getAttribute("aria-pressed")).toBe("true");
+		const legend = container.querySelector('.vomp-chart-scope [data-scatter-legend]');
+		expect(legend?.textContent).toContain("small");
+		expect(legend?.textContent).toContain("frontier");
+		const swatches = [...(legend?.querySelectorAll<HTMLElement>("[style]") ?? [])];
+		expect(swatches).toHaveLength(2);
+		expect(swatches[0]!.style.backgroundColor).toBe(circle("p1").getAttribute("fill"));
+		expect(swatches[1]!.style.backgroundColor).toBe(circle("p2").getAttribute("fill"));
+		expect(container.textContent).toContain("best");
+
+		const table = container.querySelector("table");
+		expect(table?.textContent).toContain("Fast");
+		expect(table?.textContent).toContain("$1");
+		expect(table?.textContent).toContain("70%");
+		expect(table?.textContent).not.toContain("Invalid log");
+
+		await act(async () => container.querySelector<HTMLElement>('[data-scatter-point="p2"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+		expect(send).toHaveBeenCalledWith({ ev: "select", sf: "surface", id: "chart-1", item: "p2" });
+		send.mockClear();
+		await act(async () => container.querySelector<HTMLElement>('[data-scatter-point="p4"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(send).toHaveBeenCalledWith({ ev: "select", sf: "surface", id: "chart-1", item: "p4" });
+
+		send.mockClear();
+		await act(async () => root.render(createElement(NodeView, { node: scatter, context: { ...context, readOnly: true } })));
+		await act(async () => container.querySelector<HTMLElement>('[data-scatter-point="p2"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+		expect(send).not.toHaveBeenCalled();
+
+		const emptyScatter: TspNode = { id: "chart-empty", k: "chart", p: { kind: "scatter", summary: "No points yet", points: [] } };
+		await act(async () => root.render(createElement(NodeView, { node: emptyScatter, context })));
+		expect(container.textContent).toContain("No points yet");
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("renders omp 19.4 swipe decks as a single active card with styled spans and labeled action buttons", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const previousVomp = Object.getOwnPropertyDescriptor(window, "vomp");
+	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin" } });
+	const send = vi.fn();
+	const context: NodeContext = { sf: "surface", readOnly: false, send, keys: vi.fn(), render: () => null };
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const deck: TspNode = {
+		id: "ask-card",
+		k: "col",
+		p: { role: "omp.ask.card" },
+		c: [
+			{
+				id: "head",
+				k: "row",
+				p: { role: "omp.ask.card.head" },
+				c: [
+					{ id: "tag", k: "text", p: { role: "omp.ask.card.tag", spans: [{ s: "accent", t: "ask" }] } },
+					{ id: "progress", k: "text", p: { role: "omp.ask.card.progress", spans: [{ s: "muted", t: "1 of 3" }] } },
+				],
+			},
+			{
+				id: "body",
+				k: "col",
+				p: { role: "omp.ask.card.body" },
+				c: [
+					{
+						id: "deck",
+						k: "col",
+						p: { role: "omp.swipe.deck" },
+						c: [
+							{
+								id: "next-card",
+								k: "col",
+								p: { role: "omp.swipe.next" },
+								c: [
+									{
+										id: "next-copy",
+										k: "col",
+										p: { role: "omp.swipe.copy" },
+										c: [{ id: "next-title", k: "text", p: { role: "omp.swipe.title", spans: [{ t: "Defer the schema migration?" }] } }],
+									},
+									{ id: "next-stamp-yes", k: "text", p: { role: "omp.swipe.stamp", tone: "success", text: "Approve" } },
+								],
+							},
+							{
+								id: "active-card",
+								k: "col",
+								p: { role: "omp.swipe.card", actions: { swipe: { left: "no", right: "yes", up: "skip" } } },
+								c: [
+									{
+										id: "active-copy",
+										k: "col",
+										p: { role: "omp.swipe.copy" },
+										c: [
+											{ id: "active-title", k: "text", p: { role: "omp.swipe.title", spans: [{ t: "Keep the SQLite cache?" }] } },
+											{ id: "active-detail", k: "text", p: { role: "omp.ask.text", spans: [{ s: "mark", t: "Cold starts" }, { t: " stay under " }, { s: "code", t: "500ms" }, { t: "." }] } },
+										],
+									},
+									{ id: "stamp-yes", k: "text", p: { role: "omp.swipe.stamp", tone: "success", text: "Ship" } },
+									{ id: "stamp-no", k: "text", p: { role: "omp.swipe.stamp", tone: "error", text: "Hold" } },
+									{ id: "stamp-skip", k: "text", p: { role: "omp.swipe.stamp", tone: "muted", text: "Skip" } },
+								],
+							},
+							{
+								id: "gone-card",
+								k: "col",
+								p: { role: "omp.swipe.gone", tone: "success" },
+								c: [{ id: "gone-copy", k: "col", p: { role: "omp.swipe.copy" }, c: [{ id: "gone-title", k: "text", p: { role: "omp.swipe.title", text: "Previous decided card" } }] }],
+							},
+						],
+					},
+					{
+						id: "pips",
+						k: "text",
+						p: { role: "omp.swipe.pips", spans: [{ s: "success", t: "●" }, { t: " " }, { s: "accent", t: "●" }, { t: " " }, { s: "dim", t: "●" }] },
+					},
+					{
+						id: "buttons",
+						k: "row",
+						p: { role: "omp.swipe.buttons" },
+						c: [
+							{ id: "btn-undo", k: "button", p: { role: "omp.btn", text: "↺", title: "Undo  Backspace", disabled: "Nothing to undo yet", actions: { click: "undo" } } },
+							{ id: "btn-no", k: "button", p: { role: "omp.btn", text: "✕", variant: "danger", title: "Hold  ←", actions: { click: "no" } } },
+							{ id: "btn-skip", k: "button", p: { role: "omp.btn", text: "↑", title: "Skip  ↑", actions: { click: "skip" } } },
+							{ id: "btn-yes", k: "button", p: { role: "omp.btn", text: "♥", title: "Ship  →", actions: { click: "yes" } } },
+						],
+					},
+				],
+			},
+			{
+				id: "actions",
+				k: "row",
+				p: { role: "omp.actions" },
+				c: [
+					{ id: "sp", k: "spacer" },
+					{ id: "btn-cancel", k: "button", p: { role: "omp.btn", text: "Cancel", actions: { click: "cancel" } } },
+					{ id: "btn-submit", k: "button", p: { role: "omp.btn", text: "Submit", actions: { click: "submit" } } },
+				],
+			},
+		],
+	};
+	try {
+		await act(async () => root.render(createElement(NodeView, { node: deck, context })));
+		expect(container.textContent).toContain("Keep the SQLite cache?");
+		expect(container.textContent).not.toContain("Defer the schema migration?");
+		expect(container.textContent).not.toContain("Previous decided card");
+		expect(container.textContent).not.toContain("Approve");
+		expect(container.querySelector("mark")?.textContent).toBe("Cold starts");
+		expect(container.querySelector("code.tr-inline-code")?.textContent).toBe("500ms");
+		expect(container.querySelector('[data-tsp-role="omp.swipe.stamp"]')).toBeNull();
+		expect(container.querySelector(".tsp-swipe-card")?.textContent).not.toMatch(/Ship|Hold|Skip/);
+		expect(container.querySelectorAll('[data-tsp-role="omp.swipe.pips"] span')).toHaveLength(3);
+		expect(container.querySelector('[data-tsp-role="omp.swipe.pips"] .text-ok')).not.toBeNull();
+		expect(container.querySelector('[data-tsp-role="omp.swipe.pips"] .text-accent')).not.toBeNull();
+		expect(container.querySelector('[data-tsp-role="omp.swipe.pips"] .text-fg-faint')).not.toBeNull();
+		const button = (label: string) => [...container.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+		expect(button("↺")).toBeUndefined();
+		expect(button("✕")).toBeUndefined();
+		expect(button("↑")).toBeUndefined();
+		expect(button("♥")).toBeUndefined();
+		const undo = button("Undo")!;
+		expect(undo.disabled).toBe(true);
+		expect(undo.title).toBe("Nothing to undo yet");
+		await act(async () => undo.click());
+		expect(send).not.toHaveBeenCalled();
+		await act(async () => button("Hold")!.click());
+		await act(async () => button("Skip")!.click());
+		await act(async () => button("Ship")!.click());
+		expect(send.mock.calls).toEqual([
+			[{ ev: "action", sf: "surface", id: "btn-no", act: "no" }],
+			[{ ev: "action", sf: "surface", id: "btn-skip", act: "skip" }],
+			[{ ev: "action", sf: "surface", id: "btn-yes", act: "yes" }],
+		]);
+		send.mockClear();
+		const doneDeck: TspNode = {
+			id: "ask-card-done",
+			k: "col",
+			p: { role: "omp.ask.card" },
+			c: [
+				{
+					id: "deck-done",
+					k: "col",
+					p: { role: "omp.swipe.deck" },
+					c: [{
+						id: "done",
+						k: "col",
+						p: { role: "omp.swipe.done" },
+						c: [
+							{ id: "done-title", k: "text", p: { role: "omp.swipe.done.title", text: "That's every card" } },
+							{ id: "done-tally", k: "text", p: { role: "omp.swipe.done.tally", spans: [{ s: "success", t: "2 Ship" }, { s: "muted", t: " · " }, { s: "error", t: "1 Hold" }] } },
+							{ id: "done-keys", k: "col", p: { role: "omp.swipe.done.keys" }, c: [{ id: "k1", k: "text", p: { spans: [{ s: "muted", t: "Enter sends your answers" }] } }] },
+						],
+					}],
+				},
+				{
+					id: "buttons-done",
+					k: "row",
+					p: { role: "omp.swipe.buttons" },
+					c: [{ id: "btn-undo-active", k: "button", p: { role: "omp.btn", text: "↺", title: "Undo  Backspace", actions: { click: "undo" } } }],
+				},
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: doneDeck, context })));
+		expect(container.querySelector(".tsp-swipe-done")?.textContent).toContain("That's every card");
+		expect(container.querySelector(".tsp-swipe-done-tally .text-ok")?.textContent).toBe("2 Ship");
+		expect(container.querySelector(".tsp-swipe-done-tally .text-err")?.textContent).toBe("1 Hold");
+		await act(async () => button("Undo")!.click());
+		expect(send.mock.calls).toEqual([[{ ev: "action", sf: "surface", id: "btn-undo-active", act: "undo" }]]);
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		if (previousVomp) Object.defineProperty(window, "vomp", previousVomp);
+		else Reflect.deleteProperty(window, "vomp");
+		vi.unstubAllGlobals();
+	}
+});

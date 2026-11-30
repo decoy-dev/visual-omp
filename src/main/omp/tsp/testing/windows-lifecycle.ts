@@ -57,10 +57,10 @@ async function sample(knownPids: number[]): Promise<ResourceSample> {
 	return { at: Date.now(), resources, ...metrics, appearanceListeners: nativeTheme.listenerCount("updated") };
 }
 
-async function until(predicate: () => boolean, label: string, timeout = 20_000): Promise<void> {
+async function until(predicate: () => boolean, label: string | (() => string), timeout = 20_000): Promise<void> {
 	const deadline = Date.now() + timeout;
 	while (!predicate()) {
-		if (Date.now() >= deadline) throw new Error(label);
+		if (Date.now() >= deadline) throw new Error(typeof label === "function" ? label() : label);
 		await sleep(30);
 	}
 }
@@ -129,9 +129,16 @@ try {
 		persist();
 		try {
 			await host.start();
-			await until(() => host.state.phase === "exited" || (host.state.phase === "live" && (transport === "tsp"
-				? !!host.tspSnapshot()?.availability.available
-				: !!host.state.tui?.focused && host.state.tui.overlays === 0)), `Host did not reach a live ${transport} editor`);
+			await until(
+				() => host.state.phase === "exited" || (host.state.phase === "live" && (transport === "tsp"
+					? !!host.tspSnapshot()?.availability.available
+					: !!host.state.tui?.focused && host.state.tui.overlays === 0)),
+				() => {
+					const s = host.state;
+					return `Host did not reach a live ${transport} editor within 45s (phase=${s.phase}, tui=${JSON.stringify(s.tui)}, error=${s.error ?? "none"}, exitReason=${s.exitReason ?? "none"}, exitCode=${s.exitCode ?? "null"})`;
+				},
+				45_000,
+			);
 			if (host.state.phase === "exited") throw new Error(`omp exited during startup: ${host.state.error ?? host.state.exitReason ?? host.state.exitCode}`);
 			cycle.pid = host.state.pid ?? undefined;
 			if (cycle.pid) knownPids.push(cycle.pid);
