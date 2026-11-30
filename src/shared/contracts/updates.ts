@@ -193,6 +193,12 @@ export interface OmpUpdateRun {
 	versionAfter: string | null;
 	/** omp refused to acquire its shared installer lock. The other installer is still in charge. */
 	installBusy?: boolean;
+	/** Whether the run started from an explicit user action or automatically after a forward visual-omp upgrade. */
+	trigger?: "manual" | "app-update";
+	/** Installed omp version before the run started, when known. */
+	versionBefore?: string | null;
+	/** Newer supported omp version reported by `omp update --check`, when known. */
+	targetVersion?: string | null;
 }
 
 /** App-owned delivery state, separate from omp's startup changelog marker. */
@@ -249,14 +255,19 @@ declare module "../ipc" {
 		 * Records the expected version for `updates:app:outcome`. Rejects in development builds.
 		 */
 		"updates:app:quit": { args: [relaunch: boolean]; result: void };
-		/** The result of the last in-app update, once per update (the record is deleted when read). */
+		/**
+		 * The result of the last in-app update, once per update (the record is deleted when read).
+		 * Also checks once per launch for a forward visual-omp upgrade and starts an eligible `omp update`.
+		 */
 		"updates:app:outcome": { args: []; result: AppUpdateOutcome | null };
 		/** `omp update --check`, cached 30 minutes; `force` bypasses the cache. Never rejects. */
 		"updates:omp:check": { args: [force?: boolean]; result: OmpUpdateStatus };
 		/**
 		 * Start `omp update` (omp picks brew/bun/npm/mise/binary itself). Refuses full omp upgrades
-		 * when the latest upstream release exceeds `MAX_SUPPORTED_OMP_VERSION`. Returns immediately with
-		 * the run snapshot; output streams via `updates:omp:output`, completion via `updates:omp:finished`.
+		 * when the latest upstream release exceeds `MAX_SUPPORTED_OMP_VERSION`. Also started automatically
+		 * after a forward visual-omp upgrade when a supported update is available. Returns immediately with
+		 * the run snapshot; launch is announced via `updates:omp:started`, output streams via
+		 * `updates:omp:output`, completion via `updates:omp:finished`.
 		 * If a run is already in progress, returns that run instead of starting another. Running chat
 		 * sessions keep the old engine until they are restarted.
 		 */
@@ -280,6 +291,8 @@ declare module "../ipc" {
 		"updates:omp:installed": { version: string };
 		/** Installer download progress (throttled) and its final state. */
 		"updates:app:download": AppDownload;
+		/** A `omp update` process started (manually or automatically after a forward visual-omp upgrade). */
+		"updates:omp:started": OmpUpdateRun;
 		/** A chunk of `omp update` output. */
 		"updates:omp:output": { runId: string; stream: "stdout" | "stderr"; data: string };
 		/** `omp update` exited; omp status and the omp update-check cache are refreshed first. */

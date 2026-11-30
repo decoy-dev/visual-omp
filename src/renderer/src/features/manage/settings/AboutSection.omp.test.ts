@@ -2,7 +2,7 @@
 import { act, createElement as e, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { AppInstallInfo, AppUpdateStatus, OmpUpdateStatus } from "@shared/contracts/updates";
+import type { AppInstallInfo, AppUpdateStatus, OmpUpdateRun, OmpUpdateStatus } from "@shared/contracts/updates";
 import { i18n } from "../../../i18n";
 
 const fake = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
 		install: null as AppInstallInfo | null,
 		operation: null,
 		omp: null as OmpUpdateStatus | null,
+		ompRun: null as OmpUpdateRun | null,
 		brew: null,
 		download: null,
 		checkingApp: false,
@@ -59,6 +60,8 @@ beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	Object.assign(window, { vomp: { invoke: vi.fn(), platform: "darwin" } });
 	fake.openSheet.mockReset();
+	fake.updates.omp = null;
+	fake.updates.ompRun = null;
 	fake.updates.install = { method: "dmg", appPath: null, command: null, scoopGlobal: false };
 	fake.updates.app = {
 		currentVersion: "0.8.8",
@@ -124,4 +127,40 @@ it("shows Update omp and opens the omp update sheet when a supported omp update 
 	expect(updateButton).toBeDefined();
 	await act(async () => updateButton.click());
 	expect(fake.openSheet).toHaveBeenCalledWith("ompUpdate");
+});
+
+it("shows live omp update progress with Show progress for targeted active runs", async () => {
+	fake.updates.ompRun = {
+		runId: "auto-1",
+		args: ["update"],
+		startedAt: 1,
+		finishedAt: null,
+		exitCode: null,
+		output: "",
+		versionAfter: null,
+		trigger: "app-update",
+		targetVersion: "19.4.0",
+	};
+	await act(async () => root.render(e(AboutSection)));
+	expect(element.textContent).toContain("Updating omp to v19.4.0…");
+	const progressButton = [...element.querySelectorAll("button")].find(button => button.textContent === "Show progress")!;
+	expect(progressButton).toBeDefined();
+	await act(async () => progressButton.click());
+	expect(fake.openSheet).toHaveBeenCalledWith("ompUpdate", { inspectLastRun: true });
+});
+
+it("shows generic live omp update copy when targetVersion is absent", async () => {
+	fake.updates.ompRun = {
+		runId: "auto-2",
+		args: ["update"],
+		startedAt: 1,
+		finishedAt: null,
+		exitCode: null,
+		output: "",
+		versionAfter: null,
+		trigger: "app-update",
+		targetVersion: null,
+	};
+	await act(async () => root.render(e(AboutSection)));
+	expect(element.textContent).toContain("Updating omp…");
 });

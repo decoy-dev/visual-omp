@@ -449,6 +449,8 @@
 		"downloadingPercent": "Downloading the installer ({{percent}}%)",
 		"showProgress": "Show progress",
 		"ompUpdate": "v{{version}} is available",
+		"ompUpdating": "Updating omp…",
+		"ompUpdatingTo": "Updating omp to v{{version}}…",
 		"ompNeedsAppUpdate": "Up to date for this version of visual-omp. omp v{{version}} needs a newer version of visual-omp.",
 		"ompNeedsAppUpdateGeneric": "Up to date for this version of visual-omp. Newer omp releases need a newer version of visual-omp.",
 		"ompManaged": "Managed by {{app}}",

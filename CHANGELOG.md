@@ -4,6 +4,10 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+### Improved
+
+- **Automatic omp updates after visual-omp upgrades.** Starting a newer version of visual-omp (installed through the app or replaced outside it) checks for a supported `omp` update and runs `omp update` automatically. Externally managed installs, already up-to-date installs, missing binaries, rollbacks, reinstalls, install-method switches and upstream releases beyond the app's support limit are skipped.
+
 ## [0.8.10] - 2026-11-30
 
 visual-omp 0.8.10 adds support for omp 19.3.0 and 19.4.0, including GitLab tool cards, booldeck choice-card forms, Mermaid source blocks and interactive scatter plots. It supports omp 18.15.0 through 19.4.0.

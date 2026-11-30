@@ -1,3 +1,4 @@
+import type { OmpUpdateRun } from "./contracts/updates";
 import { compareSemver, parseSemver } from "./semver";
 
 /** Newest omp version verified and offered for in-app updates by this visual-omp release. */
@@ -39,4 +40,24 @@ export function ompUpdateEligibility(input: {
 		return { updateAvailable: true, requiresAppUpdate: false };
 	}
 	return { updateAvailable: false, requiresAppUpdate: true };
+}
+
+export type OmpUpdateOutcomeState = "running" | "busy" | "failed" | "unsupported" | "unchanged" | "unverified" | "done";
+
+/** Classifies an `omp update` run consistently across progress toasts, Setup and the output dialog. */
+export function ompUpdateState(run: OmpUpdateRun | null, error: string | null, minimum?: string): OmpUpdateOutcomeState {
+	if (error) return "failed";
+	if (!run || run.finishedAt === null) return "running";
+	if (run.installBusy) return "busy";
+	if (run.exitCode !== 0) return "failed";
+	if (minimum && (!run.versionAfter || compareSemver(run.versionAfter, minimum) < 0)) return "unsupported";
+	if (!run.versionAfter) return "unverified";
+	if (
+		run.versionBefore &&
+		run.versionAfter === run.versionBefore &&
+		(!run.targetVersion || compareSemver(run.versionAfter, run.targetVersion) < 0)
+	) {
+		return "unchanged";
+	}
+	return "done";
 }

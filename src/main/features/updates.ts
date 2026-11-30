@@ -570,33 +570,77 @@ const PendingSchema = z.object({
 	failure: z.string().nullable().optional(), failureKind: z.enum(["install", "cleanup", "launch"]).nullable().optional(),
 });
 
+let startupUpgradeHandled = false;
+
+async function readCachedAppVersion(): Promise<string | null> {
+	try {
+		const parsed: unknown = JSON.parse(await readFile(cacheFile, "utf8"));
+		if (typeof parsed !== "object" || parsed === null) return null;
+		const version = (parsed as { currentVersion?: unknown }).currentVersion;
+		return typeof version === "string" && parseSemver(version) ? version : null;
+	} catch {
+		return null;
+	}
+}
+
+async function canAutoUpdateOmp(): Promise<boolean> {
+	if (app.isPackaged) return true;
+	return Boolean((await devFeed().catch(() => null))?.ompUpdateCommand);
+}
+
+async function handleStartupUpgrade(outcome: AppUpdateOutcome | null): Promise<void> {
+	if (startupUpgradeHandled) return;
+	startupUpgradeHandled = true;
+	const running = typeof app.getVersion === "function" ? app.getVersion() : null;
+	if (!running || !parseSemver(running)) return;
+	const rawLast = getPrefs().lastAppVersion;
+	const storedLast = typeof rawLast === "string" && parseSemver(rawLast) ? rawLast : null;
+	const previousAppVersion = storedLast ?? (await readCachedAppVersion());
+	const isSwitch = outcome?.operation === "switch";
+	const inAppForward = Boolean(outcome && outcome.updated && !isSwitch && compareSemver(outcome.running, outcome.from) > 0);
+	const externalForward = Boolean(!outcome && !isSwitch && previousAppVersion !== null && compareSemver(running, previousAppVersion) > 0);
+	if (storedLast !== running) {
+		setPrefs({ lastAppVersion: running });
+		void Promise.resolve(flushPrefs()).catch(() => {});
+	}
+	if ((inAppForward || externalForward) && (await canAutoUpdateOmp())) {
+		void runAutoOmpUpdateAfterAppUpgrade();
+	}
+}
+
 /** Remembers what the next launch should be, so it can report whether the update took. */
 async function recordPending(method: AppInstallMethod, to: string): Promise<void> {
 	await writeText(pendingFile, JSON.stringify({ method, from: app.getVersion(), to, at: Date.now() } satisfies z.infer<typeof PendingSchema>));
 }
 
 async function consumeOutcome(): Promise<AppUpdateOutcome | null> {
-	let pending: z.infer<typeof PendingSchema>;
+	let pending: z.infer<typeof PendingSchema> | null = null;
 	try {
 		pending = PendingSchema.parse(JSON.parse((await readFile(pendingFile, "utf8")).replace(/^\uFEFF/, "")));
 	} catch {
-		return null;
+		pending = null;
 	}
-	const running = app.getVersion();
-	const rolledBack = compareSemver(pending.to, pending.from) < 0;
-	const updated = pending.operation === "switch"
-		? !pending.failure && (await installInfo()).method === pending.method && compareSemver(running, pending.to) === 0
-		: rolledBack ? compareSemver(running, pending.to) === 0 : compareSemver(running, pending.from) > 0;
-	const expired = Date.now() - pending.at > PENDING_TTL_MS;
-	// A disk image or installer the user hasn't run yet is not a failure: stay quiet until it runs.
-	// Homebrew and Scoop update during the restart, so their result is known at the next launch.
-	if (!updated && pending.method !== "brew" && pending.method !== "scoop" && !expired) return null;
-	await rm(pendingFile, { force: true });
-	if (!updated && expired) return null;
-	return {
-		method: pending.method, from: pending.from, to: pending.to, running, updated,
-		...(pending.operation ? { operation: pending.operation, failure: pending.failure, failureKind: pending.failureKind } : {}),
-	};
+	let outcome: AppUpdateOutcome | null = null;
+	if (pending) {
+		const running = app.getVersion();
+		const rolledBack = compareSemver(pending.to, pending.from) < 0;
+		const updated = pending.operation === "switch"
+			? !pending.failure && (await installInfo()).method === pending.method && compareSemver(running, pending.to) === 0
+			: rolledBack ? compareSemver(running, pending.to) === 0 : compareSemver(running, pending.from) > 0;
+		const expired = Date.now() - pending.at > PENDING_TTL_MS;
+		// A disk image or installer the user hasn't run yet is not a failure: stay quiet until it runs.
+		// Homebrew and Scoop update during the restart, so their result is known at the next launch.
+		if (!updated && pending.method !== "brew" && pending.method !== "scoop" && !expired) return null;
+		await rm(pendingFile, { force: true });
+		if (updated || !expired) {
+			outcome = {
+				method: pending.method, from: pending.from, to: pending.to, running, updated,
+				...(pending.operation ? { operation: pending.operation, failure: pending.failure, failureKind: pending.failureKind } : {}),
+			};
+		}
+	}
+	await handleStartupUpgrade(outcome);
+	return outcome;
 }
 
 async function runInstaller(): Promise<void> {
@@ -783,18 +827,35 @@ let lastRun: OmpUpdateRun | null = null;
 /** Set synchronously on the first request, so requests that arrive while omp is being located share one run. */
 let ompRunStarting: Promise<OmpUpdateRun> | null = null;
 
+interface OmpUpdateMeta {
+	trigger?: "manual" | "app-update";
+	verifiedCheck?: OmpUpdateStatus;
+}
+
+async function runAutoOmpUpdateAfterAppUpgrade(): Promise<void> {
+	if ((lastRun && lastRun.finishedAt === null) || ompRunStarting) return;
+	const check = await checkOmp(true);
+	if (!check.updateAvailable || check.managedBy || check.requiresAppUpdate || check.error) return;
+	try {
+		await startOmpUpdate({}, { trigger: "app-update", verifiedCheck: check });
+	} catch {
+		// Pre-flight refusal leaves the app update notice intact.
+	}
+}
+
 /** Not `async`: the running/starting checks and the reservation happen before anything awaits. */
-function startOmpUpdate(options: OmpUpdateOptions = {}): Promise<OmpUpdateRun> {
+function startOmpUpdate(options: OmpUpdateOptions = {}, meta: OmpUpdateMeta = {}): Promise<OmpUpdateRun> {
 	if (lastRun && lastRun.finishedAt === null) return Promise.resolve({ ...lastRun });
-	ompRunStarting ??= spawnOmpUpdate(options).finally(() => {
+	ompRunStarting ??= spawnOmpUpdate(options, meta).finally(() => {
 		ompRunStarting = null;
 	});
 	return ompRunStarting;
 }
 
-async function spawnOmpUpdate(options: OmpUpdateOptions): Promise<OmpUpdateRun> {
+async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {}): Promise<OmpUpdateRun> {
+	let check: OmpUpdateStatus | null = null;
 	if (!options.plugins) {
-		const check = await checkOmp(true);
+		check = meta.verifiedCheck ?? (await checkOmp(true));
 		if (check.error) {
 			throw new Error(`Could not verify whether the latest omp release is supported by this version of visual-omp: ${check.error}`);
 		}
@@ -815,6 +876,9 @@ async function spawnOmpUpdate(options: OmpUpdateOptions): Promise<OmpUpdateRun> 
 					: "Could not verify whether the installed omp release is supported by this version of visual-omp.",
 			);
 		}
+		if (meta.trigger === "app-update" && !check.updateAvailable) {
+			throw new Error("omp is already up to date.");
+		}
 	}
 	const args = ["update", ...(options.plugins ? ["--plugins"] : []), ...(options.force ? ["--force"] : [])];
 	const [bin, env, feed] = await Promise.all([ompPath({ allowUnsupported: true }), userEnv(), devFeed().catch(() => null)]);
@@ -826,6 +890,9 @@ async function spawnOmpUpdate(options: OmpUpdateOptions): Promise<OmpUpdateRun> 
 		exitCode: null,
 		output: "",
 		versionAfter: null,
+		trigger: meta.trigger ?? "manual",
+		versionBefore: check?.currentVersion ?? installedOmpVersion,
+		targetVersion: check?.updateAvailable ? check.latestVersion : null,
 	};
 	const [file, argv]: [string, string[]] = feed?.ompUpdateCommand ? ["/bin/sh", ["-c", feed.ompUpdateCommand]] : [bin, args];
 	let child;
@@ -836,10 +903,24 @@ async function spawnOmpUpdate(options: OmpUpdateOptions): Promise<OmpUpdateRun> 
 			windowsHide: true,
 		});
 	} catch (error) {
-		throw await ompStartError(error, bin);
+		const startError = await ompStartError(error, bin);
+		if (meta.trigger === "app-update") {
+			const message = startError instanceof Error ? startError.message : String(startError);
+			const failedRun: OmpUpdateRun = {
+				...run,
+				finishedAt: Date.now(),
+				exitCode: 1,
+				output: `${message}\n`,
+			};
+			lastRun = failedRun;
+			broadcast("updates:omp:finished", { ...failedRun });
+			return { ...failedRun };
+		}
+		throw startError;
 	}
 	// Recorded after the spawn, so a refused start never leaves a run that looks unfinished forever.
 	lastRun = run;
+	broadcast("updates:omp:started", { ...run });
 	const onData = (stream: "stdout" | "stderr") => (chunk: Buffer) => {
 		const data = chunk.toString("utf8");
 		if (run.output.length < MAX_RUN_OUTPUT) run.output += data;
@@ -959,7 +1040,10 @@ export function register(): void {
 
 	// Every background check goes to GitHub and omp, starting shortly after launch: a result saved by an
 	// earlier session never stands in for it. The checks broadcast their own results.
-	const scheduledCheck = () => void Promise.all([checkApp(true), checkOmp(true)]);
+	const scheduledCheck = () => {
+		const ompBusy = (lastRun !== null && lastRun.finishedAt === null) || ompRunStarting !== null;
+		void Promise.all([checkApp(true), ompBusy ? Promise.resolve(ompCheck) : checkOmp(true)]);
+	};
 	setTimeout(
 		() => {
 			scheduledCheck();

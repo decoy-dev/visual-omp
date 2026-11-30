@@ -234,7 +234,17 @@ Each SessionHost:
    re-exported from `src/main/omp/locate.ts`): upstream releases above that ceiling keep
    `updateAvailable` false (`requiresAppUpdate: true`) and direct the user to update visual-omp first,
    while startup detection (`ompStatus`) continues to require only `>= MIN_OMP_VERSION` so users who
-   update omp from the terminal can still run it. `TERM_PROGRAM=tern` selects TSP,
+   update omp from the terminal can still run it. Once per main-process launch inside `consumeOutcome`,
+   forward visual-omp upgrades trigger a background `omp update` when `omp update --check` reports
+   an eligible supported update. That check covers both in-app updates recorded in `update-pending.json`
+   and external forward jumps above stored `lastAppVersion` (or fallback `update-check.json`
+   `currentVersion`), emitting `updates:omp:started` and reusing the shared `ompRun` state. Rollbacks,
+   reinstalls, failed updates, install-method switches, externally managed installs and unpackaged
+   builds without a `VOMP_UPDATE_FEED` `ompUpdateCommand` are skipped, and both the 10-second and
+   30-minute scheduled `checkOmp` polls skip network checks while an `omp update` run is active.
+   Because `omp update` provides no version-pinning flag, `MAX_SUPPORTED_OMP_VERSION` is a
+   preflight gate before spawning `omp update` rather than pinning the downloaded version if upstream
+   publishes a newer release between check and installation. `TERM_PROGRAM=tern` selects TSP,
    not a managed installation; omp only skips its background installer for an actual managed
    binary, Nix or a source checkout. Update checks and a network-independent minute refresh
    read installed omp via `ompStatus(true)`. The native extension reports its public `VERSION`;

@@ -32,4 +32,10 @@ describe("omp update outcome", () => {
 	it.each(["18.15.0", "18.15.1", "19.0.0"])("finishes only after installing supported %s", versionAfter => {
 		expect(ompUpdateState({ ...run, versionAfter }, null, "18.15.0")).toBe("done");
 	});
+
+	it("classifies zero-exit unchanged or unverified runs when no minimum blocks them", () => {
+		expect(ompUpdateState({ ...run, versionBefore: "19.2.1", versionAfter: "19.2.1", targetVersion: "19.4.0" }, null)).toBe("unchanged");
+		expect(ompUpdateState({ ...run, versionBefore: "19.2.1", versionAfter: "19.4.0", targetVersion: "19.4.0" }, null)).toBe("done");
+		expect(ompUpdateState({ ...run, versionAfter: null }, null)).toBe("unverified");
+	});
 });

@@ -9,7 +9,7 @@ import { focusRing } from "../../ui/styles";
 import { HelpView } from "./HelpPage";
 import { InlineTerminal } from "./InlineTerminal";
 import { CommandRun } from "./terminal";
-import { OmpUpdateSheet } from "./updates";
+import { OMP_UPDATE_SHEET, ompUpdateState, OmpUpdateSheet, useUpdates } from "./updates";
 
 /** DESIGN §4.1: the done state shows both checkmarks briefly before the app takes over. */
 const DONE_DELAY_MS = 600;
@@ -28,6 +28,11 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 	const [helpOpen, setHelpOpen] = useState(false);
 	const helpButton = useRef<HTMLButtonElement>(null);
 	const [updateOpen, setUpdateOpen] = useState(false);
+	const [inspectLastRun, setInspectLastRun] = useState(false);
+	const ompRun = useUpdates(state => state.ompRun);
+	const sheet = useApp(state => state.sheet);
+	const autoOpenedRunId = useRef<string | null>(null);
+	const autoRecheckedRunId = useRef<string | null>(null);
 	const [managedBy, setManagedBy] = useState<string | null>(null);
 	const [updateBlocked, setUpdateBlocked] = useState(false);
 	const [unsupportedLatest, setUnsupportedLatest] = useState<string | null>(null);
@@ -104,6 +109,27 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 			setError(String(reason));
 		}
 	};
+
+	useEffect(() => {
+		if (!tooOld || ompRun?.trigger !== "app-update") return;
+		if (ompRun.finishedAt === null && autoOpenedRunId.current !== ompRun.runId) {
+			autoOpenedRunId.current = ompRun.runId;
+			setInspectLastRun(true);
+			setUpdateOpen(true);
+		}
+		if (ompUpdateState(ompRun, null, omp?.minVersion) === "done" && autoRecheckedRunId.current !== ompRun.runId) {
+			autoRecheckedRunId.current = ompRun.runId;
+			void runCheck();
+		}
+	}, [tooOld, ompRun, omp?.minVersion]);
+
+	useEffect(() => {
+		if (!tooOld || sheet?.id !== OMP_UPDATE_SHEET) return;
+		const inspect = Boolean((sheet.props as { inspectLastRun?: boolean } | undefined)?.inspectLastRun);
+		useApp.getState().closeSheet?.();
+		setInspectLastRun(inspect);
+		setUpdateOpen(true);
+	}, [tooOld, sheet]);
 
 	const startInstall = async () => {
 		if (!omp || startingInstall) return;
@@ -259,7 +285,14 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 									ref={refused ? undefined : primaryButton}
 									variant={refused ? "secondary" : "primary"}
 									icon={<Play aria-hidden />}
-									onClick={() => tooOld ? setUpdateOpen(true) : void startInstall()}
+									onClick={() => {
+										if (tooOld) {
+											setInspectLastRun(false);
+											setUpdateOpen(true);
+										} else {
+											void startInstall();
+										}
+									}}
 									loading={startingInstall || (tooOld && checkingUpdate)}
 									disabled={!omp || done || (tooOld && updateUnavailable)}
 								>
@@ -339,7 +372,16 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 				</div>
 			</div>
 		)}
-		{updateOpen && <OmpUpdateSheet props={undefined} close={() => { setUpdateOpen(false); void runCheck(); }} />}
+		{updateOpen && (
+			<OmpUpdateSheet
+				props={inspectLastRun ? { inspectLastRun: true } : undefined}
+				close={() => {
+					setUpdateOpen(false);
+					setInspectLastRun(false);
+					void runCheck();
+				}}
+			/>
+		)}
 		</>
 	);
 }

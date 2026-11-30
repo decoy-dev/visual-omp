@@ -177,6 +177,7 @@ export function AppUpdateSheet({ close }: SheetProps<undefined>) {
 	const downloadTarget = useUpdates(state => state.downloadTarget);
 	const downloadOperation = useUpdates(state => state.downloadOperation);
 	const installerOpened = useUpdates(state => state.installerOpened);
+	const ompManagedBy = useUpdates(state => state.omp?.managedBy ?? null);
 	const switchRunning = useUpdates(state => state.operation === "switch");
 	const method = install?.method ?? "manual";
 
@@ -243,6 +244,9 @@ export function AppUpdateSheet({ close }: SheetProps<undefined>) {
 				}
 			>
 				{body ?? <WorkingIndicator label={t("update.app.preparing")} />}
+				{!downloadTarget && method !== "manual" && !ompManagedBy && (
+					<p className="mt-3 text-sm text-fg-muted">{t("update.app.ompFollowUp")}</p>
+				)}
 				<button
 					type="button"
 					className="mt-3 text-sm text-accent underline-offset-2 hover:underline"
@@ -257,7 +261,7 @@ export function AppUpdateSheet({ close }: SheetProps<undefined>) {
 }
 
 /** Runs `omp update` (or attaches to a run already in progress) and streams its output. */
-export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
+export function OmpUpdateSheet({ close, props }: SheetProps<{ inspectLastRun?: boolean } | undefined>) {
 	const { t } = useTranslation("onboarding");
 	const presence = useSheetPresence();
 	const [run, setRun] = useState<OmpUpdateRun | null>(null);
@@ -267,6 +271,7 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 	const restartingChats = useUpdates(state => state.restartingChats);
 	const minimum = useApp(state => state.omp?.minVersion);
 	const output = useRef<HTMLPreElement>(null);
+	const inspectLastRun = Boolean(props?.inspectLastRun);
 
 	useEffect(() => {
 		let current: OmpUpdateRun | null = null;
@@ -293,10 +298,12 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 			setRun(finished);
 			void useApp.getState().refreshOmp();
 		});
+		const inspectOnly = inspectLastRun && attempt === 0;
 		void (async () => {
 			const last = await window.vomp.invoke("updates:omp:lastRun");
-			// StrictMode remounts reuse the run the first mount started (main returns the active run).
-			current = last && last.finishedAt === null ? last : await window.vomp.invoke("updates:omp:run");
+			// StrictMode remounts reuse the run the first mount started (main returns the active run),
+			// and toast/About inspection views reuse an already-finished run instead of re-spawning omp update.
+			current = last && (last.finishedAt === null || inspectOnly) ? last : await window.vomp.invoke("updates:omp:run");
 			const outputBeforeAttach = earlyOutput.get(current.runId)?.join("") ?? "";
 			if (outputBeforeAttach && !current.output.includes(outputBeforeAttach)) {
 				current = { ...current, output: current.output + outputBeforeAttach };
@@ -310,7 +317,7 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 			offOutput();
 			offFinished();
 		};
-	}, [attempt]);
+	}, [attempt, inspectLastRun]);
 
 	useEffect(() => {
 		const element = output.current;
@@ -321,7 +328,11 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 	const running = state === "running";
 	const failed = state === "failed" || state === "unsupported";
 	const busy = state === "busy";
-	const latest = useUpdates(state => state.omp?.updateAvailable ? state.omp.latestVersion : null);
+	const unchanged = state === "unchanged";
+	const unverified = state === "unverified";
+	const retryable = busy || failed || unchanged || unverified;
+	const availableLatest = useUpdates(state => state.omp?.updateAvailable ? state.omp.latestVersion : null);
+	const latest = run?.targetVersion ?? availableLatest;
 
 	return (
 		<Dialog open={presence.open} onOpenChange={open => !open && close()}>
@@ -331,13 +342,13 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 				title={latest ? t("update.omp.titleTo", { version: latest }) : t("update.omp.title")}
 				footer={
 					<>
-						{!running && !failed && !busy && staleChats > 0 && (
+						{state === "done" && staleChats > 0 && (
 							<Button variant="primary" loading={restartingChats > 0} onClick={() => void restartStaleChats()}>
 								{t("update.omp.restartChats")}
 							</Button>
 						)}
-						{busy && <Button variant="primary" onClick={() => setAttempt(value => value + 1)}>{t("update.omp.retry")}</Button>}
-						<Button variant={running || busy || staleChats > 0 ? "ghost" : "primary"} onClick={close}>
+						{retryable && <Button variant="primary" onClick={() => setAttempt(value => value + 1)}>{t("update.omp.retry")}</Button>}
+						<Button variant={running || retryable || staleChats > 0 ? "ghost" : "primary"} onClick={close}>
 							{t("update.omp.close")}
 						</Button>
 					</>
@@ -351,6 +362,10 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 							<StatusLine waiting text={t("update.omp.installBusy")} />
 						) : state === "unsupported" ? (
 							<StatusLine text={t("update.omp.unsupported", { version: minimum })} />
+						) : unchanged ? (
+							<StatusLine waiting text={t("update.omp.autoUnchanged", { version: run?.versionAfter })} />
+						) : unverified ? (
+							<StatusLine waiting text={t("update.omp.autoUnverifiedBody")} />
 						) : failed ? (
 							<StatusLine text={error ?? t("update.omp.failed", { code: run?.exitCode })} />
 						) : (
@@ -366,7 +381,7 @@ export function OmpUpdateSheet({ close }: SheetProps<undefined>) {
 				>
 					{run?.output || t("update.omp.waiting")}
 				</pre>
-				{!running && !failed && !busy && staleChats > 0 && (
+				{state === "done" && staleChats > 0 && (
 					<p role="status" className="mt-3 text-sm text-fg-muted">
 						{restartingChats > 0
 							? t("update.omp.restarting", { count: restartingChats })

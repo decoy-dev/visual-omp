@@ -19,6 +19,8 @@ interface StoredPreferences extends AppPreferences {
 	pinnedSessions?: string[];
 	/** Highest version left by a rollback; older releases safely retain this unknown preference. */
 	appUpdateSkipThrough: string | null;
+	/** Last app version observed by this profile, used to detect external forward upgrades. */
+	lastAppVersion?: string | null;
 	ompUpdateNotice?: OmpUpdateNotice;
 }
 

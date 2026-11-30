@@ -2,7 +2,7 @@ import { ArrowCounterClockwise, Copy, DownloadSimple, TerminalWindow } from "@ph
 import { type ReactNode, useState } from "react";
 import { DEFAULT_STATUS_BAR, OPTIONAL_STATUS_ITEMS } from "@shared/statusBar";
 import { useTranslation } from "react-i18next";
-import { OMP_UPDATE_SHEET, useOmpUpdateStatus, useUpdates } from "../features/onboarding/updates";
+import { OMP_UPDATE_SHEET, useOmpUpdateStatus, useOmpUpdating, useUpdates } from "../features/onboarding/updates";
 import { lazyView } from "../registry/lazy";
 import { statusItems } from "../registry/slots";
 import { focusedController, focusedTabId, useApp } from "../state/app";
@@ -55,6 +55,7 @@ function OmpItem(): ReactNode {
 	const omp = useApp(state => state.omp);
 	const tabId = useApp(focusedTabId);
 	const update = useOmpUpdateStatus();
+	const ompUpdating = useOmpUpdating();
 	const controller = focusedController();
 	const view = useSessionView(controller);
 	const version = omp?.version ?? "";
@@ -102,7 +103,11 @@ function OmpItem(): ReactNode {
 				<MenuItem icon={<ArrowCounterClockwise />} disabled={!controller} onSelect={() => void controller?.restart()}>
 					{t("status.restart")}
 				</MenuItem>
-				{update?.updateAvailable && (
+				{ompUpdating ? (
+					<MenuItem icon={<DownloadSimple />} onSelect={() => useApp.getState().openSheet(OMP_UPDATE_SHEET, { inspectLastRun: true })}>
+						{t("status.ompUpdating")}
+					</MenuItem>
+				) : update?.updateAvailable && (
 					<MenuItem icon={<DownloadSimple />} onSelect={() => useApp.getState().openSheet(OMP_UPDATE_SHEET)}>
 						{t("status.ompUpdateAvailable", { version: update.latestVersion ?? "latest" })}
 					</MenuItem>

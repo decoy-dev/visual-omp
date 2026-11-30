@@ -2,22 +2,35 @@
 import { act, createElement, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { OmpUpdateRun } from "@shared/contracts/updates";
 import type { OmpStatus } from "@shared/ipc";
 import { useApp } from "../../state/app";
 import { SetupScreen } from "./SetupScreen";
 import type { ButtonProps } from "../../ui/Button";
 import "../../i18n";
 
-const fake = vi.hoisted(() => ({ invoke: vi.fn(), start: vi.fn(), kill: vi.fn(), ready: vi.fn(), listener: null as { exit(code: number): void } | null }));
+const fake = vi.hoisted(() => ({ invoke: vi.fn(), start: vi.fn(), kill: vi.fn(), ready: vi.fn(), listener: null as { exit(code: number): void } | null, setOmpRun: null as ((run: OmpUpdateRun | null) => void) | null }));
 vi.mock("../../state/app", async () => {
 	// The mock factory is hoisted ahead of static imports.
 	const { create } = await import("zustand");
-	return { useApp: create(() => ({ omp: null })) };
+	return { useApp: create(() => ({ omp: null, sheet: null as { id: string; props?: unknown } | null, closeSheet: vi.fn() })) };
 });
 vi.mock("./terminal", () => ({ CommandRun: { start: fake.start } }));
 vi.mock("./InlineTerminal", () => ({ InlineTerminal: () => createElement("div", null, "Mock installer output") }));
 vi.mock("./HelpPage", () => ({ HelpView: () => null }));
-vi.mock("./updates", () => ({ OmpUpdateSheet: ({ close }: { close(): void }) => createElement("button", { onClick: close }, "Close update") }));
+vi.mock("./updates", async () => {
+	const { create } = await import("zustand");
+	const { ompUpdateState } = await import("@shared/ompUpdates");
+	const useUpdates = create(() => ({ ompRun: null as OmpUpdateRun | null }));
+	fake.setOmpRun = ompRun => useUpdates.setState({ ompRun });
+	return {
+		OMP_UPDATE_SHEET: "onboarding.ompUpdate",
+		ompUpdateState,
+		useUpdates,
+		OmpUpdateSheet: ({ close, props }: { close(): void; props?: { inspectLastRun?: boolean } }) =>
+			createElement("button", { "data-inspect-last-run": String(Boolean(props?.inspectLastRun)), onClick: close }, "Close update"),
+	};
+});
 vi.mock("../../ui", () => ({
 	Button: ({ children, onClick, disabled, loading, ref }: ButtonProps) => createElement("button", { ref, onClick, disabled: disabled || loading }, children),
 	cn: (...values: unknown[]) => values.filter(Boolean).join(" "),
@@ -44,7 +57,8 @@ beforeEach(() => {
 	});
 	fake.start.mockResolvedValue({ attach: (listener: { exit(code: number): void }) => { fake.listener = listener; return () => {}; }, kill: fake.kill });
 	Object.assign(window, { vomp: { platform: "darwin", invoke: fake.invoke } });
-	useApp.setState({ omp: missing });
+	useApp.setState({ omp: missing, sheet: null });
+	fake.setOmpRun?.(null);
 	element = document.createElement("div"); document.body.append(element); root = createRoot(element);
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); vi.useRealTimers(); });
@@ -153,4 +167,30 @@ it("kills a pending installer run that resolves after setup has unmounted", asyn
 	expect(fake.kill).toHaveBeenCalledOnce();
 	expect(run.attach).not.toHaveBeenCalled();
 	expect(fake.ready).not.toHaveBeenCalled();
+});
+
+it("auto-opens OmpUpdateSheet for an active post-upgrade run and rechecks on completion", async () => {
+	const autoRun: OmpUpdateRun = {
+		runId: "auto-setup-1",
+		args: ["update"],
+		startedAt: 1,
+		finishedAt: null,
+		exitCode: null,
+		output: "",
+		versionAfter: null,
+		trigger: "app-update",
+		targetVersion: "19.4.0",
+	};
+	useApp.setState({ omp: { ...ready, supported: false, version: "18.0.0" } });
+	fake.setOmpRun?.(autoRun);
+	await render();
+	const closeUpdate = button("Close update");
+	expect(closeUpdate).toBeDefined();
+	expect(closeUpdate.getAttribute("data-inspect-last-run")).toBe("true");
+	await act(async () => {
+		fake.setOmpRun?.({ ...autoRun, finishedAt: 2, exitCode: 0, versionAfter: "19.4.0" });
+	});
+	expect(fake.invoke).toHaveBeenCalledWith("omp:status", true);
+	await act(async () => vi.advanceTimersByTime(600));
+	expect(fake.ready).toHaveBeenCalledOnce();
 });

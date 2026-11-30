@@ -10,7 +10,8 @@
 import { ArrowsClockwise } from "@phosphor-icons/react";
 import { create } from "zustand";
 import type { AppDownload, AppInstallInfo, AppInstallOperation, AppUpdateStatus, OmpUpdateRun, OmpUpdateStatus } from "@shared/contracts/updates";
-import { MAX_SUPPORTED_OMP_VERSION, ompUpdateEligibility } from "@shared/ompUpdates";
+import { MAX_SUPPORTED_OMP_VERSION, ompUpdateEligibility, ompUpdateState } from "@shared/ompUpdates";
+export { ompUpdateState };
 import { compareSemver } from "@shared/semver";
 import { eligibleRollbackReleases } from "@shared/rollback";
 import type { NativeSnapshot } from "@shared/contracts/native";
@@ -86,6 +87,33 @@ function checkEngineNotice(version: string, stale: boolean): void {
 	}).catch(() => noticeChecks.delete(key));
 }
 let appUpdateNotice: string | null = null;
+let autoOmpNotice: string | null = null;
+let autoOmpRunId: string | null = null;
+let ompRunSeq = 0;
+
+function applyHydratedOmpRun(seqAtRequest: number, run: OmpUpdateRun | null, announceAuto: boolean): void {
+	// Live events during async IPC checks always win over an earlier snapshot.
+	if (seqAtRequest !== ompRunSeq) return;
+	useUpdates.setState({ ompRun: run });
+	if (announceAuto && run && run.finishedAt === null && run.trigger === "app-update") showAutoOmpToast(run);
+}
+
+export function openOmpUpdateSheet(props?: { inspectLastRun?: boolean }): void {
+	useApp.getState().openSheet(OMP_UPDATE_SHEET, props);
+}
+
+function showAutoOmpToast(run: OmpUpdateRun): void {
+	const t = i18n.getFixedT(null, "onboarding");
+	if (autoOmpNotice) dismissToast(autoOmpNotice);
+	autoOmpRunId = run.runId;
+	autoOmpNotice = toast({
+		tone: "info",
+		sticky: true,
+		message: run.targetVersion ? t("update.omp.autoUpdatingTo", { version: run.targetVersion }) : t("update.omp.autoUpdating"),
+		description: t("update.omp.autoUpdatingBody"),
+		action: { label: t("update.omp.showProgress"), onClick: () => openOmpUpdateSheet({ inspectLastRun: true }) },
+	});
+}
 
 export function openReleaseNotes(view: ReleaseNotesView = "pending", initialVersion?: string): void {
 	if (appUpdateNotice) dismissToast(appUpdateNotice);
@@ -112,6 +140,7 @@ export type BrewUpgrade =
 interface UpdatesState {
 	app: AppUpdateStatus | null;
 	omp: OmpUpdateStatus | null;
+	ompRun: OmpUpdateRun | null;
 	installedOmp: string | null;
 	install: AppInstallInfo | null;
 	operation: AppInstallOperation | null;
@@ -133,6 +162,7 @@ interface UpdatesState {
 export const useUpdates = create<UpdatesState>(() => ({
 	app: null,
 	omp: null,
+	ompRun: null,
 	installedOmp: null,
 	install: null,
 	operation: null,
@@ -150,6 +180,11 @@ export const useUpdates = create<UpdatesState>(() => ({
 /** Latest `omp update --check` result (status bar omp chip). Null until the first check finishes. */
 export function useOmpUpdateStatus(): OmpUpdateStatus | null {
 	return useUpdates(state => state.omp);
+}
+
+/** True while an `omp update` process is currently running. */
+export function useOmpUpdating(): boolean {
+	return useUpdates(state => Boolean(state.ompRun && state.ompRun.finishedAt === null));
 }
 
 async function checkApp(force: boolean, includeSkipped = false): Promise<void> {
@@ -185,8 +220,16 @@ export async function checkForUpdates(): Promise<void> {
 
 /** Loads the last results (main's 30-minute cache), checking only what is stale. */
 export async function loadUpdates(): Promise<void> {
-	await Promise.all([checkApp(false), checkOmp(false), loadInstall()]);
-	useUpdates.setState({ operation: await window.vomp.invoke("updates:app:operation") ?? null });
+	const seqAtRequest = ompRunSeq;
+	const [, , , operation, ompRun] = await Promise.all([
+		checkApp(false),
+		checkOmp(false),
+		loadInstall(),
+		window.vomp.invoke("updates:app:operation"),
+		window.vomp.invoke("updates:omp:lastRun"),
+	]);
+	useUpdates.setState({ operation: operation ?? null });
+	applyHydratedOmpRun(seqAtRequest, ompRun ?? null, false);
 }
 
 /**
@@ -546,6 +589,12 @@ async function reportOutcome(): Promise<void> {
 
 /** Registers the update sheet and command and listens for main's checks (shortly after launch, then every 30 minutes). */
 export function installUpdateWatchers(): void {
+	if (autoOmpNotice) {
+		dismissToast(autoOmpNotice);
+		autoOmpNotice = null;
+	}
+	autoOmpRunId = null;
+	ompRunSeq = 0;
 	sheets.register({ id: APP_UPDATE_SHEET, component: lazyView(() => updateSheets().then(module => module.AppUpdateSheet)) });
 	sheets.register({ id: RELEASE_NOTES_SHEET, component: lazyView(() => updateSheets().then(module => module.ReleaseNotesSheet)) });
 	sheets.register({ id: OMP_NOTES_SHEET, component: lazyView(() => updateSheets().then(module => module.OmpNotesSheet)) });
@@ -573,6 +622,41 @@ export function installUpdateWatchers(): void {
 		useUpdates.setState({ omp });
 		const installed = useUpdates.getState().installedOmp;
 		if (installed) reconcileInstalledOmp(installed);
+	});
+	window.vomp.on("updates:omp:started", run => {
+		ompRunSeq++;
+		useUpdates.setState({ ompRun: run });
+		if (run.trigger === "app-update") showAutoOmpToast(run);
+	});
+	window.vomp.on("updates:omp:finished", run => {
+		ompRunSeq++;
+		useUpdates.setState({ ompRun: run });
+		void useApp.getState().refreshOmp?.();
+		if (run.trigger === "app-update" || autoOmpRunId === run.runId) {
+			if (autoOmpNotice) {
+				dismissToast(autoOmpNotice);
+				autoOmpNotice = null;
+			}
+			autoOmpRunId = null;
+			const t = i18n.getFixedT(null, "onboarding");
+			const showOutput = { label: t("update.omp.showOutput"), onClick: () => openOmpUpdateSheet({ inspectLastRun: true }) };
+			const outcome = ompUpdateState(run, null);
+			if (outcome === "busy") {
+				toast({ tone: "warn", sticky: true, message: t("update.omp.autoBusy"), description: t("update.omp.installBusy"), action: showOutput });
+			} else if (outcome === "failed") {
+				toast({ tone: "err", sticky: true, message: t("update.omp.autoFailed"), description: t("update.omp.failed", { code: run.exitCode }), action: showOutput });
+			} else if (outcome === "unverified") {
+				toast({ tone: "warn", sticky: true, message: t("update.omp.autoFailed"), description: t("update.omp.autoUnverifiedBody"), action: showOutput });
+			} else if (outcome === "unchanged") {
+				toast({
+					tone: "warn",
+					sticky: true,
+					message: t("update.omp.autoUnchanged", { version: run.versionAfter }),
+					description: t("update.omp.autoUnchangedBody"),
+					action: showOutput,
+				});
+			}
+		}
 	});
 	window.vomp.on("updates:app:operation", operation => useUpdates.setState({ operation }));
 	window.vomp.on("updates:app:download", onDownload);
@@ -602,16 +686,10 @@ export function installUpdateWatchers(): void {
 		if (version) queueMicrotask(() => reconcileInstalledOmp(version));
 	});
 	void window.vomp.invoke("updates:omp:installed").then(version => { if (version) onInstalled(version); }).catch(() => {});
+	const seqAtWatcherInstall = ompRunSeq;
+	void window.vomp.invoke("updates:omp:lastRun").then(run => {
+		if (run) applyHydratedOmpRun(seqAtWatcherInstall, run, true);
+	}).catch(() => {});
 	void reportOutcome();
-}
-
-/** A successful command still needs to install a supported version before setup can finish. */
-export function ompUpdateState(run: OmpUpdateRun | null, error: string | null, minimum?: string): "running" | "busy" | "failed" | "unsupported" | "done" {
-	if (error) return "failed";
-	if (!run || run.finishedAt === null) return "running";
-	if (run.installBusy) return "busy";
-	if (run.exitCode !== 0) return "failed";
-	if (minimum && (!run.versionAfter || compareSemver(run.versionAfter, minimum) < 0)) return "unsupported";
-	return "done";
 }
 

@@ -135,6 +135,7 @@
 		"restart": "Restart omp",
 		"copyDiagnostics": "Copy diagnostics",
 		"ompUpdateAvailable": "Update omp to {{version}}",
+		"ompUpdating": "Updating omp…",
 		"copied": "Diagnostics copied",
 		"resources": {
 			"title": "App resources",

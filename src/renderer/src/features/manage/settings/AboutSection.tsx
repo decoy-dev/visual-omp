@@ -50,7 +50,8 @@ export function AboutSection() {
 	}, []);
 
 	const open = (url: string) => void window.vomp.invoke("app:openExternal", url);
-	const openSheet = (id: string) => useApp.getState().openSheet(id);
+	const openSheet = (id: string, props?: unknown) =>
+		props === undefined ? useApp.getState().openSheet(id) : useApp.getState().openSheet(id, props);
 	const checking = updates.checkingApp || updates.checkingOmp;
 	const rollbackVersion = eligibleRollbackReleases(updates.app, updates.install)[0]?.version;
 	const openLogs = async () => {
@@ -96,6 +97,13 @@ export function AboutSection() {
 
 	const ompRow = ((): StatusRow => {
 		const status = updates.omp;
+		if (updates.ompRun && updates.ompRun.finishedAt === null) {
+			return {
+				text: updates.ompRun.targetVersion ? t("about.ompUpdatingTo", { version: updates.ompRun.targetVersion }) : t("about.ompUpdating"),
+				tone: "busy",
+				action: { label: t("about.showProgress"), run: () => openSheet(OMP_UPDATE_SHEET, { inspectLastRun: true }) },
+			};
+		}
 		if (updates.checkingOmp) return { text: t("about.checking"), tone: "busy" };
 		if (!status) return { text: t("about.notChecked"), tone: "accent" };
 		if (status.error) return { text: t("about.checkFailed", { reason: status.error }), tone: "err" };
