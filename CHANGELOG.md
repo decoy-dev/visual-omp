@@ -4,6 +4,37 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-11-30
+
+visual-omp 0.8.10 adds support for omp 19.3.0 and 19.4.0, including GitLab tool cards, booldeck choice-card forms, Mermaid source blocks and interactive scatter plots. It supports omp 18.15.0 through 19.4.0.
+
+### Highlights
+
+- **Improved:** **GitLab tool cards, booldeck forms and scatter plots.** Tool disclosures format GitLab operations and CI pipelines, chat ask forms render `<booldeck>` choice-card decks with action buttons, `<mark>` highlights and Mermaid source blocks, and TSP scatter plots support log axes, Pareto frontiers, groups and point selection.
+- **Changed:** **Support updated for omp 19.3 and 19.4.** Extension loading, prompt submission, tool cards, forms, scatter plots and in-app omp updates cover omp 19.3.0 and 19.4.0 while keeping compatibility back to omp 18.15.0.
+- **Fixed:** Saved bash visualizations restore on standalone omp 19.4.0 binaries without tripping the memory limit or flickering while scrolling, and omp 19.3+ mention pickers no longer block sending messages.
+
+### Detailed changes
+
+#### Improved
+
+- Added a `gitlab` tool renderer for merge request actions, repository searches, checkout rows and pipeline watch status with stages, allowed-to-fail jobs, neutral skipped/manual states and failed log tails.
+- Chat ask forms and question transcripts support `<booldeck>` choice-card decks with labeled decision buttons (`yes`/`no` and `Skip`) and previous/next question navigation, `<mark>` highlights, `<kbd>`/`<samp>`/`<tt>` inline code and `<pre class="mermaid">` source blocks. In the omp screen, `<booldeck>` decks render as a single active card with labeled `Undo`, `Skip` and `yes`/`no` buttons alongside native Mermaid `diagram` nodes.
+- Built-in slash command completion includes `/ultrafast` (`19.3.0+`) and `/schedule` (`19.4.0+`) along with updated descriptions for `/fast`, `/computer`, `/reload-plugins` and `/skills`.
+- TSP scatter charts (`chart` kind `scatter`) support logarithmic X axes (`xLog`), Pareto frontiers (`frontier`), area-scaled `size`, grouped palette colors and legends, `tag`/`tone` labels and clickable or keyboard point selection (`select` events).
+- Usage & limits recognizes `kimi-code-global` (`Kimi Global`) and `arkanecloud` (`ArkaneCloud`) along with Copilot AI Credits metering. Compaction previews apply omp 19.3.0's 690,000-token default ceiling on large context windows only for engines 19.3.0 and newer; older engines and older running chats keep 850,000-token defaults, and explicit bases, percentages and fixed triggers stay unchanged.
+
+#### Changed
+
+- Raised the supported in-app omp update ceiling (`MAX_SUPPORTED_OMP_VERSION`) to 19.4.0, updated TSP schemas, roles and read-only actions through omp 19.4.0, and extended Windows lifecycle startup checks with a 45-second readiness timeout and diagnostic state reporting.
+
+#### Fixed
+
+- Moved the legacy `@oh-my-pi/pi-tui/prompt/magic-keywords` fallback for omp 18.15 through 19.1 into a dynamically loaded sibling module so `visual-omp-native.mjs` keeps no deprecated subpath literals and extension loading succeeds on omp 19.3 and 19.4.
+- Dismissed omp 19.3+ modeless `@` mention pickers (`omp.mention-picker`) before sending so they do not block prompt submission or open the omp screen.
+- Raised the saved bash visualization worker RSS watchdog from 512 MiB to 1024 MiB (1184 MiB combined with the 160 MiB Windows monitor) so standalone `omp 19.4.0` binaries restore saved bash traces without hitting the memory limit.
+- Formatted `<booldeck>` choice cards cleanly in the omp screen and kept saved bash visualizations stable while scrolling the transcript.
+
 ## [0.8.9] - 2026-11-25
 
 visual-omp 0.8.9 adds support for omp 19.2.0 and 19.2.1, fixes message sending with omp 19.2, removes automatic omp updates and gates in-app omp updates on supported versions. It requires omp 18.15.0 or later.
