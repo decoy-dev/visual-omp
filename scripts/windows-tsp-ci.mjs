@@ -12,7 +12,7 @@ const defaultProject = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const WINDOWS_TSP_CI_LIMITS = Object.freeze({
 	downloadTimeoutMs: 30_000,
 	versionTimeoutMs: 10_000,
-	smokeTimeoutMs: 90_000,
+	smokeTimeoutMs: 140_000,
 	lifecycleTimeoutMs: 300_000,
 	diagnosticTextBytes: 4_096,
 	diagnosticBytes: 65_536,

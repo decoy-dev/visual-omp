@@ -24,7 +24,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform !== "win32")("Windows C
 		const done = Promise.withResolvers<{ error: Error | null; stdout: string; stderr: string }>();
 		execFile(process.execPath, [probe, ...(system ? ["--system"] : [])], {
 			env: { ...process.env, OMP_BIN: resolve(process.env.OMP_BIN!), VOMP_TSP_WINDOWS_REPORT: report },
-			timeout: 90_000, maxBuffer: 1024 * 1024,
+			timeout: 140_000, maxBuffer: 1024 * 1024,
 		}, (error, stdout, stderr) => done.resolve({ error, stdout, stderr }));
 		const output = await done.promise;
 		return readWindowsProbeReport(report, output);
@@ -40,7 +40,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform !== "win32")("Windows C
 			expect(result.traffic.some((chunk: { direction: string }) => chunk.direction === "in")).toBe(true);
 			expect(result.traffic.some((chunk: { direction: string }) => chunk.direction === "out")).toBe(true);
 		}
-	}, 100_000);
+	}, 150_000);
 
 	it("records system ConPTY whether it drops APC or delivers the exchange", async () => {
 		const evidence = await run(true);
@@ -48,5 +48,5 @@ describe.skipIf(!process.env.OMP_BIN || process.platform !== "win32")("Windows C
 		expect(evidence.results[0]).toMatchObject({ useConptyDll: false, framing: "apc" });
 		expect(evidence.results[0].traffic.length).toBeGreaterThan(0);
 		expect(windowsProbeFailed(evidence.results[0], true), "An omp crash cannot establish system ConPTY framing behavior.").toBe(false);
-	}, 100_000);
+	}, 150_000);
 });

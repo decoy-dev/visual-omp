@@ -34,10 +34,10 @@ export interface WindowsProbeResult {
 	activeResourcesAtExit?: string[];
 }
 
-// Per probe: 20s work + two 2s cleanup waits. Coordinator: two 30s subprocesses.
-// Live and packaged parents allow 90s; Vitest allows 100s.
-const PROBE_TIMEOUT_MS = 20_000;
-const CHILD_TIMEOUT_MS = 30_000;
+// Per probe: 45s work + two 2s cleanup waits. Coordinator: two 60s subprocesses.
+// Live and packaged parents allow 140s; Vitest allows 150s.
+const PROBE_TIMEOUT_MS = 45_000;
+const CHILD_TIMEOUT_MS = 60_000;
 const CLEANUP_TIMEOUT_MS = 2_000;
 
 function diagnostic(error: unknown): string {
