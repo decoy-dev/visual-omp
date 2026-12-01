@@ -4,10 +4,28 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
-### Improved
+## [0.8.11] - 2026-12-01
 
-- **Sidebar chat hover previews.** Hovering a chat row in Current chats, Projects, the ungrouped list or Archived opens a non-interactive preview card beside the sidebar after 400ms and switches without delay while moving between rows; keyboard focus opens it immediately. The card shows the full wrapped title, status and live activity, project name and folder path, last updated and creation times, model and context usage for open chats, task or queue counts, and a two-line snippet (a waiting question, error, unread recap, unsent draft or distinct opening prompt) without extra disk or IPC reads.
-- **Automatic omp updates after visual-omp upgrades.** Starting a newer version of visual-omp (installed through the app or replaced outside it) checks for a supported `omp` update and runs `omp update` automatically. Externally managed installs, already up-to-date installs, missing binaries, rollbacks, reinstalls, install-method switches and upstream releases beyond the app's support limit are skipped.
+visual-omp 0.8.11 adds hover preview cards for sidebar chats and updates `omp` automatically after you upgrade visual-omp. It supports omp 18.15.0 through 19.4.0.
+
+### Highlights
+
+- **New:** **Sidebar chat hover previews.** Hover or focus any chat in the sidebar to see its full title, project path, last updated time and status, plus model and context usage for open chats.
+- **Improved:** **Automatic omp updates after visual-omp upgrades.** Starting a newer version of visual-omp checks for a supported `omp` update and runs `omp update` in the background.
+
+### Detailed changes
+
+#### New
+
+- Hovering a chat row in Current chats, Projects, the ungrouped list or Archived opens a non-interactive preview card beside the sidebar after 400ms and switches without delay while moving between rows; keyboard focus opens it immediately. The card shows the full wrapped title, status and live activity, project name and folder path, last updated and creation times, model and context usage for open chats, task or queue counts, and a two-line snippet (a waiting question, error, unread recap, unsent draft or distinct opening prompt) using in-memory data with no extra disk or IPC reads.
+
+#### Improved
+
+- Starting a newer version of visual-omp (installed through the app or replaced outside it) checks `omp update --check` and automatically runs `omp update` in the background when a supported update is available within the app's omp support ceiling. A progress toast, Settings > About and the status bar menu offer **Show progress** while it runs, and any failure or unchanged exit keeps a recoverable toast with **Show output**. Externally managed installs, already up-to-date installs, missing binaries, rollbacks, reinstalls, install-method switches and upstream releases beyond the app's support limit are skipped.
+
+#### Fixed
+
+- Windows ConPTY diagnostic probes and CI checks now use longer timeouts (45 seconds per probe and 60 seconds per child subprocess, up from 20 seconds and 30 seconds) to allow more time for slow cold starts on Windows.
 
 ## [0.8.10] - 2026-11-30
 
