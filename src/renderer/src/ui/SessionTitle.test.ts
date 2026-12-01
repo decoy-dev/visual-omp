@@ -36,4 +36,17 @@ describe("session title presentation", () => {
 		expect(html).not.toContain("<script>");
 		expect(html).not.toMatch(/\p{Co}/u);
 	});
+
+	it("supports wrapped layout and omitting the native title attribute for custom hover cards", () => {
+		const plain = renderToStaticMarkup(createElement(SessionTitle, { title: "Long wrapped title", wrap: true, nativeTitle: false }));
+		expect(plain).toContain("break-words");
+		expect(plain).not.toContain("truncate");
+		expect(plain).not.toContain('title="');
+
+		const card = renderToStaticMarkup(createElement(SessionTitle, { title: "👩🏽‍💻 FIX: Repair long parser bug", wrap: true, nativeTitle: false }));
+		expect(card).toContain("break-words");
+		expect(card).toContain("FIX");
+		expect(card).toContain("Repair long parser bug");
+		expect(card).not.toContain('title="');
+	});
 });

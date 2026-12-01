@@ -77,7 +77,9 @@ import {
 	Wordmark,
 } from "../ui";
 import { PROJECT_COLOR_CHOICES, ProjectColorDot } from "../features/projects/ProjectColor";
+import { folderName } from "../features/projects/format";
 import { type ProjectColor, projectColorValue, setProjectColor, useProjectColor } from "../state/projectColors";
+import { ChatHoverProvider, type ChatHoverTarget, useChatHover, useHoverSuppression } from "./ChatHoverCard";
 import { ChatStatusMark } from "./ChatStatusMark";
 import { chatStatus, chatTitle, shortAgo, useModifierHeld, useNow, useSessionSelection } from "./hooks";
 import { archivedChats, type CurrentChat, currentChatMoveIndex, currentChats, flatChats, type ProjectChat, type SidebarChat, type SidebarGroup, type SidebarInput, sidebarGroups } from "./sidebarRows";
@@ -175,7 +177,7 @@ function runCommand(id: string): void {
 }
 
 /** Chat rows slide into their new place on reorder; new rows fade and rise, removed rows fade out. */
-function RowList({ chats, now }: { chats: (SidebarChat | ProjectChat)[]; now: number }): ReactNode {
+function RowList({ chats, now, projectName }: { chats: (SidebarChat | ProjectChat)[]; now: number; projectName?: string }): ReactNode {
 	const reduced = useMotionReduced();
 	let layoutKey = "";
 	for (const chat of chats) layoutKey += `${chat.key}\0`;
@@ -183,7 +185,7 @@ function RowList({ chats, now }: { chats: (SidebarChat | ProjectChat)[]; now: nu
 		<AnimatePresence initial={false} mode="popLayout">
 			{chats.map(chat => (
 				<motion.div key={chat.key} layout={reduced ? false : "position"} layoutDependency={layoutKey} initial={{ opacity: 0, y: reduced ? 0 : -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.snappy}>
-					{"projectName" in chat ? <ChatRow variant="flat" chat={chat} now={now} /> : <ChatRow chat={chat} now={now} />}
+					{"projectName" in chat ? <ChatRow variant="flat" chat={chat} now={now} /> : <ChatRow chat={chat} now={now} projectName={projectName} />}
 				</motion.div>
 			))}
 		</AnimatePresence>
@@ -191,7 +193,7 @@ function RowList({ chats, now }: { chats: (SidebarChat | ProjectChat)[]; now: nu
 }
 
 type ChatRowProps =
-	| { variant?: "tree"; chat: SidebarChat; now: number }
+	| { variant?: "tree"; chat: SidebarChat; now: number; projectName?: string }
 	| { variant: "flat"; chat: ProjectChat; now: number }
 	/** A Current chats row: project name as meta, ⌘1-⌘9 `number` shown while ⌘/Ctrl is held. */
 	| { variant: "current"; chat: CurrentChat; now: number; number: number | null; showNumber: boolean; move(delta: number): void; canMoveUp: boolean; canMoveDown: boolean };
@@ -226,10 +228,16 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 	const controller = controllerFor(tabId);
 	const liveView = useSessionSelection(controller, sidebarSelection, shallow);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [contextMenuOpen, setContextMenuOpen] = useState(false);
+	const [dropdownOpen, setDropdownOpen] = useState(false);
+	const rowRef = useRef<HTMLDivElement>(null);
 	const titleButton = useRef<HTMLButtonElement>(null);
 	const focusMovedTitle = useRef(false);
+	const suppressFocusPreview = useRef(false);
+	const hover = useChatHover();
 	const move = (delta: number, fromMenu = false) => {
 		if (!current) return;
+		hover.dismiss();
 		focusMovedTitle.current = fromMenu;
 		props.move(delta);
 	};
@@ -237,10 +245,26 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 		if (!focusMovedTitle.current) return;
 		focusMovedTitle.current = false;
 		event.preventDefault();
+		suppressFocusPreview.current = true;
 		titleButton.current?.focus();
+		suppressFocusPreview.current = false;
 	};
 	const [renameSaved, setRenameSaved] = useState(false);
 	const [changeIcon, setChangeIcon] = useState(false);
+	useHoverSuppression(contextMenuOpen || dropdownOpen || confirmDelete || renameSaved || changeIcon);
+	const resolvedProjectPath = flat ? props.chat.projectPath : (tab?.projectPath ?? session?.cwd ?? "");
+	const resolvedProjectName = flat || current ? props.chat.projectName : (props.projectName ?? folderName(resolvedProjectPath));
+	const hoverTarget = useMemo<ChatHoverTarget>(
+		() => ({
+			key: chat.key,
+			variant: current ? "current" : flat ? "flat" : "tree",
+			chat,
+			projectPath: resolvedProjectPath,
+			projectName: resolvedProjectName,
+		}),
+		[chat, current, flat, resolvedProjectPath, resolvedProjectName],
+	);
+	useEffect(() => () => hover.dismissIfKey(chat.key), [hover, chat.key]);
 	const scope = useContext(IndicatorScope);
 	const status = liveView.status;
 	const title = liveView.title ?? session?.title ?? tab?.title ?? session?.preview ?? t(session ? "sidebar.untitled" : "chat.newTitle");
@@ -329,9 +353,15 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 
 	return (
 		<>
-			<ContextMenu>
+			<ContextMenu
+				onOpenChange={open => {
+					setContextMenuOpen(open);
+					if (open) hover.dismiss();
+				}}
+			>
 				<ContextMenuTrigger asChild>
 					<div
+						ref={rowRef}
 						className={cn(
 							"group relative isolate flex h-8 items-center gap-2 rounded-md pr-1 text-md",
 							current || flat ? "@container/row pl-row" : "pl-7",
@@ -356,7 +386,7 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 								className="absolute inset-0 -z-10 rounded-md bg-pill shadow-(--shadow-pill)"
 							/>
 						)}
-						<ChatStatusMark id={statusId} status={status} label={t(`sidebar.status.${status}`)} quiet={!current && tabId !== null} unseen={unseen} />
+						<ChatStatusMark id={statusId} status={status} label={t(`sidebar.status.${status}`)} quiet={!current && tabId !== null} unseen={unseen} nativeTitle={false} />
 						<button
 							type="button"
 							ref={titleButton}
@@ -368,14 +398,32 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 							)}
 							data-row-title
 							data-current-tab={current ? tabId : undefined}
-							title={session?.preview ?? undefined}
 							aria-current={current && active ? "true" : undefined}
 							aria-describedby={unseen ? statusId : undefined}
 							aria-keyshortcuts={current ? `${props.number ? `${MAC ? "Meta" : "Control"}+${props.number} ` : ""}Alt+ArrowUp Alt+ArrowDown` : undefined}
-							onClick={open}
+							onPointerEnter={event => {
+								if (event.pointerType !== "touch" && rowRef.current) hover.enter(hoverTarget, rowRef.current, event.currentTarget);
+							}}
+							onPointerLeave={event => {
+								if (event.pointerType !== "touch") hover.leave(chat.key);
+							}}
+							onPointerDown={() => hover.dismiss()}
+							onFocus={event => {
+								if (!suppressFocusPreview.current && rowRef.current && event.currentTarget.matches(":focus-visible")) {
+									hover.focus(hoverTarget, rowRef.current, event.currentTarget);
+								}
+							}}
+							onBlur={() => hover.blur(chat.key)}
+							onClick={event => {
+								hover.dismiss();
+								open(event);
+							}}
 							onAuxClick={event => {
 								// Middle-click closes an open chat.
-								if (event.button === 1 && tabId) void closeChat(tabId);
+								if (event.button === 1 && tabId) {
+									hover.dismiss();
+									void closeChat(tabId);
+								}
 							}}
 							onKeyDown={event => {
 								if (current && event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -385,11 +433,12 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 								}
 								if (event.key === "Delete" && tabId) {
 									event.preventDefault();
+									hover.dismiss();
 									void closeChat(tabId);
 								}
 							}}
 						>
-							<SessionTitle title={title} />
+							<SessionTitle title={title} nativeTitle={false} />
 						</button>
 						{!current && pinned && <PushPin className="size-3 shrink-0 text-fg-faint" aria-hidden />}
 						{current || flat ? (
@@ -411,7 +460,12 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 								{session ? shortAgo(session.lastPromptAt, now) : null}
 							</span>
 						)}
-						<Menu>
+						<Menu
+							onOpenChange={open => {
+								setDropdownOpen(open);
+								if (open) hover.dismiss();
+							}}
+						>
 							<MenuTrigger asChild>
 								<IconButton
 									// `!` beats the button's own `inline-flex`; `cn` joins classes without resolving conflicts.
@@ -419,6 +473,7 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 									label={t("sidebar.chatMenu")}
 									icon={<DotsThree />}
 									size="sm"
+									onPointerEnter={() => hover.dismiss()}
 								/>
 							</MenuTrigger>
 							<MenuContent align="end" onCloseAutoFocus={onMenuCloseFocus}>{items(dropdownKit)}</MenuContent>
@@ -592,7 +647,7 @@ function ProjectGroup({ group, now, filtering, layoutKey }: ProjectGroupProps): 
 				<ContextMenuContent>{items(contextKit)}</ContextMenuContent>
 			</ContextMenu>
 			<Expand open={group.open} className="relative flex flex-col gap-px pb-1">
-				<RowList chats={group.chats} now={now} />
+				<RowList chats={group.chats} now={now} projectName={project.name} />
 				{!filtering && group.total === 0 && <p className="py-1 pr-2 pl-7 text-sm text-fg-faint">{t("sidebar.noChats")}</p>}
 				{group.more > 0 && (
 					<button
@@ -820,6 +875,7 @@ function HeaderCard({ filled, open, onEmptied }: HeaderCardProps): ReactNode {
 /** Unseen open chats appear first; manual moves change tab order within the source group. */
 function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): ReactNode {
 	const { t } = useTranslation("shell");
+	const hover = useChatHover();
 	const tabs = useApp(state => state.tabs);
 	const unseenChats = useApp(state => state.unseenChats);
 	const reduced = useMotionReduced();
@@ -837,6 +893,7 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 	const menuTrigger = useRef<HTMLButtonElement>(null);
 	const [selecting, setSelecting] = useState(false);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+	useHoverSuppression(dragId !== null || selecting);
 	/** Where focus goes when selection ends: the menu trigger after Done or Escape; nowhere after a close, whose dialog places it. */
 	const refocusMenu = useRef(false);
 	const displayed = ordered.map(chat => chat.tabId);
@@ -919,7 +976,7 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 							<IconButton ref={menuTrigger} size="sm" icon={<DotsThree />} label={t("sidebar.currentMenu")} />
 						</MenuTrigger>
 						<MenuContent align="end">
-							<MenuItem icon={<CheckSquare />} onSelect={() => { setSelecting(true); announce(t("sidebar.selectionOn")); }}>{t("sidebar.selectChats")}</MenuItem>
+							<MenuItem icon={<CheckSquare />} onSelect={() => { hover.dismiss(); setSelecting(true); announce(t("sidebar.selectionOn")); }}>{t("sidebar.selectChats")}</MenuItem>
 							<MenuItem icon={<Broom />} onSelect={() => void closeIdleChats()}>{t("sidebar.closeIdle")}</MenuItem>
 							<MenuItem icon={<X />} onSelect={() => void closeAllChats()}>{t("sidebar.closeAll")}</MenuItem>
 						</MenuContent>
@@ -965,6 +1022,7 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 							<div
 								draggable
 								onDragStart={event => {
+									hover.dismiss();
 									setDragId(chat.tabId);
 									event.dataTransfer.effectAllowed = "move";
 									event.dataTransfer.setData("application/x-vomp-chat", chat.tabId);
@@ -1041,6 +1099,8 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 	const reduced = useMotionReduced();
 	const fade = reduced ? { duration: 0 } : { duration: duration.base, ease: ease.outQuart };
 	const [showArchived, setShowArchived] = useState(false);
+	const sidebarRef = useRef<HTMLElement>(null);
+	const scrollViewportRef = useRef<HTMLDivElement>(null);
 	const now = useNow();
 	const query = search.trim().toLowerCase();
 	const filtering = query.length > 0;
@@ -1066,9 +1126,19 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 		return key;
 	}, [groups, filtering]);
 
+	const unseenChats = useApp(state => state.unseenChats);
+	const hoverLayoutKey = useMemo(() => {
+		const unseenCurrent = current.filter(chat => Boolean(unseenChats[chat.tabId])).map(chat => chat.key).join("\0");
+		const seenCurrent = current.filter(chat => !unseenChats[chat.tabId]).map(chat => chat.key).join("\0");
+		const flatKeys = flat.map(chat => chat.key).join("\0");
+		const archivedKeys = showArchived ? archived.map(chat => chat.key).join("\0") : "";
+		return `${sort.by}\0${sort.groupByProject}\0${showArchived}\0${unseenCurrent}\x01${seenCurrent}\x01${projectLayoutKey}\x01${flatKeys}\x01${archivedKeys}`;
+	}, [current, unseenChats, projectLayoutKey, flat, archived, showArchived, sort.by, sort.groupByProject]);
+
 	return (
 		<IndicatorScope.Provider value={scope}>
-			<nav id={SIDEBAR_ID} aria-label={t("sidebar.label")} data-tour="sidebar" style={{ width }} className="flex h-full shrink-0 flex-col">
+			<ChatHoverProvider sidebarRef={sidebarRef} scrollViewportRef={scrollViewportRef} sidebarWidth={width} suppressed={takeover} layoutKey={hoverLayoutKey}>
+				<nav ref={sidebarRef} id={SIDEBAR_ID} aria-label={t("sidebar.label")} data-tour="sidebar" style={{ width }} className="flex h-full shrink-0 flex-col">
 				<HeaderCard filled={slotMode !== null} open={cardOpen} onEmptied={() => setCardOpen(false)} />
 				<div className="relative flex min-h-0 flex-1 flex-col">
 					{/* Always mounted so a page with sections (Settings) can portal its rail into it. */}
@@ -1112,7 +1182,7 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 							/>
 						</div>
 						<div className="mx-3 h-px bg-border" />
-						<ScrollArea className="min-h-0 flex-1" viewportClassName="px-2 py-2">
+						<ScrollArea viewportRef={scrollViewportRef} className="min-h-0 flex-1" viewportClassName="px-2 py-2">
 							<CurrentChats chats={current} now={now} />
 							<div className="flex h-7 items-center gap-1 pl-row">
 								<SectionLabel as="h2" className="flex-1">
@@ -1157,8 +1227,9 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 						</ScrollArea>
 					</motion.div>
 				</div>
-				<BottomNav />
-			</nav>
+					<BottomNav />
+				</nav>
+			</ChatHoverProvider>
 		</IndicatorScope.Provider>
 	);
 }

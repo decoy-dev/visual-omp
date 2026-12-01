@@ -24,21 +24,28 @@ vi.hoisted(() => {
 		invoke: async (channel: string) => channel === "app:info" ? { version: "0.7.7", defaultChatFolder: "/tmp" } : channel === "app:prefs:get" ? null : [],
 	} });
 });
-vi.mock("../state/session", () => ({ SessionController: class {
-	hostId = null;
-	inputSent = true;
-	tabId = "";
-	projectPath = "";
-	sessionFile = null;
-	view = { mode: "history", host: null, working: false, queue: [], guest: null };
-	constructor(options: object) { Object.assign(this, options); }
-	subscribe = () => () => {};
-	getSnapshot = () => this.view;
-	async loadHistory() {}
-	async checkOwnership() {}
-	async dispose() {}
-	setForeground() {}
-}, questionPresentation: () => ({ pending: false, form: null }) }));
+vi.mock("../state/session", async importOriginal => {
+	const actual = await importOriginal<typeof import("../state/session")>();
+	return {
+		...actual,
+		SessionController: class {
+			hostId = null;
+			inputSent = true;
+			tabId = "";
+			projectPath = "";
+			sessionFile = null;
+			view = { mode: "history", host: null, working: false, queue: [], guest: null };
+			constructor(options: object) { Object.assign(this, options); }
+			subscribe = () => () => {};
+			getSnapshot = () => this.view;
+			async loadHistory() {}
+			async checkOwnership() {}
+			async dispose() {}
+			setForeground() {}
+		},
+		questionPresentation: () => ({ pending: false, form: null }),
+	};
+});
 vi.mock("motion/react", async importOriginal => {
 	const actual = await importOriginal<typeof MotionModule>();
 	// Motion's animation clock is irrelevant to focus and ordering; preserve native refs and events.

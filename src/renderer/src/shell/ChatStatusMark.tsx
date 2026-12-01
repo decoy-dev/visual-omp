@@ -23,6 +23,7 @@ export function ChatStatusMark({
 	unseen,
 	id,
 	className,
+	nativeTitle = true,
 }: {
 	status: ChatStatus;
 	label: string;
@@ -30,12 +31,13 @@ export function ChatStatusMark({
 	unseen?: "finished" | "needsInput";
 	id?: string;
 	className?: string;
+	nativeTitle?: boolean;
 }): ReactNode {
 	const { t } = useTranslation("shell");
 	const unseenLabel = unseen ? t(`sidebar.unseen.${unseen}`) : undefined;
 	const active = status === "working" || status === "helpersWorking" || status === "needsInput" || status === "error";
 	return (
-		<span id={id} title={unseenLabel} className={cn("relative inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5", className)}>
+		<span id={id} title={nativeTitle ? unseenLabel : undefined} className={cn("relative inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5", className)}>
 			{unseen && !active ? (
 				unseen === "needsInput"
 					? <QuestionIcon aria-hidden weight="bold" className="text-warn" />

@@ -71,6 +71,8 @@ export interface AppState {
 	omp: OmpStatus | null;
 	/** Main's platform-specific working folder for chats started without a project. */
 	defaultChatFolder: string | null;
+	/** User's home directory from startup `app:info`; null until `init()` finishes. */
+	homeDir: string | null;
 	projects: ProjectSummary[];
 	sessionsByProject: Record<string, SessionSummary[]>;
 	/** The latest saved chats across every project, newest first, archived ones left out (Home lists them). */
@@ -417,6 +419,7 @@ export const useApp = create<AppState>()(
 			sessionsByProject: {},
 			recentSessions: null,
 			defaultChatFolder: null,
+			homeDir: null,
 			activeProject: null,
 			view: "home",
 			tabs: [],
@@ -444,7 +447,7 @@ export const useApp = create<AppState>()(
 					window.vomp.invoke("omp:status"),
 					window.vomp.invoke("app:info"),
 				]);
-				set({ prefs, omp, defaultChatFolder: info.defaultChatFolder });
+				set({ prefs, omp, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
 				if (info.tourLayout) {
 					const layout = readSavedLayout(info.tourLayout);
 					for (const tab of layout.tabs ?? []) ensureController(tab);

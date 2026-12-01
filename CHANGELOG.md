@@ -6,6 +6,7 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ### Improved
 
+- **Sidebar chat hover previews.** Hovering a chat row in Current chats, Projects, the ungrouped list or Archived opens a non-interactive preview card beside the sidebar after 400ms and switches without delay while moving between rows; keyboard focus opens it immediately. The card shows the full wrapped title, status and live activity, project name and folder path, last updated and creation times, model and context usage for open chats, task or queue counts, and a two-line snippet (a waiting question, error, unread recap, unsent draft or distinct opening prompt) without extra disk or IPC reads.
 - **Automatic omp updates after visual-omp upgrades.** Starting a newer version of visual-omp (installed through the app or replaced outside it) checks for a supported `omp` update and runs `omp update` automatically. Externally managed installs, already up-to-date installs, missing binaries, rollbacks, reinstalls, install-method switches and upstream releases beyond the app's support limit are skipped.
 
 ## [0.8.10] - 2026-11-30
