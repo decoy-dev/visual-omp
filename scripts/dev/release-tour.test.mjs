@@ -22,13 +22,14 @@ import release083 from "./tours/0.8.3.mjs";
 import release084 from "./tours/0.8.4.mjs";
 import release085 from "./tours/0.8.5.mjs";
 import release0810 from "./tours/0.8.10.mjs";
+import release0812 from "./tours/0.8.12.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "0.8.10");
+  assert.equal(parseArguments([]).release, "0.8.12");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -242,8 +243,8 @@ test("0.8.5 remains available and checks Send now, omp 19.1 plan review and bash
   assert.equal(tourLayout(release085.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 5);
 });
 
-test("0.8.10 is the default and checks omp 19.3 and 19.4 features plus core regressions", async () => {
-  assert.equal(defaultRelease, "0.8.10");
+test("0.8.10 remains available and checks omp 19.3 and 19.4 features plus core regressions", async () => {
+  assert.notEqual(defaultRelease, "0.8.10");
   assert.equal(release0810.version, "0.8.10");
   assert.deepEqual(release0810.config, { display: { shellVisualization: true } });
   assert.deepEqual(release0810.updateFixture, { ompUpdate: false });
@@ -268,6 +269,37 @@ test("0.8.10 is the default and checks omp 19.3 and 19.4 features plus core regr
   assert.ok(release0810.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
   assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(byId["gitlab-and-tools"].recordedTools)));
   assert.equal(tourLayout(release0810.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 5);
+});
+
+test("0.8.12 is the default and covers handoffs, find in chat, scheduled prompts, diff filter, separate copies and omp 19.4.1", async () => {
+  assert.equal(defaultRelease, "0.8.12");
+  assert.equal(release0812.version, "0.8.12");
+  assert.deepEqual(release0812.config, { compaction: { keepRecentTokens: 1 }, display: { shellVisualization: true } });
+  assert.deepEqual(release0812.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release0812.chats.map(chat => chat.id), [
+    "handoff-new-chat",
+    "find-in-chat",
+    "scheduled-prompts",
+    "chat-diff-editor",
+    "separate-copies",
+    "omp-19-4-1",
+  ]);
+  const byId = Object.fromEntries(release0812.chats.map(chat => [chat.id, chat]));
+  assert.equal(byId["handoff-new-chat"].prompts.length, 2);
+  assert.match(byId["handoff-new-chat"].prompts[0], /Continue in new chat with handoff.*Start handoff.*context ring/s);
+  assert.deepEqual(byId["find-in-chat"].recordedTools.map(tool => tool.name), ["grep", "bash"]);
+  assert.match(byId["find-in-chat"].prompts[0], /zebra-token.*canary-prompt.*Prompts.*Tools/s);
+  assert.match(byId["scheduled-prompts"].prompts[0], /\/schedule in 10m.*hover preview.*Always stop working chats when quitting/s);
+  assert.equal(byId["chat-diff-editor"].pane, "diff");
+  assert.deepEqual(byId["chat-diff-editor"].files, ["chat-edited.ts", "peer-edited.ts", "notes.md"]);
+  assert.deepEqual(byId["chat-diff-editor"].recordedTools.map(tool => tool.name), ["edit"]);
+  assert.equal(byId["separate-copies"].pane, "diff");
+  assert.match(byId["separate-copies"].setup, /git worktree add.*separate-copies-clean.*separate-copies-dirty.*separate-copies-locked.*git worktree lock/s);
+  assert.doesNotMatch(byId["separate-copies"].setup, /\.\.\/\.\./);
+  assert.match(byId["omp-19-4-1"].prompts[0], /19\.4\.1.*attachment nodes.*form dismiss actions.*thinking blocks.*NodeView\.test\.ts.*ask-form\.test\.ts.*Transcript\.test\.ts.*ompUpdates\.test\.ts.*hover preview/s);
+  assert.ok(release0812.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release0812.chats.flatMap(chat => chat.recordedTools ?? []))));
+  assert.equal(tourLayout(release0812.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 6);
 });
 
 test("the small 0.7.10 tour covers XDG discovery and states the room-replacement evidence limit", () => {

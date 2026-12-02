@@ -11,7 +11,7 @@ The next release adds one-click chat handoffs, transcript-aware Find in chat, sc
 - **New:** **Handoffs and Find in chat.** Start a fresh chat from any live or saved chat with an omp handoff summary staged in the composer, or search the current transcript with `Cmd+F` (`Ctrl+F` on Windows and Linux) across All, Prompts or Tools.
 - **New:** **Focused diffs and separate copies.** Narrow Changes to files edited by the focused chat, open files at the changed line in your preferred code editor, and inspect or safely remove separate copies of a repository from the branch menu or Project overview.
 - **New:** Pending `/schedule` prompts appear above the composer and in sidebar hover previews with inline cancel, and closing an owning chat or quitting warns before stopping them.
-- **Changed:** visual-omp raises the supported omp ceiling to 19.4.1 and supports `omp 19.4.1` wire additions (`prompt` tool, `provider` metadata and expanded thinking levels).
+- **Changed:** visual-omp raises the supported omp ceiling to 19.4.1 and supports `omp 19.4.1` wire additions (`attachment` nodes, form dismiss actions and thinking durations).
 
 ### Detailed changes
 
