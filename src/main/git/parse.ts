@@ -502,7 +502,11 @@ export function syntheticAddedDiff(
 
 // ───────────────────────────────────────── worktree list --porcelain -z
 
-export function parseWorktrees(raw: string, currentRoot: string | null): GitWorktree[] {
+export function parseWorktrees(
+	raw: string,
+	currentRoot: string | null,
+	platform: NodeJS.Platform = process.platform,
+): GitWorktree[] {
 	const worktrees: GitWorktree[] = [];
 	let current: GitWorktree | null = null;
 	for (const token of raw.split("\0")) {
@@ -544,8 +548,8 @@ export function parseWorktrees(raw: string, currentRoot: string | null): GitWork
 		}
 	}
 	if (currentRoot) {
-		const normalized = normalizeWorktreePath(currentRoot);
-		for (const worktree of worktrees) worktree.isCurrent = normalizeWorktreePath(worktree.path) === normalized;
+		const normalized = normalizeWorktreePath(currentRoot, platform);
+		for (const worktree of worktrees) worktree.isCurrent = normalizeWorktreePath(worktree.path, platform) === normalized;
 	}
 	return worktrees;
 }

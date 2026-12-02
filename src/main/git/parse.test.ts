@@ -235,7 +235,7 @@ describe("unquotePath", () => {
 
 describe("parseWorktrees", () => {
 	it("reads branches, detached and locked worktrees and marks main/current", () => {
-		const list = parseWorktrees(fixture("worktrees.z"), "/tmp/vomp-fx/wt-feature");
+		const list = parseWorktrees(fixture("worktrees.z"), "/tmp/vomp-fx/wt-feature", "darwin");
 		expect(list).toEqual([
 			expect.objectContaining({ path: "/private/tmp/vomp-fx/other", branch: "main", isMain: true, isCurrent: false }),
 			expect.objectContaining({
@@ -248,6 +248,12 @@ describe("parseWorktrees", () => {
 			}),
 			expect.objectContaining({ path: "/private/tmp/vomp-fx/wt-feature", branch: "feature/x", isCurrent: true }),
 		]);
+
+		// On Linux, /tmp and /private/tmp are distinct roots; only an exact match marks current.
+		const linuxMismatch = parseWorktrees(fixture("worktrees.z"), "/tmp/vomp-fx/wt-feature", "linux");
+		expect(linuxMismatch.map(wt => wt.isCurrent)).toEqual([false, false, false]);
+		const linuxExact = parseWorktrees(fixture("worktrees.z"), "/private/tmp/vomp-fx/wt-feature", "linux");
+		expect(linuxExact.map(wt => wt.isCurrent)).toEqual([false, false, true]);
 	});
 });
 

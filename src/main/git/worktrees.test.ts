@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countPorcelainFiles } from "./parse";
-import { worktreeRemove, worktrees } from "./repo";
+import { repoPaths, worktreeRemove, worktrees } from "./repo";
 import { activeWatchedRoots, suspendWatchingRoot, unwatchRepo, watchRepo } from "./watch";
 
 vi.mock("../omp/cli", () => ({ runOmp: vi.fn() }));
@@ -14,7 +14,7 @@ let repoDir = "";
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 
 beforeEach(() => {
-	rootDir = realpathSync(mkdtempSync(join(tmpdir(), "vomp-wt-")));
+	rootDir = realpathSync.native(mkdtempSync(join(tmpdir(), "vomp-wt-")));
 	repoDir = join(rootDir, "main");
 	execFileSync("git", ["init", "-q", "--initial-branch=main", repoDir], { encoding: "utf8" });
 	sh(repoDir, "config", "user.email", "t@example.com");
@@ -88,7 +88,9 @@ describe("worktrees status and safe removal", () => {
 			expect(existsSync(linked)).toBe(true);
 
 			// Subsequent edits in the surviving checkout must still notify the existing subscriber.
-			expect(activeWatchedRoots()).toContain(linked);
+			const linkedRoot = (await repoPaths(linked))?.root;
+			expect(linkedRoot).toBeTruthy();
+			expect(activeWatchedRoots()).toContain(linkedRoot);
 			notified.mockClear();
 			let attempt = 0;
 			await vi.waitFor(() => {
