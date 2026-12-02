@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, useSyncExternalStore } from "react";
 import type { PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EditorId } from "@shared/editors";
+import type { SessionController } from "../../state/session";
 import type { GitDiff, GitFileDiff, GitLogCommit, GitLogOptions, GitStatus } from "@shared/contracts/git";
 import type { GitView } from "./git-store";
 import { DiffPane } from "./DiffPane";
@@ -11,13 +13,46 @@ import { TooltipProvider } from "../../ui";
 import type * as Ui from "../../ui";
 import "../../i18n";
 
-const fake = vi.hoisted(() => ({ invoke: vi.fn(), view: {} as GitView, dirty: false }));
-vi.mock("../../state/app", () => ({ currentDock: () => ({ width: 420 }), useApp: { getState: () => ({}) }, controllerFor: vi.fn() }));
-vi.mock("./git-store", () => ({
-	useGit: () => fake.view,
-	refreshGit: vi.fn(),
-	useFileChangesRequest: Object.assign((select: (state: { request: null }) => unknown) => select({ request: null }), { setState: vi.fn() }),
+const fake = vi.hoisted(() => ({
+	invoke: vi.fn(),
+	view: {} as GitView,
+	dirty: false,
+	files: null as GitFileDiff[] | null,
+	root: "/repo",
+	preferredEditor: null as EditorId | null,
+	resolveRefs: null as (() => Promise<unknown>) | null,
 }));
+vi.mock("../../state/app", () => {
+	const getState = () => ({ prefs: { preferredEditor: fake.preferredEditor } });
+	return {
+		currentDock: () => ({ width: 420 }),
+		useApp: Object.assign((select?: (state: ReturnType<typeof getState>) => unknown) => (select ? select(getState()) : getState()), {
+			subscribe: () => () => {},
+			getState,
+		}),
+		controllerFor: vi.fn(),
+	};
+});
+const requestStore = vi.hoisted(() => ({
+	listeners: new Set<() => void>(),
+	state: { request: null as { projectPath: string; tabId: string | null; path: string } | null },
+}));
+vi.mock("./git-store", () => {
+	const useFileChangesRequest = Object.assign(
+		<T,>(select: (state: typeof requestStore.state) => T) => {
+			// Subscribe so DiffPane re-renders when request changes or is cleared.
+			return useSyncStore(select);
+		},
+		{
+			setState: (patch: Partial<typeof requestStore.state>) => {
+				requestStore.state = { ...requestStore.state, ...patch };
+				for (const listener of requestStore.listeners) listener();
+			},
+			getState: () => requestStore.state,
+		},
+	);
+	return { useGit: () => fake.view, refreshGit: vi.fn(), useFileChangesRequest };
+});
 vi.mock("./common", () => ({
 	listRowMotion: {}, usePaneVisible: () => true,
 	PaneToolbar: ({ children }: PropsWithChildren) => createElement("div", null, children),
@@ -44,17 +79,30 @@ const buttons = () => [...element.querySelectorAll<HTMLButtonElement>("button")]
 const button = (name: string) => buttons().find(node => node.textContent === name)!;
 const rows = () => [...element.querySelectorAll<HTMLButtonElement>('ul[aria-label="Commit history"] button')];
 const logCalls = () => fake.invoke.mock.calls.filter(call => call[0] === "git:log");
-const render = async () => { await act(async () => root.render(createElement(TooltipProvider, null, createElement(DiffPane, { projectPath: "/repo", session: null })))); };
+function useSyncStore<T>(select: (state: typeof requestStore.state) => T): T {
+	return useSyncExternalStore(
+		listener => {
+			requestStore.listeners.add(listener);
+			return () => requestStore.listeners.delete(listener);
+		},
+		() => select(requestStore.state),
+	);
+}
+
+const render = async (session: SessionController | null = null, projectPath = "/repo") => {
+	await act(async () => root.render(createElement(TooltipProvider, null, createElement(DiffPane, { projectPath, session }))));
+};
 const click = async (node: HTMLButtonElement) => { await act(async () => node.click()); };
-const update = async (head: string, dirty = false) => {
+const update = async (head: string, dirty = false, session: SessionController | null = null, projectPath = "/repo") => {
 	fake.dirty = dirty;
 	fake.view = { ...fake.view, version: fake.view.version + 1, status: { ...fake.view.status!, head } };
-	await render();
+	await render(session, projectPath);
 };
 
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-	fake.invoke.mockReset(); fake.dirty = false;
+	fake.invoke.mockReset(); fake.dirty = false; fake.files = null; fake.root = "/repo"; fake.preferredEditor = null; fake.resolveRefs = null;
+	requestStore.state = { request: null };
 	initial = Array.from({ length: 65 }, (_, i) => commit(i));
 	snapshots = new Map([[initial[0]!.sha, initial]]);
 	fake.view = { version: 1, notRepo: false, error: null, status: { head: initial[0]!.sha, files: [] } as unknown as GitStatus };
@@ -64,7 +112,11 @@ beforeEach(() => {
 			if (!history) throw new Error("Unknown history snapshot");
 			return history.slice(options?.skip ?? 0, (options?.skip ?? 0) + (options?.limit ?? 30));
 		}
-		if (channel === "git:diff") return { root: "/repo", base: options?.commit ? "empty" : "HEAD", files: options?.commit || fake.dirty ? [file] : [] } satisfies GitDiff;
+		if (channel === "git:diff") return { root: fake.root, base: options?.commit ? "empty" : "HEAD", files: options?.commit ? [file] : fake.files ?? (fake.dirty ? [file] : []) } satisfies GitDiff;
+		if (channel === "fs:resolveRefs") return fake.resolveRefs ? fake.resolveRefs() : [];
+		if (channel === "app:info") return { homeDir: "/home/test" };
+		if (channel === "app:openInEditor") return undefined;
+		return null;
 	});
 	Object.assign(window, { vomp: { platform: "darwin", invoke: fake.invoke } });
 	element = document.createElement("div"); document.body.append(element); root = createRoot(element);
@@ -121,4 +173,155 @@ it("supports keyboard history navigation and read-only selection while retaining
 	expect(document.activeElement?.textContent).toBe("Commit history");
 	expect(rows()).toHaveLength(30);
 	expect(logCalls()).toHaveLength(calls);
+});
+
+it("filters uncommitted changes to the focused chat and opens files in the preferred editor at the first changed line", async () => {
+	const otherFile: GitFileDiff = { ...file, path: "other.ts", hunks: [{ ...file.hunks[0]!, newStart: 4, lines: [{ kind: "add", text: "export const other = 2;", oldLine: null, newLine: 7, noNewline: false }] }] };
+	fake.files = [file, otherFile];
+	fake.preferredEditor = "cursor";
+	const entries = [
+		{
+			type: "message",
+			id: "a1",
+			parentId: null,
+			timestamp: "2026-12-02T10:00:00Z",
+			message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "edit", arguments: { path: "/repo/other.ts" } }], model: "claude", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } }, stopReason: "toolUse", timestamp: 1000 },
+		},
+		{
+			type: "message",
+			id: "r1",
+			parentId: "a1",
+			timestamp: "2026-12-02T10:00:01Z",
+			message: { role: "toolResult", toolCallId: "c1", toolName: "edit", content: [{ type: "text", text: "ok" }], details: { path: "/repo/other.ts" }, isError: false, timestamp: 1001 },
+		},
+	];
+	const state = { carryover: entries, displayLeaf: null, history: null, guest: null, mode: "live" };
+	const session = { tabId: "tab-1", getSnapshot: () => state, subscribe: () => () => {} } as unknown as SessionController;
+	await render(session);
+	expect(element.querySelectorAll("section[aria-label='example.ts']")).toHaveLength(1);
+	expect(element.querySelectorAll("section[aria-label='other.ts']")).toHaveLength(1);
+	await click(button("This chat (1)"));
+	expect(element.querySelectorAll("section[aria-label='example.ts']")).toHaveLength(0);
+	expect(element.querySelectorAll("section[aria-label='other.ts']")).toHaveLength(1);
+	const openBtn = element.querySelector<HTMLButtonElement>('button[aria-label="Open in Cursor"]');
+	expect(openBtn).not.toBeNull();
+	await click(openBtn!);
+	expect(fake.invoke).toHaveBeenCalledWith("app:openInEditor", "/repo/other.ts", 7);
+
+	// If the chat's edited file is no longer dirty, show the recovery button to return to all changes.
+	fake.files = [file];
+	await update(initial[0]!.sha, true, session);
+	expect(element.textContent).toContain("None of the files edited in this chat have uncommitted changes.");
+	await click(button("Show all changes"));
+	expect(element.querySelectorAll("section[aria-label='example.ts']")).toHaveLength(1);
+});
+
+it("preserves unsaved comment drafts and saved-comment edits across filter switches, and flags repo-wide review and hidden comments", async () => {
+	const otherFile: GitFileDiff = { ...file, path: "other.ts", hunks: [{ ...file.hunks[0]!, newStart: 4, lines: [{ kind: "add", text: "export const other = 2;", oldLine: null, newLine: 7, noNewline: false }] }] };
+	fake.files = [file, otherFile];
+	const entries = [
+		{
+			type: "message",
+			id: "a1",
+			parentId: null,
+			timestamp: "2026-12-02T10:00:00Z",
+			message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "edit", arguments: { path: "/repo/other.ts" } }], model: "claude", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } }, stopReason: "toolUse", timestamp: 1000 },
+		},
+		{
+			type: "message",
+			id: "r1",
+			parentId: "a1",
+			timestamp: "2026-12-02T10:00:01Z",
+			message: { role: "toolResult", toolCallId: "c1", toolName: "edit", content: [{ type: "text", text: "ok" }], details: { path: "/repo/other.ts" }, isError: false, timestamp: 1001 },
+		},
+	];
+	const state = { carryover: entries, displayLeaf: null, history: null, guest: null, mode: "live" };
+	const session = { tabId: "tab-2", getSnapshot: () => state, subscribe: () => () => {} } as unknown as SessionController;
+	await render(session);
+
+	// 1. Add a saved comment on example.ts (excluded under "This chat"), then start editing it.
+	const exampleSection = () => element.querySelector("section[aria-label='example.ts']")!;
+	await click(exampleSection().querySelector<HTMLButtonElement>('button[aria-label="Comment on line 1"]')!);
+	const setTextarea = async (textarea: HTMLTextAreaElement, value: string) => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+		await act(async () => {
+			setter.call(textarea, value);
+			textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+	};
+	await setTextarea(exampleSection().querySelector<HTMLTextAreaElement>("textarea")!, "Saved note");
+	await click(button("Add comment"));
+
+	// Start editing the saved comment on example.ts AND open a new unsaved draft on example.ts.
+	await click(exampleSection().querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!);
+	await setTextarea(exampleSection().querySelector<HTMLTextAreaElement>("textarea")!, "Saved note (edited draft)");
+	await click(exampleSection().querySelector<HTMLButtonElement>('button[aria-label="Comment on line 1"]')!);
+	const boxesBefore = [...exampleSection().querySelectorAll<HTMLTextAreaElement>("textarea")];
+	await setTextarea(boxesBefore[1]!, "Unsaved new draft");
+
+	// 2. Switch to "This chat (1)": review button clarifies repo-wide scope and footer flags hidden comment.
+	await click(button("This chat (1)"));
+	expect(button("Review all changes")?.title).toContain("all uncommitted changes in this repository");
+	expect(element.textContent).toContain("1 comment ready to send (1 in other files)");
+
+	// 3. Return via "Show all changes": both unsaved comment edit and unsaved new draft survive intact.
+	await click(button("Show all changes"));
+	const boxesAfter = [...exampleSection().querySelectorAll<HTMLTextAreaElement>("textarea")];
+	expect(boxesAfter.map(box => box.value)).toEqual(["Saved note (edited draft)", "Unsaved new draft"]);
+	await click(button("Clear comments"));
+});
+
+it("retains a file-change jump request until canonical project lookup resolves, then reveals and selects a hidden target", async () => {
+	// Arbitrary user symlink (/links/app -> /real/repo/packages/app) requires fs:resolveRefs to match gitRoot.
+	const projectPath = "/links/app";
+	fake.root = "/real/repo";
+	const indexFile: GitFileDiff = { ...file, path: "packages/app/src/index.ts" };
+	const chatFile: GitFileDiff = { ...file, path: "packages/app/src/chat.ts" };
+	fake.files = [chatFile, indexFile];
+
+	let finishResolveRefs!: (value: unknown) => void;
+	fake.resolveRefs = () => new Promise(resolve => { finishResolveRefs = resolve; });
+
+	const entries = [
+		{
+			type: "message",
+			id: "a1",
+			parentId: null,
+			timestamp: "2026-12-02T10:00:00Z",
+			message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "edit", arguments: { path: "/real/repo/packages/app/src/chat.ts" } }], model: "claude", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } }, stopReason: "toolUse", timestamp: 1000 },
+		},
+		{
+			type: "message",
+			id: "r1",
+			parentId: "a1",
+			timestamp: "2026-12-02T10:00:01Z",
+			message: { role: "toolResult", toolCallId: "c1", toolName: "edit", content: [{ type: "text", text: "ok" }], details: { path: "/real/repo/packages/app/src/chat.ts" }, isError: false, timestamp: 1001 },
+		},
+	];
+	const state = { carryover: entries, displayLeaf: null, history: null, guest: null, mode: "live" };
+	const session = { tabId: "tab-canon", getSnapshot: () => state, subscribe: () => () => {} } as unknown as SessionController;
+
+	// git:diff resolves immediately while fs:resolveRefs is still pending.
+	await render(session, projectPath);
+	await click(button("This chat (1)"));
+	expect(element.querySelector("section[aria-label='packages/app/src/index.ts']")).toBeNull();
+
+	// Queue a jump request using the symlinked path while canonical lookup is still unresolved.
+	const { useFileChangesRequest } = await import("./git-store");
+	await act(async () => {
+		useFileChangesRequest.setState({
+			request: { projectPath, tabId: "tab-canon", path: "/links/app/src/index.ts" },
+		});
+	});
+	// Request must NOT be discarded while canonical project lookup is pending.
+	expect(requestStore.state.request).not.toBeNull();
+
+	// Now resolve fs:resolveRefs -> DiffPane resets the filter, reveals index.ts, selects it, and consumes the request.
+	await act(async () => {
+		finishResolveRefs([{ kind: "folder", path: "/real/repo/packages/app" }]);
+	});
+	expect(requestStore.state.request).toBeNull();
+	expect(element.querySelector("section[aria-label='packages/app/src/index.ts']")).not.toBeNull();
+	const current = element.querySelector<HTMLButtonElement>('ul[aria-label="Changed files"] button[aria-current="true"]');
+	expect(current?.title).toBe("packages/app/src/index.ts");
 });

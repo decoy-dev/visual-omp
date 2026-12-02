@@ -95,6 +95,7 @@ export async function runContextAction(id: ContextActionId, target: ContextTarge
 				if (projectPath) useFileChangesRequest.setState({ request: { projectPath, tabId, path } });
 				app.showPane("diff", dock);
 				break;
+			case "openEditor": await window.vomp.invoke("app:openInEditor", path); break;
 			case "openDefault": await window.vomp.invoke("app:openFile", path); break;
 			case "reveal": await window.vomp.invoke("app:showItem", path); break;
 			case "copyPath": await copyText(path, i18n.t("panes:files.copied")); break;

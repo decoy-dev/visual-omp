@@ -79,6 +79,12 @@
 			"unavailable": "The folder for new chats can't be opened",
 			"saveFailed": "Couldn't save the folder for new chats"
 		},
+		"editor": {
+			"label": "Code editor",
+			"description": "Editor used when opening files from Changes, Files or a file's context menu. When supported, files open at the changed line.",
+			"system": "System default",
+			"missing": "{{name}} (not found)"
+		},
 		"transcript": {
 			"label": "Transcript view",
 			"description": "Normal groups tool calls into one row. Thinking lists every step and opens every thought. Verbose also opens each step with its raw arguments.",

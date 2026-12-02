@@ -4,8 +4,9 @@
  * changes support line comments, Discard and `/review`; selected commits are read-only.
  */
 import {
-	ArrowUUpLeft,
 	ArrowLeft,
+	ArrowSquareOut,
+	ArrowUUpLeft,
 	CaretRight,
 	ChatCenteredDots,
 	GitDiff as GitDiffIcon,
@@ -16,15 +17,18 @@ import {
 	SidebarSimple,
 	Trash,
 } from "@phosphor-icons/react";
+import { editorName, type EditorId } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
+import { shallow } from "zustand/shallow";
 import type { GitDiff, GitDiffHunk, GitDiffLine, GitFileDiff, GitFileStatus, GitLogCommit } from "@shared/contracts/git";
+import { useBranchEntries } from "../../chat/branch";
 import type { PaneProps } from "../../registry/slots";
 import { controllerFor, currentDock, useApp } from "../../state/app";
-import type { SessionController } from "../../state/session";
-import { useNow } from "../../shell/hooks";
+import { liveEntries, type SessionController, type SessionView } from "../../state/session";
+import { useNow, useSessionSelection } from "../../shell/hooks";
 import {
 	Button,
 	cn,
@@ -39,14 +43,19 @@ import {
 	Kbd,
 	PresenceSwap,
 	Rise,
+	Segmented,
 	Spinner,
 	spring,
 	Textarea,
 	toast,
 	useMotionReduced,
 } from "../../ui";
+import { openInPreferredEditor } from "../../ui/openEditor";
 import { focusRingInset } from "../../ui/styles";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
+import { useCanonicalProjectLookup } from "../projects/folders/canonical";
+import { useHomeDir } from "../projects/folders/homeDir";
+import { chatEditedRepoPaths, EMPTY_CHAT_PATHS, filterDiffFilesForChat, firstDiffLine, matchDiffFileForRequest } from "./chatDiffFiles";
 import { composeReviewMessage, type LineComment } from "./comments";
 import { type CommitHistoryState, useCommitHistory } from "./commit-history";
 import { listRowMotion, PaneToolbar, usePaneVisible } from "./common";
@@ -162,38 +171,39 @@ function baseName(path: string): string {
 // ── comment editor ──────────────────────────────────────────────────────────────────────────────
 
 function CommentEditor({
-	initial,
+	value,
+	onChange,
 	onSave,
 	onCancel,
 }: {
-	initial: string;
+	value: string;
+	onChange(text: string): void;
 	onSave(text: string): void;
 	onCancel(): void;
 }) {
 	const { t } = useTranslation("panes");
-	const [text, setText] = useState(initial);
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.key === "Escape") {
 			event.stopPropagation();
 			onCancel();
-		} else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey && text.trim()) {
+		} else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey && value.trim()) {
 			// Enter saves; Shift+Enter is a new line; ⌘↵ bubbles up to "send all".
 			event.preventDefault();
-			onSave(text);
-		} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && text.trim()) {
-			onSave(text);
+			onSave(value);
+		} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && value.trim()) {
+			onSave(value);
 		}
 	};
 	return (
 		<div className="border-y border-border bg-panel px-3 py-2 font-ui">
 			<Textarea
 				autoFocus
-				value={text}
+				value={value}
 				minRows={2}
 				maxRows={8}
 				aria-label={t("diff.commentLabel")}
 				placeholder={t("diff.commentPlaceholder")}
-				onChange={event => setText(event.target.value)}
+				onChange={event => onChange(event.target.value)}
 				onKeyDown={onKeyDown}
 			/>
 			<div className="mt-2 flex items-center justify-end gap-2">
@@ -201,7 +211,7 @@ function CommentEditor({
 				<Button size="sm" variant="ghost" onClick={onCancel}>
 					{t("diff.cancelComment")}
 				</Button>
-				<Button size="sm" variant="primary" disabled={!text.trim()} onClick={() => onSave(text)}>
+				<Button size="sm" variant="primary" disabled={!value.trim()} onClick={() => onSave(value)}>
 					{t("diff.addComment")}
 				</Button>
 			</div>
@@ -209,18 +219,36 @@ function CommentEditor({
 	);
 }
 
-function SavedComment({ comment, projectPath }: { comment: LineComment; projectPath: string }) {
+function SavedComment({
+	comment,
+	projectPath,
+	editText,
+	onEditStart,
+	onEditChange,
+	onEditCancel,
+	onEditSave,
+	onDelete,
+}: {
+	comment: LineComment;
+	projectPath: string;
+	editText: string | undefined;
+	onEditStart(id: string, text: string): void;
+	onEditChange(id: string, text: string): void;
+	onEditCancel(id: string): void;
+	onEditSave(id: string, text: string): void;
+	onDelete(id: string): void;
+}) {
 	const { t } = useTranslation("panes");
-	const [editing, setEditing] = useState(false);
 	const { update, remove } = useComments.getState();
-	if (editing) {
+	if (editText !== undefined) {
 		return (
 			<CommentEditor
-				initial={comment.text}
-				onCancel={() => setEditing(false)}
+				value={editText}
+				onChange={text => onEditChange(comment.id, text)}
+				onCancel={() => onEditCancel(comment.id)}
 				onSave={text => {
 					update(projectPath, comment.id, text.trim());
-					setEditing(false);
+					onEditSave(comment.id, text.trim());
 				}}
 			/>
 		);
@@ -229,8 +257,16 @@ function SavedComment({ comment, projectPath }: { comment: LineComment; projectP
 		<Rise distance={4} className="flex items-start gap-2 border-y border-border bg-accent-muted/60 px-3 py-2 font-ui text-md text-fg">
 			<ChatCenteredDots className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
 			<p className="min-w-0 flex-1 whitespace-pre-wrap break-words">{comment.text}</p>
-			<IconButton size="sm" label={t("diff.editComment")} icon={<PencilSimple />} onClick={() => setEditing(true)} />
-			<IconButton size="sm" label={t("diff.deleteComment")} icon={<Trash />} onClick={() => remove(projectPath, comment.id)} />
+			<IconButton size="sm" label={t("diff.editComment")} icon={<PencilSimple />} onClick={() => onEditStart(comment.id, comment.text)} />
+			<IconButton
+				size="sm"
+				label={t("diff.deleteComment")}
+				icon={<Trash />}
+				onClick={() => {
+					remove(projectPath, comment.id);
+					onDelete(comment.id);
+				}}
+			/>
 		</Rise>
 	);
 }
@@ -241,6 +277,7 @@ interface Draft {
 	path: string;
 	line: number;
 	side: "new" | "old";
+	text: string;
 }
 
 const Hunk = memo(function Hunk({
@@ -251,6 +288,12 @@ const Hunk = memo(function Hunk({
 	comments,
 	draft,
 	setDraft,
+	commentEdits,
+	onEditStart,
+	onEditChange,
+	onEditCancel,
+	onEditSave,
+	onDeleteComment,
 	limit,
 	readOnly = false,
 }: {
@@ -260,7 +303,13 @@ const Hunk = memo(function Hunk({
 	projectPath: string;
 	comments: readonly LineComment[];
 	draft: Draft | null;
-	setDraft(draft: Draft | null): void;
+	setDraft(draft: Draft | null | ((prev: Draft | null) => Draft | null)): void;
+	commentEdits: Readonly<Record<string, string>>;
+	onEditStart(id: string, text: string): void;
+	onEditChange(id: string, text: string): void;
+	onEditCancel(id: string): void;
+	onEditSave(id: string, text: string): void;
+	onDeleteComment(id: string): void;
 	limit: number;
 	readOnly?: boolean;
 }) {
@@ -292,7 +341,7 @@ const Hunk = memo(function Hunk({
 										type="button"
 										aria-label={commentLabel}
 										title={commentLabel}
-										onClick={() => setDraft({ path, line: number, side })}
+										onClick={() => setDraft(prev => (prev && prev.path === path && prev.line === number && prev.side === side ? prev : { path, line: number, side, text: "" }))}
 										className={cn(
 											"absolute inset-y-0 left-0.5 my-auto inline-flex size-4 items-center justify-center rounded-sm bg-accent text-accent-fg",
 											"opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100",
@@ -328,12 +377,23 @@ const Hunk = memo(function Hunk({
 							</code>
 						</div>
 						{lineComments.map(comment => (
-							<SavedComment key={comment.id} comment={comment} projectPath={projectPath} />
+							<SavedComment
+								key={comment.id}
+								comment={comment}
+								projectPath={projectPath}
+								editText={commentEdits[comment.id]}
+								onEditStart={onEditStart}
+								onEditChange={onEditChange}
+								onEditCancel={onEditCancel}
+								onEditSave={onEditSave}
+								onDelete={onDeleteComment}
+							/>
 						))}
 						{drafting && number !== null && (
 							<Rise distance={4}>
 								<CommentEditor
-									initial=""
+									value={draft.text}
+									onChange={text => setDraft(prev => (prev ? { ...prev, text } : prev))}
 									onCancel={() => setDraft(null)}
 									onSave={text => {
 										useComments.getState().add(projectPath, { path, line: number, side, excerpt: line.text, text: text.trim() });
@@ -359,8 +419,15 @@ function FileSection({
 	comments,
 	draft,
 	setDraft,
+	commentEdits,
+	onEditStart,
+	onEditChange,
+	onEditCancel,
+	onEditSave,
+	onDeleteComment,
 	onDiscard,
 	register,
+	preferredEditor,
 	readOnly = false,
 }: {
 	file: GitFileDiff;
@@ -369,9 +436,16 @@ function FileSection({
 	absolutePath: string;
 	comments: readonly LineComment[];
 	draft: Draft | null;
-	setDraft(draft: Draft | null): void;
+	setDraft(draft: Draft | null | ((prev: Draft | null) => Draft | null)): void;
+	commentEdits: Readonly<Record<string, string>>;
+	onEditStart(id: string, text: string): void;
+	onEditChange(id: string, text: string): void;
+	onEditCancel(id: string): void;
+	onEditSave(id: string, text: string): void;
+	onDeleteComment(id: string): void;
 	onDiscard(file: GitFileDiff): void;
 	register(path: string, element: HTMLElement | null): void;
+	preferredEditor: EditorId | null;
 	readOnly?: boolean;
 }) {
 	const { t } = useTranslation("panes");
@@ -406,6 +480,12 @@ function FileSection({
 					<span className="text-diff-add-text">+{file.additions}</span>{" "}
 					<span className="text-diff-del-text">−{file.deletions}</span>
 				</span>
+				{!readOnly && file.kind !== "deleted" && <IconButton
+					size="sm"
+					label={preferredEditor ? t("context.openInEditor", { editor: editorName(preferredEditor) }) : t("outputs.openDefault")}
+					icon={<ArrowSquareOut />}
+					onClick={() => openInPreferredEditor(absolutePath, firstDiffLine(file), t)}
+				/>}
 				{!readOnly && <IconButton
 					size="sm"
 					variant="danger-ghost"
@@ -436,6 +516,12 @@ function FileSection({
 								comments={fileComments}
 								draft={draft}
 								setDraft={setDraft}
+								commentEdits={commentEdits}
+								onEditStart={onEditStart}
+								onEditChange={onEditChange}
+								onEditCancel={onEditCancel}
+								onEditSave={onEditSave}
+								onDeleteComment={onDeleteComment}
 								limit={limit}
 								readOnly={readOnly}
 							/>
@@ -531,10 +617,22 @@ export function DiffPane({ session, projectPath }: PaneProps) {
 	return <DiffView key={projectPath} session={session} projectPath={projectPath} />;
 }
 
+const selectChatHistory = (view: SessionView | null) => ({
+	entries: liveEntries(view),
+	displayLeaf: view?.displayLeaf ?? null,
+	history: view?.history ?? null,
+});
+
 function DiffView({ session, projectPath }: { session: SessionController | null; projectPath: string }) {
 	const { t } = useTranslation("panes");
 	const git = useGit(projectPath);
 	const visible = usePaneVisible("diff");
+	const preferredEditor = useApp(state => state.prefs?.preferredEditor ?? null);
+	const home = useHomeDir();
+	const { path: canonicalProjectPath, ready: canonicalReady } = useCanonicalProjectLookup(projectPath);
+	const chatHistory = useSessionSelection(session, selectChatHistory, shallow);
+	const branchEntries = useBranchEntries(chatHistory.entries, chatHistory.displayLeaf, chatHistory.history);
+	const [diffScope, setDiffScope] = useState<"all" | "chat">("all");
 	const historyState = useCommitHistory(projectPath, git.status?.head ?? null, git.version > 0, visible && !git.notRepo);
 	const [diff, setDiff] = useState<GitDiff | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -546,12 +644,42 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 	const listId = useId();
 	const [selected, setSelected] = useState<string | null>(null);
 	const [draft, setDraft] = useState<Draft | null>(null);
+	const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
 	const [discarding, setDiscarding] = useState<GitFileDiff | null>(null);
 	const [busy, setBusy] = useState(false);
 	const comments = useComments(state => state.byProject[projectPath] ?? NO_COMMENTS);
+	const onEditStart = useCallback((id: string, text: string) => {
+		setCommentEdits(prev => (id in prev ? prev : { ...prev, [id]: text }));
+	}, []);
+	const onEditChange = useCallback((id: string, text: string) => {
+		setCommentEdits(prev => ({ ...prev, [id]: text }));
+	}, []);
+	const onEditDone = useCallback((id: string) => {
+		setCommentEdits(prev => {
+			if (!(id in prev)) return prev;
+			const next = { ...prev };
+			delete next[id];
+			return next;
+		});
+	}, []);
 	const sections = useRef(new Map<string, HTMLElement>());
 	const scroller = useRef<HTMLDivElement>(null);
 	const reduced = useMotionReduced();
+	const chatEditedKeys = useMemo(
+		() => (session && !commit ? chatEditedRepoPaths(branchEntries, projectPath, diff?.root ?? projectPath, home, window.vomp?.platform, canonicalProjectPath) : EMPTY_CHAT_PATHS),
+		[session, commit, branchEntries, projectPath, diff?.root, home, canonicalProjectPath],
+	);
+	const allFiles = diff?.files ?? [];
+	const chatFiles = useMemo(
+		() => (chatEditedKeys.size > 0 ? filterDiffFilesForChat(allFiles, chatEditedKeys, window.vomp?.platform) : []),
+		[allFiles, chatEditedKeys],
+	);
+	const canFilterChat = !commit && session !== null && chatEditedKeys.size > 0 && allFiles.length > 0;
+	const filteringChat = canFilterChat && diffScope === "chat";
+	const files = filteringChat ? chatFiles : allFiles;
+	useEffect(() => {
+		setDiffScope("all");
+	}, [projectPath, session?.tabId]);
 	const fileRequest = useFileChangesRequest(state => state.request);
 	useEffect(() => {
 		if (commit && fileRequest?.projectPath === projectPath && fileRequest.tabId === (session?.tabId ?? null)) {
@@ -561,13 +689,29 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 			return;
 		}
 		if (!diff || fileRequest?.projectPath !== projectPath || fileRequest.tabId !== (session?.tabId ?? null)) return;
-		const relative = fileRequest.path.slice(diff.root.replace(/[\\/]+$/, "").length + 1).replace(/\\/g, "/");
-		setSelected(relative);
-		const section = sections.current.get(relative);
+		if (!canonicalReady) return;
+		const matched = matchDiffFileForRequest(
+			fileRequest.path,
+			allFiles,
+			projectPath,
+			diff.root,
+			window.vomp?.platform,
+			canonicalProjectPath,
+		);
+		if (!matched) {
+			useFileChangesRequest.setState({ request: null });
+			return;
+		}
+		if (filteringChat && !files.some(file => file.path === matched.path)) {
+			setDiffScope("all");
+			return;
+		}
+		setSelected(matched.path);
+		const section = sections.current.get(matched.path);
 		const column = scroller.current;
 		if (section && column) column.scrollTop += section.getBoundingClientRect().top - column.getBoundingClientRect().top;
 		useFileChangesRequest.setState({ request: null });
-	}, [commit, diff, fileRequest, projectPath, session?.tabId]);
+	}, [allFiles, canonicalProjectPath, canonicalReady, commit, diff, fileRequest, filteringChat, files, projectPath, session?.tabId]);
 	const loaded = useRef<number | string>(-1);
 	useEffect(() => {
 		loaded.current = -1;
@@ -607,7 +751,6 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 	const display = (path: string) => (prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path);
 
 	const statusByPath = useMemo(() => new Map(git.status?.files.map(file => [file.path, file]) ?? []), [git.status]);
-	const files = diff?.files ?? [];
 	const chooseCommit = (next: GitLogCommit | null) => {
 		setFocusHistory(next === null);
 		loaded.current = -1;
@@ -615,6 +758,7 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		setDiff(null);
 		setSelected(null);
 		setDraft(null);
+		setCommentEdits({});
 		setCommit(next);
 	};
 	useEffect(() => {
@@ -633,6 +777,7 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 			await target.send(composeReviewMessage(pending));
 			useComments.getState().clear(projectPath);
 			setDraft(null);
+			setCommentEdits({});
 			toast({ tone: "ok", message: t("diff.sent", { count: pending.length }) });
 		} catch (error) {
 			toast({ tone: "err", message: t("diff.sendFailed"), description: error instanceof Error ? error.message : String(error) });
@@ -669,6 +814,7 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 	};
 
 	const jumpTo = (path: string) => {
+		if (filteringChat && !files.some(file => file.path === path)) setDiffScope("all");
 		setSelected(path);
 		// Scroll the diff column only; scrollIntoView would also scroll the dock and push the toolbar out of view.
 		const section = sections.current.get(path);
@@ -679,9 +825,10 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		}
 	};
 
+	const filteredSubset = filteringChat && files.length < allFiles.length;
 	const reviewButton = (
-		<Button size="sm" variant="primary" icon={<ShieldCheck />} onClick={review} title={t("diff.reviewHint")}>
-			{t("diff.review")}
+		<Button size="sm" variant="primary" icon={<ShieldCheck />} onClick={review} title={t(filteredSubset ? "diff.reviewAllHint" : "diff.reviewHint")}>
+			{t(filteredSubset ? "diff.reviewAll" : "diff.review")}
 		</Button>
 	);
 
@@ -710,9 +857,23 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 			</div>
 		);
 	}
-	const selectedPath = selected ?? files[0]?.path ?? null;
+	const selectedPath = selected && files.some(file => file.path === selected) ? selected : (files[0]?.path ?? null);
+	const visibleDisplayPaths = new Set(files.map(file => display(file.path)));
+	const hiddenComments = filteringChat ? comments.filter(comment => !visibleDisplayPaths.has(comment.path)).length : 0;
 	const view = (
-		<TargetContextMenu projectPath={projectPath} tabId={session?.tabId ?? null} onShowChanges={path => jumpTo(path.slice((diff?.root ?? projectPath).replace(/[\\/]+$/, "").length + 1).replace(/\\/g, "/"))}>
+		<TargetContextMenu
+			projectPath={projectPath}
+			tabId={session?.tabId ?? null}
+			onShowChanges={path => {
+				const matched = matchDiffFileForRequest(path, allFiles, projectPath, diff.root, window.vomp?.platform, canonicalProjectPath);
+				if (!matched) return;
+				if (filteringChat && !files.some(file => file.path === matched.path)) {
+					useFileChangesRequest.setState({ request: { projectPath, tabId: session?.tabId ?? null, path } });
+					return;
+				}
+				jumpTo(matched.path);
+			}}
+		>
 		<div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
 			{commit && <div className="shrink-0 border-b border-border px-3 py-3">
 				<Button ref={backButton} size="sm" variant="ghost" icon={<ArrowLeft />} onClick={() => chooseCommit(null)}>{t("diff.backToChanges")}</Button>
@@ -795,32 +956,81 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 					)}
 				</AnimatePresence>
 				<div ref={scroller} className="min-w-0 flex-1 overflow-y-auto">
-					{!commit && <h3 className="border-b border-border px-3 py-2 text-sm font-semibold text-fg">{t("diff.uncommitted")}</h3>}
-					{files.map(file => (
-						<FileSection
-							key={`${commit?.sha ?? "working"}:${file.path}`}
-							file={file}
-							displayPath={display(file.path)}
-							projectPath={projectPath}
-							comments={commit ? NO_COMMENTS : comments}
-							absolutePath={`${diff?.root ?? projectPath}/${file.path}`}
-							draft={draft}
-							setDraft={setDraft}
-							onDiscard={setDiscarding}
-							readOnly={commit !== null}
-							register={(path, element) => {
-								if (element) sections.current.set(path, element);
-								else sections.current.delete(path);
-							}}
-						/>
-					))}
+					{!commit && (
+						<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+							<h3 className="text-sm font-semibold text-fg">{t("diff.uncommitted")}</h3>
+							{canFilterChat && (
+								<Segmented<"all" | "chat">
+									size="sm"
+									indicatorMotion={false}
+									aria-label={t("diff.scopeLabel")}
+									value={diffScope}
+									onValueChange={setDiffScope}
+									options={[
+										{ value: "all", label: t("diff.scopeAll", { count: allFiles.length }) },
+										{ value: "chat", label: t("diff.scopeChat", { count: chatFiles.length }) },
+									]}
+								/>
+							)}
+						</div>
+					)}
+					{filteringChat && files.length === 0 ? (
+						<div data-diff-chat-empty className="flex flex-col items-start gap-2 px-4 py-6 text-sm text-fg-muted">
+							<p>{t("diff.emptyChat")}</p>
+							<Button size="sm" variant="secondary" onClick={() => setDiffScope("all")}>
+								{t("diff.showAllChanges")}
+							</Button>
+						</div>
+					) : (
+						files.map(file => (
+							<FileSection
+								key={`${commit?.sha ?? "working"}:${file.path}`}
+								file={file}
+								displayPath={display(file.path)}
+								projectPath={projectPath}
+								comments={commit ? NO_COMMENTS : comments}
+								absolutePath={`${diff?.root ?? projectPath}/${file.path}`}
+								draft={draft}
+								setDraft={setDraft}
+								commentEdits={commentEdits}
+								onEditStart={onEditStart}
+								onEditChange={onEditChange}
+								onEditCancel={onEditDone}
+								onEditSave={onEditDone}
+								onDeleteComment={onEditDone}
+								onDiscard={setDiscarding}
+								preferredEditor={preferredEditor}
+								readOnly={commit !== null}
+								register={(path, element) => {
+									if (element) sections.current.set(path, element);
+									else sections.current.delete(path);
+								}}
+							/>
+						))
+					)}
 					{!commit && history}
 					{commit && files.length === 0 && <EmptyState icon={<GitDiffIcon />} title={t("diff.emptyCommit")} />}
 				</div>
 			</div>
 			<Expand open={!commit && comments.length > 0} className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-panel px-3 py-2">
-				<span className="min-w-0 flex-[1_1_10rem] text-sm text-fg-muted">{t("diff.pending", { count: comments.length })}</span>
-				<Button size="sm" variant="ghost" onClick={() => useComments.getState().clear(projectPath)}>
+				<span className="min-w-0 flex-[1_1_10rem] text-sm text-fg-muted">
+					{hiddenComments > 0
+						? t("diff.pendingWithHidden", { count: comments.length, hidden: hiddenComments })
+						: t("diff.pending", { count: comments.length })}
+				</span>
+				{hiddenComments > 0 && (
+					<Button size="sm" variant="ghost" onClick={() => setDiffScope("all")}>
+						{t("diff.showAllChanges")}
+					</Button>
+				)}
+				<Button
+					size="sm"
+					variant="ghost"
+					onClick={() => {
+						useComments.getState().clear(projectPath);
+						setCommentEdits({});
+					}}
+				>
 					{t("diff.clearComments")}
 				</Button>
 				<Button size="sm" variant="primary" icon={<PaperPlaneRight />} loading={busy} onClick={() => void sendComments()}>
@@ -851,7 +1061,7 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		</div>
 		</TargetContextMenu>
 	);
-	if (!commit && files.length === 0) {
+	if (!commit && allFiles.length === 0) {
 		return <div className="min-h-0 flex-1 overflow-y-auto">
 			<EmptyState icon={<GitDiffIcon />} title={t("diff.emptyTitle")} body={t("diff.empty")} />
 			{history}

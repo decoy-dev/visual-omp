@@ -9,10 +9,16 @@ const env = vi.hoisted(() => {
 	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
 	return { invoke, kind: "text", livePreview: false, canonical: null as string | null };
 });
-vi.mock("../../state/app", () => ({
-	dockKey: () => "chat",
-	useApp: { subscribe: () => () => {}, getState: () => ({ tabs: [{ id: "chat" }], prefs: { livePreview: env.livePreview }, showPane() {} }) },
-}));
+vi.mock("../../state/app", () => {
+	const getState = () => ({ tabs: [{ id: "chat" }], prefs: { livePreview: env.livePreview, preferredEditor: null }, showPane() {} });
+	return {
+		dockKey: () => "chat",
+		useApp: Object.assign((select?: (state: ReturnType<typeof getState>) => unknown) => (select ? select(getState()) : getState()), {
+			subscribe: () => () => {},
+			getState,
+		}),
+	};
+});
 vi.mock("../../ui", () => ({
 	cn: (...values: unknown[]) => values.filter(Boolean).join(" "), duration: {}, ease: {}, spring: {},
 	Button: ({ children, onClick }: { children: ReactNode; onClick(): void }) => createElement("button", { onClick }, children),

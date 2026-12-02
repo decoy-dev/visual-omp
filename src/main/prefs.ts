@@ -3,6 +3,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { app } from "electron";
 import { DEFAULT_SIDEBAR_SORT, type AppPreferences, type SidebarSort } from "@shared/ipc";
+import { isEditorId } from "@shared/editors";
 import { DEFAULT_STATUS_BAR } from "@shared/statusBar";
 import { normalizeStatusBar } from "@shared/statusBarPreference";
 import { DEFAULT_COLOR_THEME, normalizeCustomThemes } from "@shared/themes";
@@ -51,6 +52,7 @@ const DEFAULTS: AppPreferences = {
 	sendCrashReports: true,
 	expiredSignInsShown: [],
 	newChatFolder: null,
+	preferredEditor: null,
 };
 
 const file = join(app.getPath("userData"), "preferences.json");
@@ -90,7 +92,7 @@ function projectPreferences<T extends Partial<AppPreferences>>(prefs: T): T {
 function load(): StoredPreferences {
 	try {
 		const stored = JSON.parse(readFileSync(file, "utf8")) as Partial<StoredPreferences>;
-		return projectPreferences({ appUpdateSkipThrough: null, ...DEFAULTS, ...stored, sidebarSort: sidebarSort(stored.sidebarSort), statusBar: normalizeStatusBar(stored.statusBar), sendCrashReports: stored.sendCrashReports !== false, expiredSignInsShown: signInKeys(stored.expiredSignInsShown), ...colorThemes(stored) });
+		return projectPreferences({ appUpdateSkipThrough: null, ...DEFAULTS, ...stored, preferredEditor: isEditorId(stored.preferredEditor) ? stored.preferredEditor : null, sidebarSort: sidebarSort(stored.sidebarSort), statusBar: normalizeStatusBar(stored.statusBar), sendCrashReports: stored.sendCrashReports !== false, expiredSignInsShown: signInKeys(stored.expiredSignInsShown), ...colorThemes(stored) });
 	} catch (error) {
 		// No preferences file yet: a fresh profile, so the new-user approval default is still to run.
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { appUpdateSkipThrough: null, ...DEFAULTS, setupCompleted: false, newUserApproval: "pending" };
@@ -116,6 +118,7 @@ export function setPrefs(patch: Partial<StoredPreferences>): StoredPreferences {
 		...current,
 		...projectPreferences(patch),
 		sidebarSort: sidebarSort(patch.sidebarSort === undefined ? current.sidebarSort : patch.sidebarSort),
+		preferredEditor: patch.preferredEditor === undefined ? current.preferredEditor : (isEditorId(patch.preferredEditor) ? patch.preferredEditor : null),
 		statusBar: normalizeStatusBar(patch.statusBar === undefined ? current.statusBar : patch.statusBar),
 		textScale: Math.min(130, Math.max(90, patch.textScale ?? current.textScale)),
 		sendCrashReports: typeof patch.sendCrashReports === "boolean" ? patch.sendCrashReports : current.sendCrashReports,

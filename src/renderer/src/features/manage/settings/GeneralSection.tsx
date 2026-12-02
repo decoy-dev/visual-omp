@@ -1,4 +1,5 @@
 import type { AppPreferences } from "@shared/ipc";
+import { editorName, isEditorId } from "@shared/editors";
 import { compactAtValue, formatCompactAt } from "@shared/compaction";
 import type { ApprovalMode } from "@shared/contracts/config";
 import { useDeferredTranslation } from "@/i18n";
@@ -23,6 +24,7 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 	const { t } = useDeferredTranslation("settings");
 	const omp = useOmpSettings(projectPath, scope);
 	const approval = useResource(() => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
+	const editors = useResource(() => window.vomp.invoke("app:editors"), []);
 	const prefs = useApp(state => state.prefs);
 	const setPrefs = useApp(state => state.setPrefs);
 	const systemFolder = useApp(state => state.defaultChatFolder);
@@ -98,6 +100,30 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 									{t("general.newChatFolder.choose")}
 								</Button>
 							</div>
+						}
+					/>
+				)}
+				{prefs && (
+					<SettingRow
+						label={t("general.editor.label")}
+						description={t("general.editor.description")}
+						control={
+							<Select
+								aria-label={t("general.editor.label")}
+								value={prefs.preferredEditor ?? "system"}
+								onValueChange={value => void setPrefs({ preferredEditor: value === "system" ? null : isEditorId(value) ? value : null })}
+								className="w-52"
+							>
+								<SelectItem value="system">{t("general.editor.system")}</SelectItem>
+								{(editors.data ?? []).map(editor => (
+									<SelectItem key={editor.id} value={editor.id}>{editor.name}</SelectItem>
+								))}
+								{prefs.preferredEditor && !(editors.data ?? []).some(editor => editor.id === prefs.preferredEditor) && (
+									<SelectItem value={prefs.preferredEditor}>
+										{t("general.editor.missing", { name: editorName(prefs.preferredEditor) })}
+									</SelectItem>
+								)}
+							</Select>
 						}
 					/>
 				)}

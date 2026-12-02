@@ -1,15 +1,17 @@
-import { ArrowSquareOut, At, Copy, DownloadSimple, File, FolderSimpleDashed, GitDiff, Image, MonitorPlay } from "@phosphor-icons/react";
+import { ArrowSquareOut, At, CodeSimple, Copy, DownloadSimple, File, FolderSimpleDashed, GitDiff, Image, MonitorPlay } from "@phosphor-icons/react";
+import { editorName } from "@shared/editors";
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useHomeDir } from "../features/projects/folders/homeDir";
+import { useApp } from "../state/app";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "./Menu";
 import { revealLabel, runContextAction, type ContextScope } from "./contextActions";
 import { contextActionIds, contextPath, type ContextActionId, type ContextTarget } from "./contextTargets";
 import { selectionContainsTarget } from "./contextSelection";
 
-const icons = { openBrowser: ArrowSquareOut, openPreview: MonitorPlay, copyLink: Copy, open: File, changes: GitDiff, openDefault: ArrowSquareOut, reveal: FolderSimpleDashed, copyPath: Copy, copyRelative: Copy, mention: At, copyImage: Image, saveImage: DownloadSimple };
-const labels: Record<ContextActionId, string> = { openBrowser: "context.openBrowser", openPreview: "context.openPreview", copyLink: "context.copyLink", open: "files.open", changes: "context.changes", openDefault: "outputs.openDefault", reveal: "files.reveal", copyPath: "files.copyPath", copyRelative: "context.copyRelative", mention: "files.mention", copyImage: "context.copyImage", saveImage: "context.saveImage" };
+const icons = { openBrowser: ArrowSquareOut, openPreview: MonitorPlay, copyLink: Copy, open: File, changes: GitDiff, openEditor: CodeSimple, openDefault: ArrowSquareOut, reveal: FolderSimpleDashed, copyPath: Copy, copyRelative: Copy, mention: At, copyImage: Image, saveImage: DownloadSimple };
+const labels: Record<ContextActionId, string> = { openBrowser: "context.openBrowser", openPreview: "context.openPreview", copyLink: "context.copyLink", open: "files.open", changes: "context.changes", openEditor: "context.openInEditor", openDefault: "outputs.openDefault", reveal: "files.reveal", copyPath: "files.copyPath", copyRelative: "context.copyRelative", mention: "files.mention", copyImage: "context.copyImage", saveImage: "context.saveImage" };
 
 /** Identify only actionable content. Ordinary text keeps Electron's selection menu. */
 export function targetAt(element: Element, scope: ContextScope, home: string | null): ContextTarget | null {
@@ -31,6 +33,7 @@ export function targetAt(element: Element, scope: ContextScope, home: string | n
 export function TargetContextMenu({ children, projectPath, tabId, target, onShowChanges }: ContextScope & { children: ReactNode; target?: ContextTarget; onShowChanges?(path: string): void }) {
 	const { t } = useTranslation("panes");
 	const home = useHomeDir();
+	const preferredEditor = useApp(state => state.prefs?.preferredEditor ?? null);
 	const trigger = useRef<HTMLSpanElement>(null);
 	const origin = useRef<HTMLElement | null>(null);
 	const menuOpen = useRef(false);
@@ -64,10 +67,16 @@ export function TargetContextMenu({ children, projectPath, tabId, target, onShow
 				<ContextMenuTrigger ref={trigger} className="hidden" aria-hidden />
 			</div>
 			<ContextMenuContent className="w-60 max-w-[calc(100vw-16px)]" style={{ minWidth: "min(12.5rem, calc(100vw - 16px))" }} onCloseAutoFocus={event => { event.preventDefault(); if (!menuOpen.current) origin.current?.focus({ preventScroll: true }); }}>
-				{selection && contextActionIds(selection.target, selection.scope.projectPath).map((id, index) => {
+				{selection && contextActionIds(selection.target, selection.scope.projectPath, preferredEditor).map((id, index) => {
 					const chosen = selection.target;
 					const Icon = icons[id];
-					let label = id === "reveal" ? revealLabel(t) : id === "mention" ? t("context.mention") : t(labels[id]);
+					let label = id === "reveal"
+						? revealLabel(t)
+						: id === "openEditor" && preferredEditor
+							? t("context.openInEditor", { editor: editorName(preferredEditor) })
+							: id === "mention"
+								? t("context.mention")
+								: t(labels[id]);
 					if (chosen.kind === "folder") {
 						if (id === "open") label = t("context.openFolder");
 						if (id === "reveal") label = t(window.vomp.platform === "darwin" ? "files.revealFolderMac" : "files.revealFolder");

@@ -19,6 +19,7 @@ import type { StatusBarPreference } from "./statusBar";
 import type { CustomTheme } from "./themes";
 import type { CompactCompletionDiagnostic } from "./completion-diagnostics";
 import type { ScheduledPrompt } from "./contracts/native";
+import type { DetectedEditor, EditorId } from "./editors";
 import type { SavedToolOutput } from "./session-output";
 
 export type Platform = "darwin" | "win32" | "linux";
@@ -284,6 +285,8 @@ export interface AppPreferences {
 	expiredSignInsShown: string[];
 	/** Folder that New chat and Home start chats in; null uses omp's unscoped folder (`defaultChatFolder`). */
 	newChatFolder: string | null;
+	/** Allowlisted code editor for "Open in editor" actions; null uses the system default app. */
+	preferredEditor: EditorId | null;
 }
 
 /** Unopened chat results, including other chats in a focused window (DESIGN §4.22). */
@@ -313,6 +316,10 @@ export interface IpcInvokeMap {
 	"app:showItem": { args: [path: string]; result: void };
 	/** Open a local regular file, confirming non-previewable files; browser targets accept HTML only. */
 	"app:openFile": { args: [path: string, target?: "browser"]; result: void };
+	/** Installed allowlisted code editors available on this machine. */
+	"app:editors": { args: []; result: DetectedEditor[] };
+	/** Open a local regular file in the preferred (or explicit allowlisted) code editor, optionally at a 1-based line. */
+	"app:openInEditor": { args: [path: string, line?: number, editorId?: EditorId | null]; result: void };
 	/** Fetch a user-approved remote Markdown image over HTTP(S) without renderer session state. */
 	"app:fetchRemoteImage": { args: [url: string]; result: { bytes: Uint8Array; mimeType: string } };
 	/** Renderer-rasterized PNG data only; no network requests are made by main. */

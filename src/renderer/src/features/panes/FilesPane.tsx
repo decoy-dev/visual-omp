@@ -3,7 +3,8 @@
  * syntax colors, inline images, PDFs and folder listings. A tab can show any path, inside the project
  * or not. ⌘click or right-click → "Mention in chat" puts `@path` in the composer of the focused chat.
  */
-import { ArrowSquareOut, ArrowsClockwise, CaretRight, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
+import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
+import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,6 +29,8 @@ import {
 } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
 import { copyText, mentionInChat, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
+import { openInPreferredEditor } from "../../ui/openEditor";
+import { useApp } from "../../state/app";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { errorText } from "../extensions/format";
 import { useHomeDir } from "../projects/folders/homeDir";
@@ -389,6 +392,8 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 	const html = file && !error && HTML_EXT.test(path);
 	// A file too large to show whole is not copied, since the copy would silently miss its end.
 	const wholeText = file && !error && content.kind === "text" && !content.truncated ? content.text : null;
+	const preferredEditor = useApp(state => state.prefs?.preferredEditor ?? null);
+	const showEditorButton = file && !error && content.kind === "text" && preferredEditor !== null;
 	// Inside the project the tree's menu has Show in folder; outside it, the viewer offers it.
 	const outside = relativePath(projectPath, path, canonicalProjectPath, window.vomp?.platform) === path;
 	const reveal = () => void window.vomp.invoke("app:showItem", path);
@@ -419,7 +424,10 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 					/>
 				)}
 				{wholeText !== null && <IconButton size="sm" label={t("files.copyText")} icon={<Copy />} onClick={() => void copyText(wholeText, t("files.textCopied"))} />}
-				{file && (OPENABLE_EXT.test(path) || playable) && (
+				{showEditorButton && (
+					<IconButton size="sm" label={t("context.openInEditor", { editor: editorName(preferredEditor) })} icon={<CodeSimple />} onClick={() => openInPreferredEditor(path, undefined, t)} />
+				)}
+				{file && !showEditorButton && (OPENABLE_EXT.test(path) || playable) && (
 					<IconButton size="sm" label={t("outputs.openDefault")} icon={<ArrowSquareOut />} onClick={() => openWithDefaultApp(path, t)} />
 				)}
 				{file && outside && <IconButton size="sm" label={revealLabel(t)} icon={<FolderSimpleDashed />} onClick={reveal} />}

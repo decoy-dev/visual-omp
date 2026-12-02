@@ -1,3 +1,4 @@
+import type { EditorId } from "@shared/editors";
 import { resolveOutputPath, type OutputContext } from "../features/panes/derive";
 
 export type ContextTarget =
@@ -53,11 +54,20 @@ export function localPreviewUrl(url: string): boolean {
 	} catch { return false; }
 }
 
-export type ContextActionId = "openBrowser" | "openPreview" | "copyLink" | "open" | "changes" | "openDefault" | "reveal" | "copyPath" | "copyRelative" | "mention" | "copyImage" | "saveImage";
+export type ContextActionId = "openBrowser" | "openPreview" | "copyLink" | "open" | "changes" | "openEditor" | "openDefault" | "reveal" | "copyPath" | "copyRelative" | "mention" | "copyImage" | "saveImage";
 
 /** Item order is shared by transcript targets, pane rows and viewers. */
-export function contextActionIds(target: ContextTarget, project: string | null): ContextActionId[] {
+export function contextActionIds(target: ContextTarget, project: string | null, preferredEditor: EditorId | null = null): ContextActionId[] {
 	if (target.kind === "link") return ["openBrowser", ...(project && localPreviewUrl(target.url) ? ["openPreview" as const] : []), "copyLink"];
 	if (target.kind === "image") return ["copyImage", "saveImage", ...(target.path ? ["openDefault", "reveal", "copyPath"] as const : [])];
-	return ["open", ...(target.changes ? ["changes" as const] : []), ...(target.kind === "file" ? ["openDefault" as const] : []), "reveal", "copyPath", ...(projectRelativePath(project, target.path) !== null ? ["copyRelative" as const] : []), ...(project ? ["mention" as const] : [])];
+	return [
+		"open",
+		...(target.changes ? ["changes" as const] : []),
+		...(target.kind === "file" && preferredEditor ? ["openEditor" as const] : []),
+		...(target.kind === "file" ? ["openDefault" as const] : []),
+		"reveal",
+		"copyPath",
+		...(projectRelativePath(project, target.path) !== null ? ["copyRelative" as const] : []),
+		...(project ? ["mention" as const] : []),
+	];
 }

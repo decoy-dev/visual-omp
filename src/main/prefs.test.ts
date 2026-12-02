@@ -311,3 +311,20 @@ describe("project identity migration", () => {
 		} finally { vi.unstubAllGlobals(); }
 	});
 });
+
+describe("preferred code editor preference", () => {
+	it("defaults to null, persists allowlisted editors, and resets unknown values to null", async () => {
+		const { getPrefs, setPrefs, flushPrefs } = await import("./prefs");
+		expect(getPrefs().preferredEditor).toBeNull();
+
+		setPrefs({ preferredEditor: "cursor" });
+		expect(getPrefs().preferredEditor).toBe("cursor");
+		await flushPrefs();
+		vi.resetModules();
+		expect((await import("./prefs")).getPrefs().preferredEditor).toBe("cursor");
+
+		fake.contents = JSON.stringify({ preferredEditor: "malicious-shell" });
+		vi.resetModules();
+		expect((await import("./prefs")).getPrefs().preferredEditor).toBeNull();
+	});
+});
