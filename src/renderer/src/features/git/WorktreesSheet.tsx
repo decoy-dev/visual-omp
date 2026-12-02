@@ -216,6 +216,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 	}, [list, tabs, terminals, inFlightHandoffs, unresolvedPaths]);
 
 	const openCopyChat = async (wt: GitWorktree) => {
+		if (removingRef.current) return;
 		const usage = usageByPath.get(wt.path);
 		const firstTab = usage?.openTabs[0];
 		if (firstTab) {
@@ -228,6 +229,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 	};
 
 	const createCopy = async () => {
+		if (removingRef.current) return;
 		const root = main && !main.bare ? main.path : queryCwd;
 		if (!root || creating) return;
 		setCreating(true);
@@ -362,18 +364,28 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 				return;
 			}
 
+			// Resolve sidebar project registrations before deleting the folder so symlink/junction aliases
+			// targeting the removed copy still exist on disk and resolve to their canonical path.
+			const preDeleteApp = useApp.getState();
+			const preDeleteTrackedPaths = [
+				wt.path,
+				...preDeleteApp.projects.map(project => project.path),
+				...(preDeleteApp.prefs?.extraProjects ?? []),
+				...(preDeleteApp.activeProject ? [preDeleteApp.activeProject] : []),
+			];
+			await resolveIntoCache(preDeleteTrackedPaths, cache);
+
 			const force = worktreeNeedsForce(wt);
 			await window.vomp.invoke("git:worktreeRemove", targetCwd, wt.path, force);
 
 			// Clean up sidebar registrations for the removed worktree (and any subfolder projects inside it).
 			const latestApp = useApp.getState();
 			const trackedPaths = [
-				wt.path,
+				...preDeleteTrackedPaths,
 				...latestApp.projects.map(project => project.path),
 				...(latestApp.prefs?.extraProjects ?? []),
 				...(latestApp.activeProject ? [latestApp.activeProject] : []),
 			];
-			await resolveIntoCache(trackedPaths, cache);
 			const wtCanon = cache.canonical.get(wt.path) ?? null;
 			for (const candidate of new Set(trackedPaths)) {
 				if (isPathInsideWorktree(candidate, wt.path, platform, cache.canonical.get(candidate), wtCanon)) {
@@ -397,7 +409,10 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 				refreshGit(fallbackMain, { pr: true });
 				await load(fallbackMain);
 			} else {
-				await load(targetCwd);
+				const surviving = linked.find(entry => entry.path !== wt.path && !entry.prunable)?.path ?? null;
+				const nextCwd = surviving ?? (!isPathInsideWorktree(targetCwd, wt.path, platform, cache.canonical.get(targetCwd), wtCanon) ? targetCwd : null);
+				setQueryCwd(nextCwd);
+				if (nextCwd) await load(nextCwd);
 			}
 		} catch (err) {
 			toast({ tone: "err", message: t("worktrees.removeFailed"), description: errorText(err) });
@@ -497,7 +512,13 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 												onClick={() => void window.vomp.invoke("app:showItem", main.path)}
 											/>
 											{!main.isCurrent && (
-												<Button size="sm" variant="secondary" icon={<ChatCenteredDots />} onClick={() => void openCopyChat(main)}>
+												<Button
+													size="sm"
+													variant="secondary"
+													icon={<ChatCenteredDots />}
+													disabled={removingPath !== null}
+													onClick={() => void openCopyChat(main)}
+												>
 													{(usageByPath.get(main.path)?.openTabs.length ?? 0) > 0
 														? t("worktrees.openChat")
 														: t("worktrees.newChat")}

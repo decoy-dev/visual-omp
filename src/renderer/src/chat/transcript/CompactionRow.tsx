@@ -12,22 +12,29 @@ import { TranscriptTime } from "./TranscriptTime";
  * document omp now continues from, which omp keeps in this chat, with Copy. A handoff that arrives while the chat
  * is open starts open, so the person who ran /handoff sees the result; summaries start closed.
  */
-export function CompactionRow({ entry, arrived = false, forceOpen = false }: { entry: CompactionEntry; arrived?: boolean; forceOpen?: boolean }): ReactNode {
+export function CompactionRow({ entry, arrived = false, forceOpen = false, forceOpenNonce = 0 }: { entry: CompactionEntry; arrived?: boolean; forceOpen?: boolean; forceOpenNonce?: number }): ReactNode {
 	const { t } = useTranslation("chat");
 	const kind = entry.method === "handoff" ? "handoff" : "summary";
 	const [open, setOpen] = useState(arrived && kind === "handoff");
-	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
-	if (forcedState.active !== forceOpen) {
-		setForcedState({ active: forceOpen, collapsed: false });
+	const [forcedState, setForcedState] = useState<{ active: boolean; nonce: number; collapsed: boolean; wasForced: boolean }>({
+		active: forceOpen,
+		nonce: forceOpenNonce,
+		collapsed: false,
+		wasForced: false,
+	});
+	if (forcedState.active !== forceOpen || (forceOpen && forcedState.nonce !== forceOpenNonce)) {
+		const previouslyForced = forcedState.active && !forcedState.collapsed && !open;
+		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: !forceOpen && previouslyForced });
 	}
 	const expanded = open || (forceOpen && !forcedState.collapsed);
+	const instant = !open && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
 	const toggle = () => {
 		if (expanded) {
 			setOpen(false);
-			if (forceOpen) setForcedState({ active: true, collapsed: true });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: forceOpen, wasForced: false });
 		} else {
 			setOpen(true);
-			if (forceOpen) setForcedState({ active: true, collapsed: false });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: false });
 		}
 	};
 	const summary = entry.summary.trim();
@@ -53,7 +60,7 @@ export function CompactionRow({ entry, arrived = false, forceOpen = false }: { e
 				)}
 				<span className="h-px flex-1 bg-border" />
 			</div>
-			<Expand open={expanded && !!summary} instant={forceOpen && !open && !forcedState.collapsed} id={panel}>
+			<Expand open={expanded && !!summary} instant={instant} id={panel}>
 				<div className="mt-1 mb-2 flex flex-col gap-3 rounded-lg border border-border bg-inset px-4 py-3">
 					<div className="flex items-start gap-3">
 						<p className="flex-1 text-sm text-fg-muted">{t(`compaction.${kind}.explain`)}</p>

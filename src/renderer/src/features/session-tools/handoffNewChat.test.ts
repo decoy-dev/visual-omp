@@ -6,7 +6,7 @@ import { useComposerDrafts } from "../../chat/composer/drafts";
 import type * as ShellHooks from "../../shell/hooks";
 import type { SessionController, SessionView } from "../../state/session";
 import { LargeHandoffRow, useLargeHandoffs } from "./largeHandoff";
-import { canHandoffToNewChat, startHandoffToNewChat } from "./handoffNewChat";
+import { canHandoffToNewChat, isLiveHandoffRunning, startHandoffToNewChat } from "./handoffNewChat";
 import { TextActionSheet } from "./ModeSheets";
 import "../../i18n";
 
@@ -340,5 +340,107 @@ describe("continue in new chat with handoff", () => {
 		push({ mode: "exited", host: { hostId: "h1", generation: 1, phase: "exited", sessionFile: "/sessions/source.jsonl" } as SessionView["host"] });
 		await rejection;
 		expect(app.state.newChat).not.toHaveBeenCalled();
+	});
+
+	it("blocks starting, restarting, or unsynced live hosts and settles promptly when an aborted /handoff finishes without committing", async () => {
+		const userEntry = { type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hello", timestamp: 1 } };
+		const header = { type: "session", id: "source", timestamp: "2026-12-01T10:00:00Z", cwd: "/projects/demo" };
+
+		const starting = makeSession({ mode: "starting", host: { hostId: "h1", generation: 1, phase: "starting", sessionFile: "/sessions/source.jsonl" } as SessionView["host"] });
+		expect(canHandoffToNewChat(starting.session)).toEqual({ ok: false, reasonKey: "busy" });
+
+		const restarting = makeSession({ mode: "live", host: { hostId: "h1", generation: 1, phase: "restarting", sessionFile: "/sessions/source.jsonl" } as SessionView["host"] });
+		expect(canHandoffToNewChat(restarting.session)).toEqual({ ok: false, reasonKey: "busy" });
+
+		const syncing = makeSession({
+			mode: "live",
+			host: { hostId: "h1", generation: 1, phase: "live", sessionFile: "/sessions/source.jsonl" } as SessionView["host"],
+			guest: { phase: "connecting", header: null, entries: [] } as unknown as SessionView["guest"],
+		});
+		expect(canHandoffToNewChat(syncing.session)).toEqual({ ok: false, reasonKey: "busy" });
+
+		// Live host starts working then returns to idle without committing a handoff entry (e.g. aborted or provider error).
+		const { session, push } = makeSession({
+			mode: "live",
+			host: { hostId: "h1", generation: 1, phase: "live", sessionFile: "/sessions/source.jsonl" } as SessionView["host"],
+			guest: { phase: "live", header, entries: [userEntry] } as unknown as SessionView["guest"],
+		});
+		const pending = startHandoffToNewChat(session, "", 60_000, 30);
+		const rejection = expect(pending).rejects.toThrow("without writing a handoff");
+		await flush();
+		push({ working: true });
+		push({ working: false });
+		await rejection;
+		// Active lock cleared promptly so retry is allowed immediately.
+		expect(canHandoffToNewChat(session)).toEqual({ ok: true });
+	});
+
+	it("waits for a synced live snapshot across reconnects during settling before succeeding, failing idle, or hitting the overall timeout", async () => {
+		const userEntry = { type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hello", timestamp: 1 } };
+		const header = { type: "session", id: "source", timestamp: "2026-12-01T10:00:00Z", cwd: "/projects/demo" };
+		const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+		// Case 1: reconnect during settling followed by a committed handoff entry succeeds cleanly.
+		invoke.mockResolvedValueOnce({ file: "/sessions/source/handoff-resync.md" });
+		const committed = makeSession({
+			mode: "live",
+			host: { hostId: "h1", generation: 1, phase: "live", sessionFile: "/sessions/source.jsonl" } as SessionView["host"],
+			guest: { phase: "live", header, entries: [userEntry] } as unknown as SessionView["guest"],
+		});
+		const p1 = startHandoffToNewChat(committed.session, "", 60_000, 25);
+		await flush();
+		committed.push({ working: true });
+		committed.push({ working: false });
+		committed.push({ guest: { phase: "connecting", header: null, entries: [] } as unknown as SessionView["guest"] });
+		// Stay disconnected well past settleMs; must not prematurely reject while unsynced.
+		await sleep(60);
+		expect(canHandoffToNewChat(committed.session)).toEqual({ ok: false, reasonKey: "alreadyRunning" });
+		committed.push({
+			guest: {
+				phase: "live",
+				header,
+				entries: [
+					userEntry,
+					{ type: "compaction", id: "cmp-resync", parentId: "u1", timestamp: "2026-12-01T10:06:00Z", method: "handoff", summary: "# Resynced handoff" },
+				],
+			} as unknown as SessionView["guest"],
+		});
+		await p1;
+		expect(invoke).toHaveBeenCalledWith("sessions:exportHandoff", "/sessions/source.jsonl", "/projects/demo", "cmp-resync");
+		expect(useComposerDrafts.getState().drafts.destination).toBe('@"/sessions/source/handoff-resync.md"\n\n');
+
+		// Case 2: reconnect during settling followed by synced idle without a commit rejects once confirmed synced.
+		const idleAfterResync = makeSession({
+			mode: "live",
+			host: { hostId: "h1", generation: 1, phase: "live", sessionFile: "/sessions/source.jsonl" } as SessionView["host"],
+			guest: { phase: "live", header, entries: [userEntry] } as unknown as SessionView["guest"],
+		});
+		const p2 = startHandoffToNewChat(idleAfterResync.session, "", 60_000, 25);
+		const r2 = expect(p2).rejects.toThrow("without writing a handoff");
+		await flush();
+		idleAfterResync.push({ working: true });
+		idleAfterResync.push({ working: false });
+		idleAfterResync.push({ guest: { phase: "connecting", header: null, entries: [] } as unknown as SessionView["guest"] });
+		await sleep(60);
+		expect(canHandoffToNewChat(idleAfterResync.session)).toEqual({ ok: false, reasonKey: "alreadyRunning" });
+		idleAfterResync.push({ guest: { phase: "live", header, entries: [userEntry] } as unknown as SessionView["guest"] });
+		await r2;
+		expect(canHandoffToNewChat(idleAfterResync.session)).toEqual({ ok: true });
+
+		// Case 3: staying disconnected past the overall timeout still times out cleanly.
+		const neverResyncs = makeSession({
+			mode: "live",
+			host: { hostId: "h1", generation: 1, phase: "live", sessionFile: "/sessions/source.jsonl" } as SessionView["host"],
+			guest: { phase: "live", header, entries: [userEntry] } as unknown as SessionView["guest"],
+		});
+		const p3 = startHandoffToNewChat(neverResyncs.session, "", 55, 15);
+		const r3 = expect(p3).rejects.toThrow("within ten minutes");
+		await flush();
+		neverResyncs.push({ working: true });
+		neverResyncs.push({ working: false });
+		neverResyncs.push({ guest: { phase: "connecting", header: null, entries: [] } as unknown as SessionView["guest"] });
+		await r3;
+		expect(isLiveHandoffRunning(neverResyncs.session.tabId)).toBe(false);
+		expect(canHandoffToNewChat(neverResyncs.session)).toEqual({ ok: false, reasonKey: "busy" });
 	});
 });

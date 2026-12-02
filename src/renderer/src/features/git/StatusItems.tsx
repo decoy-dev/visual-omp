@@ -1,6 +1,6 @@
 import type { GhCheck, GitBranches, GitStatus, GitWorktree } from "@shared/contracts/git";
 import { ArrowSquareOut, ArrowsClockwise, CopySimple, FolderSimple, GitBranch, GitCommit, GitPullRequest, Wrench } from "@phosphor-icons/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneProps } from "@/registry/slots";
 import { useApp } from "@/state/app";
@@ -107,6 +107,12 @@ export function BranchItem({ projectPath }: PaneProps) {
 	const [branches, setBranches] = useState<GitBranches | null>(null);
 	const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
 	const [newBranchOpen, setNewBranchOpen] = useState(false);
+	const menuReqSeq = useRef(0);
+	useEffect(() => {
+		menuReqSeq.current += 1;
+		setBranches(null);
+		setWorktrees(null);
+	}, [projectPath]);
 	if (!projectPath || !git) return null;
 	const cwd = projectPath;
 	const openSheet = useApp.getState().openSheet;
@@ -157,8 +163,15 @@ export function BranchItem({ projectPath }: PaneProps) {
 			<Menu
 				onOpenChange={open => {
 					if (open) {
-						void window.vomp.invoke("git:branches", cwd).then(setBranches, () => setBranches(null));
-						void window.vomp.invoke("git:worktrees", cwd).then(setWorktrees, () => setWorktrees(null));
+						const seq = ++menuReqSeq.current;
+						void window.vomp.invoke("git:branches", cwd).then(
+							next => { if (menuReqSeq.current === seq) setBranches(next); },
+							() => { if (menuReqSeq.current === seq) setBranches(null); },
+						);
+						void window.vomp.invoke("git:worktrees", cwd).then(
+							next => { if (menuReqSeq.current === seq) setWorktrees(next); },
+							() => { if (menuReqSeq.current === seq) setWorktrees(null); },
+						);
 					}
 				}}
 			>

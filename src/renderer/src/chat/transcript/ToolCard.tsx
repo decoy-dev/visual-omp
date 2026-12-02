@@ -90,6 +90,8 @@ export interface ToolCardProps {
 	completedAt?: TranscriptTimestamp;
 	/** Temporarily expand while Find in chat targets this tool call. */
 	forceOpen?: boolean;
+	/** Monotonic jump counter so repeated jumps re-reveal a manually collapsed card. */
+	forceOpenNonce?: number;
 	/** Highlight as the active Find in chat match. */
 	findActive?: boolean;
 }
@@ -117,18 +119,26 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 	const tc = useTranslation("chat").t;
 	const [open, setOpen] = useState(props.verbose);
 	const forceOpen = Boolean(props.forceOpen);
-	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
-	if (forcedState.active !== forceOpen) {
-		setForcedState({ active: forceOpen, collapsed: false });
+	const forceOpenNonce = props.forceOpenNonce ?? 0;
+	const [forcedState, setForcedState] = useState<{ active: boolean; nonce: number; collapsed: boolean; wasForced: boolean }>({
+		active: forceOpen,
+		nonce: forceOpenNonce,
+		collapsed: false,
+		wasForced: false,
+	});
+	if (forcedState.active !== forceOpen || (forceOpen && forcedState.nonce !== forceOpenNonce)) {
+		const previouslyForced = forcedState.active && !forcedState.collapsed && !open;
+		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: !forceOpen && previouslyForced });
 	}
 	const shown = open || (forceOpen && !forcedState.collapsed);
+	const instant = !open && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
 	const toggleOpen = () => {
 		if (shown) {
 			setOpen(false);
-			if (forceOpen) setForcedState({ active: true, collapsed: true });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: forceOpen, wasForced: false });
 		} else {
 			setOpen(true);
-			if (forceOpen) setForcedState({ active: true, collapsed: false });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: false });
 		}
 	};
 	const [focused, setFocused] = useState(false);
@@ -215,12 +225,12 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 				</div>
 			</div>
 			{progress && !shown && <div className="pl-6.5"><McpProgressLine value={progress} /></div>}
-			<Expand open={tail.length > 0 && !shown} instant={forceOpen && !open && !forcedState.collapsed} className="pb-1.5 pl-6.5">
+			<Expand open={tail.length > 0 && !shown} instant={instant} className="pb-1.5 pl-6.5">
 				<pre className="selectable max-h-24 overflow-hidden rounded-md bg-inset px-3 py-2 font-mono text-code whitespace-pre-wrap text-fg-muted">
 					{tail.length > 1200 ? `…${tail.slice(-1200)}` : tail}
 				</pre>
 			</Expand>
-			<Expand open={shown} instant={forceOpen && !open && !forcedState.collapsed} className="selectable pt-1 pb-3 pl-6.5">
+			<Expand open={shown} instant={instant} className="selectable pt-1 pb-3 pl-6.5">
 				{props.completedAt ? <div className="mb-2"><TranscriptTime timestamp={props.completedAt} label={tc("timestamp.finished")} /></div> : null}
 				{call.intent && <p className="mb-2 text-sm text-fg-muted">{call.intent}</p>}
 				{recovered.needed && recovered.status !== "ready" && (

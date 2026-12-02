@@ -402,7 +402,7 @@ export async function worktreeRemove(
 	cwd: string,
 	targetPath: string,
 	force = false,
-	suspendWatch?: (worktreePath: string, reservedKeys: ReadonlySet<string>) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
+	suspendWatch?: (worktreePath: string, reservedKeys: ReadonlySet<string>, reservationToken: symbol) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
 	assertIdle?: (worktreePath: string, reservedKeys: ReadonlySet<string>) => void | Promise<void>,
 ): Promise<void> {
 	if (typeof targetPath !== "string" || !targetPath.trim()) {
@@ -444,15 +444,19 @@ export async function worktreeRemove(
 		await assertIdle?.(entry.path, reservation.keys);
 		const main = list.find(item => item.isMain);
 		const runCwd = main?.path ?? root;
-		suspended = await suspendWatch?.(entry.path, reservation.keys);
+		suspended = await suspendWatch?.(entry.path, reservation.keys, reservation.token);
 		await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
 		removed = true;
 		suspended?.discard();
 	} finally {
-		// Release the removal reservation before restoring watchers so failed removals can re-attach watchRepo cleanly.
-		reservation.release();
-		if (!removed && suspended) {
-			await suspended.restore().catch(() => {});
+		// Hold the reservation until suspended watchers finish restoring (exempting only our own token)
+		// so a concurrent removal cannot preempt watcher restoration and drop subscriptions.
+		try {
+			if (!removed && suspended) {
+				await suspended.restore().catch(() => {});
+			}
+		} finally {
+			reservation.release();
 		}
 	}
 }

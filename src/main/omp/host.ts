@@ -149,6 +149,7 @@ export class SessionHost {
 	#startupResumeFileMissing = false;
 	#captureStartupNotices = true;
 	#recapIdentity: string | null = null;
+	#latestScheduledSnapshot: { generation: number; sessionId: string | null; prompts: NonNullable<HostState["scheduledPrompts"]>; total: number } | null = null;
 	#confirmingWorktree = false;
 	#worktreeDecision: Promise<void> | null = null;
 	#polling = false;
@@ -274,19 +275,18 @@ export class SessionHost {
 					patch.ompVersion = snapshot.ompVersion;
 				}
 				if (snapshot.scheduledPrompts !== undefined) {
-					const previous = this.state.scheduledPrompts;
 					const next = snapshot.scheduledPrompts;
 					const nextTotal = Math.max(next.length, snapshot.scheduledPromptsTotal ?? next.length);
-					const unchanged = previous !== undefined
-						&& this.state.scheduledPromptsTotal === nextTotal
-						&& previous.length === next.length
-						&& previous.every((item, index) => {
-							const other = next[index]!;
-							return item.id === other.id && item.text === other.text && item.dueAt === other.dueAt && item.createdAt === other.createdAt;
-						});
-					if (!unchanged) {
-						patch.scheduledPrompts = next;
-						patch.scheduledPromptsTotal = nextTotal;
+					const snapshotSessionId = snapshot.location?.sessionId ?? null;
+					this.#latestScheduledSnapshot = {
+						generation: snapshot.asyncJobsGeneration,
+						sessionId: snapshotSessionId,
+						prompts: next,
+						total: nextTotal,
+					};
+					const sameSession = !snapshotSessionId || !this.state.sessionId || snapshotSessionId === this.state.sessionId;
+					if (sameSession) {
+						Object.assign(patch, this.#scheduledPromptsPatch(next, nextTotal));
 					}
 				}
 				if (Object.keys(patch).length > 0) this.#update(patch);
@@ -1643,6 +1643,7 @@ export class SessionHost {
 						const recovery = this.#tspRoomRecovery;
 						this.#tspRoomRecovery = null;
 						this.#collabIdentity = { instanceId: host.instanceId, pid: host.pid, sessionId: host.sessionId };
+						this.#latestScheduledSnapshot = null;
 						this.#nativeBridge?.beginGeneration(this.state.generation + 1);
 						this.#update({
 							phase: "live",
@@ -1710,18 +1711,49 @@ export class SessionHost {
 		if (successor && this.#relay.hasRoom(successor)) this.#openRoom(successor);
 	}
 
+	#scheduledPromptsPatch(next: NonNullable<HostState["scheduledPrompts"]>, nextTotal: number): Partial<HostState> {
+		const previous = this.state.scheduledPrompts;
+		const unchanged = previous !== undefined
+			&& this.state.scheduledPromptsTotal === nextTotal
+			&& previous.length === next.length
+			&& previous.every((item, index) => {
+				const other = next[index]!;
+				return item.id === other.id && item.text === other.text && item.dueAt === other.dueAt && item.createdAt === other.createdAt;
+			});
+		return unchanged ? {} : { scheduledPrompts: next, scheduledPromptsTotal: nextTotal };
+	}
+
 	async #pollFocus(): Promise<void> {
 		if (!this.#pty || (!this.#tsp && !this.#debug) || this.state.phase === "exited" || this.#polling) return;
 		this.#polling = true;
 		try {
 			if (this.#tsp) this.#tspAppearanceChanged();
+			const generation = this.state.generation;
 			const location = this.#nativeBridge?.snapshot.location;
 			if (location) {
 				// omp allocates a path before its first durable write. Empty launches must not become
 				// restorable tabs merely because the extension knows that future filename.
 				const sessionFile = location.sessionFile && await stat(location.sessionFile).then(info => info.isFile(), () => false) ? location.sessionFile : null;
-				if (location.cwd !== this.state.cwd || sessionFile !== this.state.sessionFile || location.sessionId !== this.state.sessionId) {
-					this.#update({ cwd: location.cwd, sessionFile, sessionId: location.sessionId });
+				if (this.#ended || this.state.generation !== generation) return;
+				const latestLocation = this.#nativeBridge?.snapshot.location;
+				const locationUnchanged = latestLocation?.cwd === location.cwd
+					&& latestLocation.sessionFile === location.sessionFile
+					&& latestLocation.sessionId === location.sessionId;
+				if (locationUnchanged) {
+					const sessionChanged = location.sessionId !== this.state.sessionId;
+					if (location.cwd !== this.state.cwd || sessionFile !== this.state.sessionFile || sessionChanged) {
+						const patch: Partial<HostState> = { cwd: location.cwd, sessionFile, sessionId: location.sessionId };
+						if (sessionChanged) {
+							const pending = this.#latestScheduledSnapshot;
+							if (pending && pending.generation === this.state.generation && pending.sessionId === location.sessionId) {
+								Object.assign(patch, this.#scheduledPromptsPatch(pending.prompts, pending.total));
+							} else {
+								patch.scheduledPrompts = undefined;
+								patch.scheduledPromptsTotal = undefined;
+							}
+						}
+						this.#update(patch);
+					}
 				}
 			}
 			if (!this.#tsp && this.#debug) {
@@ -1752,6 +1784,7 @@ export class SessionHost {
 
 	async #onExit(exitCode: number, signal?: number): Promise<void> {
 		this.#ended = true;
+		this.#latestScheduledSnapshot = null;
 		this.#cancelTspRecovery();
 		this.#linkRetryAbort?.abort();
 		writeDiagnostic({ event: "host-exit", chatId: this.id, transport: this.#tsp ? "tsp" : "classic", exitCode, signal: signal ?? null, uptimeMs: Math.max(0, Date.now() - this.#spawnedAt) });
@@ -1859,6 +1892,7 @@ export class SessionHost {
 
 	async #cleanup(): Promise<void> {
 		this.#ended = true;
+		this.#latestScheduledSnapshot = null;
 		this.#linkRetryAbort?.abort();
 		clearTimeout(this.#tspHandshakeTimer ?? undefined);
 		this.#tspHandshakeTimer = null;

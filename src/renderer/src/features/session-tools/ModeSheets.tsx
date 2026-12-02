@@ -1,5 +1,5 @@
 /** Session mode and action dialogs, loaded on first open or in idle time (`./modes` registers them). */
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Dialog, DialogContent, Input, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
@@ -27,20 +27,24 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 	useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
 	const [value, setValue] = useState("");
 	const [busy, setBusy] = useState(false);
+	const submittingRef = useRef(false);
 	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : "compact";
 	const handoffCheck = kind === "handoff-new" ? canHandoffToNewChat(session, view) : null;
 	const submit = async () => {
+		if (submittingRef.current || busy) return;
 		if (kind === "handoff-new") {
 			const eligibility = canHandoffToNewChat(session, session.getSnapshot());
 			if (!eligibility.ok) {
 				reportFailure(new Error(t(`handoffNew.${eligibility.reasonKey ?? "empty"}`)));
 				return;
 			}
+			submittingRef.current = true;
 			const focus = value.trim();
 			close();
 			void startHandoffToNewChat(session, focus).catch(reportFailure);
 			return;
 		}
+		submittingRef.current = true;
 		setBusy(true);
 		try {
 			const command = kind === "rename" ? `/rename ${value.trim()}` : kind === "handoff" ? `/handoff${value.trim() ? ` ${value.trim()}` : ""}` : kind === "guided" ? `/guided-goal${value.trim() ? ` ${value.trim()}` : ""}` : `/compact${value.trim() ? ` ${value.trim()}` : ""}`;
@@ -57,6 +61,7 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 		} catch (error) {
 			reportFailure(error);
 		} finally {
+			submittingRef.current = false;
 			setBusy(false);
 		}
 	};
@@ -64,10 +69,10 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 		<Dialog open onOpenChange={open => !open && close()}>
 			<DialogContent title={t(`${key}.title`)} description={t(`${key}.description`)} size="md" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} disabled={handoffCheck !== null && !handoffCheck.ok} onClick={() => void submit()}>{t(`${key}.action`)}</Button></>}>
 				{kind === "rename" ? (
-					<Input autoFocus label={t("rename.label")} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => event.key === "Enter" && void submit()} />
+					<Input autoFocus label={t("rename.label")} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && !event.repeat && !busy) void submit(); }} />
 				) : (
 					<>
-						<Textarea autoFocus rows={4} label={t(`${key}.label`)} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !(handoffCheck !== null && !handoffCheck.ok)) { event.preventDefault(); void submit(); } }} />
+						<Textarea autoFocus rows={4} label={t(`${key}.label`)} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.repeat && !busy && !(handoffCheck !== null && !handoffCheck.ok)) { event.preventDefault(); void submit(); } }} />
 						{handoffCheck && !handoffCheck.ok && <p className="mt-2 text-sm text-fg-muted">{t(`handoffNew.${handoffCheck.reasonKey ?? "empty"}`)}</p>}
 					</>
 				)}

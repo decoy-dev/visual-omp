@@ -29,6 +29,7 @@ export function ToolGroup({
 	arriving = false,
 	openState,
 	forceOpen = false,
+	forceOpenNonce = 0,
 	onEngage,
 	children,
 }: {
@@ -38,17 +39,26 @@ export function ToolGroup({
 	openState?: Map<string, boolean>;
 	/** Temporarily reveal this group while Find in chat targets a step inside it. */
 	forceOpen?: boolean;
+	/** Monotonic jump counter so stepping to another match inside a collapsed group re-reveals it. */
+	forceOpenNonce?: number;
 	/** Told with the group's key when the reader starts or stops using it. */
 	onEngage?: (key: string, engaged: boolean) => void;
 	children: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation("panes");
 	const [open, setOpen] = useState(() => openState?.get(plan.key) ?? false);
-	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
-	if (forcedState.active !== forceOpen) {
-		setForcedState({ active: forceOpen, collapsed: false });
+	const [forcedState, setForcedState] = useState<{ active: boolean; nonce: number; collapsed: boolean; wasForced: boolean }>({
+		active: forceOpen,
+		nonce: forceOpenNonce,
+		collapsed: false,
+		wasForced: false,
+	});
+	if (forcedState.active !== forceOpen || (forceOpen && forcedState.nonce !== forceOpenNonce)) {
+		const previouslyForced = forcedState.active && !forcedState.collapsed && !open;
+		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: !forceOpen && previouslyForced });
 	}
 	const shown = open || (forceOpen && !forcedState.collapsed);
+	const instant = !open && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
 	const [focused, setFocused] = useState(false);
 	const engaged = open || focused;
 	useEffect(() => {
@@ -60,11 +70,11 @@ export function ToolGroup({
 		if (shown) {
 			setOpen(false);
 			openState?.delete(plan.key);
-			if (forceOpen) setForcedState({ active: true, collapsed: true });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: forceOpen, wasForced: false });
 		} else {
 			setOpen(true);
 			openState?.set(plan.key, true);
-			if (forceOpen) setForcedState({ active: true, collapsed: false });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: false });
 		}
 	};
 	const time = plan.running ? (
@@ -116,7 +126,7 @@ export function ToolGroup({
 					aria-hidden
 				/>
 			</button>
-			<Expand open={shown} instant={forceOpen && !open && !forcedState.collapsed} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
+			<Expand open={shown} instant={instant} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
 				{children}
 			</Expand>
 		</Rise>

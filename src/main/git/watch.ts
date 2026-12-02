@@ -75,16 +75,20 @@ async function flush(repo: RepoWatch, emit: (cwd: string, root: string) => void)
  * Start watching the repo containing `cwd`. `emit` fires (debounced) when the work tree, index,
  * HEAD or refs change. Ignored files are filtered out. Reference-counted per `cwd`.
  */
-export async function watchRepo(cwd: string, emit: (cwd: string, root: string) => void): Promise<void> {
+async function watchRepoInternal(
+	cwd: string,
+	emit: (cwd: string, root: string) => void,
+	exemptToken?: symbol,
+): Promise<void> {
 	if (hasActiveWorktreeRemovals()) {
 		const cwdKeys = await resolveWorktreeKeys(cwd);
-		assertWorktreeNotRemoving(cwdKeys);
+		assertWorktreeNotRemoving(cwdKeys, exemptToken);
 	}
 	const paths = await repoPaths(cwd);
 	if (!paths) throw new Error(`Not a git repository: ${cwd}`);
 	if (hasActiveWorktreeRemovals()) {
 		const rootKeys = await resolveWorktreeKeys(paths.root);
-		assertWorktreeNotRemoving(rootKeys);
+		assertWorktreeNotRemoving(rootKeys, exemptToken);
 	}
 	const existing = repos.get(paths.root);
 	if (existing) {
@@ -143,6 +147,14 @@ export async function watchRepo(cwd: string, emit: (cwd: string, root: string) =
 	if (inside(paths.root, paths.commonDir) === null) add(paths.commonDir, true);
 }
 
+/**
+ * Start watching the repo containing `cwd`. `emit` fires (debounced) when the work tree, index,
+ * HEAD or refs change. Ignored files are filtered out. Reference-counted per `cwd`.
+ */
+export function watchRepo(cwd: string, emit: (cwd: string, root: string) => void): Promise<void> {
+	return watchRepoInternal(cwd, emit);
+}
+
 export async function unwatchRepo(cwd: string): Promise<void> {
 	const paths = await repoPaths(cwd);
 	const repo = paths ? repos.get(paths.root) : [...repos.values()].find(entry => entry.cwds.has(cwd));
@@ -172,8 +184,10 @@ export async function unwatchRepo(cwd: string): Promise<void> {
 export async function suspendWatchingRoot(
 	root: string,
 	reservedKeys?: ReadonlySet<string>,
-	options?: WorktreePathOptions,
+	optionsOrToken?: (WorktreePathOptions & { exemptToken?: symbol }) | symbol,
 ): Promise<SuspendedWatch> {
+	const options = typeof optionsOrToken === "symbol" ? undefined : optionsOrToken;
+	const exemptToken = typeof optionsOrToken === "symbol" ? optionsOrToken : optionsOrToken?.exemptToken;
 	const worktreeKeys = reservedKeys ?? await resolveWorktreeKeys(root, options);
 	const saved: Array<{ cwds: Map<string, number>; emit: (cwd: string, root: string) => void }> = [];
 	for (const [key, repo] of [...repos.entries()]) {
@@ -207,7 +221,7 @@ export async function suspendWatchingRoot(
 					for (const cwd of [...entry.cwds.keys()]) {
 						while ((entry.cwds.get(cwd) ?? 0) > 0) {
 							entry.cwds.set(cwd, (entry.cwds.get(cwd) ?? 0) - 1);
-							const restored = await watchRepo(cwd, entry.emit).then(() => true, () => false);
+							const restored = await watchRepoInternal(cwd, entry.emit, exemptToken).then(() => true, () => false);
 							const remaining = entry.cwds.get(cwd) ?? 0;
 							if (restored && remaining < 0) {
 								entry.cwds.set(cwd, remaining + 1);

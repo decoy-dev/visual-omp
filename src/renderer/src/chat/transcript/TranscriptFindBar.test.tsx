@@ -161,6 +161,14 @@ describe("TranscriptBody Find in chat", () => {
 		// Clicking a Find-revealed thinking toggle collapses it immediately and leaves it collapsed after stepping away.
 		await act(async () => { matchedThought!.querySelector<HTMLButtonElement>("button")!.click(); });
 		expect(matchedThought?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+		// Pressing Enter to re-jump to the same collapsed match re-reveals it via the monotonic revealNonce.
+		await act(async () => {
+			input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		});
+		expect(matchedThought?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+		// Collapse once more and step away to verify persisted open state stayed false.
+		await act(async () => { matchedThought!.querySelector<HTMLButtonElement>("button")!.click(); });
+		expect(matchedThought?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
 
 		// Switching to Prompts with empty query jumps across all 81 prompts, and Enter / Shift+Enter cycle them.
 		await act(async () => { setInputValue(input!, ""); });

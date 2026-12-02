@@ -118,15 +118,20 @@ describe("suspendWatchingRoot concurrent unwatch reconciliation", () => {
 		const reservation = await reserveWorktreeRemoval(realRoot, { realpathFn: rp });
 		try {
 			// Canonical reservation keys suspend the alias-watched root and close its FSWatchers.
-			const suspended = await suspendWatchingRoot(realRoot, reservation.keys, { realpathFn: rp });
+			const suspended = await suspendWatchingRoot(realRoot, reservation.keys, { realpathFn: rp, exemptToken: reservation.token });
 			expect(activeWatchedRoots()).toEqual([]);
 			expect(fake.watchers.every(watcher => watcher.close.mock.calls.length >= 1)).toBe(true);
-			suspended.discard();
 
-			// Concurrent watchRepo calls on the reserved worktree reject before creating any new FSWatcher.
+			// Concurrent external watchRepo calls on the reserved worktree reject before creating any new FSWatcher.
 			const beforeCount = fake.watchers.length;
 			await expect(watchRepo(realRoot, emit)).rejects.toThrow(/being removed/i);
 			expect(fake.watchers.length).toBe(beforeCount);
+
+			// Self-restoration using the owning exemptToken succeeds while the reservation is still held.
+			await suspended.restore();
+			expect(activeWatchedRoots()).toEqual([aliasRoot]);
+			await unwatchRepo(aliasRoot);
+			expect(activeWatchedRoots()).toEqual([]);
 		} finally {
 			reservation.release();
 		}

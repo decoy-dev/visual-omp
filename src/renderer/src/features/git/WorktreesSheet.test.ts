@@ -479,4 +479,43 @@ describe("WorktreesSheet", () => {
 		expect(fake.appState.closeTab).not.toHaveBeenCalled();
 		expect(fake.invoke).not.toHaveBeenCalledWith("git:worktreeRemove", expect.anything(), expect.anything(), expect.anything());
 	});
+
+	it("resolves symlinked sidebar project paths before deletion so dangling aliases are removed and activeProject falls back", async () => {
+		let deleted = false;
+		fake.appState.activeProject = "/links/wt-dirty";
+		fake.appState.projects = [{ path: "/repo", name: "repo" }, { path: "/links/wt-dirty", name: "wt-dirty" }];
+		fake.appState.prefs = { extraProjects: ["/links/wt-dirty"] };
+		fake.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "git:worktrees") {
+				return deleted
+					? [{ path: "/repo", head: "aaa", branch: "main", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: true, isCurrent: true, dirtyFiles: 0 }]
+					: [
+							{ path: "/repo", head: "aaa", branch: "main", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: true, isCurrent: false, dirtyFiles: 0 },
+							{ path: "/repo-wt-dirty", head: "bbb", branch: "feat/dirty", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: false, isCurrent: true, dirtyFiles: 2 },
+						];
+			}
+			if (channel === "fs:resolveRefs") {
+				const { refs } = args[0] as { refs: string[] };
+				// Once git:worktreeRemove deletes /repo-wt-dirty, the symlink /links/wt-dirty becomes dangling and resolves to null!
+				return refs.map(ref => {
+					if (ref === "/links/wt-dirty") return deleted ? null : ({ kind: "folder", path: "/repo-wt-dirty" } satisfies FileRef);
+					if (ref === "/repo-wt-dirty") return deleted ? null : ({ kind: "folder", path: "/repo-wt-dirty" } satisfies FileRef);
+					return { kind: "folder", path: ref } satisfies FileRef;
+				});
+			}
+			if (channel === "git:worktreeRemove") {
+				deleted = true;
+				return undefined;
+			}
+			return undefined;
+		});
+
+		await render();
+		const dirtyRow = [...container.querySelectorAll("li")].find(li => li.textContent?.includes("repo-wt-dirty"))!;
+		await act(async () => [...dirtyRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+		await act(async () => [...container.querySelector('[role="alertdialog"]')!.querySelectorAll("button")].find(b => b.textContent === "Discard changes and remove")!.click());
+
+		expect(fake.invoke).toHaveBeenCalledWith("project:remove", "/links/wt-dirty");
+		expect(fake.appState.activeProject).toBe("/repo");
+	});
 });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys, sameCanonicalPath, worktreePathKey } from "../git/worktree-guard";
@@ -53,9 +53,10 @@ async function readJournal(file: string, signal?: AbortSignal): Promise<Journal>
 
 const artifactWriteLocks = new Map<string, Promise<void>>();
 
-/** Serialize artifact publication per source file so concurrent exports never race on the same path. */
+/** Serialize artifact publication per canonical source file so concurrent exports never race on the same path. */
 async function withArtifactWriteLock<T>(source: string, signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
-	const key = resolve(source);
+	const canonical = await realpath(source).catch(() => source);
+	const key = worktreePathKey(canonical);
 	const previous = artifactWriteLocks.get(key) ?? Promise.resolve();
 	let release!: () => void;
 	const current = new Promise<void>(done => { release = done; });
@@ -225,10 +226,12 @@ export async function exportCommittedHandoff(input: string, folder: string, entr
 	if (!summary || !(await sameCanonicalPath(summary.file, source)) || !(await sameCanonicalPath(summary.cwd, folder))) {
 		throw new Error("This chat or its working folder has changed. Reopen it before exporting a handoff.");
 	}
+	const canonicalSource = resolve(summary.file);
+	if (!canonicalSource.endsWith(".jsonl")) throw new Error("Choose a saved chat file to export its handoff.");
 	let entry: z.infer<typeof Compaction> | undefined;
 	for (let attempt = 0; attempt < 4; attempt++) {
 		try {
-			const journal = await readJournal(source);
+			const journal = await readJournal(canonicalSource);
 			if (journal.header?.id !== summary.id || !(await sameCanonicalPath(journal.header.cwd, folder))) {
 				throw new Error("The chat identity changed before its handoff could be exported.");
 			}
@@ -242,7 +245,7 @@ export async function exportCommittedHandoff(input: string, folder: string, entr
 	if (!entry || entry.method !== "handoff") {
 		throw new Error("omp did not commit that handoff summary to this chat.");
 	}
-	return writeHandoffFile(source, entry);
+	return writeHandoffFile(canonicalSource, entry);
 }
 
 type Operation = { controller: AbortController; stopped: Promise<void>; failure: RpcTerminationError | null; source: string; folder: string };

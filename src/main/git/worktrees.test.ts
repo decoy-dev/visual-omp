@@ -100,8 +100,8 @@ describe("worktrees status and safe removal", () => {
 
 			const discard = vi.fn();
 			const restore = vi.fn(async () => {});
-			await worktreeRemove(linked, linked, true, async (path, reservedKeys) => {
-				const real = await suspendWatchingRoot(path, reservedKeys);
+			await worktreeRemove(linked, linked, true, async (path, reservedKeys, token) => {
+				const real = await suspendWatchingRoot(path, reservedKeys, { exemptToken: token });
 				return {
 					discard: () => {
 						discard();

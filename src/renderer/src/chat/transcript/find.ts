@@ -32,6 +32,8 @@ export interface FindRevealTarget {
 	groupKey?: string;
 	toolCallId?: string;
 	thoughtKey?: string;
+	/** Monotonic jump counter so repeated jumps re-reveal a manually collapsed block. */
+	revealNonce?: number;
 }
 
 const MAX_ARG_CHARS = 65_536;
@@ -276,6 +278,7 @@ export function rowFindTarget(
 	entryId: string,
 	match: TranscriptFindMatch | null,
 	group: { leaderEntryId: string; groupKey: string } | null,
+	revealNonce?: number,
 ): FindRevealTarget | undefined {
 	if (!match) return undefined;
 	if (group) {
@@ -285,6 +288,7 @@ export function rowFindTarget(
 			groupKey: group.groupKey,
 			toolCallId: match.toolCallId,
 			thoughtKey: match.thoughtKey,
+			...(revealNonce !== undefined ? { revealNonce } : {}),
 		};
 	}
 	if (entryId !== match.entryId) return undefined;
@@ -292,5 +296,6 @@ export function rowFindTarget(
 		row: !match.toolCallId && !match.thoughtKey,
 		toolCallId: match.toolCallId,
 		thoughtKey: match.thoughtKey,
+		...(revealNonce !== undefined ? { revealNonce } : {}),
 	};
 }

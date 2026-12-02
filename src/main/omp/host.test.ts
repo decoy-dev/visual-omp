@@ -44,7 +44,15 @@ const pty = vi.hoisted(() => ({
 	watchPrompt: vi.fn(async (_request: NativePromptWatch) => ({ emptyResume: false })),
 	forgetPrompt: vi.fn((_id: string) => {}),
 	onPromptInput: null as ((id: string) => void) | null,
-	onSnapshot: null as ((snapshot: { modes: null; theme: null; ompVersion?: string; asyncJobsGeneration?: number }) => void) | null,
+	onSnapshot: null as ((snapshot: {
+		modes: null;
+		theme: null;
+		ompVersion?: string;
+		asyncJobsGeneration?: number;
+		location?: { cwd: string; sessionFile: string | null; sessionId: string };
+		scheduledPrompts?: { id: string; text: string; dueAt: number; createdAt: number }[];
+		scheduledPromptsTotal?: number;
+	}) => void) | null,
 	confirm: vi.fn(async (_options?: MessageBoxOptions) => ({ response: 0 })),
 	writes: vi.fn(),
 	kill: vi.fn(),
@@ -221,6 +229,89 @@ describe("running omp version", () => {
 		expect(host.state.ompVersion).toBeUndefined();
 		pty.onSnapshot?.({ modes: null, theme: null, ompVersion: "19.0.0", asyncJobsGeneration: host.state.generation });
 		expect(host.state.ompVersion).toBe("19.0.0");
+	});
+
+	it("reconciles scheduled prompts with session identity when a new-session snapshot arrives before the location poll", async () => {
+		await connect("room", "old");
+		const oldPrompt = { id: "sp-old", text: "Check old session", dueAt: 10_000, createdAt: 1_000 };
+		const newPrompt = { id: "sp-new", text: "Check new session", dueAt: 20_000, createdAt: 2_000 };
+		const stalePrompt = { id: "sp-stale", text: "Stale generation", dueAt: 30_000, createdAt: 3_000 };
+
+		pty.location = { cwd: "/tmp", sessionFile: null, sessionId: "old" };
+		pty.onSnapshot?.({
+			modes: null,
+			theme: null,
+			asyncJobsGeneration: host.state.generation,
+			location: pty.location,
+			scheduledPrompts: [oldPrompt],
+			scheduledPromptsTotal: 1,
+		});
+		expect(host.state.scheduledPrompts).toEqual([oldPrompt]);
+		expect(host.state.scheduledPromptsTotal).toBe(1);
+
+		// A stale-generation snapshot for the next session is ignored and never cached.
+		pty.onSnapshot?.({
+			modes: null,
+			theme: null,
+			asyncJobsGeneration: host.state.generation - 1,
+			location: { cwd: "/tmp", sessionFile: null, sessionId: "next" },
+			scheduledPrompts: [stalePrompt],
+			scheduledPromptsTotal: 1,
+		});
+
+		// New-session snapshot arrives once before #pollFocus runs, with no subsequent publication.
+		const nextLocation = { cwd: "/tmp", sessionFile: null, sessionId: "next" };
+		pty.location = nextLocation;
+		pty.onSnapshot?.({
+			modes: null,
+			theme: null,
+			asyncJobsGeneration: host.state.generation,
+			location: nextLocation,
+			scheduledPrompts: [newPrompt],
+			scheduledPromptsTotal: 1,
+		});
+		// Before the location poll switches sessionId, the old session state is not mixed with the next session's prompts.
+		expect(host.state.sessionId).toBe("old");
+		expect(host.state.scheduledPrompts).toEqual([oldPrompt]);
+
+		// Once #pollFocus adopts the new session identity, its scheduled prompts apply together without a second snapshot.
+		await vi.waitFor(() => expect(host.state.sessionId).toBe("next"));
+		expect(host.state.scheduledPrompts).toEqual([newPrompt]);
+		expect(host.state.scheduledPromptsTotal).toBe(1);
+
+		// Switching to an empty session with a single snapshot clears the previous session's scheduled prompts to [].
+		const emptyLocation = { cwd: "/tmp", sessionFile: null, sessionId: "empty" };
+		pty.location = emptyLocation;
+		pty.onSnapshot?.({
+			modes: null,
+			theme: null,
+			asyncJobsGeneration: host.state.generation,
+			location: emptyLocation,
+			scheduledPrompts: [],
+			scheduledPromptsTotal: 0,
+		});
+		await vi.waitFor(() => expect(host.state.sessionId).toBe("empty"));
+		expect(host.state.scheduledPrompts).toEqual([]);
+		expect(host.state.scheduledPromptsTotal).toBe(0);
+
+		// Adopting a session whose scheduled prompts were never reported in this generation clears rather than carrying stale prompts.
+		const nextWithPrompt = { cwd: "/tmp", sessionFile: null, sessionId: "with-prompt" };
+		pty.location = nextWithPrompt;
+		pty.onSnapshot?.({
+			modes: null,
+			theme: null,
+			asyncJobsGeneration: host.state.generation,
+			location: nextWithPrompt,
+			scheduledPrompts: [newPrompt],
+			scheduledPromptsTotal: 1,
+		});
+		await vi.waitFor(() => expect(host.state.sessionId).toBe("with-prompt"));
+		expect(host.state.scheduledPrompts).toEqual([newPrompt]);
+
+		pty.location = { cwd: "/tmp", sessionFile: null, sessionId: "unreported" };
+		await vi.waitFor(() => expect(host.state.sessionId).toBe("unreported"));
+		expect(host.state.scheduledPrompts).toBeUndefined();
+		expect(host.state.scheduledPromptsTotal).toBeUndefined();
 	});
 });
 

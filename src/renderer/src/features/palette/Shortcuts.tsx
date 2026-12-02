@@ -5,6 +5,7 @@
 import { useEffect } from "react";
 import { useTranscriptFind } from "../../chat/transcript/findStore";
 import { focusedTabId, useApp } from "../../state/app";
+import { hasHelperFocus } from "../panes/helperFocus";
 import { runCommand } from "./run";
 
 const MOD_SHIFT_SHORTCUTS: Record<string, string> = {
@@ -33,7 +34,7 @@ function onKeyDown(event: KeyboardEvent): void {
 		else if (state.sheet) state.closeSheet();
 		else if (state.view === "chat" && state.terminalTabId === null && !editingKey(event) && !layerOpen()) {
 			const tabId = focusedTabId(state);
-			if (tabId && tabId in useTranscriptFind.getState().openTabs) {
+			if (tabId && !state.btwDrawers[tabId] && !hasHelperFocus(tabId) && tabId in useTranscriptFind.getState().openTabs) {
 				event.preventDefault();
 				useTranscriptFind.getState().close(tabId);
 			}

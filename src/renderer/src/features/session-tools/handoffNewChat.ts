@@ -16,6 +16,7 @@ import { toast } from "../../ui";
 import { startDraftHandoff } from "./largeHandoff";
 
 const LIVE_HANDOFF_TIMEOUT_MS = 10 * 60 * 1000;
+const LIVE_HANDOFF_IDLE_SETTLE_MS = 2_000;
 const activeLiveHandoffs = new Set<string>();
 const liveHandoffListeners = new Set<() => void>();
 
@@ -77,8 +78,15 @@ function countUserEntries(entries: readonly SessionEntry[]): number {
 export function canHandoffToNewChat(session: SessionController, view = session.getSnapshot()): HandoffEligibility {
 	if (view.readOnly) return { ok: false, reasonKey: "readOnly" };
 	if (activeLiveHandoffs.has(session.tabId)) return { ok: false, reasonKey: "alreadyRunning" };
-	if (view.working) return { ok: false, reasonKey: "busy" };
+	if (view.working || view.mode === "starting" || view.host?.phase === "restarting") return { ok: false, reasonKey: "busy" };
 	const file = view.host?.sessionFile ?? session.sessionFile;
+	const isLiveHost = Boolean(view.host && view.host.phase !== "exited" && view.mode === "live");
+	if (isLiveHost) {
+		const live = liveOnlyEntries(view);
+		if (!live) return { ok: false, reasonKey: "busy" };
+		if (!file || live.length === 0) return { ok: false, reasonKey: "empty" };
+		return { ok: true };
+	}
 	if (!file || chatEntries(view).length === 0) return { ok: false, reasonKey: "empty" };
 	return { ok: true };
 }
@@ -87,7 +95,12 @@ export function canHandoffToNewChat(session: SessionController, view = session.g
  * Starts a handoff from `session` into a fresh chat in the same folder.
  * Throws with a user-facing message when the chat cannot start a handoff now.
  */
-export async function startHandoffToNewChat(session: SessionController, focus = "", timeoutMs = LIVE_HANDOFF_TIMEOUT_MS): Promise<void> {
+export async function startHandoffToNewChat(
+	session: SessionController,
+	focus = "",
+	timeoutMs = LIVE_HANDOFF_TIMEOUT_MS,
+	settleMs = LIVE_HANDOFF_IDLE_SETTLE_MS,
+): Promise<void> {
 	const view = session.getSnapshot();
 	const eligibility = canHandoffToNewChat(session, view);
 	if (!eligibility.ok) {
@@ -103,11 +116,14 @@ export async function startHandoffToNewChat(session: SessionController, focus = 
 		return;
 	}
 
+	const initialEntries = liveOnlyEntries(view);
+	if (!initialEntries) {
+		throw new Error(i18n.t("session:handoffNew.busy"));
+	}
 	const hostId = view.host.hostId;
 	const generation = view.host.generation;
 	const hostStartedWithFile = view.host.sessionFile !== null;
 	const sourceSessionId = view.guest?.header?.id ?? view.history?.header?.id ?? null;
-	const initialEntries = liveOnlyEntries(view) ?? chatEntries(view);
 	const beforeIds = handoffCompactionIds(initialEntries);
 	const beforeUsers = countUserEntries(initialEntries);
 
@@ -143,25 +159,47 @@ export async function startHandoffToNewChat(session: SessionController, focus = 
 		return { ok: true, file: currentFile };
 	};
 
+	const initialScope = validateScope(view);
+	if (!initialScope.ok) {
+		throw new Error(i18n.t(`session:handoffNew.${initialScope.errorKey}`));
+	}
+
 	setLiveHandoffActive(session.tabId, true);
 	const waited = Promise.withResolvers<{ entry: CompactionEntry; file: string }>();
 	let settled = false;
+	let sawWorking = false;
+	let settleTimer: ReturnType<typeof setTimeout> | null = null;
+	const clearSettleTimer = () => {
+		if (settleTimer !== null) {
+			clearTimeout(settleTimer);
+			settleTimer = null;
+		}
+	};
 	const finish = (outcome: { ok: true; value: { entry: CompactionEntry; file: string } } | { ok: false; error: Error }) => {
 		if (settled) return;
 		settled = true;
+		clearSettleTimer();
 		if (outcome.ok) waited.resolve(outcome.value);
 		else waited.reject(outcome.error);
 	};
 
-	const check = (next: SessionView) => {
+	const check = (next: SessionView, fromSettle = false) => {
 		if (settled) return;
 		const scope = validateScope(next);
 		if (!scope.ok) {
 			finish({ ok: false, error: new Error(i18n.t(`session:handoffNew.${scope.errorKey}`)) });
 			return;
 		}
+		if (next.working) {
+			sawWorking = true;
+			clearSettleTimer();
+		}
 		const entries = liveOnlyEntries(next);
-		if (!entries) return;
+		if (!entries) {
+			// Wait for a synced live snapshot before concluding no handoff was committed; the overall timeout still bounds reconnects.
+			clearSettleTimer();
+			return;
+		}
 		const created = newestNewHandoff(entries, beforeIds);
 		if (created) {
 			finish({ ok: true, value: { entry: created, file: scope.file } });
@@ -169,6 +207,21 @@ export async function startHandoffToNewChat(session: SessionController, focus = 
 		}
 		if (countUserEntries(entries) > beforeUsers) {
 			finish({ ok: false, error: new Error(i18n.t("session:handoffNew.interrupted")) });
+			return;
+		}
+		if (!next.working && sawWorking) {
+			if (fromSettle) {
+				finish({ ok: false, error: new Error(i18n.t("session:handoffNew.notCompleted")) });
+				return;
+			}
+			if (settleTimer === null) {
+				// If omp stops working (user aborted or in-session error) without committing a handoff entry,
+				// fail promptly after a brief journal-sync grace window instead of locking retries for 10 minutes.
+				settleTimer = setTimeout(() => {
+					settleTimer = null;
+					check(session.getSnapshot(), true);
+				}, settleMs);
+			}
 		}
 	};
 
@@ -205,6 +258,7 @@ export async function startHandoffToNewChat(session: SessionController, focus = 
 		toast({ tone: "ok", message: i18n.t("session:handoffNew.ready") });
 	} finally {
 		clearTimeout(timer);
+		clearSettleTimer();
 		offSession();
 		offApp();
 		setLiveHandoffActive(session.tabId, false);

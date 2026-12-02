@@ -167,6 +167,7 @@ function ThinkingBlock({
 	duration: durationMs,
 	open,
 	forceOpen = false,
+	forceOpenNonce = 0,
 	findActive = false,
 	thoughtId,
 	onToggle,
@@ -180,24 +181,32 @@ function ThinkingBlock({
 	duration?: number;
 	open: boolean;
 	forceOpen?: boolean;
+	forceOpenNonce?: number;
 	findActive?: boolean;
 	thoughtId?: string;
 	onToggle?: () => void;
 	timestamp?: TranscriptTimestamp;
 }): ReactNode {
 	const { t } = useTranslation("chat");
-	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
-	if (forcedState.active !== forceOpen) {
-		setForcedState({ active: forceOpen, collapsed: false });
+	const [forcedState, setForcedState] = useState<{ active: boolean; nonce: number; collapsed: boolean; wasForced: boolean }>({
+		active: forceOpen,
+		nonce: forceOpenNonce,
+		collapsed: false,
+		wasForced: false,
+	});
+	if (forcedState.active !== forceOpen || (forceOpen && forcedState.nonce !== forceOpenNonce)) {
+		const previouslyForced = forcedState.active && !forcedState.collapsed && !open;
+		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: !forceOpen && previouslyForced });
 	}
 	const shownOpen = open || (forceOpen && !forcedState.collapsed);
+	const instant = !open && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
 	const handleToggle = () => {
 		if (shownOpen) {
-			if (forceOpen) setForcedState({ active: true, collapsed: true });
+			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: forceOpen, wasForced: false });
 			if (open) onToggle?.();
 			return;
 		}
-		if (forceOpen) setForcedState({ active: true, collapsed: false });
+		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: false });
 		onToggle?.();
 	};
 	const shown = useRevealed(shownOpen ? playout : null, index, text.length);
@@ -220,7 +229,7 @@ function ThinkingBlock({
 				</span>
 				<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
 			</button>
-			<Expand open={shownOpen && !redacted} instant={forceOpen && !open && !forcedState.collapsed} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
+			<Expand open={shownOpen && !redacted} instant={instant} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
 				<ColorText text={revealedPrefix(text, shown)} />
 			</Expand>
 		</div>
@@ -421,6 +430,7 @@ function ToolStep({
 			previousTime={previousTime}
 			completedAt={result?.timestamp}
 			forceOpen={findTarget?.toolCallId === block.id}
+			forceOpenNonce={findTarget?.revealNonce}
 			findActive={findTarget?.toolCallId === block.id}
 		/>
 	);
@@ -454,7 +464,7 @@ function GroupThought({ item, thoughts, findTarget }: { item: BlockRef; thoughts
 	const key = thoughtKey(item.messageTime, item.index);
 	const open = thoughtOpen("normal", choices.get(key), false);
 	const targeted = findTarget?.thoughtKey === key;
-	return <ThinkingBlock text={block.thinking} duration={block.duration} thoughtId={key} open={open} forceOpen={targeted} findActive={targeted} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
+	return <ThinkingBlock text={block.thinking} duration={block.duration} thoughtId={key} open={open} forceOpen={targeted} forceOpenNonce={findTarget?.revealNonce} findActive={targeted} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
 }
 
 export function AssistantBlocks({
@@ -565,6 +575,7 @@ export function AssistantBlocks({
 								timestamp={message.timestamp}
 								open={isOpen(index)}
 								forceOpen={targeted}
+								forceOpenNonce={findTarget?.revealNonce}
 								findActive={targeted}
 								onToggle={() => toggleThought(index)}
 							/>
@@ -587,6 +598,7 @@ export function AssistantBlocks({
 									arriving={work?.arriving.has(group.key)}
 									openState={work?.openGroups}
 									forceOpen={findTarget?.groupKey === group.key}
+									forceOpenNonce={findTarget?.revealNonce}
 									onEngage={mode === "normal" ? work?.holdGroup : undefined}
 								>
 									{group.items.map((item, position) => {
@@ -750,7 +762,7 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 			return <NoticeRow entry={entry} mode={mode} />;
 		}
 		case "compaction":
-			return <CompactionRow entry={entry} arrived={arrived} forceOpen={findTarget?.row === true} />;
+			return <CompactionRow entry={entry} arrived={arrived} forceOpen={findTarget?.row === true} forceOpenNonce={findTarget?.revealNonce} />;
 		case "branch_summary":
 			return <Notice timestamp={entry.timestamp}>{t("branchSummary")}</Notice>;
 		case "model_change":
@@ -1288,8 +1300,8 @@ export function TranscriptBody({
 	);
 	const activeFindRowKey = activeFindGroup?.leaderEntryId ?? activeFindMatch?.entryId ?? null;
 	const activeFindReveal = useMemo<FindRevealTarget | undefined>(
-		() => (activeFindRowKey ? rowFindTarget(activeFindRowKey, activeFindMatch, activeFindGroup) : undefined),
-		[activeFindRowKey, activeFindMatch, activeFindGroup],
+		() => (activeFindRowKey ? rowFindTarget(activeFindRowKey, activeFindMatch, activeFindGroup, findJumpNonce) : undefined),
+		[activeFindRowKey, activeFindMatch, activeFindGroup, findJumpNonce],
 	);
 
 	// Form-step commits and form departure can change the card and viewport together. Snap the pinned view before paint.
@@ -1342,9 +1354,10 @@ export function TranscriptBody({
 				? `[data-find-thought="${escapeSelectorAttr(activeFindMatch.thoughtKey)}"]`
 				: `[data-entry-id="${escapeSelectorAttr(activeFindMatch.entryId)}"]`;
 		const target = el.querySelector<HTMLElement>(selector)
+			?? (activeFindRowKey ? el.querySelector<HTMLElement>(`[data-entry-id="${escapeSelectorAttr(activeFindRowKey)}"]`) : null)
 			?? el.querySelector<HTMLElement>(`[data-entry-id="${escapeSelectorAttr(activeFindMatch.entryId)}"]`);
-		if (!target) return;
 		pendingJumpRef.current = 0;
+		if (!target) return;
 		pinnedRef.current = false;
 		if (pinnedStart === null) setPinnedStart(start);
 		const rootRect = el.getBoundingClientRect();
@@ -1356,7 +1369,7 @@ export function TranscriptBody({
 			target.scrollIntoView({ block: "center" });
 		}
 		follow.onScroll();
-	}, [findOpen, findJumpNonce, activeFindMatch, entries, start, pinnedStart, follow]);
+	}, [findOpen, findJumpNonce, activeFindMatch, activeFindRowKey, entries, start, pinnedStart, follow]);
 	let lastSeen = -1;
 	for (let index = visible.length - 1; index >= 0; index--) {
 		if (arrivals.seen.has(visible[index]?.id ?? "")) {

@@ -181,6 +181,7 @@
 		"handoffNew": "Continue in new chat",
 		"handoffNewTip": "Write a handoff summary and attach it as an unsent draft in a new chat.",
 		"handoffNewBusy": "Wait for omp to finish before starting a handoff chat.",
+		"handoffNewReadOnly": "This chat is read-only and cannot write a handoff.",
 		"handoffNewEmpty": "Send a message first before creating a handoff.",
 		"unknown": "Unknown",
 		"compactAt": {

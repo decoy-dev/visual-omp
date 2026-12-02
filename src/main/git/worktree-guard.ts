@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { normalizeWorktreePath } from "./parse";
 
 export interface WorktreeRemovalReservation {
+	readonly token: symbol;
 	readonly keys: ReadonlySet<string>;
 	release(): void;
 }
@@ -56,17 +57,18 @@ export function hasActiveWorktreeRemovals(): boolean {
 	return activeRemovals.size > 0;
 }
 
-/** Whether any active worktree removal reservation covers `candidateKeys`. */
-export function isWorktreeRemovalReserved(candidateKeys: Iterable<string>): boolean {
-	for (const reserved of activeRemovals.values()) {
+/** Whether any active worktree removal reservation (other than an optional owning `exemptToken`) covers `candidateKeys`. */
+export function isWorktreeRemovalReserved(candidateKeys: Iterable<string>, exemptToken?: symbol): boolean {
+	for (const [token, reserved] of activeRemovals.entries()) {
+		if (exemptToken !== undefined && token === exemptToken) continue;
 		if (keysOverlapWorktree(candidateKeys, reserved)) return true;
 	}
 	return false;
 }
 
 /** Reject synchronously when `candidateKeys` lies inside a worktree currently reserved for removal. */
-export function assertWorktreeNotRemoving(candidateKeys: Iterable<string>): void {
-	if (isWorktreeRemovalReserved(candidateKeys)) {
+export function assertWorktreeNotRemoving(candidateKeys: Iterable<string>, exemptToken?: symbol): void {
+	if (isWorktreeRemovalReserved(candidateKeys, exemptToken)) {
 		throw new Error("This separate copy is being removed. Wait for removal to finish before starting work in it.");
 	}
 }
@@ -109,6 +111,7 @@ export async function reserveWorktreeRemoval(
 		throw error;
 	}
 	return {
+		token,
 		keys,
 		release() {
 			activeRemovals.delete(token);

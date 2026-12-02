@@ -120,7 +120,9 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 								))}
 								{prefs.preferredEditor && !(editors.data ?? []).some(editor => editor.id === prefs.preferredEditor) && (
 									<SelectItem value={prefs.preferredEditor}>
-										{t("general.editor.missing", { name: editorName(prefs.preferredEditor) })}
+										{editors.data !== undefined
+											? t("general.editor.missing", { name: editorName(prefs.preferredEditor) })
+											: editorName(prefs.preferredEditor)}
 									</SelectItem>
 								)}
 							</Select>

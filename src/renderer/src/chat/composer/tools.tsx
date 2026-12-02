@@ -38,11 +38,13 @@ function ContextTool({ session }: ChatSlotProps) {
 	const zone = contextZone(usage.percent);
 	const hasHistory = Boolean(view.host?.sessionFile ?? session.sessionFile) && (liveEntries(view) ?? view.history?.entries ?? []).length > 0;
 	const handoffDisabled = view.readOnly || view.working || !hasHistory;
-	const handoffTip = view.working
-		? t("context.handoffNewBusy")
-		: !hasHistory
-			? t("context.handoffNewEmpty")
-			: t("context.handoffNewTip");
+	const handoffTip = view.readOnly
+		? t("context.handoffNewReadOnly")
+		: view.working
+			? t("context.handoffNewBusy")
+			: !hasHistory
+				? t("context.handoffNewEmpty")
+				: t("context.handoffNewTip");
 	return (
 		<Popover>
 			<Tooltip content={t("context.tip", { percent })}>

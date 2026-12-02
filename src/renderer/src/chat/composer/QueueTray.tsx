@@ -244,6 +244,8 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 	}
 	const scheduledCount = shownScheduledCount.current;
 	const scheduledOmitted = shownScheduledOmitted.current;
+	const scheduledRowCount = useRef(scheduled.length);
+	scheduledRowCount.current = scheduled.length;
 	const hadScheduledRows = useRef(scheduled.length > 0);
 	useEffect(() => {
 		if (scheduled.length > 0) {
@@ -354,7 +356,7 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 					cancelDisabled={strandedImages || sendBlocked || questionId !== null || askWaiting}
 					hasBelow={sendingHeld || held}
 					onEmptyExit={() => {
-						hadScheduledRows.current = false;
+						if (scheduledRowCount.current === 0) hadScheduledRows.current = false;
 						if (scheduledLength.current === 0) setScheduledHeld(false);
 					}}
 				/>

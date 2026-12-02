@@ -155,6 +155,7 @@
     "hostStopped": "omp stopped before it finished writing the handoff.",
     "sessionChanged": "This chat changed before omp finished the handoff.",
     "interrupted": "Another message was sent before omp finished the handoff.",
+    "notCompleted": "omp stopped or finished without writing a handoff.",
     "cancelled": "The source chat closed before omp finished the handoff.",
     "timedOut": "omp did not finish writing the handoff within ten minutes.",
     "dismiss": "Dismiss"
