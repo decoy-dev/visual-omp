@@ -4,7 +4,9 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
-The next release adds one-click chat handoffs, transcript-aware Find in chat, scheduled prompt visibility and close guards, a focused diff filter with preferred code editor support, separate-copy management, and omp 19.4.1 support. It supports omp 18.15.0 through 19.4.1.
+## [0.8.12] - 2026-12-02
+
+visual-omp 0.8.12 adds one-click chat handoffs, transcript-aware Find in chat, scheduled prompt visibility and close guards, a focused diff filter with preferred code editor support, separate-copy management, and omp 19.4.1 support. It supports omp 18.15.0 through 19.4.1.
 
 ### Highlights
 
