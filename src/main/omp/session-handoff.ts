@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, unlink } from "node:fs/promises";
+import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { listHosts } from "./host";
@@ -14,11 +15,16 @@ const Compaction = z.object({
 	type: z.literal("compaction"), id: z.string().min(1), timestamp: z.string(),
 	method: z.string().optional(), summary: z.string().min(1),
 });
-type Journal = { header: z.infer<typeof Header> | null; ids: Set<string>; newest: z.infer<typeof Compaction> | null };
+type Journal = {
+	header: z.infer<typeof Header> | null;
+	ids: Set<string>;
+	byId: Map<string, z.infer<typeof Compaction>>;
+	newest: z.infer<typeof Compaction> | null;
+};
 
-/** Keep only compaction identities and the newest summary while streaming a potentially large chat. */
-async function readJournal(file: string, signal: AbortSignal): Promise<Journal> {
-	const result: Journal = { header: null, ids: new Set(), newest: null };
+/** Keep only compaction identities and entries while streaming a potentially large chat. */
+async function readJournal(file: string, signal?: AbortSignal): Promise<Journal> {
+	const result: Journal = { header: null, ids: new Set(), byId: new Map(), newest: null };
 	const stream = createReadStream(file, { encoding: "utf8", signal });
 	let pending = "";
 	for await (const chunk of stream) {
@@ -32,14 +38,124 @@ async function readJournal(file: string, signal: AbortSignal): Promise<Journal> 
 			if (!entry || typeof entry !== "object" || !("type" in entry)) continue;
 			if (entry.type === "session") result.header = Header.parse(entry);
 			if (entry.type === "compaction") {
-				result.newest = Compaction.parse(entry);
-				result.ids.add(result.newest.id);
+				const parsed = Compaction.parse(entry);
+				result.newest = parsed;
+				result.ids.add(parsed.id);
+				result.byId.set(parsed.id, parsed);
 			}
 		}
 		pending = pending.slice(start);
 	}
 	if (pending.trim()) throw new Error("This saved chat has an unfinished journal entry. Wait before creating its handoff.");
 	return result;
+}
+
+const artifactWriteLocks = new Map<string, Promise<void>>();
+
+/** Serialize artifact publication per source file so concurrent exports never race on the same path. */
+async function withArtifactWriteLock<T>(source: string, signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+	const key = resolve(source);
+	const previous = artifactWriteLocks.get(key) ?? Promise.resolve();
+	let release!: () => void;
+	const current = new Promise<void>(done => { release = done; });
+	const tail = previous.catch(() => {}).then(() => current);
+	artifactWriteLocks.set(key, tail);
+	void tail.finally(() => {
+		if (artifactWriteLocks.get(key) === tail) artifactWriteLocks.delete(key);
+	});
+	try {
+		await waitForTurn(previous, signal);
+		signal?.throwIfAborted();
+		return await fn();
+	} finally {
+		release();
+	}
+}
+
+async function waitForTurn(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
+	if (!signal) {
+		await previous.catch(() => {});
+		return;
+	}
+	signal.throwIfAborted();
+	await new Promise<void>((resolveTurn, rejectTurn) => {
+		const onAbort = () => rejectTurn(signal.reason ?? new DOMException("Aborted", "AbortError"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		previous.catch(() => {}).then(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolveTurn();
+		});
+	});
+}
+
+const LINK_FALLBACK_CODES = new Set(["EPERM", "ENOTSUP", "ENOSYS", "EXDEV"]);
+
+/** Write a validated handoff summary under the chat's artifact folder without overwriting differing content. */
+async function writeHandoffFile(source: string, entry: z.infer<typeof Compaction>, signal?: AbortSignal): Promise<{ file: string }> {
+	const timestamp = new Date(entry.timestamp);
+	if (!Number.isFinite(timestamp.getTime())) throw new Error("omp's committed handoff has no valid timestamp.");
+	const artifacts = source.slice(0, -".jsonl".length);
+	const stamp = timestamp.toISOString().replace(/[:.]/g, "-");
+	const baseFile = join(artifacts, `handoff-${stamp}.md`);
+	return withArtifactWriteLock(source, signal, async () => {
+		signal?.throwIfAborted();
+		await mkdir(artifacts, { recursive: true });
+		signal?.throwIfAborted();
+		const staging = join(artifacts, `.handoff-${process.pid}-${randomUUID()}.tmp`);
+		const handle = await open(staging, "wx");
+		try {
+			await handle.writeFile(entry.summary, { encoding: "utf8", signal });
+			signal?.throwIfAborted();
+		} catch (error) {
+			await handle.close().catch(() => {});
+			await unlink(staging).catch(() => {});
+			throw error;
+		}
+		await handle.close();
+
+		const publish = async (target: string): Promise<boolean> => {
+			signal?.throwIfAborted();
+			try {
+				await link(staging, target);
+				return true;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EEXIST") return false;
+				if (!code || !LINK_FALLBACK_CODES.has(code)) throw error;
+			}
+			let output: Awaited<ReturnType<typeof open>>;
+			try {
+				output = await open(target, "wx");
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+				throw error;
+			}
+			try {
+				await output.writeFile(entry.summary, { encoding: "utf8", signal });
+				signal?.throwIfAborted();
+			} catch (error) {
+				await output.close().catch(() => {});
+				await unlink(target).catch(() => {});
+				throw error;
+			}
+			await output.close();
+			return true;
+		};
+
+		try {
+			if (await publish(baseFile)) return { file: baseFile };
+			const existing = await readFile(baseFile, "utf8").catch(() => null);
+			if (existing === entry.summary) return { file: baseFile };
+			const safeId = entry.id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40) || "entry";
+			const altFile = join(artifacts, `handoff-${stamp}-${safeId}.md`);
+			if (await publish(altFile)) return { file: altFile };
+			const existingAlt = await readFile(altFile, "utf8").catch(() => null);
+			if (existingAlt === entry.summary) return { file: altFile };
+			throw new Error("A different handoff file already exists for this entry.");
+		} finally {
+			await unlink(staging).catch(() => {});
+		}
+	});
 }
 
 /** Resume the exact saved source, let omp commit its handoff, then export that committed summary. */
@@ -94,24 +210,38 @@ async function createHandoffArtifact(input: string, folder: string, focus: strin
 	if (!entry || entry.method !== "handoff" || before.ids.has(entry.id) || newIds.length !== 1) {
 		throw new Error("omp did not commit a new handoff summary to this saved chat. No handoff file was exported.");
 	}
-	const timestamp = new Date(entry.timestamp);
-	if (!Number.isFinite(timestamp.getTime())) throw new Error("omp's committed handoff has no valid timestamp.");
-	const artifacts = source.slice(0, -".jsonl".length);
-	const file = join(artifacts, `handoff-${timestamp.toISOString().replace(/[:.]/g, "-")}.md`);
-	signal.throwIfAborted();
-	await mkdir(artifacts, { recursive: true });
-	signal.throwIfAborted();
-	const output = await open(file, "wx");
-	try {
-		await output.writeFile(entry.summary, { encoding: "utf8", signal });
-		signal.throwIfAborted();
-	} catch (error) {
-		await output.close();
-		await unlink(file);
-		throw error;
+	return writeHandoffFile(source, entry, signal);
+}
+
+/** Export a handoff compaction entry that omp already committed to an active or saved session file. */
+export async function exportCommittedHandoff(input: string, folder: string, entryId: string): Promise<{ file: string }> {
+	if (typeof entryId !== "string" || !entryId.trim() || entryId.length > 200) {
+		throw new Error("Choose a valid handoff entry to export.");
 	}
-	await output.close();
-	return { file };
+	const source = resolve(input);
+	if (!source.endsWith(".jsonl")) throw new Error("Choose a saved chat file to export its handoff.");
+	const summary = await sessionSummary(source);
+	if (!summary || resolve(summary.file) !== source || resolve(summary.cwd) !== resolve(folder)) {
+		throw new Error("This chat or its working folder has changed. Reopen it before exporting a handoff.");
+	}
+	let entry: z.infer<typeof Compaction> | undefined;
+	for (let attempt = 0; attempt < 4; attempt++) {
+		try {
+			const journal = await readJournal(source);
+			if (journal.header?.id !== summary.id || resolve(journal.header.cwd) !== resolve(folder)) {
+				throw new Error("The chat identity changed before its handoff could be exported.");
+			}
+			entry = journal.byId.get(entryId);
+			if (entry) break;
+		} catch (error) {
+			if (attempt === 3 || !(error instanceof Error) || !error.message.includes("unfinished journal entry")) throw error;
+		}
+		if (attempt < 3) await new Promise(done => setTimeout(done, 150));
+	}
+	if (!entry || entry.method !== "handoff") {
+		throw new Error("omp did not commit that handoff summary to this chat.");
+	}
+	return writeHandoffFile(source, entry);
 }
 
 type Operation = { controller: AbortController; stopped: Promise<void>; failure: RpcTerminationError | null; source: string };

@@ -162,6 +162,10 @@
 		"compactFailed": "Couldn't compact this chat",
 		"compactTip": "Summarize the chat so far to free context.",
 		"compactBusy": "Queues /compact for when omp finishes the current reply.",
+		"handoffNew": "Continue in new chat",
+		"handoffNewTip": "Write a handoff summary and attach it as an unsent draft in a new chat.",
+		"handoffNewBusy": "Wait for omp to finish before starting a handoff chat.",
+		"handoffNewEmpty": "Send a message first before creating a handoff.",
 		"unknown": "Unknown",
 		"compactAt": {
 			"label": "Summarize this chat at",

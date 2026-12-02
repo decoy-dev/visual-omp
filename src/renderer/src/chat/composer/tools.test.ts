@@ -35,6 +35,37 @@ it("keeps Compact available while working and sends /compact through the app que
 		await act(async () => compact!.click());
 		expect(send).toHaveBeenCalledExactlyOnceWith("/compact");
 		expect(command).not.toHaveBeenCalled();
+		const handoffNew = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
+		expect(handoffNew).toBeDefined();
+		expect(handoffNew!.disabled).toBe(true);
+	} finally {
+		await act(async () => root.unmount()); container.remove();
+	}
+});
+
+it("enables Continue in new chat on an idle chat with saved history", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const view = {
+		working: false,
+		readOnly: false,
+		mode: "live",
+		host: { sessionFile: "/sessions/chat.jsonl" },
+		guest: {
+			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hi", timestamp: 1 } }],
+			state: { contextUsage: { percent: 75, tokens: 7500, contextWindow: 10000 } },
+		},
+	} as unknown as SessionView;
+	const session = { tabId: "tab-1", projectPath: "/project", sessionFile: "/sessions/chat.jsonl", subscribe: () => () => {}, getSnapshot: () => view, send: vi.fn(), command: vi.fn() } as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")!.component;
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 75%"]')!;
+		await act(async () => trigger.click());
+		const handoffNew = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
+		expect(handoffNew).toBeDefined();
+		expect(handoffNew!.disabled).toBe(false);
 	} finally {
 		await act(async () => root.unmount()); container.remove();
 	}

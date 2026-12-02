@@ -11,7 +11,7 @@ import type { ChatSlotProps } from "../../registry/slots";
 import { chatTitle, elapsed, useNow } from "../../shell/hooks";
 import { controllerFor, useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
-import { Button, Spinner } from "../../ui";
+import { Button, Spinner, toast } from "../../ui";
 
 export interface LargeHandoff {
 	tabId: string;
@@ -19,6 +19,10 @@ export interface LargeHandoff {
 	projectPath: string;
 	title: string;
 	message: ResumeMessage;
+	/** `send` submits the handoff with the transferred message; `draft` places the handoff mention in the composer. */
+	mode?: "send" | "draft";
+	/** Optional explicit handoff instructions when `mode` is `draft`. */
+	focus?: string;
 	phase: "writing" | "stopping" | "sending" | "failed" | "cancelled";
 	started: number;
 	error?: string;
@@ -81,9 +85,51 @@ export async function startLargeHandoff(request: ResumeRequest): Promise<void> {
 	}
 	drafts.setSendBlocked(tabId, true);
 	drafts.focus(tabId);
-	const entry: LargeHandoff = { tabId, sourceFile: request.file, projectPath: request.projectPath, title, message, phase: "writing", started: Date.now() };
+	const entry: LargeHandoff = { tabId, sourceFile: request.file, projectPath: request.projectPath, title, message, mode: "send", phase: "writing", started: Date.now() };
 	update(entry);
 	void writeHandoff(entry, operation);
+}
+
+/** Open a fresh chat in `projectPath`, run omp's saved-session handoff, and stage its mention in the composer draft. */
+export async function startDraftHandoff(input: { tabId: string; file: string; projectPath: string; focus?: string }): Promise<void> {
+	const source = useApp.getState().tabs.find(tab => tab.id === input.tabId);
+	const title = chatTitle(controllerFor(input.tabId)?.getSnapshot() ?? null, source?.title ?? null) ?? i18n.t("session:largeResume.untitled");
+	const tabId = await useApp.getState().newChat(input.projectPath);
+	if (!tabId) return;
+	const controller = controllerFor(tabId);
+	if (!controller) return;
+	const drafts = useComposerDrafts.getState();
+	const hold = Promise.withResolvers<void>();
+	controller.holdQueue(hold.promise);
+	const operation: Operation = { id: "", cancelled: false, unsubscribe: () => {}, release: hold.resolve, controller };
+	operations.set(tabId, operation);
+	operation.unsubscribe = useApp.subscribe(state => {
+		if (state.tabs.some(tab => tab.id === tabId)) return;
+		operation.cancelled = true;
+		if (operation.id) void window.vomp.invoke("sessions:cancelHandoff", operation.id).catch(() => {});
+		remove(tabId);
+	});
+	drafts.setSendBlocked(tabId, true);
+	drafts.focus(tabId);
+	const entry: LargeHandoff = {
+		tabId,
+		sourceFile: input.file,
+		projectPath: input.projectPath,
+		title,
+		message: { text: "", images: [] },
+		mode: "draft",
+		focus: input.focus?.trim() || undefined,
+		phase: "writing",
+		started: Date.now(),
+	};
+	update(entry);
+	void writeHandoff(entry, operation);
+}
+
+export function dismissLargeHandoff(tabId: string): void {
+	const entry = useLargeHandoffs.getState().pending[tabId];
+	if (!entry || (entry.phase !== "failed" && entry.phase !== "cancelled")) return;
+	remove(tabId);
 }
 
 function currentMessage(tabId: string): ResumeMessage {
@@ -106,10 +152,25 @@ async function writeHandoff(entry: LargeHandoff, operation: Operation): Promise<
 	}
 	update({ ...entry, phase: "writing", started: Date.now(), error: undefined });
 	const message = currentMessage(entry.tabId);
-	const focus = message.text || message.images.length ? `Prepare for this next request:\n${message.text}${message.images.length ? `\nAttached images: ${message.images.map(image => image.path).join(", ")}` : ""}` : "";
+	const focus = entry.mode === "draft"
+		? (entry.focus ?? "")
+		: message.text || message.images.length
+			? `Prepare for this next request:\n${message.text}${message.images.length ? `\nAttached images: ${message.images.map(image => image.path).join(", ")}` : ""}`
+			: "";
 	try {
 		const result = await window.vomp.invoke("sessions:handoff", id, entry.sourceFile, entry.projectPath, focus);
 		if (operations.get(entry.tabId) !== operation || operation.id !== id || operation.cancelled) return;
+		if (entry.mode === "draft") {
+			const mention = formatFileMention(result.file, { isQuotedPrefix: true });
+			if (!mention.startsWith("@")) throw new Error(i18n.t("session:largeResume.unquotablePath"));
+			const drafts = useComposerDrafts.getState();
+			const existing = composerText(drafts, entry.tabId);
+			drafts.setDraft(entry.tabId, existing ? `${mention}\n\n${existing}` : `${mention}\n\n`);
+			remove(entry.tabId);
+			drafts.focus(entry.tabId);
+			toast({ tone: "ok", message: i18n.t("session:handoffNew.ready") });
+			return;
+		}
 		if (!sameMessage(message, currentMessage(entry.tabId))) throw new Error(i18n.t("session:largeResume.messageChanged"));
 		await sendPending(entry, operation, result.file);
 	} catch (error) {
@@ -202,8 +263,17 @@ export function LargeHandoffRow({ session }: ChatSlotProps): ReactNode {
 		{recoverable && <>
 			<p className="mt-2 whitespace-pre-wrap break-words text-sm text-fg-muted">{cancelled ? t("largeResume.handoffDraftKept") : entry.error}</p>
 			<div className="mt-2 flex flex-wrap gap-2">
-				<Button size="sm" variant="secondary" onClick={() => void sendWithoutHandoff(entry.tabId)}>{t("largeResume.sendWithout")}</Button>
-				<Button size="sm" variant="ghost" onClick={() => void retryLargeHandoff(entry.tabId)}>{t("largeResume.tryAgain")}</Button>
+				{entry.mode === "draft" ? (
+					<>
+						<Button size="sm" variant="secondary" onClick={() => void retryLargeHandoff(entry.tabId)}>{t("largeResume.tryAgain")}</Button>
+						<Button size="sm" variant="ghost" onClick={() => dismissLargeHandoff(entry.tabId)}>{t("handoffNew.dismiss")}</Button>
+					</>
+				) : (
+					<>
+						<Button size="sm" variant="secondary" onClick={() => void sendWithoutHandoff(entry.tabId)}>{t("largeResume.sendWithout")}</Button>
+						<Button size="sm" variant="ghost" onClick={() => void retryLargeHandoff(entry.tabId)}>{t("largeResume.tryAgain")}</Button>
+					</>
+				)}
 			</div>
 		</>}
 	</div>;

@@ -3,6 +3,8 @@
  * context ring (order 90, right of the model and thinking buttons). The mic lives in the card itself
  * (Composer.tsx renders VoiceTool beside the send button).
  */
+import { useApp } from "../../state/app";
+import { liveEntries } from "../../state/session";
 import { useVisualSnapshot } from "../../state/visualSnapshot";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,6 +36,13 @@ function ContextTool({ session }: ChatSlotProps) {
 	if (!usage || usage.percent === null) return null;
 	const percent = Math.round(usage.percent);
 	const zone = contextZone(usage.percent);
+	const hasHistory = Boolean(view.host?.sessionFile ?? session.sessionFile) && (liveEntries(view) ?? view.history?.entries ?? []).length > 0;
+	const handoffDisabled = view.readOnly || view.working || !hasHistory;
+	const handoffTip = view.working
+		? t("context.handoffNewBusy")
+		: !hasHistory
+			? t("context.handoffNewEmpty")
+			: t("context.handoffNewTip");
 	return (
 		<Popover>
 			<Tooltip content={t("context.tip", { percent })}>
@@ -74,6 +83,16 @@ function ContextTool({ session }: ChatSlotProps) {
 					onClick={() => void session.send("/compact").catch((error: unknown) => { if (!isResumeDeclined(error)) toast({ tone: "err", message: t("context.compactFailed"), description: String(error) }); })}
 				>
 					{t(view.working ? "context.queueCompact" : "context.compact")}
+				</Button>
+				<Button
+					size="sm"
+					variant="secondary"
+					className="mt-2 w-full"
+					disabled={handoffDisabled}
+					title={handoffTip}
+					onClick={() => useApp.getState().openSheet("session-text-action", { tabId: session.tabId, kind: "handoff-new" })}
+				>
+					{t("context.handoffNew")}
 				</Button>
 				{view.working && <p className="mt-2 text-xs text-fg-faint">{t("context.compactBusy")}</p>}
 				<ChatCompaction session={session} />

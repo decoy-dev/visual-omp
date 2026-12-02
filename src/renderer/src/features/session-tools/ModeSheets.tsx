@@ -1,13 +1,15 @@
 /** Session mode and action dialogs, loaded on first open or in idle time (`./modes` registers them). */
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Dialog, DialogContent, Input, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
 import { controllerFor } from "../../state/app";
 import type { SessionController } from "../../state/session";
+import { useVisualSnapshot } from "../../state/visualSnapshot";
 import { i18n } from "../../i18n";
 import { setApprovalMode, acknowledgeAuto } from "./approval";
 import { reportFailure, reportOutput, runAndReport, runCommand } from "./drive";
+import { canHandoffToNewChat, isLiveHandoffRunning, startHandoffToNewChat, subscribeLiveHandoffs } from "./handoffNewChat";
 import type { TabProps } from "./modes";
 import { setSessionMode } from "./nativeModes";
 import { goalBudget, loopRequest } from "./modeInputs";
@@ -15,14 +17,30 @@ import { exitPlan } from "./plan";
 import { useOmpScreen } from "./status";
 
 export function TextActionSheet({ props, close }: SheetProps<TabProps>) {
-	const { t } = useTranslation("session");
 	const session = controllerFor(props.tabId);
-	const kind = props.kind ?? "compact";
+	return session ? <TextActionDialog session={session} kind={props.kind ?? "compact"} close={close} /> : null;
+}
+
+function TextActionDialog({ session, kind, close }: { session: SessionController; kind: NonNullable<TabProps["kind"]>; close(): void }) {
+	const { t } = useTranslation("session");
+	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
+	useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
 	const [value, setValue] = useState("");
 	const [busy, setBusy] = useState(false);
-	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "guided" ? "guided" : "compact";
-	if (!session) return null;
+	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : "compact";
+	const handoffCheck = kind === "handoff-new" ? canHandoffToNewChat(session, view) : null;
 	const submit = async () => {
+		if (kind === "handoff-new") {
+			const eligibility = canHandoffToNewChat(session, session.getSnapshot());
+			if (!eligibility.ok) {
+				reportFailure(new Error(t(`handoffNew.${eligibility.reasonKey ?? "empty"}`)));
+				return;
+			}
+			const focus = value.trim();
+			close();
+			void startHandoffToNewChat(session, focus).catch(reportFailure);
+			return;
+		}
 		setBusy(true);
 		try {
 			const command = kind === "rename" ? `/rename ${value.trim()}` : kind === "handoff" ? `/handoff${value.trim() ? ` ${value.trim()}` : ""}` : kind === "guided" ? `/guided-goal${value.trim() ? ` ${value.trim()}` : ""}` : `/compact${value.trim() ? ` ${value.trim()}` : ""}`;
@@ -44,8 +62,15 @@ export function TextActionSheet({ props, close }: SheetProps<TabProps>) {
 	};
 	return (
 		<Dialog open onOpenChange={open => !open && close()}>
-			<DialogContent title={t(`${key}.title`)} description={t(`${key}.description`)} size="md" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} onClick={() => void submit()}>{t(`${key}.action`)}</Button></>}>
-				{kind === "rename" ? <Input autoFocus label={t("rename.label")} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => event.key === "Enter" && void submit()} /> : <Textarea autoFocus rows={4} label={t(`${key}.label`)} value={value} onChange={event => setValue(event.currentTarget.value)} />}
+			<DialogContent title={t(`${key}.title`)} description={t(`${key}.description`)} size="md" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} disabled={handoffCheck !== null && !handoffCheck.ok} onClick={() => void submit()}>{t(`${key}.action`)}</Button></>}>
+				{kind === "rename" ? (
+					<Input autoFocus label={t("rename.label")} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => event.key === "Enter" && void submit()} />
+				) : (
+					<>
+						<Textarea autoFocus rows={4} label={t(`${key}.label`)} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !(handoffCheck !== null && !handoffCheck.ok)) { event.preventDefault(); void submit(); } }} />
+						{handoffCheck && !handoffCheck.ok && <p className="mt-2 text-sm text-fg-muted">{t(`handoffNew.${handoffCheck.reasonKey ?? "empty"}`)}</p>}
+					</>
+				)}
 			</DialogContent>
 		</Dialog>
 	);

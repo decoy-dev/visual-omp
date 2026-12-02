@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionOwnership } from "@shared/ipc";
-import { SavedSessionHandoffService } from "./session-handoff";
+import { exportCommittedHandoff, SavedSessionHandoffService } from "./session-handoff";
 import { RpcTerminationError } from "./rpc";
 
 const fake = vi.hoisted(() => ({
@@ -203,5 +203,65 @@ describe("handoff operation lifecycle", () => {
 		await expect(start("after-failed-quit")).rejects.toThrow("already being created");
 		await service.close();
 		expect(retry).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("exportCommittedHandoff", () => {
+	it("exports an already-committed handoff entry while a live host holds the session file", async () => {
+		fake.hosts = [{ sessionFile: fake.file, phase: "live" }];
+		await writeFile(fake.file, journal([entry]));
+		const exported = await exportCommittedHandoff(fake.file, fake.folder, entry.id);
+		expect(exported).toEqual({ file: join(root, "source", "handoff-2026-11-09T17-02-03-456Z.md") });
+		expect(await readFile(exported.file, "utf8")).toBe(entry.summary);
+
+		// Re-exporting the exact same entry is idempotent.
+		expect(await exportCommittedHandoff(fake.file, fake.folder, entry.id)).toEqual(exported);
+
+		// A different handoff entry with the same timestamp writes under an entry-id disambiguated path.
+		const colliding = { ...entry, id: "second-handoff", summary: "# Second summary\n" };
+		await writeFile(fake.file, journal([entry, colliding]));
+		const exportedAlt = await exportCommittedHandoff(fake.file, fake.folder, colliding.id);
+		expect(exportedAlt).toEqual({ file: join(root, "source", "handoff-2026-11-09T17-02-03-456Z-second-handoff.md") });
+		expect(await readFile(exportedAlt.file, "utf8")).toBe(colliding.summary);
+	});
+
+	it("exports the same entry idempotently under concurrent calls without duplicate or temp files", async () => {
+		const largeSummary = `# Handoff\n\n${"line of handoff context\n".repeat(400)}`;
+		const bigEntry = { ...entry, summary: largeSummary };
+		await writeFile(fake.file, journal([bigEntry]));
+		const results = await Promise.all(
+			Array.from({ length: 6 }, () => exportCommittedHandoff(fake.file, fake.folder, bigEntry.id)),
+		);
+		const expected = join(root, "source", "handoff-2026-11-09T17-02-03-456Z.md");
+		expect(results).toEqual(Array.from({ length: 6 }, () => ({ file: expected })));
+		expect(await readFile(expected, "utf8")).toBe(largeSummary);
+		expect(await readdir(join(root, "source"))).toEqual(["handoff-2026-11-09T17-02-03-456Z.md"]);
+	});
+
+	it("disambiguates concurrent exports of distinct entries that share a timestamp", async () => {
+		const second = { ...entry, id: "second-handoff", summary: "# Second summary\n" };
+		await writeFile(fake.file, journal([entry, second]));
+		const [firstResult, secondResult] = await Promise.all([
+			exportCommittedHandoff(fake.file, fake.folder, entry.id),
+			exportCommittedHandoff(fake.file, fake.folder, second.id),
+		]);
+		expect(firstResult.file).not.toBe(secondResult.file);
+		expect(await readFile(firstResult.file, "utf8")).toBe(entry.summary);
+		expect(await readFile(secondResult.file, "utf8")).toBe(second.summary);
+		const files = (await readdir(join(root, "source"))).sort();
+		expect(files).toEqual([
+			"handoff-2026-11-09T17-02-03-456Z-second-handoff.md",
+			"handoff-2026-11-09T17-02-03-456Z.md",
+		]);
+	});
+
+	it("rejects missing entries, non-handoff compactions, invalid entry ids and folder mismatches", async () => {
+		const soft = { ...entry, id: "soft-compact", method: "soft" };
+		await writeFile(fake.file, journal([soft]));
+		await expect(exportCommittedHandoff(fake.file, fake.folder, "")).rejects.toThrow("valid handoff entry");
+		await expect(exportCommittedHandoff(fake.file, join(root, "other"), soft.id)).rejects.toThrow("working folder has changed");
+		await expect(exportCommittedHandoff(join(root, "notes.txt"), fake.folder, soft.id)).rejects.toThrow("saved chat file");
+		await expect(exportCommittedHandoff(fake.file, fake.folder, "missing-id")).rejects.toThrow("did not commit that handoff");
+		await expect(exportCommittedHandoff(fake.file, fake.folder, soft.id)).rejects.toThrow("did not commit that handoff");
 	});
 });

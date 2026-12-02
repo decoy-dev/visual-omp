@@ -1,5 +1,5 @@
 /** Session modes and actions for the palette, the session menu (`header` positions) and the composer permission popover. */
-import { ArrowBendUpRight, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, GitFork, Lightning, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
+import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, GitFork, Lightning, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
 import { toast } from "@/ui";
 import { registerCommand } from "../../registry/commands";
 import { isResumeDeclined } from "../../registry/guards";
@@ -54,6 +54,7 @@ registerCommand({ id: "chat.advisor", title: "session:commands.advisor.title", h
 	if (session) useApp.getState().openSheet("session-advisor", { tabId: session.tabId });
 } });
 registerCommand({ id: "chat.handoff", title: "session:commands.handoff.title", hint: "session:commands.handoff.hint", slash: "/handoff", group: "modes", icon: ArrowBendUpRight, header: 280, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "handoff"); } });
+registerCommand({ id: "chat.handoffNewChat", title: "session:commands.handoffNew.title", hint: "session:commands.handoffNew.hint", slash: "/handoff", group: "modes", icon: ArrowSquareOut, header: 282, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "handoff-new"); } });
 registerCommand({ id: "chat.security", title: "session:commands.security.title", hint: "session:commands.security.hint", slash: "/security scan", group: "modes", icon: ShieldCheck, header: 285, when: sessionWhen, run: async ({ session }) => {
 	if (!session) return;
 	try {

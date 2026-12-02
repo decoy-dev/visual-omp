@@ -3,7 +3,7 @@ import { resolveSessionFile, sessionFileSize, sessionSummary } from "../omp/sess
 import { forkSavedSession } from "../omp/fork";
 import { toggleConversationPin } from "../omp/session-pins";
 import { renameSavedSession } from "../omp/session-rename";
-import { cancelSavedSessionHandoff, handoffSavedSession } from "../omp/session-handoff";
+import { cancelSavedSessionHandoff, exportCommittedHandoff, handoffSavedSession } from "../omp/session-handoff";
 import { helperSessionFile } from "../omp/helper-file";
 import { loadSavedToolOutput } from "../omp/session-tool-output";
 import { listHosts } from "../omp/host";
@@ -29,6 +29,7 @@ export function register(): void {
 		broadcast("sessions:changed", { cwd: null });
 		return result;
 	});
+	handle("sessions:exportHandoff", (file, folder, entryId) => exportCommittedHandoff(file, folder, entryId));
 	handle("sessions:cancelHandoff", cancelSavedSessionHandoff);
 	handle("sessions:pin", async file => {
 		const session = await sessionSummary(file);
