@@ -61,6 +61,8 @@ export function buildMenu(): void {
 		{
 			label: "Chat",
 			submenu: [
+				command("Find in Chat", "chat.find", "CmdOrCtrl+F"),
+				{ type: "separator" },
 				command("Stop", "chat.stop", "CmdOrCtrl+."),
 				command("Next Chat Waiting for You", "chat.nextWaiting", "CmdOrCtrl+Shift+A"),
 				command("Restart omp", "chat.restart", "CmdOrCtrl+Shift+R"),

@@ -28,6 +28,7 @@ export function ToolGroup({
 	plan,
 	arriving = false,
 	openState,
+	forceOpen = false,
 	onEngage,
 	children,
 }: {
@@ -35,12 +36,15 @@ export function ToolGroup({
 	arriving?: boolean;
 	/** Open groups by key, kept across remounts. */
 	openState?: Map<string, boolean>;
+	/** Temporarily reveal this group while Find in chat targets a step inside it. */
+	forceOpen?: boolean;
 	/** Told with the group's key when the reader starts or stops using it. */
 	onEngage?: (key: string, engaged: boolean) => void;
 	children: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation("panes");
 	const [open, setOpen] = useState(() => openState?.get(plan.key) ?? false);
+	const shown = open || forceOpen;
 	const [focused, setFocused] = useState(false);
 	const engaged = open || focused;
 	useEffect(() => {
@@ -76,7 +80,7 @@ export function ToolGroup({
 		>
 			<button
 				type="button"
-				aria-expanded={open}
+				aria-expanded={shown}
 				onClick={toggle}
 				className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 			>
@@ -99,11 +103,11 @@ export function ToolGroup({
 					</span>
 				)}
 				<CaretRight
-					className={cn("size-3.5 shrink-0 text-fg-faint transition-[rotate] duration-(--dur) ease-(--ease-out)", open && "rotate-90")}
+					className={cn("size-3.5 shrink-0 text-fg-faint transition-[rotate] duration-(--dur) ease-(--ease-out)", shown && "rotate-90")}
 					aria-hidden
 				/>
 			</button>
-			<Expand open={open} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
+			<Expand open={shown} instant={forceOpen && !open} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
 				{children}
 			</Expand>
 		</Rise>

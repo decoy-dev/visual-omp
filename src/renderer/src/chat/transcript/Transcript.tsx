@@ -78,6 +78,9 @@ import { LiveShellProvider } from "../../features/shell-visualization/context";
 import { ObservedShellProvider, type ObservedShellStore } from "../../features/shell-visualization/observed";
 import { type BlockRef, type ContentBlock, type EntryLayout, replyText, STREAM_ENTRY, stoppedVisibly, TAIL_ENTRY, type TranscriptLayout, transcriptLayout, turnFiles, liveLayoutEntries, unsavedToolsMessage } from "./turns";
 import { anchorRow, tailStart, WINDOW, windowOnScroll } from "./window";
+import { type FindFilter, type FindRevealTarget, findMatchGroup, findTranscriptMatches, rowFindTarget, type TranscriptFindMatch, turnWindowStart } from "./find";
+import { useTranscriptFind } from "./findStore";
+import { TranscriptFindBar } from "./TranscriptFindBar";
 import {
 	type PlayoutBlock,
 	PlayoutPaused,
@@ -163,6 +166,9 @@ function ThinkingBlock({
 	redacted,
 	duration: durationMs,
 	open,
+	forceOpen = false,
+	findActive = false,
+	thoughtId,
 	onToggle,
 	timestamp,
 }: {
@@ -173,27 +179,35 @@ function ThinkingBlock({
 	redacted?: boolean;
 	duration?: number;
 	open: boolean;
+	forceOpen?: boolean;
+	findActive?: boolean;
+	thoughtId?: string;
 	onToggle?: () => void;
 	timestamp?: TranscriptTimestamp;
 }): ReactNode {
 	const { t } = useTranslation("chat");
-	const shown = useRevealed(open ? playout : null, index, text.length);
+	const shownOpen = open || forceOpen;
+	const shown = useRevealed(shownOpen ? playout : null, index, text.length);
 	const timed = !redacted && typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;
 	return (
-		<div>
+		<div
+			data-find-thought={thoughtId}
+			data-find-match={findActive ? "active" : undefined}
+			className={cn(findActive && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+		>
 			<button
 				type="button"
-				aria-expanded={open}
+				aria-expanded={shownOpen}
 				onClick={onToggle}
 				className="-mx-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-faint outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-ring"
 			>
-				<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", open && "rotate-90")} aria-hidden />
+				<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", shownOpen && "rotate-90")} aria-hidden />
 				<span className={timed ? "tabular-nums" : undefined}>
 					{redacted ? t("redactedThinking") : timed ? t("thoughtsFor", { elapsed: fmtDuration(durationMs) }) : t("thoughts")}
 				</span>
 				<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
 			</button>
-			<Expand open={open && !redacted} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
+			<Expand open={shownOpen && !redacted} instant={forceOpen && !open} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
 				<ColorText text={revealedPrefix(text, shown)} />
 			</Expand>
 		</div>
@@ -314,6 +328,7 @@ function ToolStep({
 	grouped = false,
 	timestamp,
 	previousTime,
+	findTarget,
 }: {
 	block: ToolCallBlock;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -326,22 +341,42 @@ function ToolStep({
 	grouped?: boolean;
 	timestamp: TranscriptTimestamp;
 	previousTime?: TranscriptTimestamp;
+	findTarget?: FindRevealTarget;
 }): ReactNode {
 	const { t } = useTranslation("tools");
 	const live = active.get(block.id);
 	const result = results.get(block.id);
 	const running = !result && (live !== undefined || pending || (block.name === "ask" && work?.waitingAsks.has(block.id) === true));
 	const time = <TranscriptTime timestamp={timestamp} previous={previousTime} className="ml-auto" />;
+	const targeted = findTarget?.toolCallId === block.id;
 	const todo = work?.layout.todos.get(block.id);
 	if (todo?.role === "board") {
 		return (
-			<Rise play={arriving} distance={6} tempo="snappy" className="py-2">
+			<Rise
+				play={arriving}
+				distance={6}
+				tempo="snappy"
+				data-find-tool={block.id}
+				data-find-match={targeted ? "active" : undefined}
+				className={cn("py-2", targeted && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+			>
 				<div className="mb-1 flex justify-end">{time}</div>
 				<TodoBoard phases={todo.update.phases} />
 			</Rise>
 		);
 	}
-	if (todo?.role === "change") return <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><TodoChangeRow update={todo.update} /></div>{time}</div>;
+	if (todo?.role === "change") {
+		return (
+			<div
+				data-find-tool={block.id}
+				data-find-match={targeted ? "active" : undefined}
+				className={cn("flex items-center gap-2", targeted && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+			>
+				<div className="min-w-0 flex-1"><TodoChangeRow update={todo.update} /></div>
+				{time}
+			</div>
+		);
+	}
 	const args = live?.args ?? block.arguments;
 	// A task call's helpers can outlive it (a background spawn returns at once), so its row and cards follow the
 	// helpers' live state when omp reports it, else what the call's own result or progress says, updated by what the
@@ -372,6 +407,8 @@ function ToolStep({
 			timestamp={timestamp}
 			previousTime={previousTime}
 			completedAt={result?.timestamp}
+			forceOpen={findTarget?.toolCallId === block.id}
+			findActive={findTarget?.toolCallId === block.id}
 		/>
 	);
 	// A helper pinned at the bottom of the chat while it runs has no card here; the row still counts it.
@@ -396,14 +433,15 @@ function ToolStep({
 }
 
 /** A thought folded into a step group (Normal view): closed unless the reader opened it, here or before it moved in. */
-function GroupThought({ item, thoughts }: { item: BlockRef; thoughts: ThoughtChoices | undefined }): ReactNode {
+function GroupThought({ item, thoughts, findTarget }: { item: BlockRef; thoughts: ThoughtChoices | undefined; findTarget?: FindRevealTarget }): ReactNode {
 	const choices = useThoughtChoices(thoughts);
 	const block = item.block;
 	if (block.type === "redactedThinking") return <ThinkingBlock text="" redacted open={false} timestamp={item.messageTime} />;
 	if (block.type !== "thinking" || block.narration === true) return null;
 	const key = thoughtKey(item.messageTime, item.index);
 	const open = thoughtOpen("normal", choices.get(key), false);
-	return <ThinkingBlock text={block.thinking} duration={block.duration} open={open} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
+	const targeted = findTarget?.thoughtKey === key;
+	return <ThinkingBlock text={block.thinking} duration={block.duration} thoughtId={key} open={open} forceOpen={targeted} findActive={targeted} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
 }
 
 export function AssistantBlocks({
@@ -419,6 +457,7 @@ export function AssistantBlocks({
 	work,
 	synthetic = false,
 	files = "",
+	findTarget,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -440,6 +479,7 @@ export function AssistantBlocks({
 	/** Unsaved active calls have their own recorded start until omp supplies their assistant message. */
 	synthetic?: boolean;
 	files?: string;
+	findTarget?: FindRevealTarget;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -497,20 +537,26 @@ export function AssistantBlocks({
 					);
 				}
 				switch (block.type) {
-					case "thinking":
+					case "thinking": {
 						if (shownLength(playout, index, block.thinking.length) < 0) return null;
+						const key = thoughtKey(message.timestamp, index);
+						const targeted = findTarget?.thoughtKey === key;
 						return (
 							<ThinkingBlock
 								key={index}
+								thoughtId={key}
 								text={block.thinking}
 								duration={block.duration}
 								playout={playout}
 								index={index}
 								timestamp={message.timestamp}
 								open={isOpen(index)}
+								forceOpen={targeted}
+								findActive={targeted}
 								onToggle={() => toggleThought(index)}
 							/>
 						);
+					}
 					case "redactedThinking":
 						return shownLength(playout, index, 0) < 0 ? null : <ThinkingBlock key={index} text="" redacted open={false} timestamp={message.timestamp} />;
 					case "fallback": {
@@ -527,6 +573,7 @@ export function AssistantBlocks({
 									plan={group}
 									arriving={work?.arriving.has(group.key)}
 									openState={work?.openGroups}
+									forceOpen={findTarget?.groupKey === group.key}
 									onEngage={mode === "normal" ? work?.holdGroup : undefined}
 								>
 									{group.items.map((item, position) => {
@@ -535,9 +582,9 @@ export function AssistantBlocks({
 											? previous.entryId === TAIL_ENTRY ? active.get(previous.block.id)?.startedAt : previous.messageTime
 											: undefined;
 										return item.block.type === "toolCall" ? (
-											<ToolStep key={item.block.id} block={item.block} timestamp={item.entryId === TAIL_ENTRY ? active.get(item.block.id)?.startedAt : item.messageTime} previousTime={previousTime} results={results} active={active} pending={group.running} mode={mode} arriving={false} work={work} grouped />
+											<ToolStep key={item.block.id} block={item.block} timestamp={item.entryId === TAIL_ENTRY ? active.get(item.block.id)?.startedAt : item.messageTime} previousTime={previousTime} results={results} active={active} pending={group.running} mode={mode} arriving={false} work={work} grouped findTarget={findTarget} />
 										) : (
-											<GroupThought key={`${item.entryId}:${item.index}`} item={item} thoughts={work?.thoughts} />
+											<GroupThought key={`${item.entryId}:${item.index}`} item={item} thoughts={work?.thoughts} findTarget={findTarget} />
 										);
 									})}
 								</ToolGroup>
@@ -548,7 +595,7 @@ export function AssistantBlocks({
 						const partial = previousLive?.partialResult;
 						const consecutive = previous?.type === "toolCall" && blockTexts[index - 1] === null
 							&& toolResultReplies(results.get(previous.id)?.details ?? (isRecord(partial) ? partial.details : undefined)).length === 0;
-						return <ToolStep key={block.id} block={block} timestamp={synthetic ? active.get(block.id)?.startedAt : message.timestamp} previousTime={consecutive && !layout?.hidden.has(index - 1) ? (synthetic ? previousLive?.startedAt : message.timestamp) : undefined} results={results} active={active} pending={pending} mode={mode} arriving={revealing} work={work} />;
+						return <ToolStep key={block.id} block={block} timestamp={synthetic ? active.get(block.id)?.startedAt : message.timestamp} previousTime={consecutive && !layout?.hidden.has(index - 1) ? (synthetic ? previousLive?.startedAt : message.timestamp) : undefined} results={results} active={active} pending={pending} mode={mode} arriving={revealing} work={work} findTarget={findTarget} />;
 					}
 					default:
 						return null;
@@ -605,6 +652,7 @@ interface RowProps {
 	arrived: boolean;
 	renderUser?: (entry: SessionEntry) => ReactNode;
 	files?: string;
+	findTarget?: FindRevealTarget;
 }
 
 function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): boolean {
@@ -626,7 +674,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
 	if (prev.onCommand !== next.onCommand || prev.renderUser !== next.renderUser) return false;
-	if (prev.files !== next.files) return false;
+	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
 	if (prev.layout?.sig !== next.layout?.sig || prev.fallback !== next.fallback) return false;
 	if (prev.work.hold !== next.work.hold || prev.work.holdGroup !== next.work.holdGroup || prev.work.onHelper !== next.work.onHelper || prev.work.synchronizing !== next.work.synchronizing || prev.work.ompRunning !== next.work.ompRunning) return false;
 	const entry = next.entry;
@@ -664,7 +712,7 @@ function rowShown(entry: SessionEntry, mode: TranscriptMode, afterFirstPrompt: b
 	}
 }
 
-function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files }: RowProps): ReactNode {
+function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files, findTarget }: RowProps): ReactNode {
 	const { t } = useTranslation("chat");
 	switch (entry.type) {
 		case "message": {
@@ -675,7 +723,7 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 			return (
 				<div className="flex flex-col gap-2">
 					{!continuesTurn ? <AssistantHeader model={message.model} timestamp={message.timestamp} /> : message.content.some((block, index) => replyText(block) !== null && !layout?.hidden.has(index)) && <TranscriptTime timestamp={message.timestamp} className="self-start" />}
-					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} />
+					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} findTarget={findTarget} />
 				</div>
 			);
 		}
@@ -704,7 +752,16 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 /** Memoize outside the entrance wrapper so settled rows do not re-run Motion for each token. */
 const Row = memo(function Row(props: RowProps): ReactNode {
 	const user = props.entry.type === "message" && props.entry.message.role === "user" || props.entry.type === "custom_message" && props.entry.customType === "collab-prompt";
-	return <Rise data-row play={props.arrived} distance={6} tempo="snappy" className={cn(props.continuesTurn && "-mt-6")}>
+	const rowMatched = props.findTarget?.row === true;
+	return <Rise
+		data-row
+		data-entry-id={props.entry.id}
+		data-find-match={rowMatched ? "active" : undefined}
+		play={props.arrived}
+		distance={6}
+		tempo="snappy"
+		className={cn(props.continuesTurn && "-mt-6", rowMatched && "rounded-lg bg-accent-muted/45 p-1 -m-1 ring-1 ring-accent")}
+	>
 		{user && props.renderUser ? props.renderUser(props.entry) : <RowContent {...props} />}
 	</Rise>;
 }, rowEqual);
@@ -765,6 +822,11 @@ const NO_PINNED: ReadonlySet<string> = new Set();
 const NO_RESULTS: readonly CommandResultRecord[] = [];
 const NO_NOTICES: readonly TspNotice[] = [];
 const NO_RUNS: RunProjection["runs"] = [];
+const NO_MATCHES: readonly TranscriptFindMatch[] = [];
+
+function escapeSelectorAttr(value: string): string {
+	return typeof globalThis.CSS?.escape === "function" ? globalThis.CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
+}
 
 /** File-backed conversations share the chat renderer without acquiring its controller, host or input actions. */
 export interface TranscriptBodyProps {
@@ -796,6 +858,8 @@ export interface TranscriptBodyProps {
 	renderUser?: (entry: SessionEntry) => ReactNode;
 	made?: MadeFiles;
 	onHelper?: (helper: Helper) => void;
+	/** Enable Find in chat (`useTranscriptFind`) for the primary chat transcript only. */
+	findEnabled?: boolean;
 }
 
 interface WindowEdgeProps {
@@ -875,6 +939,7 @@ export function Transcript({ session, view, mode }: TranscriptProps): ReactNode 
 	);
 	const pinned = usePinnedHelpers(view).ids;
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
+	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
 	const onHelper = useCallback((helper: Helper) => openHelper(session, helper), [session]);
 	const observedIdentity = JSON.stringify([view.host?.hostId, view.host?.generation, guest?.header?.id, view.displayLeaf]);
@@ -907,7 +972,7 @@ export function Transcript({ session, view, mode }: TranscriptProps): ReactNode 
 		footer={slots.map(slot => <slot.component key={slot.id} session={session} />)}
 		emptyState={(view.mode === "live" || view.mode === "starting" && !view.history) ? <EmptyChat session={session} /> : null}
 		onSent={onSent} onCommand={onCommand} onDismissResult={id => dismissCommandResult(session, id)}
-		onHelper={onHelper}
+		onHelper={onHelper} findEnabled
 	/>;
 	const observedBody = view.mode === "live" && guest?.phase === "live"
 		? <ObservedShellProvider store={observedStore} identity={observedIdentity} cwd={session.projectPath}>{body}</ObservedShellProvider> : body;
@@ -920,9 +985,69 @@ export function TranscriptBody({
 	scope, sessionFile = null, outputIdentity, entries, mode, working = false, stream = null, streamDone = true, activeTools = EMPTY_TOOLS,
 	phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED, helpersMayRun = false,
 	commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS, made,
-	pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper,
+	pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
 	const { t } = useTranslation("chat");
+	const findFocusNonce = useTranscriptFind(state => (findEnabled ? state.openTabs[scope.tabId] ?? 0 : 0));
+	const findOpen = findEnabled && findFocusNonce > 0;
+	const [findQuery, setFindQuery] = useState("");
+	const [findFilter, setFindFilter] = useState<FindFilter>("all");
+	const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+	const [findJumpNonce, setFindJumpNonce] = useState(0);
+	const jumpSeqRef = useRef(0);
+	const pendingJumpRef = useRef(0);
+	const previousFindOpenRef = useRef(false);
+	const findMatches = useMemo(
+		() => (findOpen ? findTranscriptMatches(entries, findQuery, findFilter, mode === "verbose") : NO_MATCHES),
+		[findOpen, entries, findQuery, findFilter, mode],
+	);
+	const activeFindIndex = useMemo(() => {
+		if (!findOpen || findMatches.length === 0) return -1;
+		if (selectedMatchId !== null) {
+			const existing = findMatches.findIndex(item => item.id === selectedMatchId);
+			if (existing !== -1) return existing;
+		}
+		return 0;
+	}, [findOpen, findMatches, selectedMatchId]);
+	const activeFindMatch = activeFindIndex >= 0 ? findMatches[activeFindIndex]! : null;
+	const requestJump = useCallback(() => {
+		const next = ++jumpSeqRef.current;
+		pendingJumpRef.current = next;
+		setFindJumpNonce(next);
+	}, []);
+	useEffect(() => {
+		setSelectedMatchId(null);
+		pendingJumpRef.current = 0;
+	}, [identity]);
+	useEffect(() => {
+		const openedNow = findOpen && !previousFindOpenRef.current;
+		previousFindOpenRef.current = findOpen;
+		if (openedNow && activeFindMatch) requestJump();
+	}, [findOpen, activeFindMatch, requestJump]);
+	const onFindQueryChange = useCallback((value: string) => {
+		setFindQuery(value);
+		setSelectedMatchId(null);
+		requestJump();
+	}, [requestJump]);
+	const onFindFilterChange = useCallback((next: FindFilter) => {
+		setFindFilter(next);
+		setSelectedMatchId(null);
+		requestJump();
+	}, [requestJump]);
+	const stepFind = useCallback((delta: number) => {
+		if (findMatches.length === 0) return;
+		const base = activeFindIndex >= 0 ? activeFindIndex : 0;
+		const wrapped = ((base + delta) % findMatches.length + findMatches.length) % findMatches.length;
+		const target = findMatches[wrapped];
+		if (!target) return;
+		setSelectedMatchId(target.id);
+		requestJump();
+	}, [findMatches, activeFindIndex, requestJump]);
+	const closeFind = useCallback(() => {
+		pendingJumpRef.current = 0;
+		useTranscriptFind.getState().close(scope.tabId);
+		useComposerDrafts.getState().focus(scope.tabId);
+	}, [scope.tabId]);
 	const savedOutputScope = useMemo(() => ({ file: sessionFile, identity: outputIdentity ?? identity }), [sessionFile, outputIdentity, identity]);
 	const fallbacks = useMemo(() => modelFallbacks(entries), [entries]);
 	const replyFiles = useMemo(() => turnFiles(entries, { cwd: scope.projectPath, home: "~", platform: window.vomp.platform }, made, stream), [entries, scope.projectPath, made, stream?.timestamp]);
@@ -1144,6 +1269,15 @@ export function TranscriptBody({
 		[layout, forming, openGroups, thoughts, helpers, pinned, recorded, helpersMayRun, waitingAsks, hold, holdGroup, synchronizingReplies, onHelper],
 	);
 	const openFile = useCallback((path: string) => openInFiles(scope.projectPath, path, { focus: true, tabId: scope.tabId }), [scope.projectPath, scope.tabId]);
+	const activeFindGroup = useMemo(
+		() => (activeFindMatch ? findMatchGroup(layout, activeFindMatch) : null),
+		[layout, activeFindMatch],
+	);
+	const activeFindRowKey = activeFindGroup?.leaderEntryId ?? activeFindMatch?.entryId ?? null;
+	const activeFindReveal = useMemo<FindRevealTarget | undefined>(
+		() => (activeFindRowKey ? rowFindTarget(activeFindRowKey, activeFindMatch, activeFindGroup) : undefined),
+		[activeFindRowKey, activeFindMatch, activeFindGroup],
+	);
 
 	// Form-step commits and form departure can change the card and viewport together. Snap the pinned view before paint.
 	// The snap leaves an unpinned reader at the current position.
@@ -1173,6 +1307,43 @@ export function TranscriptBody({
 			settledRef.current = loaded;
 		}
 	}, [follow, loaded, entries, stream, activeTools, pendingQuestion, inPlaceQuestion, working, tspNotices, localRuns, footer]);
+
+	// Expand the transcript window past the tail when Find targets an earlier entry, then scroll that match into view.
+	useLayoutEffect(() => {
+		if (!findOpen || !activeFindMatch) {
+			pendingJumpRef.current = 0;
+			return;
+		}
+		if (pendingJumpRef.current === 0 || pendingJumpRef.current !== findJumpNonce) return;
+		const neededStart = turnWindowStart(entries, activeFindMatch.entryIndex);
+		if (neededStart < start) {
+			pinnedRef.current = false;
+			setPinnedStart(neededStart);
+			return;
+		}
+		const el = rootRef.current;
+		if (!el) return;
+		const selector = activeFindMatch.toolCallId
+			? `[data-find-tool="${escapeSelectorAttr(activeFindMatch.toolCallId)}"]`
+			: activeFindMatch.thoughtKey
+				? `[data-find-thought="${escapeSelectorAttr(activeFindMatch.thoughtKey)}"]`
+				: `[data-entry-id="${escapeSelectorAttr(activeFindMatch.entryId)}"]`;
+		const target = el.querySelector<HTMLElement>(selector)
+			?? el.querySelector<HTMLElement>(`[data-entry-id="${escapeSelectorAttr(activeFindMatch.entryId)}"]`);
+		if (!target) return;
+		pendingJumpRef.current = 0;
+		pinnedRef.current = false;
+		if (pinnedStart === null) setPinnedStart(start);
+		const rootRect = el.getBoundingClientRect();
+		const targetRect = target.getBoundingClientRect();
+		if (rootRect.height > 0) {
+			const desired = el.scrollTop + (targetRect.top - rootRect.top) - rootRect.height * 0.35;
+			el.scrollTop = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), desired));
+		} else if (typeof target.scrollIntoView === "function") {
+			target.scrollIntoView({ block: "center" });
+		}
+		follow.onScroll();
+	}, [findOpen, findJumpNonce, activeFindMatch, entries, start, pinnedStart, follow]);
 	let lastSeen = -1;
 	for (let index = visible.length - 1; index >= 0; index--) {
 		if (arrivals.seen.has(visible[index]?.id ?? "")) {
@@ -1246,6 +1417,7 @@ export function TranscriptBody({
 			arrived={arrived}
 			renderUser={renderUser}
 			files={message ? replyFiles.get(message.timestamp) : undefined}
+			findTarget={entry.id === activeFindRowKey ? activeFindReveal : undefined}
 		/>;
 		if (entry.type === "custom_message" && entry.customType !== "collab-prompt" && noticeIsStep(parseNotice(entry))) {
 			run ??= { key: entry.id, rows: [] };
@@ -1269,6 +1441,21 @@ export function TranscriptBody({
 
 	return (
 		<SavedToolOutputContext.Provider value={savedOutputScope}>
+		<div className="flex min-h-0 flex-1 flex-col">
+		{findOpen && (
+			<TranscriptFindBar
+				query={findQuery}
+				onQueryChange={onFindQueryChange}
+				filter={findFilter}
+				onFilterChange={onFindFilterChange}
+				matchCount={findMatches.length}
+				activeIndex={activeFindIndex}
+				onPrevious={() => stepFind(-1)}
+				onNext={() => stepFind(1)}
+				onClose={closeFind}
+				focusNonce={findFocusNonce}
+			/>
+		)}
 		<TargetContextMenu projectPath={scope.projectPath} tabId={scope.tabId}>
 		<div className="relative min-h-0 flex-1">
 			<motion.div layoutScroll
@@ -1395,6 +1582,7 @@ export function TranscriptBody({
 			</AnimatePresence>
 		</div>
 		</TargetContextMenu>
+		</div>
 		</SavedToolOutputContext.Provider>
 	);
 }

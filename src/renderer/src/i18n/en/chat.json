@@ -230,5 +230,28 @@
 		"ok": "Finished",
 		"failed": "Failed",
 		"stopped": "Stopped"
+	},
+	"find": {
+		"commandTitle": "Find in chat",
+		"commandHint": "Search messages, prompts and tool output in this chat.",
+		"barLabel": "Find in chat",
+		"inputLabel": "Search this chat",
+		"placeholder": "Find in chat…",
+		"placeholderPrompts": "Filter your prompts…",
+		"placeholderTools": "Filter tool calls and output…",
+		"clear": "Clear search",
+		"filterLabel": "Filter search results",
+		"filters": {
+			"all": "All",
+			"prompts": "Prompts",
+			"tools": "Tools"
+		},
+		"count": "{{current}} of {{total}}",
+		"noMatches": "No matches",
+		"noPrompts": "No prompts",
+		"noTools": "No tool calls",
+		"previous": "Previous match",
+		"next": "Next match",
+		"close": "Close find"
 	}
 }

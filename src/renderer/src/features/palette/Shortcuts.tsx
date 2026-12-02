@@ -3,7 +3,8 @@
  * registered command; a few renderer-only shortcuts (split, chat switching, Esc) are handled here.
  */
 import { useEffect } from "react";
-import { useApp } from "../../state/app";
+import { useTranscriptFind } from "../../chat/transcript/findStore";
+import { focusedTabId, useApp } from "../../state/app";
 import { runCommand } from "./run";
 
 const MOD_SHIFT_SHORTCUTS: Record<string, string> = {
@@ -30,7 +31,13 @@ function onKeyDown(event: KeyboardEvent): void {
 		const state = useApp.getState();
 		if (state.paletteOpen) state.setPaletteOpen(false);
 		else if (state.sheet) state.closeSheet();
-		else if (state.view === "page" && state.terminalTabId === null && !editingKey(event) && !layerOpen()) {
+		else if (state.view === "chat" && state.terminalTabId === null && !editingKey(event) && !layerOpen()) {
+			const tabId = focusedTabId(state);
+			if (tabId && tabId in useTranscriptFind.getState().openTabs) {
+				event.preventDefault();
+				useTranscriptFind.getState().close(tabId);
+			}
+		} else if (state.view === "page" && state.terminalTabId === null && !editingKey(event) && !layerOpen()) {
 			// Esc on a full page is Back.
 			event.preventDefault();
 			state.closePage();
@@ -39,6 +46,10 @@ function onKeyDown(event: KeyboardEvent): void {
 	}
 	const mod = window.vomp.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 	if (!mod || event.altKey || event.repeat) return;
+	if (!event.shiftKey && event.code === "KeyF" && !layerOpen()) {
+		if (runCommand("chat.find")) event.preventDefault();
+		return;
+	}
 	// ⌘\ closes split view when it is on, otherwise opens another chat beside this one.
 	const id = event.shiftKey ? MOD_SHIFT_SHORTCUTS[event.code] : event.code === "Backslash" ? (useApp.getState().splitTabId ? "view.split" : "chat.openSideBySide") : undefined;
 	if (id) {

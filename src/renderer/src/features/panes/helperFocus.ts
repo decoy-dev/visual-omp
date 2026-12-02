@@ -35,6 +35,10 @@ export function closeHelper(session: SessionController, restoreFocus = true): vo
 	});
 }
 
+export function hasHelperFocus(tabId: string): boolean {
+	return store.getState().chats.has(tabId);
+}
+
 export function useHelperFocus(tabId: string): Helper | null {
 	const snapshot = useCallback(() => store.getState().chats.get(tabId)?.helper ?? null, [tabId]);
 	return useVisualSnapshot(store.subscribe, snapshot);

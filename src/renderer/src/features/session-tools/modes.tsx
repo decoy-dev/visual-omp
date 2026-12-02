@@ -1,6 +1,8 @@
 /** Session modes and actions for the palette, the session menu (`header` positions) and the composer permission popover. */
-import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, GitFork, Lightning, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
+import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, GitFork, Lightning, MagnifyingGlass, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
 import { toast } from "@/ui";
+import { useTranscriptFind } from "../../chat/transcript/findStore";
+import { hasHelperFocus } from "../panes/helperFocus";
 import { registerCommand } from "../../registry/commands";
 import { isResumeDeclined } from "../../registry/guards";
 import { lazyView } from "../../registry/lazy";
@@ -36,6 +38,13 @@ function openGoal(session: SessionController): void { useApp.getState().openShee
 function openLoop(session: SessionController): void { useApp.getState().openSheet("session-loop", { tabId: session.tabId }); }
 
 const sessionWhen = (ctx: { session: SessionController | null }) => ctx.session !== null;
+const findWhen = (ctx: { session: SessionController | null }) => {
+	if (!ctx.session) return false;
+	const state = useApp.getState();
+	return state.view === "chat" && state.terminalTabId === null && !state.btwDrawers[ctx.session.tabId] && !hasHelperFocus(ctx.session.tabId);
+};
+
+registerCommand({ id: "chat.find", title: "chat:find.commandTitle", hint: "chat:find.commandHint", shortcut: "⌘F", group: "chat", icon: MagnifyingGlass, header: 115, when: findWhen, run: ({ session }) => { if (session) useTranscriptFind.getState().open(session.tabId); } });
 
 registerCommand({ id: "chat.restart", title: "session:commands.restart.title", hint: "session:commands.restart.hint", slash: "/restart", group: "modes", icon: ArrowsClockwise, header: 310, when: sessionWhen, run: async ({ session }) => { if (session) await session.restart(); } });
 registerCommand({ id: "chat.compact", title: "session:commands.compact.title", hint: "session:commands.compact.hint", slash: "/compact", group: "modes", icon: ArrowsIn, header: 210, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "compact"); } });
