@@ -2,7 +2,7 @@
  * Git feature: status-bar branch / changes / PR-CI items, the commit and Create PR sheets, and the
  * commands behind them (commit, create PR, work in a separate copy, fix CI).
  */
-import { Copy, GitCommit, GitPullRequest, Wrench } from "@phosphor-icons/react";
+import { Copy, CopySimple, GitCommit, GitPullRequest, Wrench } from "@phosphor-icons/react";
 import { registerCommand } from "@/registry/commands";
 import { lazyView } from "@/registry/lazy";
 import { sheets, statusItems } from "@/registry/slots";
@@ -15,6 +15,7 @@ import { gitTracker } from "./store";
 // The sheets load from their own chunk; a sheet opens as soon as it has loaded (`registry/lazy`).
 sheets.register({ id: "git-commit", component: lazyView(() => import("./CommitSheet").then(m => m.CommitSheet)) });
 sheets.register({ id: "git-pr", component: lazyView(() => import("./PrSheet").then(m => m.PrSheet)) });
+sheets.register({ id: "git-worktrees", component: lazyView(() => import("./WorktreesSheet").then(m => m.WorktreesSheet)) });
 
 statusItems.register({ id: "git.branch", title: "settings:status.items.branch", side: "left", order: 10, component: BranchItem });
 statusItems.register({ id: "git.changes", title: "settings:status.items.changes", side: "left", order: 20, component: ChangesItem });
@@ -57,6 +58,17 @@ registerCommand({
 		return projectPath !== null && view?.repo?.isRepo !== false && !view?.repo?.isLinkedWorktree;
 	},
 	run: ({ projectPath }) => (projectPath ? startWorktree(projectPath) : undefined),
+});
+
+registerCommand({
+	id: "git.worktrees",
+	title: "git:commands.worktrees.title",
+	hint: "git:commands.worktrees.hint",
+	keywords: "git:commands.worktrees.keywords",
+	group: "actions",
+	icon: CopySimple,
+	when: ({ projectPath }) => gitView(projectPath)?.repo?.isRepo !== false && projectPath !== null,
+	run: ({ projectPath }) => useApp.getState().openSheet("git-worktrees", { cwd: projectPath }),
 });
 
 registerCommand({

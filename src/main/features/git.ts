@@ -16,7 +16,7 @@ import {
 	worktreeRemove,
 	worktrees,
 } from "../git/repo";
-import { unwatchRepo, watchRepo } from "../git/watch";
+import { suspendWatchingRoot, unwatchRepo, watchRepo } from "../git/watch";
 import { broadcast, handle } from "../ipc";
 
 export function register(): void {
@@ -29,9 +29,9 @@ export function register(): void {
 	handle("git:clone", options => clone(options, progress => broadcast("git:cloneProgress", progress)));
 	handle("git:cloneCancel", id => cancelClone(id));
 	handle("git:branches", cwd => branches(cwd));
-	handle("git:worktrees", cwd => worktrees(cwd));
+	handle("git:worktrees", (cwd, options) => worktrees(cwd, options));
 	handle("git:worktreeAdd", (cwd, options) => worktreeAdd(cwd, options));
-	handle("git:worktreeRemove", (cwd, path, force) => worktreeRemove(cwd, path, force));
+	handle("git:worktreeRemove", (cwd, path, force) => worktreeRemove(cwd, path, force, suspendWatchingRoot));
 	handle("git:commitMessage", (cwd, options) =>
 		generateCommitMessage(cwd, options ?? {}, line => broadcast("git:commitProgress", { cwd, line })),
 	);

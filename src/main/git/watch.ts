@@ -1,5 +1,6 @@
 import { type FSWatcher, watch as fsWatch } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
+import { normalizeWorktreePath } from "./parse";
 import { repoPaths } from "./repo";
 import { runGit } from "./run";
 
@@ -16,6 +17,7 @@ interface RepoWatch {
 	root: string;
 	/** Watched `cwd`s (as the renderer passed them) → reference count. */
 	cwds: Map<string, number>;
+	emit: (cwd: string, root: string) => void;
 	watchers: FSWatcher[];
 	timer: NodeJS.Timeout | undefined;
 	firstEventAt: number;
@@ -24,7 +26,13 @@ interface RepoWatch {
 	gitChanged: boolean;
 }
 
+export interface SuspendedWatch {
+	restore(): Promise<void>;
+	discard(): void;
+}
+
 const repos = new Map<string, RepoWatch>();
+const suspendedRepos = new Set<{ cwds: Map<string, number>; emit: (cwd: string, root: string) => void }>();
 
 function toPosix(path: string): string {
 	return sep === "/" ? path : path.split(sep).join("/");
@@ -72,6 +80,7 @@ export async function watchRepo(cwd: string, emit: (cwd: string, root: string) =
 	const repo: RepoWatch = {
 		root: paths.root,
 		cwds: new Map([[cwd, 1]]),
+		emit,
 		watchers: [],
 		timer: undefined,
 		firstEventAt: 0,
@@ -123,7 +132,15 @@ export async function watchRepo(cwd: string, emit: (cwd: string, root: string) =
 export async function unwatchRepo(cwd: string): Promise<void> {
 	const paths = await repoPaths(cwd);
 	const repo = paths ? repos.get(paths.root) : [...repos.values()].find(entry => entry.cwds.has(cwd));
-	if (!repo) return;
+	if (!repo || !repo.cwds.has(cwd)) {
+		for (const suspended of suspendedRepos) {
+			if (!suspended.cwds.has(cwd)) continue;
+			const current = suspended.cwds.get(cwd) ?? 0;
+			suspended.cwds.set(cwd, current - 1);
+			return;
+		}
+		return;
+	}
 	const count = (repo.cwds.get(cwd) ?? 0) - 1;
 	if (count > 0) repo.cwds.set(cwd, count);
 	else repo.cwds.delete(cwd);
@@ -131,4 +148,64 @@ export async function unwatchRepo(cwd: string): Promise<void> {
 	clearTimeout(repo.timer);
 	for (const watcher of repo.watchers) watcher.close();
 	repos.delete(repo.root);
+}
+
+/**
+ * Temporarily release active watchers rooted inside `root` before removing a linked worktree
+ * (prevents Windows folder locks). Call `restore()` if removal fails so existing subscribers
+ * keep receiving change notifications, or `discard()` once removal succeeds.
+ */
+export function suspendWatchingRoot(root: string): SuspendedWatch {
+	const target = normalizeWorktreePath(root);
+	const saved: Array<{ cwds: Map<string, number>; emit: (cwd: string, root: string) => void }> = [];
+	for (const [key, repo] of [...repos.entries()]) {
+		const watched = normalizeWorktreePath(key);
+		if (watched === target || watched.startsWith(`${target}/`)) {
+			const entry = { cwds: new Map(repo.cwds), emit: repo.emit };
+			saved.push(entry);
+			suspendedRepos.add(entry);
+			clearTimeout(repo.timer);
+			for (const watcher of repo.watchers) watcher.close();
+			repos.delete(key);
+		}
+	}
+	let settled = false;
+	const cleanup = () => {
+		for (const entry of saved) suspendedRepos.delete(entry);
+	};
+	return {
+		discard() {
+			if (settled) return;
+			settled = true;
+			cleanup();
+		},
+		async restore() {
+			if (settled) return;
+			settled = true;
+			try {
+				// Keep suspended bookkeeping active during restore so concurrent unwatchRepo() calls
+				// are recorded and reconciled instead of resurrecting dropped subscriptions.
+				for (const entry of saved) {
+					for (const cwd of [...entry.cwds.keys()]) {
+						while ((entry.cwds.get(cwd) ?? 0) > 0) {
+							entry.cwds.set(cwd, (entry.cwds.get(cwd) ?? 0) - 1);
+							const restored = await watchRepo(cwd, entry.emit).then(() => true, () => false);
+							const remaining = entry.cwds.get(cwd) ?? 0;
+							if (restored && remaining < 0) {
+								entry.cwds.set(cwd, remaining + 1);
+								await unwatchRepo(cwd).catch(() => {});
+							}
+						}
+					}
+				}
+			} finally {
+				cleanup();
+			}
+		},
+	};
+}
+
+/** Active watched repo roots, for tests verifying zero leaked subscriptions. */
+export function activeWatchedRoots(): string[] {
+	return [...repos.keys()];
 }

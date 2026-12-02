@@ -42,7 +42,7 @@ export async function initGit(cwd: string): Promise<void> {
 }
 
 /** Opens a chat in `path` and lists the folder in the sidebar even before it has sessions. */
-async function openChatIn(path: string): Promise<void> {
+export async function openChatIn(path: string): Promise<void> {
 	const app = useApp.getState();
 	const extra = app.prefs?.extraProjects ?? [];
 	if (!extra.includes(path) && !app.projects.some(project => project.path === path)) {

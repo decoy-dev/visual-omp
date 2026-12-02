@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => {
 		unseenChats: {},
 		prefs: { pinnedProjects: [], projectColors: {} },
 		loadSessions: vi.fn(),
+		openSheet: vi.fn(),
 	};
 	return {
 		invoke: vi.fn(),
@@ -118,5 +119,29 @@ describe("project overview Git summary", () => {
 		} finally {
 			fake.appState.prefs.pinnedProjects = [];
 		}
+	});
+
+	it("shows a separate copies action when linked worktrees exist and opens the worktrees sheet", async () => {
+		fake.appState.openSheet.mockClear();
+		fake.invoke.mockImplementation(async (channel: string) => {
+			switch (channel) {
+				case "project:instructions": return { files: [], activeRelPath: null };
+				case "project:rules": return [];
+				case "config:roles": return { roles: [] };
+				case "config:approval": return { mode: "write", modeSource: "global", policies: [], unrecognized: [] };
+				case "git:worktrees":
+					return [
+						{ path, head: "aaa", branch: "main", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: true, isCurrent: true },
+						{ path: "/project-wt1", head: "bbb", branch: "feat/1", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: false, isCurrent: false },
+						{ path: "/project-wt2", head: "ccc", branch: "feat/2", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: false, isCurrent: false },
+					];
+				default: return undefined;
+			}
+		});
+		await render();
+		const btn = [...container.querySelectorAll("button")].find(b => b.textContent?.includes("Separate copies (2)"));
+		expect(btn).toBeDefined();
+		await act(async () => btn!.click());
+		expect(fake.appState.openSheet).toHaveBeenCalledWith("git-worktrees", { cwd: path });
 	});
 });

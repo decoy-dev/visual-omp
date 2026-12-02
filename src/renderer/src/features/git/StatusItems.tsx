@@ -1,5 +1,5 @@
-import type { GhCheck, GitBranches, GitStatus } from "@shared/contracts/git";
-import { ArrowSquareOut, ArrowsClockwise, FolderSimple, GitBranch, GitCommit, GitPullRequest, Wrench } from "@phosphor-icons/react";
+import type { GhCheck, GitBranches, GitStatus, GitWorktree } from "@shared/contracts/git";
+import { ArrowSquareOut, ArrowsClockwise, CopySimple, FolderSimple, GitBranch, GitCommit, GitPullRequest, Wrench } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneProps } from "@/registry/slots";
@@ -30,6 +30,7 @@ import { focusRing } from "@/ui/styles";
 import { backToMainCopy, createBranch, fixCi, initGit, startWorktree, switchBranch } from "./actions";
 import { type CiState, ciState } from "./format";
 import { refreshGit, useGit } from "./store";
+import { linkedWorktrees } from "./worktreeModel";
 
 /** Status-bar button: 24px, xs text, ghost, truncates instead of wrapping. */
 const itemClass = cn(
@@ -105,6 +106,7 @@ export function BranchItem({ projectPath }: PaneProps) {
 	const { t } = useTranslation("git");
 	const git = useGit(projectPath);
 	const [branches, setBranches] = useState<GitBranches | null>(null);
+	const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
 	const [newBranchOpen, setNewBranchOpen] = useState(false);
 	if (!projectPath || !git) return null;
 	const cwd = projectPath;
@@ -149,12 +151,16 @@ export function BranchItem({ projectPath }: PaneProps) {
 			return !localNames.has(name) && name !== status.branch;
 		}) ?? [];
 	const locals = branches?.local.slice(0, MAX_LOCAL_BRANCHES) ?? [];
+	const linkedCount = worktrees ? linkedWorktrees(worktrees).length : 0;
 
 	return (
 		<>
 			<Menu
 				onOpenChange={open => {
-					if (open) void window.vomp.invoke("git:branches", cwd).then(setBranches, () => setBranches(null));
+					if (open) {
+						void window.vomp.invoke("git:branches", cwd).then(setBranches, () => setBranches(null));
+						void window.vomp.invoke("git:worktrees", cwd).then(setWorktrees, () => setWorktrees(null));
+					}
 				}}
 			>
 				<Tooltip content={status.branch ? t("branch.tooltip", { name: status.branch }) : t("branch.detachedTooltip")}>
@@ -210,6 +216,11 @@ export function BranchItem({ projectPath }: PaneProps) {
 						{repo.isLinkedWorktree ? t("branch.worktreeBack") : t("branch.worktree")}
 					</MenuCheckboxItem>
 					<MenuNote>{t("branch.worktreeHint")}</MenuNote>
+					{(linkedCount > 0 || repo.isLinkedWorktree) && (
+						<MenuItem icon={<CopySimple />} onSelect={() => openSheet("git-worktrees", { cwd })}>
+							{linkedCount > 0 ? t("branch.manageWorktreesCount", { count: linkedCount }) : t("branch.manageWorktrees")}
+						</MenuItem>
+					)}
 					<MenuSeparator />
 					<MenuItem
 						icon={<GitCommit />}

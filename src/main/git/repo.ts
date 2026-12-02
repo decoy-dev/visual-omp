@@ -22,8 +22,10 @@ import { pathExists } from "../files";
 import { runOmp } from "../omp/cli";
 import {
 	countLines,
+	countPorcelainFiles,
 	isBinary,
 	LOG_FORMAT,
+	normalizeWorktreePath,
 	parseLog,
 	parseNumstat,
 	parseRefs,
@@ -355,9 +357,19 @@ export async function branches(cwd: string): Promise<GitBranches> {
 	return { current, detached: current === null, head, ...parseRefs(refs) };
 }
 
-export async function worktrees(cwd: string): Promise<GitWorktree[]> {
+export async function worktrees(cwd: string, options?: { status?: boolean }): Promise<GitWorktree[]> {
 	const { root } = await requireRepo(cwd);
-	return parseWorktrees(await git(["worktree", "list", "--porcelain", "-z"], { cwd: root }), root);
+	const list = parseWorktrees(await git(["worktree", "list", "--porcelain", "-z"], { cwd: root }), root);
+	if (!options?.status) return list;
+	await mapLimit(list, 4, async entry => {
+		if (entry.bare || entry.prunable) {
+			entry.dirtyFiles = null;
+			return;
+		}
+		const result = await runGit(["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: entry.path }).catch(() => null);
+		entry.dirtyFiles = result?.code === 0 ? countPorcelainFiles(result.stdout) : null;
+	});
+	return list;
 }
 
 /** Create a worktree with `omp worktree add` (copy-on-write clone of the checkout when supported). */
@@ -380,9 +392,59 @@ export async function worktreeAdd(cwd: string, options: GitWorktreeAddOptions): 
 	return { worktree, log: `${result.stdout}${result.stderr}`.trim() };
 }
 
-export async function worktreeRemove(cwd: string, path: string, force = false): Promise<void> {
+export interface WorktreeWatchSuspend {
+	restore(): Promise<void>;
+	discard(): void;
+}
+
+export async function worktreeRemove(
+	cwd: string,
+	targetPath: string,
+	force = false,
+	suspendWatch?: (worktreePath: string) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
+): Promise<void> {
+	if (typeof targetPath !== "string" || !targetPath.trim()) {
+		throw new Error("Worktree path is required.");
+	}
 	const { root } = await requireRepo(cwd);
-	await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", path], { cwd: root });
+	const list = await worktrees(root);
+	const targetNorm = normalizeWorktreePath(targetPath);
+	const targetReal = await realpath(targetPath).catch(() => null);
+	const targetRealNorm = targetReal ? normalizeWorktreePath(targetReal) : null;
+	let entry: GitWorktree | undefined;
+	for (const candidate of list) {
+		const candNorm = normalizeWorktreePath(candidate.path);
+		if (candNorm === targetNorm || (targetRealNorm !== null && candNorm === targetRealNorm)) {
+			entry = candidate;
+			break;
+		}
+		if (targetRealNorm !== null) {
+			const candReal = await realpath(candidate.path).catch(() => null);
+			if (candReal && normalizeWorktreePath(candReal) === targetRealNorm) {
+				entry = candidate;
+				break;
+			}
+		}
+	}
+	if (!entry) throw new Error("This folder is not a linked separate copy of the repository.");
+	if (entry.isMain || entry.bare) throw new Error("Cannot remove the main copy of the repository.");
+	if (entry.locked) {
+		throw new Error(
+			entry.lockReason
+				? `This separate copy is locked in git (${entry.lockReason}). Unlock it before removing it.`
+				: "This separate copy is locked in git. Unlock it before removing it.",
+		);
+	}
+	const main = list.find(item => item.isMain);
+	const runCwd = main?.path ?? root;
+	const suspended = await suspendWatch?.(entry.path);
+	try {
+		await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
+		suspended?.discard();
+	} catch (error) {
+		await suspended?.restore().catch(() => {});
+		throw error;
+	}
 }
 
 /** Commits in `from..HEAD` (all of HEAD's history when `from` is null), oldest first. */

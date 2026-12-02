@@ -5,7 +5,7 @@
  */
 import type { ApprovalState, ModelRolesState } from "@shared/contracts/config";
 import type { ProjectInstructions, ProjectRule } from "@shared/contracts/project";
-import { ArrowRight, ChatCenteredDots, Copy, DotsThree, DownloadSimple, FileText, GitBranch, Folder, FolderMinus, FolderOpen, FolderPlus, Plus, PushPin, SlidersHorizontal, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowRight, ChatCenteredDots, Copy, CopySimple, DotsThree, DownloadSimple, FileText, GitBranch, Folder, FolderMinus, FolderOpen, FolderPlus, Plus, PushPin, SlidersHorizontal, WarningCircle, X } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScreenProps } from "@/registry/slots";
@@ -34,6 +34,7 @@ import {
 import { initGit } from "../git/actions";
 import { ciState } from "../git/format";
 import { useGit } from "../git/store";
+import { linkedWorktrees } from "../git/worktreeModel";
 import { addProject, chooseFolder, openFolder, startDraft } from "./actions";
 import { errorText } from "@shared/errors";
 import { EXAMPLE_PROMPTS, folderName, formatBytes } from "./format";
@@ -363,8 +364,27 @@ function Health({ path }: { path: string }): ReactNode {
 	const id = useId();
 	const git = useGit(path);
 	const status = git?.status;
+	const [linkedCount, setLinkedCount] = useState(0);
 	const ci = git?.pr ? ciState(git.pr) : "none";
 	const branch = status?.branch ?? (status?.head ? status.head.slice(0, 7) : t("git:branch.detached"));
+	useEffect(() => {
+		if (!status) {
+			setLinkedCount(0);
+			return;
+		}
+		let active = true;
+		void window.vomp
+			.invoke("git:worktrees", path)
+			.then(list => {
+				if (active) setLinkedCount(Array.isArray(list) ? linkedWorktrees(list).length : 0);
+			})
+			.catch(() => {
+				if (active) setLinkedCount(0);
+			});
+		return () => {
+			active = false;
+		};
+	}, [path, status]);
 	return (
 		<Card className="min-w-0">
 			<section aria-labelledby={id} className="min-w-0">
@@ -423,6 +443,17 @@ function Health({ path }: { path: string }): ReactNode {
 								{status.totals.files > 0 && (
 									<Button size="sm" icon={<ArrowRight />} onClick={() => useApp.getState().showPane("diff")}>
 										{t("overview.health.openDiff")}
+									</Button>
+								)}
+								{(linkedCount > 0 || git?.repo?.isLinkedWorktree) && (
+									<Button
+										size="sm"
+										icon={<CopySimple />}
+										onClick={() => useApp.getState().openSheet("git-worktrees", { cwd: path })}
+									>
+										{linkedCount > 0
+											? t("overview.health.separateCopiesCount", { count: linkedCount })
+											: t("overview.health.separateCopies")}
 									</Button>
 								)}
 							</div>

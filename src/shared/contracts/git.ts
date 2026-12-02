@@ -307,6 +307,8 @@ export interface GitWorktree {
 	isMain: boolean;
 	/** The worktree containing the `cwd` passed to `git:worktrees`. */
 	isCurrent: boolean;
+	/** Number of changed/untracked files when requested with `status: true`; null when unavailable, bare or prunable. */
+	dirtyFiles?: number | null;
 }
 
 export interface GitWorktreeAddOptions {
@@ -551,8 +553,8 @@ declare module "../ipc" {
 		/** Cancel a running clone (the partial directory is removed). False when no clone has that id. */
 		"git:cloneCancel": { args: [id: string]; result: boolean };
 		"git:branches": { args: [cwd: string]; result: GitBranches };
-		/** All worktrees of the repository (`git worktree list`). */
-		"git:worktrees": { args: [cwd: string]; result: GitWorktree[] };
+		/** All worktrees of the repository (`git worktree list`), optionally with uncommitted file counts. */
+		"git:worktrees": { args: [cwd: string, options?: { status?: boolean }]; result: GitWorktree[] };
 		/** Create a worktree via `omp worktree add` (copy-on-write clone when supported). */
 		"git:worktreeAdd": { args: [cwd: string, options: GitWorktreeAddOptions]; result: GitWorktreeAddResult };
 		/** `git worktree remove`; `force` also removes one with uncommitted changes. */

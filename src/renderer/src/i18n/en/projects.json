@@ -114,6 +114,8 @@
 		"health": {
 			"title": "Git",
 			"openDiff": "Review changes",
+			"separateCopies": "Separate copies",
+			"separateCopiesCount": "Separate copies ({{count}})",
 			"clean": "Clean",
 			"filesChanged_one": "{{count}} file changed",
 			"filesChanged_other": "{{count}} files changed",

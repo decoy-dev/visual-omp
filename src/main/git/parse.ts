@@ -544,15 +544,34 @@ export function parseWorktrees(raw: string, currentRoot: string | null): GitWork
 		}
 	}
 	if (currentRoot) {
-		const normalized = stripPrivate(currentRoot);
-		for (const worktree of worktrees) worktree.isCurrent = stripPrivate(worktree.path) === normalized;
+		const normalized = normalizeWorktreePath(currentRoot);
+		for (const worktree of worktrees) worktree.isCurrent = normalizeWorktreePath(worktree.path) === normalized;
 	}
 	return worktrees;
 }
 
-/** macOS reports /tmp paths as /private/tmp in some places and not others. */
-function stripPrivate(path: string): string {
-	return path.replace(/^\/private(?=\/(?:tmp|var|etc)\/)/, "").replace(/\/+$/, "");
+/** Normalize worktree paths across macOS /private aliases and Windows separators/case for identity matching. */
+export function normalizeWorktreePath(path: string, platform: NodeJS.Platform = process.platform): string {
+	const slashed = path.replace(/\\/g, "/").replace(/\/+$/, "");
+	const stripped = slashed.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "");
+	return platform === "win32" ? stripped.toLowerCase() : stripped;
+}
+
+/** Count changed or untracked entries in `git status --porcelain=v1 -z` output. */
+export function countPorcelainFiles(raw: string): number {
+	if (!raw) return 0;
+	const tokens = raw.split("\0");
+	let count = 0;
+	for (let i = 0; i < tokens.length; i++) {
+		const entry = tokens[i];
+		if (!entry) continue;
+		count++;
+		const x = entry[0];
+		const y = entry[1];
+		// Renamed or copied entries emit a second NUL-delimited path for the original location.
+		if (x === "R" || x === "C" || y === "R" || y === "C") i++;
+	}
+	return count;
 }
 
 // ───────────────────────────────────────── for-each-ref
