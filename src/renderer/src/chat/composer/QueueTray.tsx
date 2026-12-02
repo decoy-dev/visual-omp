@@ -6,11 +6,13 @@
  * "N more". The tray also carries the chip that points at an unanswered omp question, and the notice
  * with "Restart omp" while omp's message box may still hold a failed message's images.
  */
-import { ArrowCounterClockwise, DotsSixVertical, Hourglass, ImageSquare, PaperPlaneRight, PencilSimple, Question, Warning, X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, Clock, DotsSixVertical, Hourglass, ImageSquare, PaperPlaneRight, PencilSimple, Question, Warning, X } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { type DragEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isResumeDeclined } from "../../registry/guards";
+import { useNow } from "../../shell/hooks";
+import { EMPTY_SCHEDULED_PROMPTS, formatScheduledDue, type ScheduledPrompt, scheduledPromptsStateForDisplay } from "../../state/scheduledPrompts";
 import type { QueuedMessage, SessionController } from "../../state/session";
 import { Button, Chip, cn, duration, ease, Expand, IconButton, PulseDot, releaseScrollFollow, spring, toast, useMotionReduced } from "../../ui";
 
@@ -21,6 +23,11 @@ interface QueueTrayProps {
 	queue: readonly QueuedMessage[];
 	/** Messages marked "Send now" that are waiting for omp's next step to record them in the transcript. */
 	sendingNow?: readonly QueuedMessage[];
+	/** Active `/schedule` prompts recorded by omp in this chat (bounded preview). */
+	scheduled?: readonly ScheduledPrompt[];
+	/** Full count of active `/schedule` prompts in omp before snapshot truncation. */
+	scheduledTotal?: number;
+	readOnly?: boolean;
 	/** Pending omp question (reqId) not yet answered. */
 	questionId: number | null;
 	askWaiting?: boolean;
@@ -29,6 +36,156 @@ interface QueueTrayProps {
 	sendBlocked?: boolean;
 	/** omp may still hold rejected text or images (`SessionView.strandedImages`). */
 	strandedImages: boolean;
+}
+
+/** Mounted only while scheduled prompts are visible, so idle chats run no countdown interval. */
+function ScheduledSection({
+	session,
+	scheduled,
+	shownCount,
+	readOnly,
+	cancelDisabled,
+	hasBelow,
+	onEmptyExit,
+}: {
+	session: SessionController;
+	scheduled: readonly ScheduledPrompt[];
+	shownCount: number;
+	readOnly: boolean;
+	cancelDisabled: boolean;
+	hasBelow: boolean;
+	onEmptyExit: () => void;
+}) {
+	const { t } = useTranslation("composer");
+	const now = useNow(15_000);
+	const [expanded, setExpanded] = useState(false);
+	const [cancelling, setCancelling] = useState<ReadonlySet<number>>(() => new Set());
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		setCancelling(new Set());
+	}, [session]);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+	const dueLabels = useMemo(
+		() => ({
+			dueNow: t("scheduled.dueNow"),
+			dueIn: (durationText: string, clock: string) => t("scheduled.dueIn", { duration: durationText, clock }),
+		}),
+		[t],
+	);
+	const rows = expanded ? scheduled : scheduled.slice(0, VISIBLE_ROWS);
+	const hidden = scheduled.length - rows.length;
+	const omitted = Math.max(0, shownCount - scheduled.length);
+
+	const cancelPrompt = (item: ScheduledPrompt) => {
+		if (cancelling.has(item.id)) return;
+		const before = session.getSnapshot();
+		const expectedHostId = before.host?.hostId ?? null;
+		const expectedGeneration = before.host?.generation ?? null;
+		const expectedSessionId = before.host?.sessionId ?? before.guest?.header?.id ?? before.history?.header?.id ?? null;
+		setCancelling(current => new Set(current).add(item.id));
+		session.command(`/schedule cancel ${item.id}`, () => {
+			// Recheck host, room generation, session identity and exact prompt inside serialized submission
+			// so a session switch while queued can never cancel a different prompt that reuses the same numeric id.
+			const current = session.getSnapshot();
+			const currentSessionId = current.host?.sessionId ?? current.guest?.header?.id ?? current.history?.header?.id ?? null;
+			if (
+				current.readOnly
+				|| !current.host
+				|| current.host.phase === "exited"
+				|| current.mode === "exited"
+				|| (expectedHostId !== null && current.host.hostId !== expectedHostId)
+				|| (expectedGeneration !== null && current.host.generation !== expectedGeneration)
+				|| (expectedSessionId !== null && currentSessionId !== expectedSessionId)
+			) {
+				throw new Error(t("scheduled.sessionChanged"));
+			}
+			const stillPresent = scheduledPromptsStateForDisplay(current).prompts.some(
+				entry => entry.id === item.id && entry.text === item.text && entry.dueAt === item.dueAt && entry.createdAt === item.createdAt,
+			);
+			if (!stillPresent) {
+				throw new Error(t("scheduled.alreadyGone"));
+			}
+		}).catch((error: unknown) => {
+			if (!isResumeDeclined(error)) {
+				toast({
+					tone: "err",
+					message: t("scheduled.cancelFailed"),
+					description: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}).finally(() => {
+			if (!mountedRef.current) return;
+			setCancelling(current => {
+				if (!current.has(item.id)) return current;
+				const next = new Set(current);
+				next.delete(item.id);
+				return next;
+			});
+		});
+	};
+
+	return (
+		<section aria-label={t("scheduled.label", { count: shownCount })} data-scheduled-tray className={cn("p-menu", hasBelow && "pb-0")}>
+			<p className="flex items-center gap-1.5 px-1.5 pb-1 text-xs font-medium text-fg-muted">
+				<Clock className="size-3 text-fg-faint" aria-hidden />
+				{t(readOnly ? "scheduled.readOnlyTitle" : "scheduled.title", { count: shownCount })}
+			</p>
+			<ol className="relative flex flex-col gap-0.5">
+				<AnimatePresence
+					initial={false}
+					mode="popLayout"
+					onExitComplete={onEmptyExit}
+				>
+					{rows.map(item => (
+						<motion.li
+							key={item.id}
+							data-scheduled-prompt={item.id}
+							layout="position"
+							initial={{ opacity: 0, y: 6 }}
+							animate={{ opacity: 1, y: 0 }}
+							exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
+							transition={{ layout: spring.gentle, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } }}
+						>
+							<div className="relative flex h-8 items-center gap-2 rounded-sm bg-panel pr-1 pl-2.5 text-sm shadow-(--shadow-card)">
+								<span className="min-w-0 flex-1 truncate text-fg" title={item.text}>
+									{item.text}
+								</span>
+								<span className="shrink-0 text-xs text-fg-muted tabular-nums">
+									{formatScheduledDue(item.dueAt, now, dueLabels)}
+								</span>
+								{!readOnly && (
+									<IconButton
+										size="sm"
+										label={t("scheduled.cancel")}
+										icon={<X />}
+										disabled={cancelDisabled || cancelling.has(item.id)}
+										onClick={() => cancelPrompt(item)}
+									/>
+								)}
+							</div>
+						</motion.li>
+					))}
+				</AnimatePresence>
+			</ol>
+			{(hidden > 0 || expanded) && scheduled.length > VISIBLE_ROWS && (
+				<button
+					type="button"
+					onClick={() => setExpanded(value => !value)}
+					className="mt-1 ml-2.5 rounded-sm px-1 text-xs font-medium text-fg-muted outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-ring"
+				>
+					{expanded ? t("queue.less") : t("queue.more", { count: hidden })}
+				</button>
+			)}
+			{omitted > 0 && (
+				<p data-scheduled-omitted className="mt-1 px-2.5 text-xs text-fg-faint">
+					{t("scheduled.omitted", { count: omitted })}
+				</p>
+			)}
+		</section>
+	);
 }
 
 /** Bring the question card into view and put focus on its first control. */
@@ -46,7 +203,7 @@ function revealQuestion(reqId: number, reduced: boolean): void {
  * The tray stays mounted in the composer and opens or closes itself. After the last queued message leaves, the
  * section is held open until that row's exit animation finishes, then collapses.
  */
-export function QueueTray({ session, queue, sendingNow = [], questionId, askWaiting = false, formQuestion = false, sendBlocked = false, strandedImages }: QueueTrayProps) {
+export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_SCHEDULED_PROMPTS, scheduledTotal, readOnly = false, questionId, askWaiting = false, formQuestion = false, sendBlocked = false, strandedImages }: QueueTrayProps) {
 	const { t } = useTranslation("composer");
 	const [expanded, setExpanded] = useState(false);
 	const [sendingExpanded, setSendingExpanded] = useState(false);
@@ -72,6 +229,14 @@ export function QueueTray({ session, queue, sendingNow = [], questionId, askWait
 	const shownSendingCount = useRef(sendingNow.length);
 	if (sendingNow.length > 0) shownSendingCount.current = sendingNow.length;
 	const sendingCount = shownSendingCount.current;
+	const effectiveScheduledTotal = Math.max(scheduled.length, scheduledTotal ?? scheduled.length);
+	const [scheduledHeld, setScheduledHeld] = useState(effectiveScheduledTotal > 0);
+	if (effectiveScheduledTotal > 0 && !scheduledHeld) setScheduledHeld(true);
+	const scheduledLength = useRef(effectiveScheduledTotal);
+	scheduledLength.current = effectiveScheduledTotal;
+	const shownScheduledCount = useRef(effectiveScheduledTotal);
+	if (effectiveScheduledTotal > 0) shownScheduledCount.current = effectiveScheduledTotal;
+	const scheduledCount = shownScheduledCount.current;
 	const rows = expanded ? queue : queue.slice(0, VISIBLE_ROWS);
 	const hidden = queue.length - rows.length;
 	const sendingRows = sendingExpanded ? sendingNow : sendingNow.slice(0, VISIBLE_ROWS);
@@ -129,7 +294,7 @@ export function QueueTray({ session, queue, sendingNow = [], questionId, askWait
 	};
 
 	return (
-		<Expand open={held || sendingHeld || questionId !== null || strandedImages} instant={formDeparture && !held && !sendingHeld && !strandedImages}>
+		<Expand open={held || sendingHeld || scheduledHeld || questionId !== null || strandedImages} instant={formDeparture && !held && !sendingHeld && !scheduledHeld && !strandedImages}>
 			<div className="mx-3 rounded-t-lg border border-b-0 border-border-strong bg-inset">
 			<Expand open={questionId !== null} instant={formDeparture}>
 				<div className="flex flex-wrap items-center gap-2 px-3 pt-2 pb-1.5">
@@ -161,6 +326,19 @@ export function QueueTray({ session, queue, sendingNow = [], questionId, askWait
 						{t("queue.restart")}
 					</Button>
 				</div>
+			</Expand>
+			<Expand open={scheduledHeld}>
+				<ScheduledSection
+					session={session}
+					scheduled={scheduled}
+					shownCount={scheduledCount}
+					readOnly={readOnly}
+					cancelDisabled={strandedImages || sendBlocked || questionId !== null || askWaiting}
+					hasBelow={sendingHeld || held}
+					onEmptyExit={() => {
+						if (scheduledLength.current === 0) setScheduledHeld(false);
+					}}
+				/>
 			</Expand>
 			<Expand open={sendingHeld}>
 				<section aria-label={t("queue.sendingNowLabel", { count: sendingCount })} className={cn("p-menu", held && "pb-0")}>

@@ -89,9 +89,17 @@ export class NativeBridge {
 						this.beginGeneration(this.#generation);
 						response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
 					}
+					const nextScheduled = incoming.shutdown ? [] : current ? incoming.scheduledPrompts ?? [] : this.snapshot.scheduledPrompts ?? [];
+					const nextScheduledTotal = incoming.shutdown
+						? 0
+						: current
+							? Math.max(nextScheduled.length, incoming.scheduledPromptsTotal ?? nextScheduled.length)
+							: Math.max(nextScheduled.length, this.snapshot.scheduledPromptsTotal ?? nextScheduled.length);
 					this.snapshot = {
 						...incoming,
 						asyncJobs: incoming.shutdown ? [] : current ? incoming.asyncJobs ?? [] : this.snapshot.asyncJobs ?? [],
+						scheduledPrompts: nextScheduled,
+						scheduledPromptsTotal: nextScheduledTotal,
 						asyncJobsGeneration: this.#generation,
 					};
 					broadcast("native:changed", { hostId, snapshot: this.snapshot });
@@ -188,7 +196,7 @@ export class NativeBridge {
 		this.#generation = generation;
 		this.#jobsEpoch = randomUUID();
 		this.#hasCurrentJobs = false;
-		this.snapshot = { ...this.snapshot, ompVersion: undefined, sessionAccounts: null, asyncJobs: [], asyncJobsGeneration: generation };
+		this.snapshot = { ...this.snapshot, ompVersion: undefined, sessionAccounts: null, asyncJobs: [], scheduledPrompts: [], scheduledPromptsTotal: 0, asyncJobsGeneration: generation };
 	}
 	async start(): Promise<void> {
 		await Promise.all([

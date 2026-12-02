@@ -466,6 +466,75 @@ describe("exact native prompt observation", () => {
 		}
 	});
 
+	it("publishes sorted scheduled prompts from sessionManager.getEntries() and clears when emptied", async () => {
+		const entries: unknown[] = [
+			{
+				type: "custom",
+				id: "s1",
+				parentId: null,
+				timestamp: "2026-12-02T10:00:00Z",
+				customType: "scheduled_prompts",
+				data: {
+					nextId: 4,
+					prompts: [
+						{ id: 3, text: "Later", dueAt: 9000, createdAt: 1000 },
+						{ id: 2, text: "Soon", dueAt: 5000, createdAt: 1000 },
+						{ id: 0, text: "Invalid", dueAt: 4000, createdAt: 1000 },
+					],
+				},
+			},
+		];
+		const test = harness({ jobsEpoch: "current" });
+		const context = {
+			...test.context,
+			sessionManager: {
+				...test.context.sessionManager,
+				getEntries: () => entries,
+			},
+		};
+		await test.handlers.get("session_start")!({}, context);
+		const snapshots = () => test.requests
+			.filter(request => request.url.endsWith("/snapshot") && request.body)
+			.map(request => JSON.parse(request.body!) as Record<string, unknown>);
+		expect(snapshots().at(-1)).toMatchObject({
+			scheduledPrompts: [
+				{ id: 2, text: "Soon", dueAt: 5000, createdAt: 1000 },
+				{ id: 3, text: "Later", dueAt: 9000, createdAt: 1000 },
+			],
+			scheduledPromptsTotal: 2,
+		});
+		entries.push({
+			type: "custom",
+			id: "s-many",
+			parentId: "s1",
+			timestamp: "2026-12-02T10:00:30Z",
+			customType: "scheduled_prompts",
+			data: {
+				nextId: 56,
+				prompts: Array.from({ length: 55 }, (_, index) => ({
+					id: index + 1,
+					text: `Prompt ${index + 1}`,
+					dueAt: 10_000 + index * 1000,
+					createdAt: 1000,
+				})),
+			},
+		});
+		await test.handlers.get("mode_changed")!({}, context);
+		const truncated = snapshots().at(-1) as { scheduledPrompts?: unknown[]; scheduledPromptsTotal?: number };
+		expect(truncated.scheduledPrompts).toHaveLength(50);
+		expect(truncated.scheduledPromptsTotal).toBe(55);
+		entries.push({
+			type: "custom",
+			id: "s2",
+			parentId: "s-many",
+			timestamp: "2026-12-02T10:01:00Z",
+			customType: "scheduled_prompts",
+			data: { nextId: 56, prompts: [] },
+		});
+		await test.handlers.get("mode_changed")!({}, context);
+		expect(snapshots().at(-1)).toMatchObject({ scheduledPrompts: [], scheduledPromptsTotal: 0 });
+	});
+
 	it("keeps all @oh-my-pi imports lazy and omits subpaths rejected by omp 19.3+ extension loading", () => {
 		const staticImports = [...NATIVE_EXTENSION_SOURCE.matchAll(/^\s*import\s+[\s\S]*?(?:from\s+)?["']([^"']+)["'];?\s*$/gm)].map(match => match[1] ?? "");
 		expect(staticImports).toEqual(["node:fs", "node:os", "node:path"]);

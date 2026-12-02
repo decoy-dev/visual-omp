@@ -19,7 +19,7 @@ function WorkingChat({ controller }: { controller: SessionController }) {
 		<li className="flex h-9 items-center gap-2.5 px-3">
 			{work ? <PulseDot /> : <span className={known ? "size-2 rounded-full bg-ok" : "size-2 rounded-full bg-warn"} aria-hidden />}
 			<SessionTitle title={chatTitle(controller) ?? t("notify.untitled")} className="flex-1 text-md text-fg" />
-			<span className="shrink-0 text-sm text-fg-muted">{t(doing.key, { count: doing.count })}</span>
+			<span className="shrink-0 text-sm text-fg-muted">{t(doing.key, { count: doing.count, ...doing.values })}</span>
 		</li>
 	);
 }
@@ -71,8 +71,8 @@ export function QuitDialog() {
 				size={offerIdle ? "md" : "sm"}
 				destructive
 				hideClose
-				title={t(copy.title.key, { count: copy.title.count })}
-				description={copy.body.map(part => t(part.key, { count: part.count })).join(" ")}
+				title={t(copy.title.key, { count: copy.title.count, ...copy.title.values })}
+				description={copy.body.map(part => t(part.key, { count: part.count, ...part.values })).join(" ")}
 				footer={
 					<>
 						<Button variant="ghost" onClick={() => answer(false)} autoFocus>

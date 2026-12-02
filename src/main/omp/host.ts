@@ -265,11 +265,30 @@ export class SessionHost {
 				else submission.inputBeforeWrite = true;
 				this.#queuePromptRejectionCheck();
 			};
-			// The version omp's own extension reports. A restarted omp keeps the earlier value until it reports.
+			// The version and scheduled prompts omp's own extension reports. A restarted omp keeps the earlier version until it reports.
 			this.#nativeBridge.onSnapshot = snapshot => {
-				if (snapshot.ompVersion && snapshot.asyncJobsGeneration === this.state.generation && snapshot.ompVersion !== this.state.ompVersion) {
-					this.#update({ ompVersion: snapshot.ompVersion });
+				if (snapshot.asyncJobsGeneration !== this.state.generation) return;
+				const patch: Partial<HostState> = {};
+				if (snapshot.ompVersion && snapshot.ompVersion !== this.state.ompVersion) {
+					patch.ompVersion = snapshot.ompVersion;
 				}
+				if (snapshot.scheduledPrompts !== undefined) {
+					const previous = this.state.scheduledPrompts;
+					const next = snapshot.scheduledPrompts;
+					const nextTotal = Math.max(next.length, snapshot.scheduledPromptsTotal ?? next.length);
+					const unchanged = previous !== undefined
+						&& this.state.scheduledPromptsTotal === nextTotal
+						&& previous.length === next.length
+						&& previous.every((item, index) => {
+							const other = next[index]!;
+							return item.id === other.id && item.text === other.text && item.dueAt === other.dueAt && item.createdAt === other.createdAt;
+						});
+					if (!unchanged) {
+						patch.scheduledPrompts = next;
+						patch.scheduledPromptsTotal = nextTotal;
+					}
+				}
+				if (Object.keys(patch).length > 0) this.#update(patch);
 			};
 			const overlay = join(this.#privateDir, "overlay.yml");
 			this.#overlayPath = overlay;
@@ -1632,6 +1651,8 @@ export class SessionHost {
 							sessionId: host.sessionId,
 							cwd: host.cwd,
 							sessionFile: sessionFile ?? this.state.sessionFile,
+							scheduledPrompts: undefined,
+							scheduledPromptsTotal: undefined,
 							error: null,
 						});
 						if (recovery && recovery.instanceId === host.instanceId && recovery.pid === host.pid
@@ -1751,7 +1772,7 @@ export class SessionHost {
 		const resumeFileMissing = exitReason !== null && this.#startupResumeFileMissing;
 		const restoreAvailable = exitCode !== 0 && !resumeFileMissing && await crashedWithoutExit(this.state.sessionFile, this.#runStartedAt);
 		this.#pty = null;
-		this.#update({ phase: "exited", exitCode, exitReason, resumeFileMissing, restoreAvailable, programStatus: null, link: null, tui: null });
+		this.#update({ phase: "exited", exitCode, exitReason, resumeFileMissing, restoreAvailable, programStatus: null, link: null, tui: null, scheduledPrompts: [], scheduledPromptsTotal: 0 });
 		const released = pty && process.platform === "win32" ? releaseWindowsConpty(pty).catch(error => {
 			const reason = error instanceof Error ? error.message : String(error);
 			this.#update({ error: `Could not release omp's Windows terminal resources: ${reason}` });

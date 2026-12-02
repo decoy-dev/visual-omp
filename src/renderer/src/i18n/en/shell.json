@@ -127,6 +127,8 @@
 			"attachments_other": "{{count}} attachments",
 			"queued_one": "{{count}} queued",
 			"queued_other": "{{count}} queued",
+			"scheduled_one": "{{count}} scheduled",
+			"scheduled_other": "{{count}} scheduled",
 			"helpers_one": "{{count}} helper",
 			"helpers_other": "{{count}} helpers",
 			"context": "{{percent}}% context",

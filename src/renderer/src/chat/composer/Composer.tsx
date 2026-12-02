@@ -39,6 +39,7 @@ import { errorText } from "@shared/errors";
 import { isResumeDeclined } from "../../registry/guards";
 import { chatSlots } from "../../registry/slots";
 import { pendingAsk, type SessionController } from "../../state/session";
+import { EMPTY_SCHEDULED_PROMPTS, EMPTY_SCHEDULED_STATE, parseScheduledPrompts } from "../../state/scheduledPrompts";
 import { useApp } from "../../state/app";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { shallow } from "zustand/shallow";
@@ -191,6 +192,21 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const mode = useComposerDrafts(state => state.modes[tabId] ?? null);
 	const sendBlocked = useComposerDrafts(state => !!state.sendBlocks[tabId]);
 	const entries = useBranchEntries(view.entries, view.displayLeaf, view.history);
+	const scheduled = useMemo(() => {
+		if (view.readOnly) {
+			if (view.follow?.ownership !== "elsewhere") return EMPTY_SCHEDULED_STATE;
+			const prompts = parseScheduledPrompts(view.history?.all);
+			return prompts.length > 0 ? { prompts, total: prompts.length, omitted: 0 } : EMPTY_SCHEDULED_STATE;
+		}
+		if (!view.hostRunning) return EMPTY_SCHEDULED_STATE;
+		if (view.scheduledPrompts !== undefined) {
+			const prompts = view.scheduledPrompts.length > 0 ? view.scheduledPrompts : EMPTY_SCHEDULED_PROMPTS;
+			const total = Math.max(prompts.length, view.scheduledPromptsTotal ?? prompts.length);
+			return total > 0 ? { prompts, total, omitted: Math.max(0, total - prompts.length) } : EMPTY_SCHEDULED_STATE;
+		}
+		const prompts = parseScheduledPrompts(view.history?.all);
+		return prompts.length > 0 ? { prompts, total: prompts.length, omitted: 0 } : EMPTY_SCHEDULED_STATE;
+	}, [view.hostRunning, view.readOnly, view.follow?.ownership, view.scheduledPrompts, view.scheduledPromptsTotal, view.history]);
 	const sessionId = view.sessionId;
 	const [storedHistory, setStoredHistory] = useState<{ sessionId: string; items: PromptHistoryItem[] } | null>(null);
 	const historyCursor = useRef(new PromptHistoryCursor());
@@ -721,7 +737,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				<p className="flex-1">{view.tspEditorRestore.error ?? t("editorRestore.saved")}</p>
 				<Button size="sm" variant="secondary" disabled={readOnly} onClick={() => void session.retryEditorRestore().catch((error: unknown) => toast({ tone: "err", message: String(error) }))}>{t("editorRestore.retry")}</Button>
 			</div>}
-			<QueueTray session={session} queue={view.queue} sendingNow={view.sendingNow} questionId={questionId} formQuestion={displayScope !== null} askWaiting={view.questionPending || formPresented} sendBlocked={Boolean(tspReason)} strandedImages={view.strandedImages} />
+			<QueueTray session={session} queue={view.queue} sendingNow={view.sendingNow} scheduled={scheduled.prompts} scheduledTotal={scheduled.total} readOnly={readOnly} questionId={questionId} formQuestion={displayScope !== null} askWaiting={view.questionPending || formPresented} sendBlocked={Boolean(tspReason)} strandedImages={view.strandedImages} />
 			<div
 				className={cn(
 					"relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control-border has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring",

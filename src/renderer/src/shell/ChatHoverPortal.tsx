@@ -15,6 +15,7 @@ import { folderName } from "../features/projects/format";
 import { useShares } from "../features/projects/share-store";
 import { controllerFor, useApp } from "../state/app";
 import { projectColorValue, useProjectColor } from "../state/projectColors";
+import { scheduledPromptsStateForDisplay } from "../state/scheduledPrompts";
 import { liveEntries, type SessionView } from "../state/session";
 import { Chip, cn, contextZone, Kbd, SessionTitle } from "../ui";
 import { floatingSurface } from "../ui/styles";
@@ -214,10 +215,12 @@ function ChatHoverCardContent({ target }: { target: ChatHoverTarget }): ReactNod
 	}
 
 	const queueCount = view?.queue.length ?? 0;
+	const scheduledCount = scheduledPromptsStateForDisplay(view).total;
 	const activityFacts = [
 		work?.tasks ? t("panes:work.chip.tasks", { done: work.tasks.done, count: work.tasks.total }) : null,
 		work && work.helpersWorking > 0 && status !== "helpersWorking" ? t("panes:work.chip.helpers", { count: work.helpersWorking }) : null,
 		work && work.jobsRunning > 0 ? t("panes:work.chip.jobs", { count: work.jobsRunning }) : null,
+		scheduledCount > 0 ? t("sidebar.hover.scheduled", { count: scheduledCount }) : null,
 		queueCount > 0 ? t("sidebar.hover.queued", { count: queueCount }) : null,
 		draftText.trim() && snippet?.kind !== "draft" ? t("sidebar.hover.unsentDraft") : null,
 		attachmentCount > 0 ? t("sidebar.hover.attachments", { count: attachmentCount }) : null,

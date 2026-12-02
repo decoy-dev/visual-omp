@@ -36,6 +36,14 @@ export const NativeJobSchema = z.object({
 	caption: z.string().max(1024).nullable(),
 });
 export type NativeJob = z.infer<typeof NativeJobSchema>;
+/** Pending `/schedule` prompts owned by this host's running omp session. */
+export const ScheduledPromptSchema = z.object({
+	id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+	text: z.string().max(2048),
+	dueAt: z.number().finite(),
+	createdAt: z.number().finite(),
+});
+export type ScheduledPrompt = z.infer<typeof ScheduledPromptSchema>;
 /** Stored OAuth identity summaries for this host's current model provider. No credentials. */
 export const SessionAccountsSchema = z.object({
 	provider: z.string().min(1),
@@ -56,6 +64,9 @@ export const NativeSnapshotSchema = z.object({
 	historyDbPath: z.string().min(1).optional(),
 	sessionAccounts: SessionAccountsSchema.nullable().optional(),
 	asyncJobs: z.array(NativeJobSchema).max(100).optional(),
+	scheduledPrompts: z.array(ScheduledPromptSchema).max(50).optional(),
+	/** Full count of pending scheduled prompts in omp before snapshot truncation. */
+	scheduledPromptsTotal: z.number().int().nonnegative().optional(),
 	/** Main's host generation when the bridge accepted this metadata. */
 	asyncJobsGeneration: z.number().int().nonnegative().optional(),
 	shutdown: z.literal("teardown").optional(),

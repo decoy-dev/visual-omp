@@ -181,6 +181,32 @@ export default function visualOmpNative(pi) {
 		}
 		return summaries;
 	}
+	function scheduledPromptsSnapshot(ctx) {
+		const entries = typeof ctx.sessionManager?.getEntries === "function" ? ctx.sessionManager.getEntries() : null;
+		if (!Array.isArray(entries) || entries.length === 0) return { prompts: [], total: 0 };
+		for (let index = entries.length - 1; index >= 0; index--) {
+			const entry = entries[index];
+			if (!entry || entry.type !== "custom" || entry.customType !== "scheduled_prompts") continue;
+			const list = Array.isArray(entry.data?.prompts) ? entry.data.prompts : [];
+			const valid = [];
+			for (const item of list) {
+				if (!item || typeof item !== "object") continue;
+				if (!Number.isSafeInteger(item.id) || item.id < 1 || typeof item.text !== "string" || !Number.isFinite(item.dueAt) || !Number.isFinite(item.createdAt)) continue;
+				valid.push({ id: item.id, text: item.text.slice(0, 2000), dueAt: item.dueAt, createdAt: item.createdAt });
+			}
+			valid.sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
+			const bounded = [];
+			let size = 1;
+			for (const item of valid) {
+				if (bounded.length === 50) break;
+				size += JSON.stringify(item).length + 1;
+				if (size > 12000) break;
+				bounded.push(item);
+			}
+			return { prompts: bounded, total: valid.length };
+		}
+		return { prompts: [], total: 0 };
+	}
 	async function publish() {
 		if (!context || stopped) return;
 		const ctx = context;
@@ -198,7 +224,8 @@ export default function visualOmpNative(pi) {
 		}
 		const sdk = await sdkModule;
 		if (stopped || current !== lifecycle) return;
-		const snapshot = { ompVersion: typeof sdk.VERSION === "string" ? sdk.VERSION : undefined, modes: ctx.sessionModes?.getState() ?? null, theme, historyDbPath, sessionAccounts: sessionAccountSnapshot(ctx), asyncJobs: runningJobs(ctx), asyncJobsEpoch: jobsEpoch, location: { cwd: ctx.sessionManager.getCwd(), sessionFile: ctx.sessionManager.getSessionFile() ?? null, sessionId: ctx.sessionManager.getSessionId() } };
+		const scheduled = scheduledPromptsSnapshot(ctx);
+		const snapshot = { ompVersion: typeof sdk.VERSION === "string" ? sdk.VERSION : undefined, modes: ctx.sessionModes?.getState() ?? null, theme, historyDbPath, sessionAccounts: sessionAccountSnapshot(ctx), asyncJobs: runningJobs(ctx), scheduledPrompts: scheduled.prompts, scheduledPromptsTotal: scheduled.total, asyncJobsEpoch: jobsEpoch, location: { cwd: ctx.sessionManager.getCwd(), sessionFile: ctx.sessionManager.getSessionFile() ?? null, sessionId: ctx.sessionManager.getSessionId() } };
 		const encoded = JSON.stringify(snapshot);
 		if (encoded === last) return;
 		const response = await fetch(url + "/snapshot", { method: "POST", body: encoded, signal: AbortSignal.timeout(2000) });

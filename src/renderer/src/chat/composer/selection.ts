@@ -18,6 +18,9 @@ export function composerSelection(view: SessionView) {
 		entries: liveEntries(view),
 		sessionId: host?.sessionId ?? view.guest?.header?.id ?? view.history?.header?.id ?? null,
 		hostId: host?.hostId ?? null,
+		hostRunning: host !== null && host.phase !== "exited" && view.mode !== "exited",
+		scheduledPrompts: host?.scheduledPrompts,
+		scheduledPromptsTotal: host?.scheduledPromptsTotal,
 		generation: host?.generation ?? 0,
 		transport: host?.transport,
 		/** Decides whether a `? question` draft goes to omp as a side question (`SessionController.btwLine`). */

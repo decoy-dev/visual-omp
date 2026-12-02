@@ -141,6 +141,22 @@
 		"more_other": "Show {{count}} more",
 		"less": "Show fewer messages"
 	},
+	"scheduled": {
+		"label_one": "{{count}} scheduled prompt",
+		"label_other": "{{count}} scheduled prompts",
+		"title_one": "{{count}} scheduled. Runs while omp stays running in this chat.",
+		"title_other": "{{count}} scheduled. They run while omp stays running in this chat.",
+		"readOnlyTitle_one": "{{count}} scheduled. Runs while the other omp window stays open.",
+		"readOnlyTitle_other": "{{count}} scheduled. They run while the other omp window stays open.",
+		"omitted_one": "1 more scheduled prompt is not shown here. Run /schedule in omp to view all.",
+		"omitted_other": "{{count}} more scheduled prompts are not shown here. Run /schedule in omp to view all.",
+		"dueNow": "Due now",
+		"dueIn": "in {{duration}} · {{clock}}",
+		"cancel": "Cancel scheduled prompt",
+		"cancelFailed": "Couldn't cancel the scheduled prompt",
+		"sessionChanged": "This chat changed before the scheduled prompt could be cancelled.",
+		"alreadyGone": "This scheduled prompt is no longer waiting."
+	},
 	"modes": {
 		"exit": "Leave {{mode}}",
 		"shell": {

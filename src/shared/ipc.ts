@@ -18,6 +18,7 @@ import type { TspAdvisorAction } from "./tsp/advisor";
 import type { StatusBarPreference } from "./statusBar";
 import type { CustomTheme } from "./themes";
 import type { CompactCompletionDiagnostic } from "./completion-diagnostics";
+import type { ScheduledPrompt } from "./contracts/native";
 import type { SavedToolOutput } from "./session-output";
 
 export type Platform = "darwin" | "win32" | "linux";
@@ -151,6 +152,10 @@ export interface HostState {
 	tspEpoch?: number;
 	tspEditorRestore?: TspEditorRestore | null;
 	promptFailures?: readonly PromptSubmissionFailure[];
+	/** Active `/schedule` prompts reported by omp's native extension for the current generation (bounded preview). */
+	scheduledPrompts?: readonly ScheduledPrompt[];
+	/** Full count of active `/schedule` prompts in omp before snapshot bounding. */
+	scheduledPromptsTotal?: number;
 	/** Collab control link for the renderer guest client; null until resolved. */
 	link: string | null;
 	/** Increments every time omp opens a new collab room (restart, new, resume, branch). */
