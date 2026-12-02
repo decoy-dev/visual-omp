@@ -144,7 +144,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 			distance={4}
 			data-find-tool={props.toolCallId}
 			data-find-match={props.findActive ? "active" : undefined}
-			className={cn("group/tool", props.findActive && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+			className={cn("group/tool", props.findActive && "rounded-md bg-accent-muted/45 px-2 -mx-2 ring-1 ring-accent")}
 			onFocus={() => setFocused(true)}
 			onBlur={event => {
 				if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);

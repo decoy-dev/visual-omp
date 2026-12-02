@@ -67,6 +67,21 @@ describe("editors discovery and launch", () => {
 			executable: "C:\\Program Files\\JetBrains\\WebStorm\\bin\\webstorm64.exe",
 			args: ["--line", "12", "C:\\repo\\main.ts"],
 		});
+
+		// Versioned JetBrains install folders on Windows (prefers newest version).
+		const versionedDeps: EditorDeps = {
+			platform: "win32",
+			env: { ProgramFiles: "C:\\Program Files" },
+			resolveExec: async () => null,
+			listDirs: async dir => (dir === "C:\\Program Files\\JetBrains" ? ["WebStorm 2024.3", "WebStorm 2025.2", "Other"] : []),
+			fileExecutable: async path =>
+				path === "C:\\Program Files\\JetBrains\\WebStorm 2024.3\\bin\\webstorm64.exe"
+				|| path === "C:\\Program Files\\JetBrains\\WebStorm 2025.2\\bin\\webstorm64.exe",
+		};
+		expect(await resolveEditorLaunch("webstorm", "C:\\repo\\main.ts", 12, versionedDeps)).toEqual({
+			executable: "C:\\Program Files\\JetBrains\\WebStorm 2025.2\\bin\\webstorm64.exe",
+			args: ["--line", "12", "C:\\repo\\main.ts"],
+		});
 	});
 
 	it("validates paths, line numbers and allowlisted editor ids, and delegates null to fallback", async () => {

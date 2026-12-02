@@ -54,6 +54,7 @@ export function QuitDialog() {
 	const offerIdle = request.idleDrafts != null;
 	const first = request.chats[0];
 	const work = request.chats.map(chat => chat.work);
+	const hasScheduled = work.some(item => (item.scheduled ?? 0) > 0);
 	const copy = scope
 		? bulkCopy(scope, work, request.unchecked.length, request.count ?? 0, offerIdle)
 		: tab && first ? closeCopy(first.work) : quitCopy(work, request.unchecked.length);
@@ -107,9 +108,9 @@ export function QuitDialog() {
 							) : (
 								<LostDrafts heading={t("quit.draftsLost")} drafts={request.drafts ?? []} />
 							)
-						) : (
+						) : !hasScheduled ? (
 							<Checkbox label={t("quit.dontAsk")} checked={alwaysStop} onCheckedChange={setAlwaysStop} />
-						)}
+						) : null}
 					</>
 				)}
 			</DialogContent>

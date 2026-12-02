@@ -67,10 +67,17 @@ describe("worktrees status and safe removal", () => {
 		sh(repoDir, "worktree", "add", "-q", "-b", "feat/stale", stale);
 		rmSync(stale, { recursive: true, force: true });
 
-		// Refuses main copy, unrelated folders, and locked worktrees.
+		// Refuses main copy, unrelated folders, locked worktrees, and active-session blockers before suspending watchers.
 		await expect(worktreeRemove(repoDir, repoDir, true)).rejects.toThrow(/main copy/i);
 		await expect(worktreeRemove(repoDir, rootDir, true)).rejects.toThrow(/not a linked separate copy/i);
 		await expect(worktreeRemove(repoDir, locked, true)).rejects.toThrow(/on external drive/i);
+		const neverSuspend = vi.fn();
+		await expect(
+			worktreeRemove(repoDir, linked, true, neverSuspend, () => {
+				throw new Error("An omp session is still running in this separate copy.");
+			}),
+		).rejects.toThrow(/omp session is still running/i);
+		expect(neverSuspend).not.toHaveBeenCalled();
 
 		// Watch the linked worktree; when non-force removal fails on dirty files, watchers must be restored.
 		const notified = vi.fn();

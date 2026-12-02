@@ -44,7 +44,7 @@ export const useTerminals = create<TerminalState>((set, get) => ({
 		const index = tabs.findIndex(tab => tab.termId === termId);
 		if (index < 0) return;
 		const tab = tabs[index];
-		if (tab.exitCode === null) void window.vomp.invoke("term:kill", termId);
+		if (tab.exitCode === null) void window.vomp.invoke("term:kill", termId).catch(() => {});
 		buffers.delete(termId);
 		dataListeners.delete(termId);
 		const next = tabs.filter(entry => entry.termId !== termId);

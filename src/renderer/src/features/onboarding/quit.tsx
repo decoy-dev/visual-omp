@@ -143,9 +143,10 @@ async function ask(kind: QuitRequest["kind"], tabId: string | null, find: () => 
 	}
 	const { chats, unchecked, drafts = [], idleDrafts = null, count } = find();
 	if (kind !== "bulk" && chats.length === 0 && unchecked.length === 0) return true;
-	// "Always stop working chats when quitting" covers known work when quitting; closing a chat, and chats that could
-	// not be checked, still ask.
-	if (kind === "quit" && unchecked.length === 0 && localStorage.getItem(DONT_ASK_KEY) === "1") return true;
+	// "Always stop working chats when quitting" covers working replies and helpers when quitting; closing a chat,
+	// chats that could not be checked, and chats with pending scheduled prompts still ask.
+	const hasScheduled = chats.some(chat => (chat.work.scheduled ?? 0) > 0);
+	if (kind === "quit" && unchecked.length === 0 && !hasScheduled && localStorage.getItem(DONT_ASK_KEY) === "1") return true;
 	const { promise, resolve } = Promise.withResolvers<QuitAnswer>();
 	useQuitRequest.setState({ request: { kind, tabId, scope, chats, unchecked, drafts, idleDrafts, count, opener, allowed: false, promise, resolve } });
 	return promise;

@@ -4,7 +4,7 @@ import { PdfFrame } from "../../panes/media";
 import { FileName } from "../../panes/common";
 import { openInFiles } from "../../panes/files-store";
 import { usePreviewGrant } from "./usePreviewGrant";
-import { WaitingForSave } from "./shared";
+import { WaitingForSave } from "./waiting";
 import type { LiveAdapter, LiveFrameProps } from "../types";
 
 export function Frame(props: LiveFrameProps) {

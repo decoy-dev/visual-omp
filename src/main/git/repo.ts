@@ -39,6 +39,7 @@ import {
 	type NumstatEntry,
 } from "./parse";
 import { failure, git, runGit } from "./run";
+import { reserveWorktreeRemoval } from "./worktree-guard";
 
 /** Untracked files larger than this are not read for line counts / diffs. */
 const MAX_UNTRACKED_READ_BYTES = 8 * 1024 * 1024;
@@ -402,6 +403,7 @@ export async function worktreeRemove(
 	targetPath: string,
 	force = false,
 	suspendWatch?: (worktreePath: string) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
+	assertIdle?: (worktreePath: string, reservedKeys: ReadonlySet<string>) => void | Promise<void>,
 ): Promise<void> {
 	if (typeof targetPath !== "string" || !targetPath.trim()) {
 		throw new Error("Worktree path is required.");
@@ -435,15 +437,21 @@ export async function worktreeRemove(
 				: "This separate copy is locked in git. Unlock it before removing it.",
 		);
 	}
-	const main = list.find(item => item.isMain);
-	const runCwd = main?.path ?? root;
-	const suspended = await suspendWatch?.(entry.path);
+	const reservation = await reserveWorktreeRemoval(entry.path);
 	try {
-		await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
-		suspended?.discard();
-	} catch (error) {
-		await suspended?.restore().catch(() => {});
-		throw error;
+		await assertIdle?.(entry.path, reservation.keys);
+		const main = list.find(item => item.isMain);
+		const runCwd = main?.path ?? root;
+		const suspended = await suspendWatch?.(entry.path);
+		try {
+			await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
+			suspended?.discard();
+		} catch (error) {
+			await suspended?.restore().catch(() => {});
+			throw error;
+		}
+	} finally {
+		reservation.release();
 	}
 }
 

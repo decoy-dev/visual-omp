@@ -1,0 +1,127 @@
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import { normalizeWorktreePath } from "./parse";
+
+export interface WorktreeRemovalReservation {
+	readonly keys: ReadonlySet<string>;
+	release(): void;
+}
+
+export interface WorktreePathOptions {
+	realpathFn?: (target: string) => Promise<string>;
+	platform?: NodeJS.Platform;
+}
+
+const activeRemovals = new Map<symbol, Set<string>>();
+
+/** Normalize a path for worktree containment checks (resolving relative segments on the current OS). */
+export function worktreePathKey(target: string, platform: NodeJS.Platform = process.platform): string {
+	const resolved = platform === process.platform ? resolve(target) : target;
+	return normalizeWorktreePath(resolved, platform);
+}
+
+/** Whether `candidateKey` is the worktree itself or inside it (never a sibling sharing a prefix). */
+export function isPathKeyInsideWorktree(candidateKey: string, worktreeKey: string): boolean {
+	if (!candidateKey || !worktreeKey) return false;
+	return candidateKey === worktreeKey || candidateKey.startsWith(`${worktreeKey}/`);
+}
+
+/** Resolve both the raw normalized key and canonical realpath key for `target`. */
+export async function resolveWorktreeKeys(target: string, options?: WorktreePathOptions): Promise<Set<string>> {
+	const platform = options?.platform ?? process.platform;
+	const rp = options?.realpathFn ?? realpath;
+	const keys = new Set<string>([worktreePathKey(target, platform)]);
+	const real = await rp(target).catch(() => null);
+	if (real) keys.add(worktreePathKey(real, platform));
+	return keys;
+}
+
+/** Whether any key in `candidateKeys` lies inside any key in `worktreeKeys` (directional, for startup checks). */
+export function keysOverlapWorktree(candidateKeys: Iterable<string>, worktreeKeys: Iterable<string>): boolean {
+	for (const candidate of candidateKeys) {
+		for (const worktree of worktreeKeys) {
+			if (isPathKeyInsideWorktree(candidate, worktree)) return true;
+		}
+	}
+	return false;
+}
+
+/** Whether two worktree key sets overlap in either containment direction (symmetric, for removal reservations). */
+export function reservationsOverlap(a: Iterable<string>, b: Iterable<string>): boolean {
+	return keysOverlapWorktree(a, b) || keysOverlapWorktree(b, a);
+}
+
+/** Whether any worktree removal is currently active. */
+export function hasActiveWorktreeRemovals(): boolean {
+	return activeRemovals.size > 0;
+}
+
+/** Whether any active worktree removal reservation covers `candidateKeys`. */
+export function isWorktreeRemovalReserved(candidateKeys: Iterable<string>): boolean {
+	for (const reserved of activeRemovals.values()) {
+		if (keysOverlapWorktree(candidateKeys, reserved)) return true;
+	}
+	return false;
+}
+
+/** Reject synchronously when `candidateKeys` lies inside a worktree currently reserved for removal. */
+export function assertWorktreeNotRemoving(candidateKeys: Iterable<string>): void {
+	if (isWorktreeRemovalReserved(candidateKeys)) {
+		throw new Error("This separate copy is being removed. Wait for removal to finish before starting work in it.");
+	}
+}
+
+/**
+ * Reserve a canonical worktree for removal until `release()` runs.
+ * Installs the normalized key synchronously, then adds the canonical realpath key so concurrent
+ * host, terminal and handoff startups cannot slip in during identity checks, watcher suspension or git deletion.
+ */
+export async function reserveWorktreeRemoval(
+	worktreePath: string,
+	options?: WorktreePathOptions,
+): Promise<WorktreeRemovalReservation> {
+	const platform = options?.platform ?? process.platform;
+	const rawKey = worktreePathKey(worktreePath, platform);
+	for (const otherKeys of activeRemovals.values()) {
+		if (reservationsOverlap([rawKey], otherKeys)) {
+			throw new Error("This separate copy is already being removed.");
+		}
+	}
+	const token = Symbol("worktree-removal");
+	const keys = new Set<string>([rawKey]);
+	activeRemovals.set(token, keys);
+	try {
+		const rp = options?.realpathFn ?? realpath;
+		const real = await rp(worktreePath).catch(() => null);
+		if (real) {
+			const realKey = worktreePathKey(real, platform);
+			if (!keys.has(realKey)) {
+				for (const [otherToken, otherKeys] of activeRemovals.entries()) {
+					if (otherToken !== token && reservationsOverlap([realKey], otherKeys)) {
+						throw new Error("This separate copy is already being removed.");
+					}
+				}
+				keys.add(realKey);
+			}
+		}
+	} catch (error) {
+		activeRemovals.delete(token);
+		throw error;
+	}
+	return {
+		keys,
+		release() {
+			activeRemovals.delete(token);
+		},
+	};
+}
+
+/** Whether `candidate` lies inside any key in `worktreeKeys` (resolving `candidate`'s realpath). */
+export async function pathInsideWorktreeKeys(
+	candidate: string,
+	worktreeKeys: Iterable<string>,
+	options?: WorktreePathOptions,
+): Promise<boolean> {
+	const candidateKeys = await resolveWorktreeKeys(candidate, options);
+	return keysOverlapWorktree(candidateKeys, worktreeKeys);
+}

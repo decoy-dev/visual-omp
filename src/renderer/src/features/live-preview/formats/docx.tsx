@@ -5,7 +5,7 @@ import DocxWorker from "./docx.worker?worker";
 import { OfficeWorkerClient } from "./office-worker-client";
 import { sanitizeOfficeDom } from "./office-sanitize";
 import { usePreviewGrant } from "./usePreviewGrant";
-import { WaitingForSave } from "./shared";
+import { WaitingForSave } from "./waiting";
 import type { LiveAdapter, LiveFrameProps } from "../types";
 
 /** Scale the rendered page, including its margins and contents, without reflowing it. */

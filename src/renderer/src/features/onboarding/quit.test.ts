@@ -461,6 +461,24 @@ describe("quitting", () => {
 		await flush();
 		expect(useQuitRequest.getState().request?.unchecked).toHaveLength(1);
 		expect(confirmQuits()).toEqual([]);
+		answerQuitRequest(false);
+		await flush();
+		// A chat with pending scheduled prompts is still asked about even with Always stop enabled.
+		env.invoked.length = 0;
+		const scheduledView = {
+			...view(false, []),
+			host: { hostId: "h", scheduledPrompts: [{ id: 1, text: "Check deploy", dueAt: 10_000, createdAt: 1000 }], scheduledPromptsTotal: 1 },
+		} as unknown as SessionView;
+		env.controllers = [new FakeChat("scheduled", scheduledView)];
+		await nativeQuit();
+		expect(useQuitRequest.getState().request?.kind).toBe("quit");
+		expect(useQuitRequest.getState().request?.chats).toEqual([
+			{ controller: env.controllers[0], work: { replying: false, helpers: 0, scheduled: 1 } },
+		]);
+		expect(confirmQuits()).toEqual([]);
+		answerQuitRequest(false);
+		await flush();
+		expect(confirmQuits()).toEqual([false]);
 	});
 });
 

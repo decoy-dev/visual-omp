@@ -40,6 +40,11 @@ const fake = vi.hoisted(() => {
 			termState.tabs = termState.tabs.filter(t => t.termId !== termId);
 		}),
 	};
+	const handoffState = {
+		pending: {} as Record<string, unknown>,
+		inFlight: {} as Record<string, { id: string; tabId: string; projectPath: string }>,
+	};
+	let knownPredicate: (view: SessionView) => boolean = () => true;
 	const listeners = new Set<() => void>();
 	const useApp = Object.assign(
 		<T,>(select: (state: typeof appState) => T) => select(appState),
@@ -59,13 +64,24 @@ const fake = vi.hoisted(() => {
 		<T,>(select: (state: typeof termState) => T) => select(termState),
 		{ getState: () => termState },
 	);
-	return { invoke, toast, refreshGit, openChatIn, startWorktree, controllers, appState, termState, useApp, useTerminals };
+	const useLargeHandoffs = Object.assign(
+		<T,>(select: (state: typeof handoffState) => T) => select(handoffState),
+		{ getState: () => handoffState },
+	);
+	return {
+		invoke, toast, refreshGit, openChatIn, startWorktree, controllers, appState, termState, handoffState,
+		useApp, useTerminals, useLargeHandoffs,
+		setKnownPredicate(fn: (view: SessionView) => boolean) { knownPredicate = fn; },
+		stateKnown: (view: SessionView) => knownPredicate(view),
+	};
 });
 
 vi.mock("@/state/app", () => ({
 	useApp: fake.useApp,
 	controllerFor: (id: string) => fake.controllers.get(id) ?? null,
 }));
+vi.mock("../onboarding/quit", () => ({ stateKnown: fake.stateKnown }));
+vi.mock("../session-tools/largeHandoff", () => ({ useLargeHandoffs: fake.useLargeHandoffs }));
 vi.mock("../panes/terminal", () => ({ useTerminals: fake.useTerminals }));
 vi.mock("./actions", () => ({ openChatIn: fake.openChatIn, startWorktree: fake.startWorktree }));
 vi.mock("./store", () => ({ refreshGit: fake.refreshGit }));
@@ -201,6 +217,7 @@ describe("WorktreesSheet", () => {
 	let worktreeList: GitWorktree[];
 	let resolveRefsHandler: (refs: string[]) => Promise<Array<FileRef | null>>;
 	let termKillHandler: (termId: string) => Promise<void>;
+	let hostStopHandler: (hostId: string) => Promise<void>;
 
 	beforeAll(async () => {
 		await i18n.loadNamespaces(["git"]);
@@ -213,6 +230,8 @@ describe("WorktreesSheet", () => {
 		fake.openChatIn.mockReset();
 		fake.startWorktree.mockReset();
 		fake.controllers.clear();
+		fake.handoffState.inFlight = {};
+		fake.setKnownPredicate(() => true);
 		fake.appState.activeProject = "/repo-wt-dirty";
 		fake.appState.projects = [{ path: "/repo", name: "repo" }, { path: "/repo-wt-dirty", name: "repo-wt-dirty" }];
 		fake.appState.prefs = { extraProjects: ["/repo-wt-dirty"] };
@@ -234,6 +253,7 @@ describe("WorktreesSheet", () => {
 		];
 		resolveRefsHandler = async refs => refs.map(path => ({ kind: "folder", path }));
 		termKillHandler = async () => {};
+		hostStopHandler = async () => {};
 
 		fake.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
 			if (channel === "git:worktrees") return worktreeList;
@@ -242,6 +262,7 @@ describe("WorktreesSheet", () => {
 				return resolveRefsHandler(req.refs);
 			}
 			if (channel === "term:kill") return termKillHandler(args[0] as string);
+			if (channel === "host:stop") return hostStopHandler(args[0] as string);
 			if (channel === "git:worktreeRemove") {
 				worktreeList = worktreeList.filter(item => item.path !== args[1]);
 				return undefined;
@@ -289,7 +310,7 @@ describe("WorktreesSheet", () => {
 		const busyRow = items.find(li => li.textContent?.includes("repo-wt-busy"))!;
 		const busyRemove = [...busyRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!;
 		expect(busyRemove.disabled).toBe(true);
-		expect(busyRow.textContent).toContain("Work in progress");
+		expect(busyRow.textContent).toContain("Wait for active work");
 
 		const dirtyRow = items.find(li => li.textContent?.includes("repo-wt-dirty"))!;
 		const dirtyRemove = [...dirtyRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!;
@@ -410,5 +431,52 @@ describe("WorktreesSheet", () => {
 		const confirm = [...dialog.querySelectorAll("button")].find(b => b.textContent === "Remove stale link")!;
 		await act(async () => confirm.click());
 		expect(fake.invoke).toHaveBeenCalledWith("git:worktreeRemove", "/repo", "/repo-wt-stale", false);
+	});
+
+	it("blocks removal when chat state is unknown (starting/unsynced host) or an in-flight handoff targets the copy", async () => {
+		fake.appState.tabs = [{ id: "tab-unsynced", projectPath: "/repo-wt-busy" }];
+		fake.controllers.set("tab-unsynced", makeController({ working: false }));
+		fake.setKnownPredicate(() => false);
+		fake.handoffState.inFlight = {
+			"h-1": { id: "h-1", tabId: "closed-tab", projectPath: "/repo-wt-dirty" },
+		};
+
+		await render();
+		const busyRow = [...container.querySelectorAll("li")].find(li => li.textContent?.includes("repo-wt-busy"))!;
+		expect([...busyRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.disabled).toBe(true);
+		expect(busyRow.textContent).toContain("Checking whether chats in this copy are still active");
+
+		const dirtyRow = [...container.querySelectorAll("li")].find(li => li.textContent?.includes("repo-wt-dirty"))!;
+		expect([...dirtyRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.disabled).toBe(true);
+		expect(dirtyRow.textContent).toContain("A handoff is running in this copy");
+	});
+
+	it("preserves blockers and aborts deletion if term:kill or host:stop fails", async () => {
+		fake.appState.tabs = [{ id: "tab-idle", projectPath: "/repo-wt-dirty" }];
+		fake.controllers.set(
+			"tab-idle",
+			makeController({ working: false, host: { hostId: "h-dirty", phase: "running" } as unknown as SessionView["host"] }),
+		);
+		fake.termState.tabs = [{ termId: "term-1", cwd: "/repo-wt-dirty", command: null, seq: 1, exitCode: null }];
+		termKillHandler = async () => { throw new Error("term busy"); };
+
+		await render();
+		const dirtyRow = () => [...container.querySelectorAll("li")].find(li => li.textContent?.includes("repo-wt-dirty"))!;
+		await act(async () => [...dirtyRow().querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+		await act(async () => [...container.querySelector('[role="alertdialog"]')!.querySelectorAll("button")].find(b => b.textContent === "Discard changes and remove")!.click());
+
+		expect(fake.termState.close).not.toHaveBeenCalled();
+		expect(fake.appState.closeTab).not.toHaveBeenCalled();
+		expect(fake.invoke).not.toHaveBeenCalledWith("git:worktreeRemove", expect.anything(), expect.anything(), expect.anything());
+
+		// Now let term:kill succeed, but fail host:stop: tab must remain open and worktree must not be deleted.
+		termKillHandler = async () => {};
+		hostStopHandler = async () => { throw new Error("host stuck"); };
+		await act(async () => [...dirtyRow().querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+		await act(async () => [...container.querySelector('[role="alertdialog"]')!.querySelectorAll("button")].find(b => b.textContent === "Discard changes and remove")!.click());
+
+		expect(fake.invoke).toHaveBeenCalledWith("host:stop", "h-dirty");
+		expect(fake.appState.closeTab).not.toHaveBeenCalled();
+		expect(fake.invoke).not.toHaveBeenCalledWith("git:worktreeRemove", expect.anything(), expect.anything(), expect.anything());
 	});
 });

@@ -41,7 +41,7 @@ const sessionWhen = (ctx: { session: SessionController | null }) => ctx.session 
 const findWhen = (ctx: { session: SessionController | null }) => {
 	if (!ctx.session) return false;
 	const state = useApp.getState();
-	return state.view === "chat" && state.terminalTabId === null && !state.btwDrawers[ctx.session.tabId] && !hasHelperFocus(ctx.session.tabId);
+	return state.view === "chat" && state.sheet === null && state.terminalTabId === null && !state.btwDrawers[ctx.session.tabId] && !hasHelperFocus(ctx.session.tabId);
 };
 
 registerCommand({ id: "chat.find", title: "chat:find.commandTitle", hint: "chat:find.commandHint", shortcut: "⌘F", group: "chat", icon: MagnifyingGlass, header: 115, when: findWhen, run: ({ session }) => { if (session) useTranscriptFind.getState().open(session.tabId); } });
@@ -63,7 +63,7 @@ registerCommand({ id: "chat.advisor", title: "session:commands.advisor.title", h
 	if (session) useApp.getState().openSheet("session-advisor", { tabId: session.tabId });
 } });
 registerCommand({ id: "chat.handoff", title: "session:commands.handoff.title", hint: "session:commands.handoff.hint", slash: "/handoff", group: "modes", icon: ArrowBendUpRight, header: 280, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "handoff"); } });
-registerCommand({ id: "chat.handoffNewChat", title: "session:commands.handoffNew.title", hint: "session:commands.handoffNew.hint", slash: "/handoff", group: "modes", icon: ArrowSquareOut, header: 282, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "handoff-new"); } });
+registerCommand({ id: "chat.handoffNewChat", title: "session:commands.handoffNew.title", hint: "session:commands.handoffNew.hint", group: "modes", icon: ArrowSquareOut, header: 282, when: sessionWhen, run: ({ session }) => { if (session) openText(session, "handoff-new"); } });
 registerCommand({ id: "chat.security", title: "session:commands.security.title", hint: "session:commands.security.hint", slash: "/security scan", group: "modes", icon: ShieldCheck, header: 285, when: sessionWhen, run: async ({ session }) => {
 	if (!session) return;
 	try {

@@ -79,7 +79,7 @@ export class CommandRun {
 	}
 
 	kill(): void {
-		if (this.#exitCode === null) void window.vomp.invoke("term:kill", this.termId);
+		if (this.#exitCode === null) void window.vomp.invoke("term:kill", this.termId).catch(() => {});
 	}
 
 	#onData(data: string): void {

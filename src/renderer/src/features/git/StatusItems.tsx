@@ -28,9 +28,8 @@ import {
 } from "@/ui";
 import { focusRing } from "@/ui/styles";
 import { backToMainCopy, createBranch, fixCi, initGit, startWorktree, switchBranch } from "./actions";
-import { type CiState, ciState } from "./format";
+import { type CiState, ciState, linkedWorktrees } from "./format";
 import { refreshGit, useGit } from "./store";
-import { linkedWorktrees } from "./worktreeModel";
 
 /** Status-bar button: 24px, xs text, ghost, truncates instead of wrapping. */
 const itemClass = cn(

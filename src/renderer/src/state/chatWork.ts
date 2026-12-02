@@ -12,6 +12,13 @@ export interface ChatWork {
 	scheduled?: number;
 }
 
+/** Reply or helper work currently executing, excluding idle scheduled prompts (which survive omp restarts). */
+export function activeTurnWork(view: SessionView | null): ChatWork | null {
+	if (!view) return null;
+	const work: ChatWork = { replying: view.working, helpers: runningHelpers(view) };
+	return work.replying || work.helpers > 0 ? work : null;
+}
+
 /** The work in flight in a chat, or null when closing it stops nothing that runs. */
 export function workInFlight(view: SessionView | null): ChatWork | null {
 	if (!view) return null;

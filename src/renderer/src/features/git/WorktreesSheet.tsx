@@ -6,15 +6,18 @@ import type { SheetProps } from "@/registry/slots";
 import { controllerFor, useApp } from "@/state/app";
 import { workInFlight } from "@/state/chatWork";
 import { Button, Chip, Dialog, DialogClose, DialogContent, EmptyState, IconButton, Sheet, SheetContent, Spinner, toast } from "@/ui";
+import { stateKnown } from "../onboarding/quit";
 import { useTerminals } from "../panes/terminal";
+import { useLargeHandoffs } from "../session-tools/largeHandoff";
 import { openChatIn, startWorktree } from "./actions";
 import type { GitSheetProps } from "./CommitSheet";
+import { linkedWorktrees } from "./format";
 import { refreshGit } from "./store";
 import {
 	classifyWorktreeUsage,
 	hasUncertainWorktreeIdentity,
+	hasWorktreeBlockers,
 	isPathInsideWorktree,
-	linkedWorktrees,
 	resolveCanonicalPaths,
 	type WorktreeUsage,
 	worktreeFolderName,
@@ -24,7 +27,7 @@ import {
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const invokeResolveRefs = (refs: string[]) => window.vomp.invoke("fs:resolveRefs", { refs, bases: [] });
 
-/** Subscribe to all open controllers' state transitions while this sheet is open so active-work guards stay live. */
+/** Subscribe to all open controllers' state transitions while this sheet is open so active/unknown guards stay live. */
 function useControllerRevision(tabIds: readonly string[]): number {
 	const [rev, setRev] = useState(0);
 	const key = tabIds.join("\0");
@@ -68,13 +71,21 @@ async function readSettledUsage(
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const tabs = useApp.getState().tabs;
 		const terminals = useTerminals.getState().tabs;
-		const needed = [wt.path, ...tabs.map(tab => tab.projectPath), ...terminals.map(term => term.cwd)];
+		const handoffs = Object.values(useLargeHandoffs.getState().inFlight);
+		const needed = [
+			wt.path,
+			...tabs.map(tab => tab.projectPath),
+			...terminals.map(term => term.cwd),
+			...handoffs.map(handoff => handoff.projectPath),
+		];
 		await resolveIntoCache(needed, cache);
 		const afterTabs = useApp.getState().tabs;
 		const afterTerms = useTerminals.getState().tabs;
+		const afterHandoffs = Object.values(useLargeHandoffs.getState().inFlight);
 		const unseen = [
 			...afterTabs.map(tab => tab.projectPath),
 			...afterTerms.map(term => term.cwd),
+			...afterHandoffs.map(handoff => handoff.projectPath),
 		].some(path => path && !cache.checked.has(path));
 		if (!unseen) {
 			const usage = classifyWorktreeUsage(
@@ -84,13 +95,16 @@ async function readSettledUsage(
 				tabId => controllerFor(tabId)?.getSnapshot() ?? null,
 				platform,
 				cache.canonical,
+				stateKnown,
+				afterHandoffs,
 			);
-			const uncertain = hasUncertainWorktreeIdentity(wt, afterTabs, afterTerms, cache.unresolved);
+			const uncertain = hasUncertainWorktreeIdentity(wt, afterTabs, afterTerms, cache.unresolved, afterHandoffs);
 			return { usage, uncertain, stabilized: true };
 		}
 	}
 	const finalTabs = useApp.getState().tabs;
 	const finalTerms = useTerminals.getState().tabs;
+	const finalHandoffs = Object.values(useLargeHandoffs.getState().inFlight);
 	return {
 		usage: classifyWorktreeUsage(
 			wt.path,
@@ -99,6 +113,8 @@ async function readSettledUsage(
 			tabId => controllerFor(tabId)?.getSnapshot() ?? null,
 			platform,
 			cache.canonical,
+			stateKnown,
+			finalHandoffs,
 		),
 		uncertain: true,
 		stabilized: false,
@@ -110,6 +126,8 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 	const activeProject = useApp(state => state.activeProject);
 	const tabs = useApp(state => state.tabs);
 	const terminals = useTerminals(state => state.tabs);
+	const inFlightHandoffsMap = useLargeHandoffs(state => state.inFlight);
+	const inFlightHandoffs = useMemo(() => Object.values(inFlightHandoffsMap), [inFlightHandoffsMap]);
 	const baseCwd = props.cwd ?? activeProject;
 	const [queryCwd, setQueryCwd] = useState<string | null>(baseCwd);
 	const [list, setList] = useState<GitWorktree[] | null>(null);
@@ -139,11 +157,13 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 			const next = await window.vomp.invoke("git:worktrees", targetCwd, { status: true });
 			const currentTabs = useApp.getState().tabs;
 			const currentTerms = useTerminals.getState().tabs;
+			const currentHandoffs = Object.values(useLargeHandoffs.getState().inFlight);
 			const { canonical, unresolved } = await resolveCanonicalPaths(
 				[
 					...next.map(entry => entry.path),
 					...currentTabs.map(tab => tab.projectPath),
 					...currentTerms.map(term => term.cwd),
+					...currentHandoffs.map(handoff => handoff.projectPath),
 				],
 				invokeResolveRefs,
 			);
@@ -166,7 +186,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 	const linked = useMemo(() => (list ? linkedWorktrees(list) : []), [list]);
 
 	const usageByPath = useMemo(() => {
-		// Include controllerRev so active-work badges and button guards re-evaluate when a turn starts or stops.
+		// Include controllerRev so active/unknown guards re-evaluate when a host syncs or a turn starts/stops.
 		void controllerRev;
 		const map = new Map<string, WorktreeUsage>();
 		for (const wt of list ?? []) {
@@ -179,19 +199,21 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 					tabId => controllerFor(tabId)?.getSnapshot() ?? null,
 					platform,
 					canonicalMap,
+					stateKnown,
+					inFlightHandoffs,
 				),
 			);
 		}
 		return map;
-	}, [list, tabs, terminals, controllerRev, platform, canonicalMap]);
+	}, [list, tabs, terminals, inFlightHandoffs, controllerRev, platform, canonicalMap]);
 
 	const uncertainByPath = useMemo(() => {
 		const set = new Set<string>();
 		for (const wt of list ?? []) {
-			if (hasUncertainWorktreeIdentity(wt, tabs, terminals, unresolvedPaths)) set.add(wt.path);
+			if (hasUncertainWorktreeIdentity(wt, tabs, terminals, unresolvedPaths, inFlightHandoffs)) set.add(wt.path);
 		}
 		return set;
-	}, [list, tabs, terminals, unresolvedPaths]);
+	}, [list, tabs, terminals, inFlightHandoffs, unresolvedPaths]);
 
 	const openCopyChat = async (wt: GitWorktree) => {
 		const usage = usageByPath.get(wt.path);
@@ -217,6 +239,17 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 		}
 	};
 
+	const blockerReason = (wt: GitWorktree, usage: WorktreeUsage | null, uncertain: boolean): string | undefined => {
+		if (wt.locked) {
+			return wt.lockReason ? t("worktrees.lockedReason", { reason: wt.lockReason }) : t("worktrees.lockedHint");
+		}
+		if ((usage?.activeTabs.length ?? 0) > 0) return t("worktrees.busyHint");
+		if ((usage?.activeHandoffs.length ?? 0) > 0) return t("worktrees.handoffBusyHint");
+		if ((usage?.unknownTabs.length ?? 0) > 0) return t("worktrees.checkingStateHint");
+		if (uncertain) return t("worktrees.verifyFailed");
+		return undefined;
+	};
+
 	const removeCopy = async (wt: GitWorktree) => {
 		// Synchronous single-flight lock before any await prevents duplicate confirmations or overlapping removals.
 		if (removingRef.current) return;
@@ -231,14 +264,22 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 			await load(queryCwd);
 		};
 
+		const blockerMessageKey = (usage: WorktreeUsage): string | null => {
+			if (usage.activeTabs.length > 0) return "worktrees.busyError";
+			if (usage.activeHandoffs.length > 0) return "worktrees.handoffBusyHint";
+			if (usage.unknownTabs.length > 0) return "worktrees.checkingStateHint";
+			return null;
+		};
+
 		try {
 			const initial = await readSettledUsage(wt, cache, platform);
 			if (!initial.stabilized || initial.uncertain) {
 				await abort("worktrees.verifyFailed");
 				return;
 			}
-			if (initial.usage.activeTabs.length > 0) {
-				await abort("worktrees.busyError");
+			const initialBlocker = blockerMessageKey(initial.usage);
+			if (initialBlocker) {
+				await abort(initialBlocker);
 				return;
 			}
 
@@ -246,15 +287,16 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 			const expectedRunningTermIds = new Set(initial.usage.runningTerminals.map(term => term.termId));
 			const expectedExitedTermIds = new Set(initial.usage.exitedTerminals.map(term => term.termId));
 
-			// Validate that no active work started and no new tabs/terminals opened inside this copy since confirmation.
+			// Validate that no active work/handoff/unknown host appeared and no new tabs/terminals opened inside this copy.
 			const checkBeforeClose = async (): Promise<boolean> => {
 				const check = await readSettledUsage(wt, cache, platform);
 				if (!check.stabilized || check.uncertain) {
 					await abort("worktrees.verifyFailed");
 					return false;
 				}
-				if (check.usage.activeTabs.length > 0) {
-					await abort("worktrees.busyError");
+				const blocker = blockerMessageKey(check.usage);
+				if (blocker) {
+					await abort(blocker);
 					return false;
 				}
 				const hasUnexpectedTab = check.usage.openTabs.some(tab => !expectedIdleIds.has(tab.id));
@@ -266,10 +308,16 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 				return true;
 			};
 
-			// Close dock terminals and idle chat tabs inside this worktree first so processes release Windows directory locks.
+			// Require confirmed process termination for running terminals and omp hosts before closing UI tabs or deleting the folder.
 			for (const termId of expectedRunningTermIds) {
 				if (!(await checkBeforeClose())) return;
-				await window.vomp.invoke("term:kill", termId).catch(() => {});
+				try {
+					await window.vomp.invoke("term:kill", termId);
+				} catch (err) {
+					toast({ tone: "err", message: t("worktrees.stopFailed"), description: errorText(err) });
+					await load(queryCwd);
+					return;
+				}
 				useTerminals.getState().close(termId);
 			}
 			for (const termId of expectedExitedTermIds) {
@@ -277,22 +325,36 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 			}
 			for (const tabId of expectedIdleIds) {
 				if (!(await checkBeforeClose())) return;
-				// Re-check activity immediately before closing this tab.
-				if (workInFlight(controllerFor(tabId)?.getSnapshot() ?? null)) {
+				const view = controllerFor(tabId)?.getSnapshot() ?? null;
+				if (!view || !stateKnown(view)) {
+					await abort("worktrees.checkingStateHint");
+					return;
+				}
+				if (workInFlight(view)) {
 					await abort("worktrees.busyError");
 					return;
+				}
+				if (view.host && view.host.phase !== "exited") {
+					try {
+						await window.vomp.invoke("host:stop", view.host.hostId);
+					} catch (err) {
+						toast({ tone: "err", message: t("worktrees.stopFailed"), description: errorText(err) });
+						await load(queryCwd);
+						return;
+					}
 				}
 				await useApp.getState().closeTab(tabId);
 			}
 
-			// Final barrier right before invoking git: ensure no chat or running terminal reappeared inside this worktree.
+			// Final barrier right before invoking git: ensure no chat, handoff, or running terminal remains in this copy.
 			const finalCheck = await readSettledUsage(wt, cache, platform);
 			if (!finalCheck.stabilized || finalCheck.uncertain) {
 				await abort("worktrees.verifyFailed");
 				return;
 			}
-			if (finalCheck.usage.activeTabs.length > 0) {
-				await abort("worktrees.busyError");
+			const finalBlocker = blockerMessageKey(finalCheck.usage);
+			if (finalBlocker) {
+				await abort(finalBlocker);
 				return;
 			}
 			if (finalCheck.usage.openTabs.length > 0 || finalCheck.usage.runningTerminals.length > 0) {
@@ -348,8 +410,11 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 
 	const confirmUsage = confirmTarget ? usageByPath.get(confirmTarget.path) ?? null : null;
 	const confirmDirty = confirmTarget ? worktreeNeedsForce(confirmTarget) : false;
-	const confirmBusy = (confirmUsage?.activeTabs.length ?? 0) > 0;
 	const confirmUncertain = confirmTarget ? uncertainByPath.has(confirmTarget.path) : false;
+	const confirmBlocked = Boolean(
+		confirmTarget && ((confirmUsage && hasWorktreeBlockers(confirmUsage)) || confirmUncertain || confirmTarget.locked),
+	);
+	const confirmReason = confirmTarget ? blockerReason(confirmTarget, confirmUsage, confirmUncertain) : undefined;
 	const mainBranch = main ? (main.branch ?? (main.head ? main.head.slice(0, 7) : t("branch.detached"))) : "";
 
 	return (
@@ -459,32 +524,23 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 										body={t("worktrees.emptyBody")}
 									/>
 								) : (
-									<ul className="flex flex-col gap-2" aria-label={t("worktrees.linkedHeading")}>
+									<ul
+										className="divide-y divide-border rounded-md border border-border bg-panel"
+										aria-label={t("worktrees.linkedHeading")}
+									>
 										{linked.map(wt => {
-											const usage = usageByPath.get(wt.path);
+											const usage = usageByPath.get(wt.path) ?? null;
 											const openCount = usage?.openTabs.length ?? 0;
-											const activeCount = usage?.activeTabs.length ?? 0;
 											const runningTerms = usage?.runningTerminals.length ?? 0;
 											const dirtyCount = typeof wt.dirtyFiles === "number" ? wt.dirtyFiles : null;
 											const uncertain = uncertainByPath.has(wt.path);
+											const blocked = Boolean((usage && hasWorktreeBlockers(usage)) || uncertain || wt.locked);
 											const removing = removingPath === wt.path;
-											const removeDisabled =
-												removingPath !== null || wt.locked || activeCount > 0 || uncertain;
-											const removeReason = wt.locked
-												? wt.lockReason
-													? t("worktrees.lockedReason", { reason: wt.lockReason })
-													: t("worktrees.lockedHint")
-												: activeCount > 0
-													? t("worktrees.busyHint")
-													: uncertain
-														? t("worktrees.verifyFailed")
-														: undefined;
+											const removeDisabled = removingPath !== null || blocked;
+											const removeReason = blockerReason(wt, usage, uncertain);
 											const wtBranch = wt.branch ?? (wt.head ? wt.head.slice(0, 7) : t("branch.detached"));
 											return (
-												<li
-													key={wt.path}
-													className="flex flex-col gap-2.5 rounded-md border border-border bg-panel px-3 py-2.5"
-												>
+												<li key={wt.path} className="flex flex-col gap-2 px-3 py-2.5">
 													<div className="flex items-start justify-between gap-3">
 														<div className="min-w-0 flex-1">
 															<div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -527,7 +583,6 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 																icon={<Trash />}
 																loading={removing}
 																disabled={removeDisabled}
-																title={removeReason}
 																onClick={() => setConfirmTarget(wt)}
 															>
 																{wt.prunable ? t("worktrees.prune") : t("worktrees.remove")}
@@ -542,12 +597,8 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 														) : dirtyCount === 0 ? (
 															<Chip tone="ok">{t("worktrees.clean")}</Chip>
 														) : null}
-														{wt.locked && <Chip tone="neutral">{t("worktrees.locked")}</Chip>}
 														{openCount > 0 && (
 															<span>{t("worktrees.openChats", { count: openCount })}</span>
-														)}
-														{activeCount > 0 && (
-															<span className="text-warn">{t("worktrees.activeWork")}</span>
 														)}
 														{runningTerms > 0 && (
 															<span>{t("worktrees.openTerminals", { count: runningTerms })}</span>
@@ -587,7 +638,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 								<DialogClose asChild>
 									<Button variant="ghost">{t("worktrees.cancel")}</Button>
 								</DialogClose>
-								<Button variant="danger" disabled={confirmBusy || confirmUncertain} onClick={() => void removeCopy(confirmTarget)}>
+								<Button variant="danger" disabled={confirmBlocked} onClick={() => void removeCopy(confirmTarget)}>
 									{confirmTarget.prunable
 										? t("worktrees.prune")
 										: confirmDirty
@@ -599,8 +650,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 					>
 						<div className="flex flex-col gap-1.5 text-sm text-fg-muted">
 							<p className="break-all font-mono text-xs text-fg-faint">{confirmTarget.path}</p>
-							{confirmBusy && <p className="text-warn">{t("worktrees.busyHint")}</p>}
-							{!confirmBusy && confirmUncertain && <p className="text-warn">{t("worktrees.verifyFailed")}</p>}
+							{confirmReason && <p className="text-warn">{confirmReason}</p>}
 							{(confirmUsage?.idleTabs.length ?? 0) > 0 && (
 								<p>{t("worktrees.confirmClosesChats", { count: confirmUsage!.idleTabs.length })}</p>
 							)}

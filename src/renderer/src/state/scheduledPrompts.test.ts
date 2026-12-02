@@ -2,7 +2,7 @@ import type { HostState } from "@shared/ipc";
 import { describe, expect, it } from "vitest";
 import { i18n } from "../i18n";
 import { bulkCopy, closeCopy, quitCopy, rowCopy } from "../features/onboarding/quitCopy";
-import { workInFlight } from "./chatWork";
+import { activeTurnWork, workInFlight } from "./chatWork";
 import {
 	activeScheduledCount,
 	formatScheduledDue,
@@ -114,6 +114,8 @@ describe("scheduledPrompts", () => {
 		expect(scheduledPromptsForDisplay(liveReported)).toEqual([{ id: 2, text: "Run smoke test", dueAt: 20_000, createdAt: 1500 }]);
 		expect(activeScheduledCount(liveReported)).toBe(1);
 		expect(workInFlight(liveReported)).toEqual({ replying: false, helpers: 0, scheduled: 1 });
+		// Idle scheduled prompts survive omp restarts and must not block restartStaleChats.
+		expect(activeTurnWork(liveReported)).toBeNull();
 
 		// Truncated native snapshot preserves the full scheduled count for guards, hover and omitted-row indication.
 		const truncated = makeView({

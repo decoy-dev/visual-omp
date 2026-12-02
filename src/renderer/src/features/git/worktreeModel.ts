@@ -1,11 +1,13 @@
 /**
- * Pure helpers for matching open chats, dock terminals and sidebar projects to linked git worktrees,
- * batching canonical-path resolution within fileRefs limits, and classifying removal safety.
+ * Pure helpers for matching open chats, dock terminals, in-flight handoffs and sidebar projects
+ * to linked git worktrees, batching canonical-path resolution within fileRefs limits, and
+ * classifying removal safety.
  */
 import type { FileRef } from "@shared/contracts/fileRefs";
 import type { GitWorktree } from "@shared/contracts/git";
 import { outputPathKey } from "@shared/outputPaths";
 import type { TerminalTab } from "../panes/terminal";
+import type { InFlightHandoff } from "../session-tools/largeHandoff";
 import { type ChatWork, workInFlight } from "@/state/chatWork";
 import type { SessionView } from "@/state/session";
 
@@ -22,6 +24,10 @@ export interface WorktreeTabRef {
 export interface WorktreeUsage {
 	openTabs: WorktreeTabRef[];
 	activeTabs: { tab: WorktreeTabRef; work: ChatWork }[];
+	/** Open chats whose host/room state is not settled yet; never treated as idle. */
+	unknownTabs: WorktreeTabRef[];
+	/** Saved-session handoff RPCs still running inside this worktree. */
+	activeHandoffs: InFlightHandoff[];
 	idleTabs: WorktreeTabRef[];
 	runningTerminals: TerminalTab[];
 	exitedTerminals: TerminalTab[];
@@ -39,7 +45,7 @@ export function isResolvableRefPath(path: string): boolean {
 
 /**
  * Resolve canonical folder paths in batches of <= 100, isolating unsupported inputs (such as UNC
- * or oversized paths) and failed batches into `unresolved` instead of dropping unrelated paths.
+ * or oversized paths), non-folder/null lookups and failed batches into `unresolved`.
  */
 export async function resolveCanonicalPaths(
 	paths: readonly string[],
@@ -83,19 +89,21 @@ export async function resolveCanonicalPaths(
 
 /**
  * Fail closed for destructive worktree removal when canonical identity could not be verified
- * for the worktree or any open chat/running terminal that might point to it through a symlink.
+ * for the worktree or any open chat, running terminal, or in-flight handoff that might alias it.
  */
 export function hasUncertainWorktreeIdentity(
 	worktree: GitWorktree,
 	tabs: readonly WorktreeTabRef[],
 	terminals: readonly TerminalTab[],
 	unresolved: ReadonlySet<string>,
+	handoffs: readonly InFlightHandoff[] = [],
 ): boolean {
 	if (worktree.prunable || unresolved.size === 0) return false;
 	const runningTerminals = terminals.filter(terminal => terminal.exitCode === null);
-	if (unresolved.has(worktree.path) && (tabs.length > 0 || runningTerminals.length > 0)) return true;
+	if (unresolved.has(worktree.path) && (tabs.length > 0 || runningTerminals.length > 0 || handoffs.length > 0)) return true;
 	if (tabs.some(tab => unresolved.has(tab.projectPath))) return true;
 	if (runningTerminals.some(terminal => unresolved.has(terminal.cwd))) return true;
+	if (handoffs.some(handoff => unresolved.has(handoff.projectPath))) return true;
 	return false;
 }
 
@@ -132,7 +140,7 @@ export function isPathInsideWorktree(
 	return false;
 }
 
-/** Classify open chat tabs and dock terminals pointing inside `worktreePath`. */
+/** Classify open chat tabs, in-flight handoffs, and dock terminals pointing inside `worktreePath`. */
 export function classifyWorktreeUsage(
 	worktreePath: string,
 	tabs: readonly WorktreeTabRef[],
@@ -140,10 +148,13 @@ export function classifyWorktreeUsage(
 	snapshotFor: (tabId: string) => SessionView | null,
 	platform?: string,
 	canonicalByPath?: ReadonlyMap<string, string>,
+	isKnown: (view: SessionView) => boolean = () => true,
+	handoffs: readonly InFlightHandoff[] = [],
 ): WorktreeUsage {
 	const canonicalWorktree = canonicalByPath?.get(worktreePath) ?? null;
 	const openTabs: WorktreeTabRef[] = [];
 	const activeTabs: { tab: WorktreeTabRef; work: ChatWork }[] = [];
+	const unknownTabs: WorktreeTabRef[] = [];
 	const idleTabs: WorktreeTabRef[] = [];
 
 	for (const tab of tabs) {
@@ -151,9 +162,21 @@ export function classifyWorktreeUsage(
 			continue;
 		}
 		openTabs.push(tab);
-		const work = workInFlight(snapshotFor(tab.id));
+		const view = snapshotFor(tab.id);
+		if (!view || !isKnown(view)) {
+			unknownTabs.push(tab);
+			continue;
+		}
+		const work = workInFlight(view);
 		if (work) activeTabs.push({ tab, work });
 		else idleTabs.push(tab);
+	}
+
+	const activeHandoffs: InFlightHandoff[] = [];
+	for (const handoff of handoffs) {
+		if (isPathInsideWorktree(handoff.projectPath, worktreePath, platform, canonicalByPath?.get(handoff.projectPath), canonicalWorktree)) {
+			activeHandoffs.push(handoff);
+		}
 	}
 
 	const runningTerminals: TerminalTab[] = [];
@@ -166,12 +189,12 @@ export function classifyWorktreeUsage(
 		else exitedTerminals.push(terminal);
 	}
 
-	return { openTabs, activeTabs, idleTabs, runningTerminals, exitedTerminals };
+	return { openTabs, activeTabs, unknownTabs, activeHandoffs, idleTabs, runningTerminals, exitedTerminals };
 }
 
-/** Count linked (non-main, non-bare) worktrees from a `git:worktrees` list. */
-export function linkedWorktrees(list: readonly GitWorktree[]): GitWorktree[] {
-	return list.filter(entry => !entry.isMain && !entry.bare);
+/** True when any open chat, unsynced host or in-flight handoff blocks worktree removal. */
+export function hasWorktreeBlockers(usage: WorktreeUsage): boolean {
+	return usage.activeTabs.length > 0 || usage.unknownTabs.length > 0 || usage.activeHandoffs.length > 0;
 }
 
 /** Last folder segment for display on both POSIX and Windows paths. */

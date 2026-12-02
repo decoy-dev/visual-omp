@@ -28,7 +28,16 @@ export interface LargeHandoff {
 	error?: string;
 }
 
-export const useLargeHandoffs = create<{ pending: Record<string, LargeHandoff> }>(() => ({ pending: {} }));
+export interface InFlightHandoff {
+	id: string;
+	tabId: string;
+	projectPath: string;
+}
+
+export const useLargeHandoffs = create<{
+	pending: Record<string, LargeHandoff>;
+	inFlight: Record<string, InFlightHandoff>;
+}>(() => ({ pending: {}, inFlight: {} }));
 interface Operation {
 	id: string;
 	cancelled: boolean;
@@ -157,6 +166,9 @@ async function writeHandoff(entry: LargeHandoff, operation: Operation): Promise<
 		: message.text || message.images.length
 			? `Prepare for this next request:\n${message.text}${message.images.length ? `\nAttached images: ${message.images.map(image => image.path).join(", ")}` : ""}`
 			: "";
+	useLargeHandoffs.setState(state => ({
+		inFlight: { ...state.inFlight, [id]: { id, tabId: entry.tabId, projectPath: entry.projectPath } },
+	}));
 	try {
 		const result = await window.vomp.invoke("sessions:handoff", id, entry.sourceFile, entry.projectPath, focus);
 		if (operations.get(entry.tabId) !== operation || operation.id !== id || operation.cancelled) return;
@@ -176,6 +188,12 @@ async function writeHandoff(entry: LargeHandoff, operation: Operation): Promise<
 	} catch (error) {
 		if (operations.get(entry.tabId) !== operation || operation.id !== id || operation.cancelled) return;
 		update({ ...entry, phase: "failed", error: error instanceof Error ? error.message : String(error) });
+	} finally {
+		useLargeHandoffs.setState(state => {
+			if (!(id in state.inFlight)) return state;
+			const { [id]: _done, ...inFlight } = state.inFlight;
+			return { inFlight };
+		});
 	}
 }
 

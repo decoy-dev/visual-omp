@@ -72,6 +72,7 @@ function onKeyDown(event: KeyboardEvent): void {
 export function Shortcuts() {
 	useEffect(() => {
 		const offCommand = window.vomp.on("app:command", ({ id }) => {
+			if (id === "chat.find" && layerOpen()) return;
 			runCommand(id);
 		});
 		window.addEventListener("keydown", onKeyDown);

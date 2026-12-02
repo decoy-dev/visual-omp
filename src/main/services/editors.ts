@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { access, constants, realpath, stat } from "node:fs/promises";
+import { access, constants, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { EDITOR_CATALOG, type DetectedEditor, type EditorId, editorName, isEditorId } from "@shared/editors";
@@ -20,6 +20,7 @@ export interface EditorDeps {
 	home?: string;
 	resolveExec?: (command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => Promise<string | null>;
 	dirExists?: (path: string) => Promise<boolean>;
+	listDirs?: (path: string) => Promise<string[]>;
 	fileExecutable?: (path: string, platform: NodeJS.Platform) => Promise<boolean>;
 	launch?: (command: EditorLaunch) => Promise<void>;
 	resolvePath?: (path: string) => Promise<string>;
@@ -39,6 +40,8 @@ interface EditorSpec {
 	macApps?: readonly { bundle: string; cliRel?: string }[];
 	/** Windows native `.exe` paths relative to `%LOCALAPPDATA%` or `%ProgramFiles%` (never `.cmd`/`.bat`). */
 	winPaths?: readonly { envVar: "LOCALAPPDATA" | "ProgramFiles" | "ProgramFiles(x86)"; rel: string }[];
+	/** Windows parent folders containing versioned install dirs (e.g. JetBrains `WebStorm 2025.1`). */
+	winVersionedDirs?: readonly { envVar: "LOCALAPPDATA" | "ProgramFiles"; parentRel: string; prefix: string; exeRel: string }[];
 }
 
 const SPECS: readonly EditorSpec[] = [
@@ -118,6 +121,10 @@ const SPECS: readonly EditorSpec[] = [
 			{ envVar: "LOCALAPPDATA", rel: "Programs\\WebStorm\\bin\\webstorm64.exe" },
 			{ envVar: "ProgramFiles", rel: "JetBrains\\WebStorm\\bin\\webstorm64.exe" },
 		],
+		winVersionedDirs: [
+			{ envVar: "ProgramFiles", parentRel: "JetBrains", prefix: "WebStorm", exeRel: "bin\\webstorm64.exe" },
+			{ envVar: "LOCALAPPDATA", parentRel: "Programs", prefix: "WebStorm", exeRel: "bin\\webstorm64.exe" },
+		],
 	},
 ];
 
@@ -125,6 +132,13 @@ const SPEC_BY_ID = new Map<EditorId, EditorSpec>(SPECS.map(spec => [spec.id, spe
 
 async function defaultDirExists(path: string): Promise<boolean> {
 	try { return (await stat(path)).isDirectory(); } catch { return false; }
+}
+
+async function defaultListDirs(path: string): Promise<string[]> {
+	try {
+		const entries = await readdir(path, { withFileTypes: true });
+		return entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
+	} catch { return []; }
 }
 
 async function defaultFileExecutable(path: string, platform: NodeJS.Platform): Promise<boolean> {
@@ -201,6 +215,25 @@ async function resolveTarget(spec: EditorSpec, deps: EditorDeps = {}): Promise<R
 			const exePath = win32.join(base, candidate.rel);
 			if (await fileExecutable(exePath, platform)) {
 				return { kind: "cli", executable: exePath };
+			}
+		}
+	}
+
+	if (platform === "win32" && spec.winVersionedDirs) {
+		const listDirs = deps.listDirs ?? defaultListDirs;
+		for (const rule of spec.winVersionedDirs) {
+			const base = envLookup(env, rule.envVar, true);
+			if (!base) continue;
+			const parentDir = win32.join(base, rule.parentRel);
+			const prefixLower = rule.prefix.toLowerCase();
+			const matching = (await listDirs(parentDir))
+				.filter(name => name.toLowerCase().startsWith(prefixLower))
+				.sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" }));
+			for (const name of matching) {
+				const exePath = win32.join(parentDir, name, rule.exeRel);
+				if (await fileExecutable(exePath, platform)) {
+					return { kind: "cli", executable: exePath };
+				}
 			}
 		}
 	}

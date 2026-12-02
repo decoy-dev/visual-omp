@@ -36,6 +36,7 @@ import hostLabels from "../../shared/i18n/en/host.json";
 import { crashedWithoutExit, parseProgramStatus, readSessionRecaps, startupModelWarnings, worktreeConfirmation } from "./host-observations";
 import { createNativeBridge, type NativeBridge } from "./native-bridge";
 import { ptyEnv, userEnv } from "../env";
+import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys } from "../git/worktree-guard";
 import { broadcast } from "../ipc";
 import { getPrefs } from "../prefs";
 import { createChatCompactionStore, type ChatCompactionStore } from "../services/chat-compaction";
@@ -1948,6 +1949,10 @@ onSessionsChanged(() => {
 });
 
 export async function startHost(options: HostStartOptions): Promise<HostState> {
+	if (hasActiveWorktreeRemovals()) {
+		const cwdKeys = await resolveWorktreeKeys(options.cwd);
+		assertWorktreeNotRemoving(cwdKeys);
+	}
 	const host = new SessionHost(options);
 	hosts.set(host.id, host);
 	await host.start();

@@ -4,14 +4,11 @@ import { figurePalette } from "../../../ui/diagram-source";
 import type { LiveFrameProps, LiveSubject } from "../types";
 import { FIT_MARGIN } from "../../panes/zoom";
 
+export { WaitingForSave } from "./waiting";
+
 export function SizeNote() {
 	const { t } = useTranslation("panes");
 	return <p className="p-4 text-sm text-fg-muted" role="status">{t("live.elided")}</p>;
-}
-
-export function WaitingForSave({ tooLarge = false }: { tooLarge?: boolean }) {
-	const { t } = useTranslation("panes");
-	return <p className="p-2 text-sm text-fg-muted" role="status">{t(tooLarge ? "live.sourceTooLarge" : "live.waitingForSave")}</p>;
 }
 
 /** Report natural text height without making the scrolling viewport size its own contents. */

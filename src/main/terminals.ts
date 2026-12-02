@@ -2,10 +2,24 @@ import { randomUUID } from "node:crypto";
 import { type IPty, spawn } from "node-pty";
 import type { TerminalStartOptions } from "@shared/ipc";
 import { ptyEnv, userEnv } from "./env";
+import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys } from "./git/worktree-guard";
 import { broadcast } from "./ipc";
 import { requireExecutable } from "./services/executable";
 
-const terminals = new Map<string, IPty>();
+const KILL_GRACE_MS = 1_500;
+const KILL_TIMEOUT_MS = 4_000;
+
+interface TerminalEntry {
+	readonly cwd: string;
+	pty: IPty | null;
+	aborted: boolean;
+	exited: boolean;
+	readonly exitPromise: Promise<void>;
+	readonly resolveExit: () => void;
+	killPromise: Promise<void> | null;
+}
+
+const terminals = new Map<string, TerminalEntry>();
 
 async function shellCommand(env: NodeJS.ProcessEnv, command: string | undefined): Promise<{ file: string; args: string[] }> {
 	if (process.platform === "win32") {
@@ -15,41 +29,155 @@ async function shellCommand(env: NodeJS.ProcessEnv, command: string | undefined)
 	return { file, args: command ? ["-lc", command] : ["-l"] };
 }
 
+/** Working folders of all starting or running terminals (never already-exited ones). */
+export function listActiveTerminalCwds(): string[] {
+	const cwds: string[] = [];
+	for (const entry of terminals.values()) {
+		if (!entry.exited) cwds.push(entry.cwd);
+	}
+	return cwds;
+}
+
 /** Start an interactive shell (or a one-off command) in a PTY for the Terminal pane. */
 export async function startTerminal(options: TerminalStartOptions): Promise<string> {
-	const env = await userEnv();
-	const { file, args } = await shellCommand(env, options.command);
-	const pty = spawn(file, args, {
-		name: "xterm-256color",
-		cols: options.cols ?? 100,
-		rows: options.rows ?? 30,
-		cwd: options.cwd,
-		env: ptyEnv(env),
-	});
+	if (hasActiveWorktreeRemovals()) {
+		const cwdKeys = await resolveWorktreeKeys(options.cwd);
+		assertWorktreeNotRemoving(cwdKeys);
+	}
+
 	const termId = randomUUID();
-	terminals.set(termId, pty);
-	pty.onData(data => broadcast("term:data", { termId, data }));
-	pty.onExit(({ exitCode }) => {
-		terminals.delete(termId);
-		broadcast("term:exit", { termId, code: exitCode });
-	});
-	return termId;
+	const { promise: exitPromise, resolve: resolveExit } = Promise.withResolvers<void>();
+	const entry: TerminalEntry = {
+		cwd: options.cwd,
+		pty: null,
+		aborted: false,
+		exited: false,
+		exitPromise,
+		resolveExit,
+		killPromise: null,
+	};
+	// Register synchronously right after the reservation check so concurrent worktree removal sees starting shells.
+	terminals.set(termId, entry);
+
+	try {
+		const env = await userEnv();
+		const { file, args } = await shellCommand(env, options.command);
+		if (entry.aborted) throw new Error("Terminal was stopped before starting.");
+		const pty = spawn(file, args, {
+			name: "xterm-256color",
+			cols: options.cols ?? 100,
+			rows: options.rows ?? 30,
+			cwd: options.cwd,
+			env: ptyEnv(env),
+		});
+		entry.pty = pty;
+		pty.onData(data => broadcast("term:data", { termId, data }));
+		pty.onExit(({ exitCode }) => {
+			if (entry.exited) return;
+			entry.exited = true;
+			terminals.delete(termId);
+			entry.resolveExit();
+			broadcast("term:exit", { termId, code: exitCode });
+		});
+		return termId;
+	} catch (error) {
+		if (!entry.exited) {
+			entry.exited = true;
+			terminals.delete(termId);
+			entry.resolveExit();
+		}
+		throw error;
+	}
 }
 
 export function writeTerminal(termId: string, data: string): void {
-	terminals.get(termId)?.write(data);
+	terminals.get(termId)?.pty?.write(data);
 }
 
 export function resizeTerminal(termId: string, cols: number, rows: number): void {
-	if (cols > 0 && rows > 0) terminals.get(termId)?.resize(cols, rows);
+	if (cols > 0 && rows > 0) terminals.get(termId)?.pty?.resize(cols, rows);
 }
 
-export function killTerminal(termId: string): void {
-	terminals.get(termId)?.kill();
-	terminals.delete(termId);
+/**
+ * Request terminal termination and wait for confirmed `onExit`.
+ * Retains tracking in `terminals` until exit is confirmed; rejects if signalling fails or exit times out.
+ */
+export async function killTerminal(
+	termId: string,
+	options?: { graceMs?: number; timeoutMs?: number },
+): Promise<void> {
+	const entry = terminals.get(termId);
+	if (!entry || entry.exited) return;
+	if (!entry.pty) {
+		entry.aborted = true;
+		entry.exited = true;
+		terminals.delete(termId);
+		entry.resolveExit();
+		return;
+	}
+	if (entry.killPromise) return entry.killPromise;
+
+	const graceMs = options?.graceMs ?? KILL_GRACE_MS;
+	const timeoutMs = options?.timeoutMs ?? KILL_TIMEOUT_MS;
+
+	const pending = (async () => {
+		const pty = entry.pty;
+		if (!pty || entry.exited) return;
+		pty.kill();
+		if (entry.exited) return;
+
+		let graceTimer: ReturnType<typeof setTimeout> | null = null;
+		let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+		try {
+			await new Promise<void>((resolveWait, rejectWait) => {
+				if (entry.exited) {
+					resolveWait();
+					return;
+				}
+				if (process.platform !== "win32" && graceMs < timeoutMs) {
+					graceTimer = setTimeout(() => {
+						if (entry.exited) return;
+						try {
+							pty.kill("SIGKILL");
+						} catch {
+							// Timeout below will reject if the process still does not exit.
+						}
+					}, graceMs);
+					graceTimer.unref?.();
+				}
+				timeoutTimer = setTimeout(() => {
+					if (entry.exited) {
+						resolveWait();
+						return;
+					}
+					rejectWait(new Error("Terminal process did not exit after termination request."));
+				}, timeoutMs);
+				timeoutTimer.unref?.();
+				void entry.exitPromise.then(() => resolveWait());
+			});
+		} finally {
+			if (graceTimer) clearTimeout(graceTimer);
+			if (timeoutTimer) clearTimeout(timeoutTimer);
+		}
+	})();
+
+	entry.killPromise = pending;
+	try {
+		await pending;
+	} catch (error) {
+		if (!entry.exited && entry.killPromise === pending) entry.killPromise = null;
+		throw error;
+	}
 }
 
 export function killAllTerminals(): void {
-	for (const pty of terminals.values()) pty.kill();
+	for (const entry of terminals.values()) {
+		entry.aborted = true;
+		try {
+			entry.pty?.kill();
+		} catch {
+			// Best-effort teardown during app exit.
+		}
+	}
 	terminals.clear();
 }

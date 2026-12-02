@@ -108,7 +108,8 @@ The table describes the form without arguments unless it shows one.
 | `/join <link>` | Guarded: joining another room would replace this chat with someone else's session, and the app cannot open another person's chat as a guest yet |
 | `/move` | With a destination: Result with the full destination path. Without one: Sheet for omp's directory picker. The current chat follows omp's destination folder and session file. |
 | `/wt`, `/worktree` | Result with the full worktree path, branch and carried-changes summary. omp creates and owns the worktree, and the current chat follows it. Startup and exit worktree confirmations use native dialogs. |
-| `/compact`, `/handoff`, `/guided-goal`, `/rename`, `/plan-review` | Result |
+| `/compact`, `/handoff`, `/guided-goal`, `/rename`, `/plan-review` | Result (the chat menu and command palette also offer Continue in new chat with handoff to export omp's handoff summary into a fresh chat's composer) |
+| `/schedule` | Result (omp 19.4.0+; pending scheduled prompts also appear in the composer queue tray with inline `/schedule cancel <id>` and trigger close/quit warnings on owning chats) |
 | `/advisor`, `/advisor on`, `off`, `status`, `dump` | Result. `/advisor configure`: native Advisor sheet |
 | `/unpin [session id]` | Result (omp 18.17 or later). Removes a chat's resume-list pin; `/session pin <account>` still selects its preferred OAuth account. The sidebar already shows resume-list pins. |
 | `/security`, `/fast`, `/slow`, `/skillful`, `/extended-context`, `/computer`, `/browser`, `/prewalk`, `/ratchet`, `/tan`, `/force`, `/queue`, `/retry`, `/clear`, `/fresh`, `/shake`, `/trace`, `/dump`, `/open`, `/ssh`, `/add-dir`, `/remove-dir`, `/dirs`, `/pin`, `/reload-plugins`, `/changelog`, `/tools`, `/stats`, `/todo`, `/record`, `/forget-approvals`, `/session pin <account>` | Result |

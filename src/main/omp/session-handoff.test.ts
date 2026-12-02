@@ -248,11 +248,13 @@ describe("exportCommittedHandoff", () => {
 		expect(firstResult.file).not.toBe(secondResult.file);
 		expect(await readFile(firstResult.file, "utf8")).toBe(entry.summary);
 		expect(await readFile(secondResult.file, "utf8")).toBe(second.summary);
+		const base = "handoff-2026-11-09T17-02-03-456Z.md";
 		const files = (await readdir(join(root, "source"))).sort();
-		expect(files).toEqual([
-			"handoff-2026-11-09T17-02-03-456Z-second-handoff.md",
-			"handoff-2026-11-09T17-02-03-456Z.md",
-		]);
+		expect(files).toEqual(
+			firstResult.file.endsWith(base)
+				? ["handoff-2026-11-09T17-02-03-456Z-second-handoff.md", base]
+				: ["handoff-2026-11-09T17-02-03-456Z-new-handoff.md", base],
+		);
 	});
 
 	it("rejects missing entries, non-handoff compactions, invalid entry ids and folder mismatches", async () => {

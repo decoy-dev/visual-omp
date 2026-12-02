@@ -4,6 +4,30 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+The next release adds one-click chat handoffs, transcript-aware Find in chat, scheduled prompt visibility and close guards, a focused diff filter with preferred code editor support, separate-copy management, and omp 19.4.1 support. It supports omp 18.15.0 through 19.4.1.
+
+### Highlights
+
+- **New:** **Handoffs and Find in chat.** Start a fresh chat from any live or saved chat with an omp handoff summary staged in the composer, or search the current transcript with `Cmd+F` (`Ctrl+F` on Windows and Linux) across All, Prompts or Tools.
+- **New:** **Focused diffs and separate copies.** Narrow Changes to files edited by the focused chat, open files at the changed line in your preferred code editor, and inspect or safely remove separate copies of a repository from the branch menu or Project overview.
+- **New:** Pending `/schedule` prompts appear above the composer and in sidebar hover previews with inline cancel, and closing an owning chat or quitting warns before stopping them.
+- **Changed:** visual-omp raises the supported omp ceiling to 19.4.1 and supports `omp 19.4.1` wire additions (`prompt` tool, `provider` metadata and expanded thinking levels).
+
+### Detailed changes
+
+#### New
+
+- The chat header menu and command palette offer **Continue in new chat with handoff**. For live chats, visual-omp exports omp's committed handoff summary to the source chat's artifact folder and stages a `@` file mention in a fresh chat in the same folder. For saved chats, it reuses omp's saved-session handoff RPC and keeps the new draft ready to review before sending.
+- Transcript-aware **Find in chat** (`Cmd+F` / `Ctrl+F`, Edit > Find in chat, and the command palette) filters across `All`, `Prompts` and `Tools`, cycles matches with `Enter` / `Shift+Enter` (`Escape` to close), temporarily expands folded tool groups, tool cards, thinking blocks, todo boards and compaction or handoff summaries, and stays isolated from secondary helper panes.
+- Pending `/schedule` prompts on omp 19.4.0+ appear in the composer queue tray (with inline cancel and an omitted-count notice when capped) and in sidebar hover previews. Closing an owning chat or quitting warns before stopping scheduled prompts, while idle stale-chat restarts still proceed.
+- The Changes pane offers a **This chat** vs **All changes** filter so parallel chats in the same repository can focus on files edited by the active chat, while preserving unsaved comment drafts across scope switches and clarifying repository-wide `/review` and hidden comment counts.
+- Settings > General includes a **Code editor** setting that detects allowlisted installed editors and launches files from Changes, Files and file context menus directly at the target line without a shell.
+- The **Separate copies** sheet (`Manage separate copies…` in the status bar branch menu, **Separate copies** on the Project overview Git card, and the command palette) lists each linked git worktree's branch, uncommitted file count, missing or locked state, open chats and running terminals, offers jump and new-chat actions, and guards removal against active, unsynced or handoff-busy copies with confirmed process teardown and watcher restoration on failure.
+
+#### Changed
+
+- Runtime compatibility checks, in-app omp updates, README and wire handling now support omp through `19.4.1`.
+
 ## [0.8.11] - 2026-12-01
 
 visual-omp 0.8.11 adds hover preview cards for sidebar chats and updates `omp` automatically after you upgrade visual-omp. It supports omp 18.15.0 through 19.4.0.

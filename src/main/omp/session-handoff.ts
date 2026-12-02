@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys, worktreePathKey } from "../git/worktree-guard";
 import { listHosts } from "./host";
 import { sessionOwnership } from "./elsewhere";
 import { rpcRequests, RpcTerminationError } from "./rpc";
@@ -244,7 +245,7 @@ export async function exportCommittedHandoff(input: string, folder: string, entr
 	return writeHandoffFile(source, entry);
 }
 
-type Operation = { controller: AbortController; stopped: Promise<void>; failure: RpcTerminationError | null; source: string };
+type Operation = { controller: AbortController; stopped: Promise<void>; failure: RpcTerminationError | null; source: string; folder: string };
 
 /** Operation ids reserve cancellation before asynchronous source checks or process startup. */
 export class SavedSessionHandoffService {
@@ -286,13 +287,24 @@ export class SavedSessionHandoffService {
 		}
 		const source = resolve(file);
 		if (this.#sources.has(source)) return Promise.reject(new Error("A handoff is already being created for this saved chat."));
+		try {
+			assertWorktreeNotRemoving([worktreePathKey(folder)]);
+		} catch (error) {
+			return Promise.reject(error);
+		}
 		const controller = new AbortController();
-		const operation: Operation = { controller, stopped: Promise.resolve(), failure: null, source };
+		const operation: Operation = { controller, stopped: Promise.resolve(), failure: null, source, folder: resolve(folder) };
 		this.#sources.add(source);
 		// The microtask makes the operation visible before any work can observe cancellation.
+		// If a symlink alias starts during an active removal, registering before realpath fails closed on both sides.
 		const result = Promise.resolve().then(() => {
 			controller.signal.throwIfAborted();
-			return this.run(source, folder, focus, controller.signal);
+			if (!hasActiveWorktreeRemovals()) return this.run(source, folder, focus, controller.signal);
+			return resolveWorktreeKeys(folder).then(folderKeys => {
+				assertWorktreeNotRemoving(folderKeys);
+				controller.signal.throwIfAborted();
+				return this.run(source, folder, focus, controller.signal);
+			});
 		}).then(result => {
 			this.#release(operationId, operation);
 			return result;
@@ -313,6 +325,10 @@ export class SavedSessionHandoffService {
 		if (!operation) { this.#remember(operationId); return; }
 		operation.controller.abort(new DOMException("Handoff cancelled.", "AbortError"));
 		await this.#stop(operationId, operation);
+	}
+
+	activeFolders(): string[] {
+		return [...this.#operations.values()].map(operation => operation.folder);
 	}
 
 	async close(): Promise<void> {
@@ -341,4 +357,8 @@ export function cancelSavedSessionHandoff(operationId: string): Promise<void> {
 }
 export function stopSavedSessionHandoffs(): Promise<void> {
 	return handoffs.close();
+}
+
+export function activeHandoffFolders(): string[] {
+	return handoffs.activeFolders();
 }

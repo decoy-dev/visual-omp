@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import XlsxWorker from "./xlsx.worker?worker";
 import { OfficeWorkerClient } from "./office-worker-client";
 import { usePreviewGrant } from "./usePreviewGrant";
-import { WaitingForSave } from "./shared";
+import { WaitingForSave } from "./waiting";
 import { FileName } from "../../panes/common";
 import { cn } from "../../../ui";
 import type { LiveAdapter, LiveFrameProps } from "../types";

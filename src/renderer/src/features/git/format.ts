@@ -1,4 +1,4 @@
-import type { GhPullRequest } from "@shared/contracts/git";
+import type { GhPullRequest, GitWorktree } from "@shared/contracts/git";
 import type { GitBranchCommit } from "@shared/contracts/git-workflow";
 
 export const shortSha = (sha: string) => sha.slice(0, 7);
@@ -50,4 +50,9 @@ export function worktreeLocation(root: string, now: Date): { path: string; name:
 	const name = `copy-${stamp}`;
 	const base = parent.endsWith(sep) ? parent : `${parent}${sep}`;
 	return { path: `${base}${repo}-copies${sep}${name}`, name };
+}
+
+/** Return linked (non-main, non-bare) worktrees from a `git:worktrees` list. */
+export function linkedWorktrees(list: readonly GitWorktree[]): GitWorktree[] {
+	return list.filter(entry => !entry.isMain && !entry.bare);
 }

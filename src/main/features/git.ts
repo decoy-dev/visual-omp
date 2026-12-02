@@ -17,7 +17,45 @@ import {
 	worktrees,
 } from "../git/repo";
 import { suspendWatchingRoot, unwatchRepo, watchRepo } from "../git/watch";
+import { pathInsideWorktreeKeys, resolveWorktreeKeys, type WorktreePathOptions } from "../git/worktree-guard";
 import { broadcast, handle } from "../ipc";
+import { listHosts } from "../omp/host";
+import { activeHandoffFolders } from "../omp/session-handoff";
+import { listActiveTerminalCwds } from "../terminals";
+
+export interface WorktreeIdleDeps extends WorktreePathOptions {
+	hosts?: () => ReadonlyArray<{ cwd: string; phase: string }>;
+	terminalCwds?: () => readonly string[];
+	handoffFolders?: () => readonly string[];
+}
+
+/** Refuse removing a worktree in main while any live omp host, terminal or saved-session handoff runs inside it. */
+export async function assertWorktreeIdle(
+	worktreePath: string,
+	reservedKeys?: ReadonlySet<string>,
+	deps?: WorktreeIdleDeps,
+): Promise<void> {
+	const worktreeKeys = reservedKeys ?? await resolveWorktreeKeys(worktreePath, deps);
+	const hosts = (deps?.hosts ?? listHosts)();
+	for (const host of hosts) {
+		if (host.phase === "exited") continue;
+		if (await pathInsideWorktreeKeys(host.cwd, worktreeKeys, deps)) {
+			throw new Error("An omp session is still running in this separate copy. Stop or close it before removing the copy.");
+		}
+	}
+	const terminalCwds = (deps?.terminalCwds ?? listActiveTerminalCwds)();
+	for (const termCwd of terminalCwds) {
+		if (await pathInsideWorktreeKeys(termCwd, worktreeKeys, deps)) {
+			throw new Error("A terminal is still running in this separate copy. Stop it before removing the copy.");
+		}
+	}
+	const handoffFolders = (deps?.handoffFolders ?? activeHandoffFolders)();
+	for (const folder of handoffFolders) {
+		if (await pathInsideWorktreeKeys(folder, worktreeKeys, deps)) {
+			throw new Error("A handoff is still running in this separate copy. Wait for it to finish before removing the copy.");
+		}
+	}
+}
 
 export function register(): void {
 	handle("git:repo", cwd => repoInfo(cwd));
@@ -31,7 +69,7 @@ export function register(): void {
 	handle("git:branches", cwd => branches(cwd));
 	handle("git:worktrees", (cwd, options) => worktrees(cwd, options));
 	handle("git:worktreeAdd", (cwd, options) => worktreeAdd(cwd, options));
-	handle("git:worktreeRemove", (cwd, path, force) => worktreeRemove(cwd, path, force, suspendWatchingRoot));
+	handle("git:worktreeRemove", (cwd, path, force) => worktreeRemove(cwd, path, force, suspendWatchingRoot, assertWorktreeIdle));
 	handle("git:commitMessage", (cwd, options) =>
 		generateCommitMessage(cwd, options ?? {}, line => broadcast("git:commitProgress", { cwd, line })),
 	);

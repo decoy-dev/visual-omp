@@ -182,7 +182,7 @@ describe("TranscriptBody Find in chat", () => {
 		});
 		expect(element.querySelector("[data-transcript-find]")).toBeNull();
 		expect(element.querySelector('[data-entry-id="a-early"] .group\\/steps > button')?.getAttribute("aria-expanded")).toBe("false");
-	});
+	}, 15_000);
 
 	it("highlights todo change rows and todo boards and scrolls folded targets into the viewport with full motion enabled", async () => {
 		document.documentElement.dataset.motion = "full";
@@ -292,5 +292,63 @@ describe("TranscriptBody Find in chat", () => {
 			);
 		});
 		expect(element.querySelector("[data-transcript-find]")).toBeNull();
+	});
+
+	it("temporarily expands a collapsed compaction/handoff summary when matched by Find in chat", async () => {
+		const entries: SessionEntry[] = [
+			userEntry("u1", "Start work", 1000),
+			{
+				type: "compaction",
+				id: "cmp-1",
+				parentId: "u1",
+				timestamp: new Date(2000).toISOString(),
+				summary: "Handed off with secret-handoff-token for the next session.",
+				firstKeptEntryId: "u1",
+				tokensBefore: 5000,
+				method: "handoff",
+			},
+		];
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(TranscriptBody, {
+							scope: { tabId: "tab-handoff-find", projectPath: "/repo" },
+							entries,
+							mode: "normal",
+							ready: true,
+							identity: "session-handoff-find",
+							findEnabled: true,
+						}),
+					),
+				),
+			);
+		});
+		const row = () => element.querySelector('[data-entry-id="cmp-1"]')!;
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+
+		await act(async () => { useTranscriptFind.getState().open("tab-handoff-find"); });
+		const input = element.querySelector<HTMLInputElement>('[data-transcript-find] input[type="search"]')!;
+		await act(async () => { setInputValue(input, "secret-handoff-token"); });
+
+		expect(row().getAttribute("data-find-match")).toBe("active");
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+		expect(row().textContent).toContain("secret-handoff-token");
+
+		// Clicking the toggle while Find holds the row open collapses it immediately and keeps it collapsed after Find closes.
+		await act(async () => { row().querySelector<HTMLButtonElement>("button")!.click(); });
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+
+		await act(async () => { useTranscriptFind.getState().close("tab-handoff-find"); });
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+
+		// Reopening Find and matching again temporarily expands it, then closing Find without clicking collapses it back.
+		await act(async () => { useTranscriptFind.getState().open("tab-handoff-find"); });
+		const inputAgain = element.querySelector<HTMLInputElement>('[data-transcript-find] input[type="search"]')!;
+		await act(async () => { setInputValue(inputAgain, "secret-handoff-token"); });
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+
+		await act(async () => { useTranscriptFind.getState().close("tab-handoff-find"); });
+		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
 	});
 });

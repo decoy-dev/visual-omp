@@ -21,7 +21,7 @@ import { DialogLoadFailed, lazyView } from "../../registry/lazy";
 import { sheets } from "../../registry/slots";
 import { allControllers, controllerFor, useApp } from "../../state/app";
 import { openSettings } from "../../state/navigation";
-import { workInFlight } from "../../state/chatWork";
+import { activeTurnWork } from "../../state/chatWork";
 import type { SessionController } from "../../state/session";
 import { dismissToast, toast, updateToast } from "../../ui";
 import { ipcErrorMessage as errorText } from "../manage/shared";
@@ -474,15 +474,15 @@ export async function restartStaleChats(): Promise<void> {
 			const view = controller?.getSnapshot();
 			if (!controller || !view?.host || view.mode === "exited" || view.mode === "history") return "stopped";
 			const assertIdle = () => {
-				if (workInFlight(controller.getSnapshot())) throw new Error(t("update.omp.busyBody"));
+				if (activeTurnWork(controller.getSnapshot())) throw new Error(t("update.omp.busyBody"));
 			};
-			if (workInFlight(view)) return "busy";
+			if (activeTurnWork(view)) return "busy";
 			const previous = { hostId: view.host.hostId, generation: view.host.generation };
 			try {
 				await controller.restart(assertIdle);
 				return await waitForRestart(controller, previous) ? "confirmed" : "failed";
 			} catch (error) {
-				if (workInFlight(controller.getSnapshot())) return "busy";
+				if (activeTurnWork(controller.getSnapshot())) return "busy";
 				reason = errorText(error);
 				return "failed";
 			}

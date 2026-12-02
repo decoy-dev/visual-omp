@@ -193,7 +193,7 @@ function ThinkingBlock({
 		<div
 			data-find-thought={thoughtId}
 			data-find-match={findActive ? "active" : undefined}
-			className={cn(findActive && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+			className={cn(findActive && "rounded-md bg-accent-muted/45 px-2 -mx-2 ring-1 ring-accent")}
 		>
 			<button
 				type="button"
@@ -737,7 +737,7 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 			return <NoticeRow entry={entry} mode={mode} />;
 		}
 		case "compaction":
-			return <CompactionRow entry={entry} arrived={arrived} />;
+			return <CompactionRow entry={entry} arrived={arrived} forceOpen={findTarget?.row === true} />;
 		case "branch_summary":
 			return <Notice timestamp={entry.timestamp}>{t("branchSummary")}</Notice>;
 		case "model_change":
