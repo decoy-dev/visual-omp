@@ -518,4 +518,100 @@ describe("WorktreesSheet", () => {
 		expect(fake.invoke).toHaveBeenCalledWith("project:remove", "/links/wt-dirty");
 		expect(fake.appState.activeProject).toBe("/repo");
 	});
+
+	it("canonicalizes symlinked targetCwd before deletion and removes the deleted copy from a bare or mainless sheet", async () => {
+		let deleted = false;
+		const worktreeListCalls: string[] = [];
+		fake.appState.activeProject = "/other-project";
+		fake.appState.projects = [{ path: "/other-project", name: "other-project" }];
+		fake.appState.prefs = { extraProjects: [] };
+		fake.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "git:worktrees") {
+				const cwd = args[0] as string;
+				worktreeListCalls.push(cwd);
+				if (deleted && cwd === "/links/bare-target") throw new Error("ENOENT: deleted worktree");
+				return deleted
+					? [{ path: "/bare-repo.git", head: "0000000", branch: null, detached: false, bare: true, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: true, isCurrent: false, dirtyFiles: null }]
+					: [
+							{ path: "/bare-repo.git", head: "0000000", branch: null, detached: false, bare: true, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: true, isCurrent: false, dirtyFiles: null },
+							{ path: "/bare-wt-only", head: "bbb", branch: "feat/only", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: false, isCurrent: true, dirtyFiles: 0 },
+						];
+			}
+			if (channel === "fs:resolveRefs") {
+				const { refs } = args[0] as { refs: string[] };
+				return refs.map(ref => {
+					if (ref === "/links/bare-target") return deleted ? null : ({ kind: "folder", path: "/bare-wt-only" } satisfies FileRef);
+					if (ref === "/bare-wt-only") return deleted ? null : ({ kind: "folder", path: "/bare-wt-only" } satisfies FileRef);
+					return { kind: "folder", path: ref } satisfies FileRef;
+				});
+			}
+			if (channel === "git:worktreeRemove") {
+				deleted = true;
+				return undefined;
+			}
+			return undefined;
+		});
+
+		await act(async () => {
+			root.render(
+				createElement(
+					TooltipProvider,
+					null,
+					createElement(WorktreesSheet, { props: { cwd: "/links/bare-target" }, close: vi.fn() }),
+				),
+			);
+		});
+		const row = [...container.querySelectorAll("li")].find(li => li.textContent?.includes("bare-wt-only"))!;
+		await act(async () => [...row.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+		await act(async () => [...container.querySelector('[role="alertdialog"]')!.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+
+		expect(worktreeListCalls[0]).toBe("/links/bare-target");
+		expect(worktreeListCalls.slice(1).every(cwd => cwd === "/bare-repo.git")).toBe(true);
+		expect(fake.invoke).not.toHaveBeenCalledWith("project:remove", "/links/bare-target");
+		expect([...container.querySelectorAll("li")].some(li => li.textContent?.includes("bare-wt-only"))).toBe(false);
+
+		// Mainless case with symlinked targetCwd: resolves targetCwd before deletion, skips reloading deleted path, and prunes list.
+		deleted = false;
+		const mainlessCalls: string[] = [];
+		fake.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "git:worktrees") {
+				const cwd = args[0] as string;
+				mainlessCalls.push(cwd);
+				if (deleted && cwd === "/links/only-wt") throw new Error("ENOENT: deleted worktree");
+				return [
+					{ path: "/real-only-wt", head: "ccc", branch: "feat/solo", detached: false, bare: false, locked: false, lockReason: null, prunable: false, pruneReason: null, isMain: false, isCurrent: true, dirtyFiles: 0 },
+				];
+			}
+			if (channel === "fs:resolveRefs") {
+				const { refs } = args[0] as { refs: string[] };
+				return refs.map(ref => {
+					if (ref === "/links/only-wt") return deleted ? null : ({ kind: "folder", path: "/real-only-wt" } satisfies FileRef);
+					if (ref === "/real-only-wt") return deleted ? null : ({ kind: "folder", path: "/real-only-wt" } satisfies FileRef);
+					return { kind: "folder", path: ref } satisfies FileRef;
+				});
+			}
+			if (channel === "git:worktreeRemove") {
+				deleted = true;
+				return undefined;
+			}
+			return undefined;
+		});
+
+		await act(async () => {
+			root.render(
+				createElement(
+					TooltipProvider,
+					null,
+					createElement(WorktreesSheet, { props: { cwd: "/links/only-wt" }, close: vi.fn() }),
+				),
+			);
+		});
+		const soloRow = [...container.querySelectorAll("li")].find(li => li.textContent?.includes("real-only-wt"))!;
+		await act(async () => [...soloRow.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+		await act(async () => [...container.querySelector('[role="alertdialog"]')!.querySelectorAll("button")].find(b => b.textContent === "Remove copy")!.click());
+
+		expect(mainlessCalls).toEqual(["/links/only-wt"]);
+		expect(fake.invoke).not.toHaveBeenCalledWith("project:remove", "/links/only-wt");
+		expect([...container.querySelectorAll("li")].some(li => li.textContent?.includes("real-only-wt"))).toBe(false);
+	});
 });

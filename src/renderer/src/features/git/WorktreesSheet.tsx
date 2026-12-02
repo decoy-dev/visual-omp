@@ -373,7 +373,7 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 				...(preDeleteApp.prefs?.extraProjects ?? []),
 				...(preDeleteApp.activeProject ? [preDeleteApp.activeProject] : []),
 			];
-			await resolveIntoCache(preDeleteTrackedPaths, cache);
+			await resolveIntoCache([...preDeleteTrackedPaths, targetCwd], cache);
 
 			const force = worktreeNeedsForce(wt);
 			await window.vomp.invoke("git:worktreeRemove", targetCwd, wt.path, force);
@@ -410,9 +410,12 @@ export function WorktreesSheet({ props, close }: SheetProps<GitSheetProps>) {
 				await load(fallbackMain);
 			} else {
 				const surviving = linked.find(entry => entry.path !== wt.path && !entry.prunable)?.path ?? null;
-				const nextCwd = surviving ?? (!isPathInsideWorktree(targetCwd, wt.path, platform, cache.canonical.get(targetCwd), wtCanon) ? targetCwd : null);
+				const nextCwd = surviving
+					?? (!isPathInsideWorktree(targetCwd, wt.path, platform, cache.canonical.get(targetCwd), wtCanon) ? targetCwd : null)
+					?? (main?.bare ? main.path : null);
 				setQueryCwd(nextCwd);
 				if (nextCwd) await load(nextCwd);
+				else setList(prev => (prev ? prev.filter(entry => entry.path !== wt.path) : prev));
 			}
 		} catch (err) {
 			toast({ tone: "err", message: t("worktrees.removeFailed"), description: errorText(err) });

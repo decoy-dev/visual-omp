@@ -11,6 +11,7 @@ const prefetch = vi.hoisted(() => vi.fn());
 vi.mock("../../features/compaction/settingsCache", () => ({ prefetchCompactionSettings: prefetch }));
 // The popover's lazy compaction section reads omp through IPC; ChatCompaction.test.ts covers it.
 vi.mock("../../features/compaction/ChatCompaction", () => ({ ChatCompaction: () => null }));
+import { setLiveHandoffActive } from "../../features/session-tools/handoffState";
 import "./tools";
 
 it("keeps Compact available while working and sends /compact through the app queue", async () => {
@@ -49,8 +50,9 @@ it("enables Continue in new chat on an idle chat with saved history", async () =
 		working: false,
 		readOnly: false,
 		mode: "live",
-		host: { sessionFile: "/sessions/chat.jsonl" },
+		host: { phase: "live", sessionFile: "/sessions/chat.jsonl" },
 		guest: {
+			phase: "live",
 			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hi", timestamp: 1 } }],
 			state: { contextUsage: { percent: 75, tokens: 7500, contextWindow: 10000 } },
 		},
@@ -63,9 +65,48 @@ it("enables Continue in new chat on an idle chat with saved history", async () =
 		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
 		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 75%"]')!;
 		await act(async () => trigger.click());
+		const findHandoffButton = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
+		expect(findHandoffButton()?.disabled).toBe(false);
+
+		// Reacts live when a handoff is already running on this tab.
+		await act(async () => setLiveHandoffActive("tab-1", true));
+		expect(findHandoffButton()?.disabled).toBe(true);
+		expect(findHandoffButton()?.title).toContain("already in progress");
+		await act(async () => setLiveHandoffActive("tab-1", false));
+		expect(findHandoffButton()?.disabled).toBe(false);
+	} finally {
+		setLiveHandoffActive("tab-1", false);
+		await act(async () => root.unmount()); container.remove();
+	}
+});
+
+it("disables Continue in new chat while the live guest is still syncing", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const view = {
+		working: false,
+		readOnly: false,
+		mode: "live",
+		host: { phase: "live", sessionFile: "/sessions/chat.jsonl" },
+		guest: {
+			phase: "connecting",
+			entries: [],
+			state: { contextUsage: { percent: 45, tokens: 4500, contextWindow: 10000 } },
+		},
+		history: {
+			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Old", timestamp: 1 } }],
+		},
+	} as unknown as SessionView;
+	const session = { tabId: "tab-syncing", projectPath: "/project", sessionFile: "/sessions/chat.jsonl", subscribe: () => () => {}, getSnapshot: () => view, send: vi.fn(), command: vi.fn() } as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")!.component;
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 45%"]')!;
+		await act(async () => trigger.click());
 		const handoffNew = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
-		expect(handoffNew).toBeDefined();
-		expect(handoffNew!.disabled).toBe(false);
+		expect(handoffNew?.disabled).toBe(true);
+		expect(handoffNew?.title).toContain("Wait for omp");
 	} finally {
 		await act(async () => root.unmount()); container.remove();
 	}

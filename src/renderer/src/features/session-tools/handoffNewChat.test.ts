@@ -6,7 +6,8 @@ import { useComposerDrafts } from "../../chat/composer/drafts";
 import type * as ShellHooks from "../../shell/hooks";
 import type { SessionController, SessionView } from "../../state/session";
 import { LargeHandoffRow, useLargeHandoffs } from "./largeHandoff";
-import { canHandoffToNewChat, isLiveHandoffRunning, startHandoffToNewChat } from "./handoffNewChat";
+import { startHandoffToNewChat } from "./handoffNewChat";
+import { canHandoffToNewChat, isLiveHandoffRunning } from "./handoffState";
 import { TextActionSheet } from "./ModeSheets";
 import "../../i18n";
 

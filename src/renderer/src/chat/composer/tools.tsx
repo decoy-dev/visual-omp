@@ -4,11 +4,11 @@
  * (Composer.tsx renders VoiceTool beside the send button).
  */
 import { useApp } from "../../state/app";
-import { liveEntries } from "../../state/session";
 import { useVisualSnapshot } from "../../state/visualSnapshot";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { prefetchCompactionSettings } from "../../features/compaction/settingsCache";
+import { canHandoffToNewChat, isLiveHandoffRunning, subscribeLiveHandoffs } from "../../features/session-tools/handoffState";
 import { isResumeDeclined } from "../../registry/guards";
 import { lazyView } from "../../registry/lazy";
 import { type ChatSlotProps, chatSlots } from "../../registry/slots";
@@ -30,21 +30,24 @@ const formatTokens = new Intl.NumberFormat(undefined, { notation: "compact", max
 function ContextTool({ session }: ChatSlotProps) {
 	const { t } = useTranslation("composer");
 	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
+	useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
 	const usage = view.guest?.state?.contextUsage;
 	const shown = !!usage && usage.percent !== null;
 	useEffect(() => { if (shown) prefetchCompactionSettings(session.projectPath); }, [shown, session.projectPath]);
 	if (!usage || usage.percent === null) return null;
 	const percent = Math.round(usage.percent);
 	const zone = contextZone(usage.percent);
-	const hasHistory = Boolean(view.host?.sessionFile ?? session.sessionFile) && (liveEntries(view) ?? view.history?.entries ?? []).length > 0;
-	const handoffDisabled = view.readOnly || view.working || !hasHistory;
-	const handoffTip = view.readOnly
+	const handoff = canHandoffToNewChat(session, view);
+	const handoffDisabled = !handoff.ok;
+	const handoffTip = handoff.reasonKey === "readOnly"
 		? t("context.handoffNewReadOnly")
-		: view.working
-			? t("context.handoffNewBusy")
-			: !hasHistory
-				? t("context.handoffNewEmpty")
-				: t("context.handoffNewTip");
+		: handoff.reasonKey === "alreadyRunning"
+			? t("context.handoffNewRunning")
+			: handoff.reasonKey === "busy"
+				? t("context.handoffNewBusy")
+				: handoff.reasonKey === "empty"
+					? t("context.handoffNewEmpty")
+					: t("context.handoffNewTip");
 	return (
 		<Popover>
 			<Tooltip content={t("context.tip", { percent })}>
