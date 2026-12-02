@@ -289,7 +289,7 @@ test("0.8.12 is the default and covers handoffs, find in chat, scheduled prompts
   assert.match(byId["handoff-new-chat"].prompts[0], /Continue in new chat with handoff.*Start handoff.*context ring/s);
   assert.deepEqual(byId["find-in-chat"].recordedTools.map(tool => tool.name), ["grep", "bash"]);
   assert.match(byId["find-in-chat"].prompts[0], /zebra-token.*canary-prompt.*Prompts.*Tools/s);
-  assert.match(byId["scheduled-prompts"].prompts[0], /\/schedule in 10m.*hover preview.*Always stop working chats when quitting/s);
+  assert.match(byId["scheduled-prompts"].prompts[0], /\/schedule 10m.*hover preview.*Always stop working chats when quitting/s);
   assert.equal(byId["chat-diff-editor"].pane, "diff");
   assert.deepEqual(byId["chat-diff-editor"].files, ["chat-edited.ts", "peer-edited.ts", "notes.md"]);
   assert.deepEqual(byId["chat-diff-editor"].recordedTools.map(tool => tool.name), ["edit"]);

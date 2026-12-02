@@ -127,7 +127,7 @@ export default {
           "Check pending /schedule prompts in the composer tray, sidebar hover previews, and tab close or quit guards (requires omp 19.4.0+).",
           "",
           "1. Send `fixture notes` to start omp live in this chat.",
-          "2. Send `/schedule in 10m fixture notes Scheduled check 1` and `/schedule in 15m fixture notes Scheduled check 2`.",
+          "2. Send `/schedule 10m fixture notes Scheduled check 1` and `/schedule 15m fixture notes Scheduled check 2`.",
           "3. Confirm the Scheduled section appears above the composer with due times and an inline Cancel button on each row.",
           "4. Hover over this chat's row in the sidebar to verify the hover preview card lists the pending scheduled prompt count and summary.",
           "5. Click Cancel on one row and verify it disappears cleanly. With one scheduled prompt still pending, try closing this tab (Cmd+W) and quitting (Cmd+Q): confirm both dialogs warn before stopping scheduled prompts, and that Quit does not show 'Always stop working chats when quitting' while scheduled prompts are pending. Cancel both dialogs, then cancel the remaining prompt.",
