@@ -196,4 +196,52 @@ describe("QueueTray scheduled prompts", () => {
 		await act(async () => { moreBtn!.click(); });
 		expect(tray.querySelectorAll("[data-scheduled-prompt]")).toHaveLength(4);
 	});
+
+	it("never flashes an omitted-count notice when the last scheduled prompt exits", async () => {
+		const now = Date.now();
+		const prompt: ScheduledPrompt = { id: 1, text: "Final check", dueAt: now + 5 * 60_000, createdAt: now };
+		const session = { tabId: "t3", getSnapshot: () => makeSnapshot([prompt]), command: vi.fn() } as unknown as SessionController;
+		const renderTray = (scheduled: readonly ScheduledPrompt[], scheduledTotal: number) =>
+			createElement(MotionProvider, null,
+				createElement(TooltipProvider, null,
+					createElement(QueueTray, {
+						session,
+						queue: [],
+						scheduled,
+						scheduledTotal,
+						questionId: null,
+						strandedImages: false,
+					}),
+				),
+			);
+
+		await act(async () => { root.render(renderTray([prompt], 1)); });
+		expect(element.querySelector("[data-scheduled-omitted]")).toBeNull();
+
+		// Clearing the last prompt must not flash "1 more scheduled prompt is not shown here."
+		await act(async () => { root.render(renderTray([], 0)); });
+		expect(element.querySelector("[data-scheduled-omitted]")).toBeNull();
+	});
+
+	it("closes cleanly when an empty-row truncated scheduled state clears back to zero", async () => {
+		const session = { tabId: "t4", getSnapshot: () => makeSnapshot([]), command: vi.fn() } as unknown as SessionController;
+		const renderTray = (scheduledTotal: number) =>
+			createElement(MotionProvider, null,
+				createElement(TooltipProvider, null,
+					createElement(QueueTray, {
+						session,
+						queue: [],
+						scheduled: [],
+						scheduledTotal,
+						questionId: null,
+						strandedImages: false,
+					}),
+				),
+			);
+
+		await act(async () => { root.render(renderTray(3)); });
+		expect(element.querySelector("[data-scheduled-omitted]")?.textContent).toContain("3 more scheduled prompts are not shown here.");
+		await act(async () => { root.render(renderTray(0)); });
+		await vi.waitFor(() => expect(element.querySelector("[data-scheduled-tray]")).toBeNull(), { timeout: 2_000 });
+	});
 });

@@ -125,3 +125,22 @@ export async function pathInsideWorktreeKeys(
 	const candidateKeys = await resolveWorktreeKeys(candidate, options);
 	return keysOverlapWorktree(candidateKeys, worktreeKeys);
 }
+
+/**
+ * Whether `a` and `b` refer to the exact same path.
+ * When both paths resolve via `realpath`, compares only their resolved canonical identities;
+ * otherwise falls back to platform-aware path normalization (macOS `/private` aliases and Windows casing).
+ */
+export async function sameCanonicalPath(
+	a: string,
+	b: string,
+	options?: WorktreePathOptions,
+): Promise<boolean> {
+	const platform = options?.platform ?? process.platform;
+	const rp = options?.realpathFn ?? realpath;
+	const [aReal, bReal] = await Promise.all([rp(a).catch(() => null), rp(b).catch(() => null)]);
+	if (aReal !== null && bReal !== null) {
+		return worktreePathKey(aReal, platform) === worktreePathKey(bReal, platform);
+	}
+	return worktreePathKey(aReal ?? a, platform) === worktreePathKey(bReal ?? b, platform);
+}

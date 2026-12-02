@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys, worktreePathKey } from "../git/worktree-guard";
+import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys, sameCanonicalPath, worktreePathKey } from "../git/worktree-guard";
 import { listHosts } from "./host";
 import { sessionOwnership } from "./elsewhere";
 import { rpcRequests, RpcTerminationError } from "./rpc";
@@ -222,14 +222,14 @@ export async function exportCommittedHandoff(input: string, folder: string, entr
 	const source = resolve(input);
 	if (!source.endsWith(".jsonl")) throw new Error("Choose a saved chat file to export its handoff.");
 	const summary = await sessionSummary(source);
-	if (!summary || resolve(summary.file) !== source || resolve(summary.cwd) !== resolve(folder)) {
+	if (!summary || !(await sameCanonicalPath(summary.file, source)) || !(await sameCanonicalPath(summary.cwd, folder))) {
 		throw new Error("This chat or its working folder has changed. Reopen it before exporting a handoff.");
 	}
 	let entry: z.infer<typeof Compaction> | undefined;
 	for (let attempt = 0; attempt < 4; attempt++) {
 		try {
 			const journal = await readJournal(source);
-			if (journal.header?.id !== summary.id || resolve(journal.header.cwd) !== resolve(folder)) {
+			if (journal.header?.id !== summary.id || !(await sameCanonicalPath(journal.header.cwd, folder))) {
 				throw new Error("The chat identity changed before its handoff could be exported.");
 			}
 			entry = journal.byId.get(entryId);

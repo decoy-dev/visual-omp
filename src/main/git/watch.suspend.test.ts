@@ -17,6 +17,7 @@ vi.mock("./repo", () => ({ repoPaths: fake.repoPaths }));
 vi.mock("./run", () => ({ runGit: vi.fn() }));
 
 import { activeWatchedRoots, suspendWatchingRoot, unwatchRepo, watchRepo } from "./watch";
+import { reserveWorktreeRemoval } from "./worktree-guard";
 
 beforeEach(() => {
 	fake.repoPaths.mockReset();
@@ -33,7 +34,7 @@ describe("suspendWatchingRoot concurrent unwatch reconciliation", () => {
 		await watchRepo(wtRoot, emit);
 		expect(activeWatchedRoots()).toEqual([wtRoot]);
 
-		const suspended = suspendWatchingRoot(wtRoot);
+		const suspended = await suspendWatchingRoot(wtRoot);
 		expect(activeWatchedRoots()).toEqual([]);
 
 		// Next repoPaths call (inside restore -> watchRepo) is deferred while unwatchRepo completes first.
@@ -73,7 +74,7 @@ describe("suspendWatchingRoot concurrent unwatch reconciliation", () => {
 		await watchRepo(cwdB, emit);
 		expect(activeWatchedRoots()).toEqual([wtRoot]);
 
-		const suspended = suspendWatchingRoot(wtRoot);
+		const suspended = await suspendWatchingRoot(wtRoot);
 		expect(activeWatchedRoots()).toEqual([]);
 
 		// Restore cwdA immediately, pause restore of cwdB inside repoPaths, unwatch cwdB while active repo has only cwdA.
@@ -101,5 +102,51 @@ describe("suspendWatchingRoot concurrent unwatch reconciliation", () => {
 		await unwatchRepo(cwdA);
 		expect(activeWatchedRoots()).toEqual([]);
 		expect(fake.watchers.every(watcher => watcher.close.mock.calls.length >= 1)).toBe(true);
+	});
+
+	it("suspends symlink-aliased watched roots via canonical keys and blocks watchRepo during removal reservations", async () => {
+		const aliasRoot = resolve("fixture", "alias-wt");
+		const realRoot = resolve("fixture", "real-wt");
+		const paths = { root: aliasRoot, gitDir: resolve("fixture", "main", ".git", "worktrees", "real-wt"), commonDir: resolve("fixture", "main", ".git") };
+		fake.repoPaths.mockResolvedValue(paths);
+
+		const emit = vi.fn();
+		await watchRepo(aliasRoot, emit);
+		expect(activeWatchedRoots()).toEqual([aliasRoot]);
+
+		const rp = async (target: string) => (target === aliasRoot ? realRoot : target);
+		const reservation = await reserveWorktreeRemoval(realRoot, { realpathFn: rp });
+		try {
+			// Canonical reservation keys suspend the alias-watched root and close its FSWatchers.
+			const suspended = await suspendWatchingRoot(realRoot, reservation.keys, { realpathFn: rp });
+			expect(activeWatchedRoots()).toEqual([]);
+			expect(fake.watchers.every(watcher => watcher.close.mock.calls.length >= 1)).toBe(true);
+			suspended.discard();
+
+			// Concurrent watchRepo calls on the reserved worktree reject before creating any new FSWatcher.
+			const beforeCount = fake.watchers.length;
+			await expect(watchRepo(realRoot, emit)).rejects.toThrow(/being removed/i);
+			expect(fake.watchers.length).toBe(beforeCount);
+		} finally {
+			reservation.release();
+		}
+
+		// Also rejects when a reservation starts while watchRepo is awaiting repoPaths().
+		const startedRepoPaths = Promise.withResolvers<void>();
+		const releaseRepoPaths = Promise.withResolvers<typeof paths>();
+		fake.repoPaths.mockImplementationOnce(() => {
+			startedRepoPaths.resolve();
+			return releaseRepoPaths.promise;
+		});
+		const inFlightWatch = watchRepo(realRoot, emit);
+		await startedRepoPaths.promise;
+		const midReservation = await reserveWorktreeRemoval(realRoot);
+		try {
+			releaseRepoPaths.resolve({ ...paths, root: realRoot });
+			await expect(inFlightWatch).rejects.toThrow(/being removed/i);
+			expect(activeWatchedRoots()).toEqual([]);
+		} finally {
+			midReservation.release();
+		}
 	});
 });

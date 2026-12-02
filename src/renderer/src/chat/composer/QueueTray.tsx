@@ -43,6 +43,7 @@ function ScheduledSection({
 	session,
 	scheduled,
 	shownCount,
+	omitted,
 	readOnly,
 	cancelDisabled,
 	hasBelow,
@@ -51,6 +52,7 @@ function ScheduledSection({
 	session: SessionController;
 	scheduled: readonly ScheduledPrompt[];
 	shownCount: number;
+	omitted: number;
 	readOnly: boolean;
 	cancelDisabled: boolean;
 	hasBelow: boolean;
@@ -77,7 +79,6 @@ function ScheduledSection({
 	);
 	const rows = expanded ? scheduled : scheduled.slice(0, VISIBLE_ROWS);
 	const hidden = scheduled.length - rows.length;
-	const omitted = Math.max(0, shownCount - scheduled.length);
 
 	const cancelPrompt = (item: ScheduledPrompt) => {
 		if (cancelling.has(item.id)) return;
@@ -230,13 +231,29 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 	if (sendingNow.length > 0) shownSendingCount.current = sendingNow.length;
 	const sendingCount = shownSendingCount.current;
 	const effectiveScheduledTotal = Math.max(scheduled.length, scheduledTotal ?? scheduled.length);
+	const liveScheduledOmitted = Math.max(0, effectiveScheduledTotal - scheduled.length);
 	const [scheduledHeld, setScheduledHeld] = useState(effectiveScheduledTotal > 0);
 	if (effectiveScheduledTotal > 0 && !scheduledHeld) setScheduledHeld(true);
 	const scheduledLength = useRef(effectiveScheduledTotal);
 	scheduledLength.current = effectiveScheduledTotal;
 	const shownScheduledCount = useRef(effectiveScheduledTotal);
-	if (effectiveScheduledTotal > 0) shownScheduledCount.current = effectiveScheduledTotal;
+	const shownScheduledOmitted = useRef(liveScheduledOmitted);
+	if (effectiveScheduledTotal > 0) {
+		shownScheduledCount.current = effectiveScheduledTotal;
+		shownScheduledOmitted.current = liveScheduledOmitted;
+	}
 	const scheduledCount = shownScheduledCount.current;
+	const scheduledOmitted = shownScheduledOmitted.current;
+	const hadScheduledRows = useRef(scheduled.length > 0);
+	useEffect(() => {
+		if (scheduled.length > 0) {
+			hadScheduledRows.current = true;
+			return;
+		}
+		if (effectiveScheduledTotal === 0 && scheduledHeld && !hadScheduledRows.current) {
+			setScheduledHeld(false);
+		}
+	}, [effectiveScheduledTotal, scheduled.length, scheduledHeld]);
 	const rows = expanded ? queue : queue.slice(0, VISIBLE_ROWS);
 	const hidden = queue.length - rows.length;
 	const sendingRows = sendingExpanded ? sendingNow : sendingNow.slice(0, VISIBLE_ROWS);
@@ -332,10 +349,12 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 					session={session}
 					scheduled={scheduled}
 					shownCount={scheduledCount}
+					omitted={scheduledOmitted}
 					readOnly={readOnly}
 					cancelDisabled={strandedImages || sendBlocked || questionId !== null || askWaiting}
 					hasBelow={sendingHeld || held}
 					onEmptyExit={() => {
+						hadScheduledRows.current = false;
 						if (scheduledLength.current === 0) setScheduledHeld(false);
 					}}
 				/>

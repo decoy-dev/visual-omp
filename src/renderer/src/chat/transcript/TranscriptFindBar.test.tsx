@@ -158,9 +158,13 @@ describe("TranscriptBody Find in chat", () => {
 		const matchedThought = element.querySelector('[data-find-thought="2000:0"]');
 		expect(matchedThought?.getAttribute("data-find-match")).toBe("active");
 		expect(matchedThought?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+		// Clicking a Find-revealed thinking toggle collapses it immediately and leaves it collapsed after stepping away.
+		await act(async () => { matchedThought!.querySelector<HTMLButtonElement>("button")!.click(); });
+		expect(matchedThought?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
 
 		// Switching to Prompts with empty query jumps across all 81 prompts, and Enter / Shift+Enter cycle them.
 		await act(async () => { setInputValue(input!, ""); });
+		expect(element.querySelector('[data-find-thought="2000:0"] button')?.getAttribute("aria-expanded")).toBe("false");
 		const promptsTab = [...element.querySelectorAll<HTMLButtonElement>('[data-transcript-find] [role="radio"]')].find(btn => btn.textContent === "Prompts");
 		expect(promptsTab).toBeDefined();
 		await act(async () => { promptsTab!.click(); });

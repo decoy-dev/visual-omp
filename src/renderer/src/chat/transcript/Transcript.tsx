@@ -186,7 +186,20 @@ function ThinkingBlock({
 	timestamp?: TranscriptTimestamp;
 }): ReactNode {
 	const { t } = useTranslation("chat");
-	const shownOpen = open || forceOpen;
+	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
+	if (forcedState.active !== forceOpen) {
+		setForcedState({ active: forceOpen, collapsed: false });
+	}
+	const shownOpen = open || (forceOpen && !forcedState.collapsed);
+	const handleToggle = () => {
+		if (shownOpen) {
+			if (forceOpen) setForcedState({ active: true, collapsed: true });
+			if (open) onToggle?.();
+			return;
+		}
+		if (forceOpen) setForcedState({ active: true, collapsed: false });
+		onToggle?.();
+	};
 	const shown = useRevealed(shownOpen ? playout : null, index, text.length);
 	const timed = !redacted && typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;
 	return (
@@ -198,7 +211,7 @@ function ThinkingBlock({
 			<button
 				type="button"
 				aria-expanded={shownOpen}
-				onClick={onToggle}
+				onClick={handleToggle}
 				className="-mx-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-faint outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-ring"
 			>
 				<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", shownOpen && "rotate-90")} aria-hidden />
@@ -207,7 +220,7 @@ function ThinkingBlock({
 				</span>
 				<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
 			</button>
-			<Expand open={shownOpen && !redacted} instant={forceOpen && !open} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
+			<Expand open={shownOpen && !redacted} instant={forceOpen && !open && !forcedState.collapsed} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
 				<ColorText text={revealedPrefix(text, shown)} />
 			</Expand>
 		</div>

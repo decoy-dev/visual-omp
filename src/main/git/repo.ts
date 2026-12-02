@@ -402,7 +402,7 @@ export async function worktreeRemove(
 	cwd: string,
 	targetPath: string,
 	force = false,
-	suspendWatch?: (worktreePath: string) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
+	suspendWatch?: (worktreePath: string, reservedKeys: ReadonlySet<string>) => WorktreeWatchSuspend | Promise<WorktreeWatchSuspend>,
 	assertIdle?: (worktreePath: string, reservedKeys: ReadonlySet<string>) => void | Promise<void>,
 ): Promise<void> {
 	if (typeof targetPath !== "string" || !targetPath.trim()) {
@@ -438,20 +438,22 @@ export async function worktreeRemove(
 		);
 	}
 	const reservation = await reserveWorktreeRemoval(entry.path);
+	let suspended: WorktreeWatchSuspend | undefined;
+	let removed = false;
 	try {
 		await assertIdle?.(entry.path, reservation.keys);
 		const main = list.find(item => item.isMain);
 		const runCwd = main?.path ?? root;
-		const suspended = await suspendWatch?.(entry.path);
-		try {
-			await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
-			suspended?.discard();
-		} catch (error) {
-			await suspended?.restore().catch(() => {});
-			throw error;
-		}
+		suspended = await suspendWatch?.(entry.path, reservation.keys);
+		await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
+		removed = true;
+		suspended?.discard();
 	} finally {
+		// Release the removal reservation before restoring watchers so failed removals can re-attach watchRepo cleanly.
 		reservation.release();
+		if (!removed && suspended) {
+			await suspended.restore().catch(() => {});
+		}
 	}
 }
 

@@ -14,6 +14,7 @@ import {
 	pathInsideWorktreeKeys,
 	reserveWorktreeRemoval,
 	resolveWorktreeKeys,
+	sameCanonicalPath,
 } from "./worktree-guard";
 
 const fake = vi.hoisted(() => ({
@@ -96,6 +97,20 @@ describe("worktree path containment and assertWorktreeIdle", () => {
 		const rp = async (target: string) => realMap[target] ?? target;
 		const aliasKeys = await resolveWorktreeKeys("/real/wt", { platform: "darwin", realpathFn: rp });
 		expect(await pathInsideWorktreeKeys("/symlink/wt/sub", aliasKeys, { platform: "darwin", realpathFn: rp })).toBe(true);
+
+		expect(await sameCanonicalPath("C:\\Users\\Dev\\Repo\\", "c:/users/dev/repo", { platform: "win32", realpathFn: async p => p })).toBe(true);
+		expect(await sameCanonicalPath("/symlink/wt", "/real/wt", { platform: "darwin", realpathFn: rp })).toBe(true);
+		expect(await sameCanonicalPath("/real/wt/sub", "/real/wt", { platform: "darwin", realpathFn: rp })).toBe(false);
+		// Distinct Linux directories under /tmp and /private/tmp must never compare equal.
+		expect(await sameCanonicalPath("/tmp/project", "/private/tmp/project", { platform: "linux", realpathFn: async p => p })).toBe(false);
+		expect(await sameCanonicalPath("/tmp/project", "/private/tmp/project", { platform: "linux", realpathFn: async () => { throw new Error("ENOENT"); } })).toBe(false);
+		// On macOS, /tmp and /private/tmp refer to the same folder even when falling back without realpath.
+		expect(await sameCanonicalPath("/tmp/project", "/private/tmp/project", { platform: "darwin", realpathFn: async () => { throw new Error("ENOENT"); } })).toBe(true);
+		// When both paths resolve to different real directories, symlink/alias fallback never equates them.
+		expect(await sameCanonicalPath("/alias/a", "/alias/b", {
+			platform: "linux",
+			realpathFn: async p => (p === "/alias/a" ? "/real/dir-a" : "/real/dir-b"),
+		})).toBe(false);
 	});
 
 	it("rejects active hosts, terminals and handoffs while ignoring exited hosts and sibling folders", async () => {

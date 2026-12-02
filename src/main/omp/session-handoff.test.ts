@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -223,6 +223,14 @@ describe("exportCommittedHandoff", () => {
 		const exportedAlt = await exportCommittedHandoff(fake.file, fake.folder, colliding.id);
 		expect(exportedAlt).toEqual({ file: join(root, "source", "handoff-2026-11-09T17-02-03-456Z-second-handoff.md") });
 		expect(await readFile(exportedAlt.file, "utf8")).toBe(colliding.summary);
+
+		// Symlink aliases pointing to the same working folder pass canonical identity checks.
+		await mkdir(fake.folder, { recursive: true });
+		const aliasFolder = join(root, "workspace-alias");
+		const linked = await symlink(fake.folder, aliasFolder, process.platform === "win32" ? "junction" : "dir").then(() => true, () => false);
+		if (linked) {
+			expect(await exportCommittedHandoff(fake.file, aliasFolder, entry.id)).toEqual(exported);
+		}
 	});
 
 	it("exports the same entry idempotently under concurrent calls without duplicate or temp files", async () => {

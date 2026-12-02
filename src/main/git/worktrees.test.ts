@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countPorcelainFiles } from "./parse";
 import { worktreeRemove, worktrees } from "./repo";
-import { suspendWatchingRoot, unwatchRepo, watchRepo } from "./watch";
+import { activeWatchedRoots, suspendWatchingRoot, unwatchRepo, watchRepo } from "./watch";
 
 vi.mock("../omp/cli", () => ({ runOmp: vi.fn() }));
 
@@ -88,14 +88,20 @@ describe("worktrees status and safe removal", () => {
 			expect(existsSync(linked)).toBe(true);
 
 			// Subsequent edits in the surviving checkout must still notify the existing subscriber.
+			expect(activeWatchedRoots()).toContain(linked);
 			notified.mockClear();
-			writeFileSync(join(linked, "after-fail.txt"), "still watched\n");
-			await vi.waitFor(() => expect(notified).toHaveBeenCalled(), { timeout: 5_000 });
+			let attempt = 0;
+			await vi.waitFor(() => {
+				if (notified.mock.calls.length === 0) {
+					writeFileSync(join(linked, "after-fail.txt"), `still watched ${++attempt}\n`);
+				}
+				expect(notified).toHaveBeenCalled();
+			}, { timeout: 6_000, interval: 600 });
 
 			const discard = vi.fn();
 			const restore = vi.fn(async () => {});
-			await worktreeRemove(linked, linked, true, path => {
-				const real = suspendWatchingRoot(path);
+			await worktreeRemove(linked, linked, true, async (path, reservedKeys) => {
+				const real = await suspendWatchingRoot(path, reservedKeys);
 				return {
 					discard: () => {
 						discard();

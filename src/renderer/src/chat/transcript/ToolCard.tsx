@@ -116,7 +116,21 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 	const { t } = useTranslation("tools");
 	const tc = useTranslation("chat").t;
 	const [open, setOpen] = useState(props.verbose);
-	const shown = open || Boolean(props.forceOpen);
+	const forceOpen = Boolean(props.forceOpen);
+	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
+	if (forcedState.active !== forceOpen) {
+		setForcedState({ active: forceOpen, collapsed: false });
+	}
+	const shown = open || (forceOpen && !forcedState.collapsed);
+	const toggleOpen = () => {
+		if (shown) {
+			setOpen(false);
+			if (forceOpen) setForcedState({ active: true, collapsed: true });
+		} else {
+			setOpen(true);
+			if (forceOpen) setForcedState({ active: true, collapsed: false });
+		}
+	};
 	const [focused, setFocused] = useState(false);
 	const engaged = open || focused;
 	const { onEngage, engageId } = props;
@@ -158,7 +172,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 					data-context-url={reference.url}
 					data-context-changes={reference.path && ["edit", "apply_patch", "write"].includes(call.name) && summary.status === "ok" ? "" : undefined}
 					aria-expanded={shown}
-					onClick={() => setOpen(value => !value)}
+					onClick={toggleOpen}
 					title={call.intent}
 					className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-has-[[data-live-watch]]/watch:pr-8.5"
 				>
@@ -201,12 +215,12 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 				</div>
 			</div>
 			{progress && !shown && <div className="pl-6.5"><McpProgressLine value={progress} /></div>}
-			<Expand open={tail.length > 0 && !shown} instant={Boolean(props.forceOpen && !open)} className="pb-1.5 pl-6.5">
+			<Expand open={tail.length > 0 && !shown} instant={forceOpen && !open && !forcedState.collapsed} className="pb-1.5 pl-6.5">
 				<pre className="selectable max-h-24 overflow-hidden rounded-md bg-inset px-3 py-2 font-mono text-code whitespace-pre-wrap text-fg-muted">
 					{tail.length > 1200 ? `…${tail.slice(-1200)}` : tail}
 				</pre>
 			</Expand>
-			<Expand open={shown} instant={Boolean(props.forceOpen && !open)} className="selectable pt-1 pb-3 pl-6.5">
+			<Expand open={shown} instant={forceOpen && !open && !forcedState.collapsed} className="selectable pt-1 pb-3 pl-6.5">
 				{props.completedAt ? <div className="mb-2"><TranscriptTime timestamp={props.completedAt} label={tc("timestamp.finished")} /></div> : null}
 				{call.intent && <p className="mb-2 text-sm text-fg-muted">{call.intent}</p>}
 				{recovered.needed && recovered.status !== "ready" && (

@@ -553,7 +553,7 @@ export function parseWorktrees(raw: string, currentRoot: string | null): GitWork
 /** Normalize worktree paths across macOS /private aliases and Windows separators/case for identity matching. */
 export function normalizeWorktreePath(path: string, platform: NodeJS.Platform = process.platform): string {
 	const slashed = path.replace(/\\/g, "/").replace(/\/+$/, "");
-	const stripped = slashed.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "");
+	const stripped = platform === "darwin" ? slashed.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "") : slashed;
 	return platform === "win32" ? stripped.toLowerCase() : stripped;
 }
 

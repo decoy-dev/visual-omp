@@ -1,8 +1,14 @@
 import { type FSWatcher, watch as fsWatch } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { normalizeWorktreePath } from "./parse";
 import { repoPaths } from "./repo";
 import { runGit } from "./run";
+import {
+	assertWorktreeNotRemoving,
+	hasActiveWorktreeRemovals,
+	pathInsideWorktreeKeys,
+	resolveWorktreeKeys,
+	type WorktreePathOptions,
+} from "./worktree-guard";
 
 /** Quiet period before a burst of file events becomes one `git:changed`. */
 const DEBOUNCE_MS = 300;
@@ -70,8 +76,16 @@ async function flush(repo: RepoWatch, emit: (cwd: string, root: string) => void)
  * HEAD or refs change. Ignored files are filtered out. Reference-counted per `cwd`.
  */
 export async function watchRepo(cwd: string, emit: (cwd: string, root: string) => void): Promise<void> {
+	if (hasActiveWorktreeRemovals()) {
+		const cwdKeys = await resolveWorktreeKeys(cwd);
+		assertWorktreeNotRemoving(cwdKeys);
+	}
 	const paths = await repoPaths(cwd);
 	if (!paths) throw new Error(`Not a git repository: ${cwd}`);
+	if (hasActiveWorktreeRemovals()) {
+		const rootKeys = await resolveWorktreeKeys(paths.root);
+		assertWorktreeNotRemoving(rootKeys);
+	}
 	const existing = repos.get(paths.root);
 	if (existing) {
 		existing.cwds.set(cwd, (existing.cwds.get(cwd) ?? 0) + 1);
@@ -155,19 +169,23 @@ export async function unwatchRepo(cwd: string): Promise<void> {
  * (prevents Windows folder locks). Call `restore()` if removal fails so existing subscribers
  * keep receiving change notifications, or `discard()` once removal succeeds.
  */
-export function suspendWatchingRoot(root: string): SuspendedWatch {
-	const target = normalizeWorktreePath(root);
+export async function suspendWatchingRoot(
+	root: string,
+	reservedKeys?: ReadonlySet<string>,
+	options?: WorktreePathOptions,
+): Promise<SuspendedWatch> {
+	const worktreeKeys = reservedKeys ?? await resolveWorktreeKeys(root, options);
 	const saved: Array<{ cwds: Map<string, number>; emit: (cwd: string, root: string) => void }> = [];
 	for (const [key, repo] of [...repos.entries()]) {
-		const watched = normalizeWorktreePath(key);
-		if (watched === target || watched.startsWith(`${target}/`)) {
-			const entry = { cwds: new Map(repo.cwds), emit: repo.emit };
-			saved.push(entry);
-			suspendedRepos.add(entry);
-			clearTimeout(repo.timer);
-			for (const watcher of repo.watchers) watcher.close();
-			repos.delete(key);
-		}
+		if (!(await pathInsideWorktreeKeys(key, worktreeKeys, options))) continue;
+		// Re-check after awaiting realpath in case unwatchRepo already removed this root.
+		if (repos.get(key) !== repo) continue;
+		const entry = { cwds: new Map(repo.cwds), emit: repo.emit };
+		saved.push(entry);
+		suspendedRepos.add(entry);
+		clearTimeout(repo.timer);
+		for (const watcher of repo.watchers) watcher.close();
+		repos.delete(key);
 	}
 	let settled = false;
 	const cleanup = () => {

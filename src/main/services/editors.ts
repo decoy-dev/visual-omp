@@ -283,7 +283,8 @@ export async function launchEditorCommand(command: EditorLaunch, env?: NodeJS.Pr
 		return promise;
 	}
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
-	const child = spawn(command.executable, command.args, { env: launchEnv, detached: true, stdio: "ignore", windowsHide: true });
+	// Keep windowsHide false for detached GUI editors so Win32 apps do not launch with SW_HIDE.
+	const child = spawn(command.executable, command.args, { env: launchEnv, detached: true, stdio: "ignore", windowsHide: false });
 	const onError = (error: Error) => {
 		child.off("spawn", onSpawn);
 		reject(error);

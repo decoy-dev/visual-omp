@@ -199,9 +199,15 @@ export default function visualOmpNative(pi) {
 			let size = 1;
 			for (const item of valid) {
 				if (bounded.length === 50) break;
-				size += JSON.stringify(item).length + 1;
-				if (size > 12000) break;
-				bounded.push(item);
+				let entry = item;
+				let entrySize = JSON.stringify(entry).length + 1;
+				if (bounded.length === 0 && entrySize > 12000) {
+					entry = { ...item, text: item.text.slice(0, 500) };
+					entrySize = JSON.stringify(entry).length + 1;
+				}
+				if (bounded.length > 0 && size + entrySize > 12000) break;
+				size += entrySize;
+				bounded.push(entry);
 			}
 			return { prompts: bounded, total: valid.length };
 		}

@@ -44,7 +44,11 @@ export function ToolGroup({
 }): ReactNode {
 	const { t } = useTranslation("panes");
 	const [open, setOpen] = useState(() => openState?.get(plan.key) ?? false);
-	const shown = open || forceOpen;
+	const [forcedState, setForcedState] = useState<{ active: boolean; collapsed: boolean }>({ active: forceOpen, collapsed: false });
+	if (forcedState.active !== forceOpen) {
+		setForcedState({ active: forceOpen, collapsed: false });
+	}
+	const shown = open || (forceOpen && !forcedState.collapsed);
 	const [focused, setFocused] = useState(false);
 	const engaged = open || focused;
 	useEffect(() => {
@@ -53,10 +57,15 @@ export function ToolGroup({
 		return () => onEngage(plan.key, false);
 	}, [onEngage, plan.key, engaged]);
 	const toggle = () => {
-		const next = !open;
-		setOpen(next);
-		if (next) openState?.set(plan.key, true);
-		else openState?.delete(plan.key);
+		if (shown) {
+			setOpen(false);
+			openState?.delete(plan.key);
+			if (forceOpen) setForcedState({ active: true, collapsed: true });
+		} else {
+			setOpen(true);
+			openState?.set(plan.key, true);
+			if (forceOpen) setForcedState({ active: true, collapsed: false });
+		}
 	};
 	const time = plan.running ? (
 		plan.startedAt !== null ? (
@@ -107,7 +116,7 @@ export function ToolGroup({
 					aria-hidden
 				/>
 			</button>
-			<Expand open={shown} instant={forceOpen && !open} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
+			<Expand open={shown} instant={forceOpen && !open && !forcedState.collapsed} className="ml-2 border-l border-border pt-1 pb-1 pl-3">
 				{children}
 			</Expand>
 		</Rise>

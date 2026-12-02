@@ -1,6 +1,14 @@
+import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { detectEditors, openInEditor, resolveEditorLaunch, type EditorDeps, type EditorLaunch } from "./editors";
+
+const childProc = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn() }));
+vi.mock("node:child_process", () => ({
+	spawn: (...args: unknown[]) => childProc.spawn(...args),
+	execFile: (...args: unknown[]) => childProc.execFile(...args),
+}));
+
+import { detectEditors, launchEditorCommand, openInEditor, resolveEditorLaunch, type EditorDeps, type EditorLaunch } from "./editors";
 
 describe("editors discovery and launch", () => {
 	it("detects editors on macOS via PATH CLI, bundled app CLI, and .app fallback", async () => {
@@ -120,5 +128,22 @@ describe("editors discovery and launch", () => {
 		await expect(openInEditor("relative/file.ts", 5, "zed", deps)).rejects.toThrow("absolute local path");
 		await expect(openInEditor("\\\\server\\share\\file.ts", 5, "zed", { ...deps, platform: "win32" })).rejects.toThrow("absolute local path");
 		await expect(openInEditor(file, 5, "zed", { ...deps, isFile: async () => false })).rejects.toThrow("Not a file");
+	});
+
+	it("launches detached GUI editors with windowsHide false so Windows GUI apps are not hidden", async () => {
+		const fakeChild = Object.assign(new EventEmitter(), { unref: vi.fn() });
+		childProc.spawn.mockReset();
+		childProc.spawn.mockImplementation(() => {
+			queueMicrotask(() => fakeChild.emit("spawn"));
+			return fakeChild;
+		});
+
+		await launchEditorCommand({ executable: "C:\\Program Files\\Sublime Text\\subl.exe", args: ["C:\\repo\\main.ts:12"] }, {});
+		expect(childProc.spawn).toHaveBeenCalledWith(
+			"C:\\Program Files\\Sublime Text\\subl.exe",
+			["C:\\repo\\main.ts:12"],
+			expect.objectContaining({ detached: true, stdio: "ignore", windowsHide: false }),
+		);
+		expect(fakeChild.unref).toHaveBeenCalledOnce();
 	});
 });
