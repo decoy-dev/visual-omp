@@ -32,9 +32,10 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
 it("enumerates every advertised kind, failing when the wire vocabulary grows", () => {
 	expect(Object.keys(KIND_GROUPS).sort()).toEqual([...TSP_KINDS].sort());
-	expect(Object.keys(KIND_GROUPS)).toHaveLength(50);
+	expect(Object.keys(KIND_GROUPS)).toHaveLength(51);
 	expect(KIND_GROUPS.button).toBe("form");
 	expect(KIND_GROUPS.menu).toBe("choice");
+	expect(KIND_GROUPS.attachment).toBe("media");
 });
 it("mounts a renderer for all 50 kinds without invoking application input", async () => {
 	for (const k of TSP_KINDS) {

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  visual-omp runs the <a href="https://github.com/can1357/oh-my-pi">omp</a> you already use and puts every chat in one window, with each chat's status in the sidebar and its files, pages and helpers beside it. Version 0.8.10 supports omp 18.15.0 through 19.4.0.
+  visual-omp runs the <a href="https://github.com/can1357/oh-my-pi">omp</a> you already use and puts every chat in one window, with each chat's status in the sidebar and its files, pages and helpers beside it. It supports omp 18.15.0 through 19.4.1.
 </p>
 
 <p align="center">

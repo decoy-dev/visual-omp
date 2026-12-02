@@ -24,6 +24,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActiveTool } from "../../collab/lib/client";
+import { fmtDuration } from "../../collab/lib/format";
 import { continuesAssistantModel, modelFallbacks, modelSetupVisible, providerFallback, type ModelFallback } from "../../collab/lib/modelFallback";
 import { type MadeFiles, type EditTotals, type Helper, type HelperStatus, helpersByCall, helpersMayRun as mayRunHelpers, settleHelper, transcriptHelperStates } from "../../features/panes/derive";
 import { unpinnedRuns, usePinnedHelpers } from "../../features/panes/pinnedHelpers";
@@ -160,6 +161,7 @@ function ThinkingBlock({
 	playout = null,
 	index = 0,
 	redacted,
+	duration: durationMs,
 	open,
 	onToggle,
 	timestamp,
@@ -169,12 +171,14 @@ function ThinkingBlock({
 	playout?: Playout | null;
 	index?: number;
 	redacted?: boolean;
+	duration?: number;
 	open: boolean;
 	onToggle?: () => void;
 	timestamp?: TranscriptTimestamp;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const shown = useRevealed(open ? playout : null, index, text.length);
+	const timed = !redacted && typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;
 	return (
 		<div>
 			<button
@@ -184,7 +188,9 @@ function ThinkingBlock({
 				className="-mx-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-faint outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-ring"
 			>
 				<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", open && "rotate-90")} aria-hidden />
-				{redacted ? t("redactedThinking") : t("thoughts")}
+				<span className={timed ? "tabular-nums" : undefined}>
+					{redacted ? t("redactedThinking") : timed ? t("thoughtsFor", { elapsed: fmtDuration(durationMs) }) : t("thoughts")}
+				</span>
 				<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
 			</button>
 			<Expand open={open && !redacted} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
@@ -397,7 +403,7 @@ function GroupThought({ item, thoughts }: { item: BlockRef; thoughts: ThoughtCho
 	if (block.type !== "thinking" || block.narration === true) return null;
 	const key = thoughtKey(item.messageTime, item.index);
 	const open = thoughtOpen("normal", choices.get(key), false);
-	return <ThinkingBlock text={block.thinking} open={open} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
+	return <ThinkingBlock text={block.thinking} duration={block.duration} open={open} timestamp={item.messageTime} onToggle={() => thoughts?.toggle("normal", key, open)} />;
 }
 
 export function AssistantBlocks({
@@ -497,6 +503,7 @@ export function AssistantBlocks({
 							<ThinkingBlock
 								key={index}
 								text={block.thinking}
+								duration={block.duration}
 								playout={playout}
 								index={index}
 								timestamp={message.timestamp}

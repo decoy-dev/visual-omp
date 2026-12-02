@@ -54,9 +54,10 @@ describe("TSP session", () => {
 		h.hello();
 		await h.flush();
 		expect(h.bodies()[0]).toEqual({ r: "hello", v: 1, term: "visual-omp", kinds: [...TSP_ADVERTISED_KINDS], features: [], apc: 65536, credits: 2, cols: 110, dark: true, reduceMotion: true });
-		expect(TSP_KINDS).toHaveLength(50);
+		expect(TSP_KINDS).toHaveLength(51);
 		expect(TSP_KINDS).toContain("button");
 		expect(TSP_KINDS).toContain("menu");
+		expect(TSP_KINDS).toContain("attachment");
 		expect(TSP_ADVERTISED_KINDS).toContain("menu");
 		expect(TSP_ADVERTISED_KINDS).not.toContain("doc");
 		await h.session.resize(120);
@@ -609,10 +610,11 @@ it("advertises menu while keeping buttons, web and doc excluded from TSP hello",
 	const hello = h.bodies().find(body => body.r === "hello") as { kinds?: string[] } | undefined;
 	expect(hello?.kinds).toEqual([...TSP_ADVERTISED_KINDS]);
 	expect(hello?.kinds).toContain("menu");
+	expect(hello?.kinds).toContain("attachment");
 	expect(hello?.kinds).not.toContain("buttons");
 	expect(hello?.kinds).not.toContain("web");
 	expect(hello?.kinds).not.toContain("doc");
-	expect(hello?.kinds).toHaveLength(47);
+	expect(hello?.kinds).toHaveLength(48);
 });
 
 it("guards jobs source:<id> menu actions against enabled, string, separator, disabled, hidden and non-menu nodes", async () => {
@@ -731,5 +733,83 @@ it("validates omp 19.2 plan review choice, refine and tier menu actions against 
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "model", act: "tier:1", checked: true })).rejects.toThrow("no longer offers");
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "main", act: "execute" })).rejects.toThrow("no longer offers");
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "refine" })).rejects.toThrow("no longer available");
+	expect(h.bodies()).toEqual([]);
+});
+
+it("guards omp 19.4.1 form action:<id> and attachment remove actions against hidden, disabled and outside targets", async () => {
+	const h = harness(); h.hello(); h.open();
+	h.frame(1, [
+		["add", "ask", "s:1", null, {
+			id: "ask",
+			k: "col",
+			p: { role: TSP_ROLES.editorAsk },
+			c: [
+				{ id: "decline", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } },
+				{ id: "cancel-enabled", k: "button", p: { text: "Cancel", actions: { click: "action:cancel" } } },
+				{ id: "cancel-disabled", k: "button", p: { text: "Cancel", disabled: true, actions: { click: "action:cancel" } } },
+				{ id: "decline-hidden", k: "button", p: { text: "Decline", hidden: true, actions: { click: "action:decline" } } },
+				{
+					id: "hidden-group",
+					k: "row",
+					p: { hidden: true },
+					c: [{ id: "nested-hidden", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } }],
+				},
+			],
+		}],
+		["add", "card", "s:1", null, {
+			id: "card",
+			k: "col",
+			p: { role: TSP_ROLES.askCard },
+			c: [{ id: "card-decline", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } }],
+		}],
+		["add", "hidden-ask-root", "s:1", null, {
+			id: "hidden-ask-root",
+			k: "col",
+			p: { role: TSP_ROLES.editorAsk, hidden: true },
+			c: [{ id: "hidden-root-decline", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } }],
+		}],
+		["add", "hidden-ancestor", "s:1", null, {
+			id: "hidden-ancestor",
+			k: "col",
+			p: { hidden: true },
+			c: [
+				{
+					id: "nested-visible-ask",
+					k: "col",
+					p: { role: TSP_ROLES.editorAsk },
+					c: [{ id: "ancestor-hidden-decline", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } }],
+				},
+				{ id: "att-hidden-ancestor", k: "attachment", p: { name: "d.png", removable: true } },
+			],
+		}],
+		["add", "outside", "s:1", null, { id: "outside", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } }],
+		["add", "att-removable", "s:1", null, { id: "att-removable", k: "attachment", p: { name: "a.png", removable: true } }],
+		["add", "att-static", "s:1", null, { id: "att-static", k: "attachment", p: { name: "b.png" } }],
+		["add", "att-hidden", "s:1", null, { id: "att-hidden", k: "attachment", p: { name: "c.png", removable: true, hidden: true } }],
+	]);
+	await h.flush(); h.messages.length = 0;
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "decline", act: "action:decline" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "cancel-enabled", act: "action:cancel" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "card-decline", act: "action:decline" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "att-removable", act: "remove" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "decline", act: "action:decline" },
+		{ ev: "action", sf: "s:1", id: "cancel-enabled", act: "action:cancel" },
+		{ ev: "action", sf: "s:1", id: "card-decline", act: "action:decline" },
+		{ ev: "action", sf: "s:1", id: "att-removable", act: "remove" },
+	]);
+	h.messages.length = 0;
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "cancel-disabled", act: "action:cancel" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "decline-hidden", act: "action:decline" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "nested-hidden", act: "action:decline" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "hidden-root-decline", act: "action:decline" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "ancestor-hidden-decline", act: "action:decline" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "action:decline" })).rejects.toThrow("no longer offers");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "att-static", act: "remove" })).rejects.toThrow("no longer be removed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "att-hidden", act: "remove" })).rejects.toThrow("no longer be removed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "att-hidden-ancestor", act: "remove" })).rejects.toThrow("no longer be removed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "remove" })).rejects.toThrow("no longer be removed");
 	expect(h.bodies()).toEqual([]);
 });

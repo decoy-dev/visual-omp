@@ -345,3 +345,29 @@ it("shows the same color decorations in user messages, replies and expanded thin
 	expect(html).toContain('title="#44556680"');
 	expect(html).toContain("issue #123.");
 });
+
+it("shows thinking duration when omp 19.4.1+ stamps duration on a thinking block", () => {
+	const entries: SessionEntry[] = [
+		{
+			type: "message",
+			id: "timed-thinking",
+			parentId: null,
+			timestamp: "2026-12-01T12:00:00Z",
+			message: {
+				...message,
+				content: [
+					{ type: "thinking", thinking: "Step by step.", duration: 4200 },
+					{ type: "thinking", thinking: "Untimed thought." },
+					{ type: "redactedThinking", data: "opaque" },
+					{ type: "text", text: "Done." },
+				],
+			},
+		},
+	];
+	const view = { mode: "saved", guest: null, host: null, history: { header: { id: "dur" }, entries }, working: false } as unknown as SessionView;
+	const session = { projectPath: "/repo", tabId: "dur", subscribe: () => () => {}, getSnapshot: () => view, guestClient: () => null, tspNotices: { subscribe: () => () => {}, getSnapshot: () => [] } } as unknown as SessionController;
+	const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(Transcript, { session, view, mode: "thinking" })));
+	expect(html).toContain("Thought for 4.2s");
+	expect(html).toContain(">Thinking<");
+	expect(html).toContain("Thinking (hidden by the model)");
+});

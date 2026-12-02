@@ -374,8 +374,14 @@ export class TspSession {
 				if (event.ev === "action" && (event.act === TSP_ACTIONS.model || event.act === TSP_ACTIONS.thinkingCycle)
 					&& node.p?.actions?.click !== event.act) throw new TspInputStateError("omp screen: The target no longer offers this model or thinking action.");
 				if (event.ev === "action" && isAskFormAction(event.act)) {
-					const form = [...walkNodes(surface.doc.snapshot())].find(root => (root.p?.role === TSP_ROLES.editorAsk || root.p?.role === TSP_ROLES.editorAskHidden) && [...walkNodes(root)].some(child => child.id === node.id));
-					if (!form || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) throw new TspInputStateError("omp screen: The form no longer offers this action.");
+					const doc = surface.doc.snapshot();
+					const form = [...walkNodes(doc)].find(root => (root.p?.role === TSP_ROLES.editorAsk || root.p?.role === TSP_ROLES.editorAskHidden || root.p?.role === TSP_ROLES.askCard) && visibleDescendant(root, node.id));
+					if (!form || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) throw new TspInputStateError("omp screen: The form no longer offers this action.");
+				}
+				if (event.ev === "action" && event.act === TSP_ACTIONS.remove) {
+					if (node.k !== "attachment" || node.p?.removable !== true || !visibleDescendant(surface.doc.snapshot(), node.id)) {
+						throw new TspInputStateError("omp screen: That attachment can no longer be removed.");
+					}
 				}
 				if (event.ev === "action" && isAskCardAction(event.act)) {
 					const card = [...walkNodes(surface.doc.snapshot())].find(root => root.p?.role === TSP_ROLES.askCard && !root.p?.hidden && [...walkNodes(root)].some(child => child.id === node.id));
@@ -747,4 +753,11 @@ export class TspSession {
 	#internal(pending: Promise<void>): void {
 		void pending.catch(error => this.#onError(error instanceof Error ? error : new Error(String(error))));
 	}
+}
+
+/** True when `targetId` sits inside `root` with no hidden ancestor (nor hidden itself). */
+function visibleDescendant(root: TspNode, targetId: string): boolean {
+	if (root.p?.hidden) return false;
+	if (root.id === targetId) return true;
+	return root.c?.some(child => visibleDescendant(child, targetId)) ?? false;
 }

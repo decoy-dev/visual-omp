@@ -112,3 +112,19 @@ describe("omp 19.0.0 ask card", () => {
 		for (const action of ["open:", "open:x", "open:01", "pick:1", "pick:1:0:2", "pick:-1:0", "open:1\n", "open:9999999"]) expect(isKnownAction(action)).toBe(false);
 	});
 });
+
+describe("omp 19.4.1 roles and MCP elicitation form actions", () => {
+	it("recognizes read-gallery and status-block roles plus form dismiss actions", () => {
+		for (const role of ["omp.reads", "omp.reads.images", "omp.reads.files", "omp.reads.image", "omp.reads.peek", "omp.status-block"]) {
+			expect(isKnownRole(role)).toBe(true);
+		}
+		for (const action of ["action:decline", "action:cancel", "action:custom_action-1.2"]) {
+			expect(isAskFormAction(action)).toBe(true);
+			expect(isKnownAction(action)).toBe(true);
+		}
+		for (const action of ["action:", "action:bad/id", "action:two words", "action:newline\n"]) {
+			expect(isAskFormAction(action)).toBe(false);
+			expect(isKnownAction(action)).toBe(false);
+		}
+	});
+});

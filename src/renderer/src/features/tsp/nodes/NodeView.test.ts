@@ -348,3 +348,130 @@ it("renders omp 19.4 swipe decks as a single active card with styled spans and l
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.4.1 attachment chips with open/remove controls and enables form action:<id> dismiss buttons", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const previousVomp = Object.getOwnPropertyDescriptor(window, "vomp");
+	const invoke = vi.fn().mockResolvedValue(undefined);
+	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke } });
+
+	const send = vi.fn();
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		const context: NodeContext = {
+			sf: "surface",
+			readOnly: false,
+			send,
+			keys: vi.fn(),
+			render: () => null,
+		};
+		const group: TspNode = {
+			id: "reads",
+			k: "col",
+			p: { role: "omp.reads" },
+			c: [
+				{
+					id: "att-1",
+					k: "attachment",
+					p: { name: "spec.pdf", path: "/repo/docs/spec.pdf", size: 2048, removable: true },
+				},
+				{
+					id: "att-link",
+					k: "attachment",
+					p: { name: "report.html", href: "https://example.com/report", path: "/repo/report.html" },
+				},
+				{
+					id: "att-http",
+					k: "attachment",
+					p: { name: "local.html", href: "http://localhost:3000/page" },
+				},
+				{
+					id: "att-unsafe",
+					k: "attachment",
+					p: { name: "script.html", href: "javascript:alert(1)" },
+				},
+				{
+					id: "att-malformed",
+					k: "attachment",
+					p: { name: "bad.html", href: "not a url" },
+				},
+				{
+					id: "att-unsafe-fallback",
+					k: "attachment",
+					p: { name: "fallback.pdf", href: "javascript:alert(1)", path: "/repo/fallback.pdf" },
+				},
+				{
+					id: "att-err",
+					k: "attachment",
+					p: { name: "broken.png", state: "error", error: "Unreadable image" },
+				},
+				{
+					id: "actions",
+					k: "row",
+					p: { role: "omp.actions" },
+					c: [
+						{ id: "btn-decline", k: "button", p: { text: "Decline", actions: { click: "action:decline" } } },
+						{ id: "btn-cancel", k: "button", p: { text: "Cancel", actions: { click: "action:cancel" } } },
+					],
+				},
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: group, context })));
+		const chip = container.querySelector('[data-context-path="/repo/docs/spec.pdf"]')!;
+		expect(chip.textContent).toContain("spec.pdf");
+		expect(chip.textContent).toContain("PDF · 2.0 KB");
+		expect(container.textContent).toContain("Unreadable image");
+
+		const openLocal = chip.querySelector<HTMLButtonElement>('button[aria-label="Open spec.pdf"]')!;
+		await act(async () => openLocal.click());
+		expect(invoke).toHaveBeenCalledWith("app:openFile", "/repo/docs/spec.pdf");
+
+		const openLink = container.querySelector<HTMLButtonElement>('button[aria-label="Open report.html"]')!;
+		await act(async () => openLink.click());
+		expect(invoke).toHaveBeenCalledWith("app:openExternal", "https://example.com/report");
+
+		const openHttp = container.querySelector<HTMLButtonElement>('button[aria-label="Open local.html"]')!;
+		await act(async () => openHttp.click());
+		expect(invoke).toHaveBeenCalledWith("app:openExternal", "http://localhost:3000/page");
+
+		expect(container.querySelector('button[aria-label="Open script.html"]')).toBeNull();
+		expect(container.querySelector('button[aria-label="Open bad.html"]')).toBeNull();
+
+		const openFallback = container.querySelector<HTMLButtonElement>('button[aria-label="Open fallback.pdf"]')!;
+		await act(async () => openFallback.click());
+		expect(invoke).toHaveBeenCalledWith("app:openFile", "/repo/fallback.pdf");
+
+		const removeBtn = chip.querySelector<HTMLButtonElement>('button[aria-label="Remove"]')!;
+		expect(removeBtn.disabled).toBe(false);
+		await act(async () => removeBtn.click());
+
+		const buttons = [...container.querySelectorAll("button")];
+		const decline = buttons.find(btn => btn.textContent?.trim() === "Decline")!;
+		const cancel = buttons.find(btn => btn.textContent?.trim() === "Cancel")!;
+		expect(decline.disabled).toBe(false);
+		expect(cancel.disabled).toBe(false);
+		await act(async () => decline.click());
+		await act(async () => cancel.click());
+		expect(send.mock.calls).toEqual([
+			[{ ev: "action", sf: "surface", id: "att-1", act: "remove" }],
+			[{ ev: "action", sf: "surface", id: "btn-decline", act: "action:decline" }],
+			[{ ev: "action", sf: "surface", id: "btn-cancel", act: "action:cancel" }],
+		]);
+
+		// In read-only mode, remove is disabled and sends nothing.
+		send.mockClear();
+		await act(async () => root.render(createElement(NodeView, { node: group, context: { ...context, readOnly: true } })));
+		const readOnlyRemove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove"]')!;
+		expect(readOnlyRemove.disabled).toBe(true);
+		await act(async () => readOnlyRemove.click());
+		expect(send).not.toHaveBeenCalled();
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		if (previousVomp) Object.defineProperty(window, "vomp", previousVomp);
+		else Reflect.deleteProperty(window, "vomp");
+		vi.unstubAllGlobals();
+	}
+});

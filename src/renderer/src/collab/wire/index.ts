@@ -33,6 +33,8 @@ export interface ThinkingContent {
 	thinking: string;
 	/** Provider-marked commentary between tool calls, presented as reply text. */
 	narration?: boolean;
+	/** Time the model spent on this thinking block, in milliseconds (omp 19.4.1+). */
+	duration?: number;
 }
 
 export interface RedactedThinkingContent {

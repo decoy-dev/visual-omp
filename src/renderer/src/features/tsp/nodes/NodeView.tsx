@@ -3,13 +3,14 @@ import { shellProps } from "@shared/tsp/shell";
 import type { TerminalColors } from "@shared/contracts/native";
 import { isHookNode, isKnownAction, isKnownRole, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { HookDialog } from "../interactive/HookDialog";
-import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Warning } from "@phosphor-icons/react";
+import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Warning, X } from "@phosphor-icons/react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
 import { DiffBlock } from "../../../tool-render/parts";
 import { Button } from "../../../ui/Button";
 import { cn } from "../../../ui/cn";
+import { toast } from "../../../ui/toast";
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../../../ui/Menu";
 import { ansiRuns } from "../ansi";
 import { Choice } from "../interactive/Choice";
@@ -24,6 +25,7 @@ import { Live } from "./Live";
 import { Table } from "./Table";
 import { KeyCombinations } from "../../../ui/KeyCombinations";
 import { lazyView, LoadFailedNotice } from "../../../registry/lazy";
+import { formatBytes } from "../../projects/format";
 
 const FieldTree = lazy(() => import("../../../tool-render/structured").then(module => ({ default: module.FieldTree })));
 function ShellLoading() {
@@ -37,7 +39,7 @@ export const KIND_GROUPS = {
 	list: "choice", item: "choice", picker: "choice", tabs: "choice", checklist: "choice", tree: "choice", table: "choice", kv: "choice", menu: "choice",
 	prefs: "form", input: "form", editor: "form", effort: "form", button: "form", buttons: "form",
 	spinner: "live", shimmer: "live", elapsed: "live", progress: "live", meter: "live", rate: "live", chart: "live",
-	tool: "work", agent: "work", json: "work", shell: "work", image: "media", media: "media", web: "media", toast: "notice", rows: "fallback", ansi: "fallback",
+	tool: "work", agent: "work", json: "work", shell: "work", image: "media", media: "media", web: "media", attachment: "media", toast: "notice", rows: "fallback", ansi: "fallback",
 } as const satisfies Record<TspKind, string>;
 const warned = new Set<string>();
 function copyText(node: TspNode): string {
@@ -64,7 +66,7 @@ function warnMenuActions(items: readonly TspMenuItem[] | undefined): void {
 function warnUnsupportedActions(node: TspNode): void {
 	const actions = node.p?.actions;
 	const declared = Array.isArray(actions)
-		? actions.map(action => action.id)
+		? actions.map(action => ("id" in action ? action.id : action.act))
 		: [actions?.click, actions?.dblclick, ...menuEntryActions(actions?.menu), ...(actions?.swipe ? Object.values(actions.swipe) : [])];
 	for (const action of declared) if (action && !isKnownAction(action)) warnOnce(`action:${action}`);
 	if (node.k === "prefs") for (const section of node.p?.sections ?? []) for (const row of section.rows) {
@@ -266,6 +268,107 @@ function Body({ node, context }: NodeProps) {
 		case "agent": return <section className="space-y-2 py-2"><h4 className="font-semibold">{node.p?.name}</h4><p>{plain(node.p?.task)}</p><p className="text-sm text-fg-muted">{node.p?.status}{node.p?.model && ` · ${node.p.model}`}</p>{children}</section>;
 		case "json": return <Suspense fallback={<pre className="font-mono text-code">{JSON.stringify(node.p?.value, null, 2)}</pre>}><FieldTree value={node.p?.value} /></Suspense>;
 		case "image": case "media": return <div className="flex items-center gap-3 rounded-sm bg-inset p-card text-fg-muted"><Image aria-hidden className="size-5 shrink-0" /><span>{node.k === "image" ? node.p?.alt ?? t("tsp.image") : node.p?.path}<span className="block text-sm">{t("tsp.mediaUnavailable")}</span></span></div>;
+		case "attachment": {
+			const p = node.p;
+			const name = p?.name ?? "";
+			const dot = name.lastIndexOf(".");
+			const derivedExt = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : p?.mime?.split("/")[1];
+			const ext = (p?.ext ?? derivedExt)?.trim().toUpperCase() || null;
+			const size = typeof p?.size === "number" && Number.isFinite(p.size) && p.size >= 0 ? formatBytes(p.size) : null;
+			const busy = p?.state === "uploading" || p?.state === "processing";
+			const detail = p?.state === "error" && p.error ? p.error : p?.meta ?? [ext, size].filter(Boolean).join(" · ");
+			const progress = busy && typeof p?.progress === "number" && Number.isFinite(p.progress) ? Math.max(0, Math.min(1, p.progress)) : null;
+			const safeHref = (() => {
+				if (!p?.href) return null;
+				try {
+					const parsed = new URL(p.href);
+					return parsed.protocol === "https:" || parsed.protocol === "http:" ? p.href : null;
+				} catch {
+					return null;
+				}
+			})();
+			const openTarget = safeHref ?? (p?.path ? p.path : null);
+			const openAttachment = () => {
+				if (safeHref) {
+					void window.vomp.invoke("app:openExternal", safeHref).catch((error: unknown) => toast({ tone: "err", message: t("tsp.openAction"), description: error instanceof Error ? error.message : String(error) }));
+					return;
+				}
+				if (p?.path) {
+					void window.vomp.invoke("app:openFile", p.path).catch((error: unknown) => toast({ tone: "err", message: t("tsp.openAction"), description: error instanceof Error ? error.message : String(error) }));
+				}
+			};
+			const body = (
+				<>
+					<File aria-hidden className="size-4 shrink-0 text-fg-muted" />
+					<div className="min-w-0 flex-1">
+						<span className="block truncate font-medium text-fg">{name}</span>
+						{detail && <span className={cn("block truncate text-xs tabular-nums", p?.state === "error" ? "text-err" : "text-fg-muted")}>{detail}</span>}
+						{progress !== null && (
+							<div className="mt-1 h-0.5 w-full overflow-hidden rounded-full bg-border">
+								<div className="h-full bg-accent" style={{ width: `${Math.round(progress * 100)}%` }} />
+							</div>
+						)}
+					</div>
+				</>
+			);
+			return (
+				<div
+					data-context-path={p?.path}
+					data-context-url={safeHref ?? undefined}
+					title={p?.path ?? safeHref ?? name}
+					className={cn(
+						"flex min-w-0 max-w-full items-center gap-2 rounded-md border bg-inset px-2 py-1.5 text-sm",
+						p?.state === "error" ? "border-err" : "border-border",
+					)}
+				>
+					{openTarget ? (
+						<button
+							type="button"
+							aria-label={t("tsp.openAttachment", { name: name || openTarget })}
+							onClick={openAttachment}
+							className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm px-0.5 text-left outline-none transition-colors duration-(--dur-fast) hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						>
+							{body}
+						</button>
+					) : (
+						<div className="flex min-w-0 flex-1 items-center gap-2.5 px-0.5">{body}</div>
+					)}
+					{((Array.isArray(p?.actions) && p.actions.length > 0) || p?.removable) && (
+						<div className="flex shrink-0 items-center gap-1">
+							{Array.isArray(p?.actions) && p.actions.map(action => {
+								const known = isKnownAction(action.act);
+								const label = action.title ?? (action.act ? `${action.act[0]!.toUpperCase()}${action.act.slice(1)}` : t("tsp.unavailableAction"));
+								return (
+									<Button
+										key={action.act}
+										size="sm"
+										variant="ghost"
+										disabled={context.readOnly || !known}
+										title={known ? label : t("tsp.unsupportedAction", { action: action.act })}
+										onClick={() => context.send({ ev: "action", sf: context.sf, id: node.id, act: action.act })}
+									>
+										{label}
+									</Button>
+								);
+							})}
+							{p?.removable && (
+								<Button
+									size="sm"
+									variant="ghost"
+									aria-label={t("tsp.removeAction")}
+									title={t("tsp.removeAction")}
+									className="size-6 px-0"
+									disabled={context.readOnly}
+									onClick={() => context.send({ ev: "action", sf: context.sf, id: node.id, act: TSP_ACTIONS.remove })}
+								>
+									<X aria-hidden className="size-3.5" />
+								</Button>
+							)}
+						</div>
+					)}
+				</div>
+			);
+		}
 		case "web": return <div className="flex items-center gap-3 rounded-sm bg-inset p-card text-fg-muted"><Globe aria-hidden className="size-5 shrink-0" /><span>{node.p?.title ?? node.p?.url}<span className="block text-sm">{t("tsp.mediaUnavailable")}</span></span></div>;
 		case "toast": return <p role="status" className="flex items-start gap-2 text-sm"><Info aria-hidden className="mt-0.5 size-4 shrink-0" /><span>{node.p?.text}{node.p?.sub && <span className="block text-fg-muted">{node.p.sub}</span>}</span></p>;
 		case "rows": case "ansi": return <Fallback node={node} context={context} />;
@@ -288,7 +391,7 @@ export function NodeView({ node, context }: NodeProps) {
 	const click = !Array.isArray(actions) ? actions?.click : undefined;
 	const unsupportedClick = !!click && !isKnownAction(click);
 	const content = <Body node={node} context={childContext} />;
-	const actionable = click && !["button", "buttons", "menu", "list", "picker", "tree", "item", "tool", "agent", "json", "shell"].includes(node.k);
+	const actionable = click && !["button", "buttons", "menu", "list", "picker", "tree", "item", "tool", "agent", "json", "shell", "attachment"].includes(node.k);
 	// omp's working row repeats its Esc hint as a click that interrupts the reply; the app's Stop button does that, so
 	// the hint stays text instead of gaining an unavailable button.
 	if (actionable && unsupportedClick && role === TSP_ROLES.workingStop) return <div data-tsp-kind={node.k} data-tsp-id={node.id} data-tsp-role={node.p?.role} className="min-w-0">{content}</div>;

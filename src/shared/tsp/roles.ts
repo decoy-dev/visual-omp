@@ -74,13 +74,18 @@ export const TSP_ACTIONS = {
 	btwFollowUp: "follow-up", btwSend: "send", btwDiscard: "discard", btwStop: "stop", btwCopy: "copy-answer", btwInject: "inject",
 	context: "status.context", cost: "status.cost", model: "status.model", path: "status.path", usage: "status.usage", tree: "status.tree",
 	unpin: "unpin", follow: "follow",
-	undo: "undo", skip: "skip",
+	undo: "undo", skip: "skip", remove: "remove",
 	shellViz: "shell-viz",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */
 export function isAskFormAction(action: string): boolean {
 	if (action === TSP_ACTIONS.next || action === TSP_ACTIONS.show || action === TSP_ACTIONS.hide) return true;
+	// omp 19.4.1 MCP elicitation forms place explicit Decline and Cancel buttons (`action:<id>`) beside Submit.
+	if (!action.includes("\n") && !action.includes("\r")) {
+		const actionMatch = /^action:[A-Za-z0-9._-]{1,64}$/.exec(action);
+		if (actionMatch !== null && actionMatch[0] === action) return true;
+	}
 	const match = /^edit:(0|[1-9]\d*)$/.exec(action);
 	return match !== null && match[0] === action && Number.isSafeInteger(Number(match[1]));
 }
@@ -225,7 +230,7 @@ export function askFormPresentation(node: TspNode): AskFormPresentation | null {
 		if (!fields) return null;
 		return { view: "fields", body, ...(navigation ? { navigation } : {}) };
 	}
-	if (!bodies.length && navigation?.active === "review" && answers.length === 1 && answers[0]!.k === "kv" && action(TSP_ACTIONS.submit) && action(TSP_ACTIONS.cancel)) {
+	if (!bodies.length && navigation?.active === "review" && answers.length === 1 && answers[0]!.k === "kv" && action(TSP_ACTIONS.submit) && (action(TSP_ACTIONS.cancel) || action("action:cancel"))) {
 		return { view: "review", body: null, navigation };
 	}
 	return null;
@@ -340,6 +345,8 @@ const knownRoles: ReadonlySet<string> = new Set([
 	"omp.tray.acts", "omp.tray.why",
 	"omp.app.live.dot", "omp.app.live.phase", "omp.app.live.transcript", "omp.app.live.wave",
 	"omp.composer.dictation.wave", "omp.composer.model.provider", "omp.schedule", "omp.stop", "omp.usage.session-aiu",
+	// omp 19.4.1 additions: read-file gallery and finished background job status blocks.
+	"omp.reads", "omp.reads.images", "omp.reads.files", "omp.reads.image", "omp.reads.peek", "omp.status-block",
 ]);
 export function isKnownRole(role?: string): boolean {
 	return !role || knownRoles.has(role) || role.startsWith(`${TSP_ROLES.planToc}.`) || isReplicatedRole(role) || isHookDialog(role) || hookPartPrefixes.some(prefix => role === prefix || role.startsWith(`${prefix}.`));

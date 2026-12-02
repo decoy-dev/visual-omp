@@ -58,6 +58,7 @@
 		"dismiss": "Hide note"
 	},
 	"thoughts": "Thinking",
+	"thoughtsFor": "Thought for {{elapsed}}",
 	"activity": { "thinking": "Thinking", "writing": "Writing a reply" },
 	"redactedThinking": "Thinking (hidden by the model)",
 	"workingActivity": "Working… {{elapsed}} · {{activity}}",
