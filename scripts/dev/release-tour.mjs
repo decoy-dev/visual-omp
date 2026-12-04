@@ -6,10 +6,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { fixtureEnvironment, requireFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
-import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
+import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-export const defaultRelease = "0.8.12";
+export const defaultRelease = "0.8.13";
 
 export function tourLayout(chats) {
   if (!chats.length) throw new Error("A release tour needs at least one chat.");
@@ -158,6 +158,8 @@ export async function prepareTour({ root, binary, manifest, signal }) {
   const chats = [];
   for (const chat of manifest.chats) {
     const generated = await generateChat({ root, env, binary, chat, signal });
+    await appendRecordedPrompts(generated.sessionFile, await readTourSession(generated.sessionFile), chat.recordedPrompts);
+    validateRecordedPrompts(await readTourSession(generated.sessionFile), chat.recordedPrompts);
     await appendRecordedTools(generated.sessionFile, await readTourSession(generated.sessionFile), chat.recordedTools);
     validateRecordedTools(await readTourSession(generated.sessionFile), chat.recordedTools);
     await padSession(root, generated.sessionFile, await readTourSession(generated.sessionFile), chat.padBytes);
@@ -169,7 +171,7 @@ export async function prepareTour({ root, binary, manifest, signal }) {
   const seed = join(root, "tour-layout.json");
   await writeFile(seed, JSON.stringify(tourLayout(chats), null, 2) + "\n");
   await writeFile(join(env.VOMP_DEV_PROFILE, "preferences.json"), JSON.stringify({ setupCompleted: true, tourCompleted: true, newUserApproval: "done", livePreview: true, livePreviewOpenOutputs: true, sendCrashReports: false, ...manifest.preferences, ...(isAbsolute(binary) ? { ompPath: binary } : {}) }, null, 2) + "\n");
-  const summary = { release: manifest.version, ompVersion: version, root, seed, binary, updateFeed, pendingUpdate: manifest.updateFixture?.pendingUpdate, chats: chats.map(({ id, title, projectPath, sessionFile, files, tools, questions, recordedTools }) => ({ id, title, projectPath, sessionFile, files, tools, questions, recordedTools })) };
+  const summary = { release: manifest.version, ompVersion: version, root, seed, binary, updateFeed, pendingUpdate: manifest.updateFixture?.pendingUpdate, chats: chats.map(({ id, title, projectPath, sessionFile, files, tools, questions, recordedPrompts, recordedTools }) => ({ id, title, projectPath, sessionFile, files, tools, questions, recordedPrompts, recordedTools })) };
   await writeFile(join(root, "tour.json"), JSON.stringify(summary, null, 2) + "\n");
   return summary;
 }
@@ -195,7 +197,9 @@ async function main() {
       for (const chat of summary.chats) {
         const path = relative(root, await realpath(chat.sessionFile));
         if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error("A tour session is outside its scratch root.");
-        validateRecordedTools(await readTourSession(chat.sessionFile), chat.recordedTools);
+        const sessionEntries = await readTourSession(chat.sessionFile);
+        validateRecordedPrompts(sessionEntries, chat.recordedPrompts);
+        validateRecordedTools(sessionEntries, chat.recordedTools);
       }
       const marker = JSON.parse(await readFile(join(root, "fixture.json"), "utf8"));
       fixture = await startFixture({ root, port: Number(new URL(marker.baseUrl).port), initializeProfile: false });

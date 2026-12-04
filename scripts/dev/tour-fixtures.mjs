@@ -144,6 +144,51 @@ export async function padSession(root, file, entries, bytes) {
   await appendFile(file, JSON.stringify(entry) + "\n");
 }
 
+export async function appendRecordedPrompts(file, entries, recordings) {
+  if (!recordings?.length) return;
+  const template = entries.findLast(entry => entry.message?.role === "assistant").message;
+  let parentId = entries.findLast(entry => entry.id)?.id ?? null;
+  const added = [];
+  const append = (id, message) => {
+    const entry = { type: "message", id, parentId, timestamp: new Date().toISOString(), message };
+    parentId = id;
+    added.push(entry);
+  };
+  for (const [index, recording] of recordings.entries()) {
+    append(`tour-prompt-${index}`, {
+      role: "user",
+      content: recording.content,
+      ...(recording.richText !== undefined ? { richText: recording.richText } : {}),
+      timestamp: Date.now(),
+    });
+    append(`tour-prompt-reply-${index}`, {
+      role: "assistant",
+      content: [{ type: "text", text: recording.reply }],
+      api: template.api,
+      provider: template.provider,
+      model: template.model,
+      usage: template.usage,
+      stopReason: "stop",
+      timestamp: Date.now(),
+    });
+  }
+  await appendFile(file, added.map(entry => JSON.stringify(entry)).join("\n") + "\n");
+}
+
+export function validateRecordedPrompts(entries, recordings) {
+  for (const [index, recording] of (recordings ?? []).entries()) {
+    const userId = `tour-prompt-${index}`;
+    const replyId = `tour-prompt-reply-${index}`;
+    const user = entries.find(entry => entry.id === userId && entry.message?.role === "user")?.message;
+    const reply = entries.find(entry => entry.id === replyId && entry.message?.role === "assistant")?.message;
+    if (!user || JSON.stringify(user.content) !== JSON.stringify(recording.content)
+      || JSON.stringify(user.richText) !== JSON.stringify(recording.richText)
+      || !reply || !reply.content?.some(part => part.type === "text" && part.text === recording.reply)) {
+      throw new Error(`Incomplete recorded tour prompt: ${userId}`);
+    }
+  }
+}
+
 export function validateRecordedTools(entries, recordings) {
   for (const [index, recording] of (recordings ?? []).entries()) {
     const id = `tour-recorded-${index}`;

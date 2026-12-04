@@ -23,13 +23,14 @@ import release084 from "./tours/0.8.4.mjs";
 import release085 from "./tours/0.8.5.mjs";
 import release0810 from "./tours/0.8.10.mjs";
 import release0812 from "./tours/0.8.12.mjs";
+import release0813 from "./tours/0.8.13.mjs";
 import previous from "./tours/0.7.8.mjs";
-import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
+import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "0.8.12");
+  assert.equal(parseArguments([]).release, "0.8.13");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -271,8 +272,8 @@ test("0.8.10 remains available and checks omp 19.3 and 19.4 features plus core r
   assert.equal(tourLayout(release0810.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 5);
 });
 
-test("0.8.12 is the default and covers handoffs, find in chat, scheduled prompts, diff filter, separate copies and omp 19.4.1", async () => {
-  assert.equal(defaultRelease, "0.8.12");
+test("0.8.12 remains available and covers handoffs, find in chat, scheduled prompts, diff filter, separate copies and omp 19.4.1", async () => {
+  assert.notEqual(defaultRelease, "0.8.12");
   assert.equal(release0812.version, "0.8.12");
   assert.deepEqual(release0812.config, { compaction: { keepRecentTokens: 1 }, display: { shellVisualization: true } });
   assert.deepEqual(release0812.updateFixture, { ompUpdate: false });
@@ -300,6 +301,51 @@ test("0.8.12 is the default and covers handoffs, find in chat, scheduled prompts
   assert.ok(release0812.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
   assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release0812.chats.flatMap(chat => chat.recordedTools ?? []))));
   assert.equal(tourLayout(release0812.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 6);
+});
+
+test("0.8.13 is the default and covers omp 19.4.2-19.4.4 structured prompts, incomplete bash warnings and slash commands", async t => {
+  assert.equal(defaultRelease, "0.8.13");
+  assert.equal(release0813.version, "0.8.13");
+  assert.deepEqual(release0813.config, { display: { shellVisualization: true } });
+  assert.deepEqual(release0813.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release0813.chats.map(chat => chat.id), [
+    "structured-rich-text",
+    "incomplete-bash-output",
+    "commands-and-omp-19-4-4",
+  ]);
+  const byId = Object.fromEntries(release0813.chats.map(chat => [chat.id, chat]));
+  assert.equal(byId["structured-rich-text"].recordedPrompts.length, 1);
+  assert.deepEqual(byId["structured-rich-text"].files, ["rich-text-checks.md"]);
+  assert.match(byId["structured-rich-text"].setup, /@s:stripe_key.*Secret #2.*Fallback Docs.*raw_masked_sentinel_999.*sk_live_hidden_tour/s);
+  assert.match(byId["structured-rich-text"].prompts[0], /rich-text-checks\.md.*Copy message/s);
+  // Keep literal Find search tokens out of prompts[0] so Find in chat only tests the recorded richText bubble.
+  for (const token of ["@s:stripe_key", "Secret #2", "Image #4", "Video #1", "Claude Opus", "/skill:deploy", "Fallback Docs", "nested pasted note", "raw_masked_sentinel_999", "$$IMG4$$", "ephemeral_internal_id", "sk_live_hidden_tour"]) {
+    assert.ok(!byId["structured-rich-text"].prompts[0].includes(token), `prompts[0] should not contain Find token ${token}`);
+  }
+  assert.deepEqual(byId["incomplete-bash-output"].recordedTools.map(tool => [tool.name, tool.result.details.exitCode, tool.result.details.outputIncomplete]), [
+    ["bash", 0, true],
+    ["bash", 1, true],
+    ["bash", 0, true],
+  ]);
+  assert.match(byId["commands-and-omp-19-4-4"].prompts[0], /\/sampling.*\/secrets.*\/model \[model\].*\/switch.*\/slow \[on\|off\].*\/session unpin.*19\.4\.4/s);
+  assert.doesNotMatch(byId["commands-and-omp-19-4-4"].prompts[0], /\bsurface\b/i);
+  assert.ok(release0813.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release0813.chats.flatMap(chat => [...(chat.recordedPrompts ?? []), ...(chat.recordedTools ?? [])]))));
+  assert.equal(tourLayout(release0813.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 3);
+
+  const root = await mkdtemp(join(tmpdir(), "vomp-tour-prompts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionFile = join(root, "session.jsonl");
+  const baseEntries = [
+    { type: "session", id: "s1", timestamp: "2026-12-04T00:00:00Z", cwd: root },
+    { type: "message", id: "u0", parentId: null, timestamp: "2026-12-04T00:00:01Z", message: { role: "user", content: "fixture notes", timestamp: 1 } },
+    { type: "message", id: "a0", parentId: "u0", timestamp: "2026-12-04T00:00:02Z", message: { role: "assistant", content: [{ type: "text", text: "ok" }], api: "fixture", provider: "fixture", model: "preview", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } }, stopReason: "stop", timestamp: 2 } },
+  ];
+  await writeFile(sessionFile, baseEntries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
+  await appendRecordedPrompts(sessionFile, baseEntries, byId["structured-rich-text"].recordedPrompts);
+  const updated = await readTourSession(sessionFile);
+  validateRecordedPrompts(updated, byId["structured-rich-text"].recordedPrompts);
+  assert.throws(() => validateRecordedPrompts(baseEntries, byId["structured-rich-text"].recordedPrompts), /Incomplete recorded tour prompt/);
 });
 
 test("the small 0.7.10 tour covers XDG discovery and states the room-replacement evidence limit", () => {
