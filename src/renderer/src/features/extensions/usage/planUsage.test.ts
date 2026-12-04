@@ -546,6 +546,13 @@ describe("providerSummary", () => {
 	it("names omp 19.3/19.4 providers and preserves Copilot AI Credits rows", () => {
 		expect(providerName("kimi-code-global")).toBe("Kimi Global");
 		expect(providerName("arkanecloud")).toBe("ArkaneCloud");
+		expect(providerName("umans")).toBe("Umans AI");
+		expect(providerName("opencode-zen")).toBe("OpenCode Console");
+		expect(providerName("opencode-go")).toBe("OpenCode Go");
+		expect(providerName("minimax")).toBe("MiniMax");
+		expect(providerName("minimax-cn")).toBe("MiniMax CN");
+		expect(providerName("minimax-code")).toBe("MiniMax");
+		expect(providerName("minimax-code-cn")).toBe("MiniMax CN");
 		const providers = planLimits(
 			snapshot([
 				report("github-copilot", [

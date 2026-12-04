@@ -184,12 +184,17 @@ function bashSummary(call: ToolCallView, status: ToolStatus): FriendlySummary {
 	const command = firstLine(str(call.args.command) ?? "");
 	const details = detailsRecord(call.result);
 	const exitCode = num(details?.exitCode);
+	const outputIncomplete = details?.outputIncomplete === true;
 	if (status === "running") return { key: "bash.running", values: { command }, status };
 	if (details && isRecord(details.async)) return { key: "bash.background", values: { command }, status };
 	if (status === "error" || (exitCode !== null && exitCode !== 0)) {
-		return { key: "bash.failed", values: { command, code: exitCode ?? 1 }, status: "error" };
+		return {
+			key: outputIncomplete ? "bash.failedIncomplete" : "bash.failed",
+			values: { command, code: exitCode ?? 1 },
+			status: "error",
+		};
 	}
-	return { key: "bash.passed", values: { command }, status };
+	return { key: outputIncomplete ? "bash.incomplete" : "bash.passed", values: { command }, status };
 }
 
 function taskSummary(call: ToolCallView, status: ToolStatus): FriendlySummary {

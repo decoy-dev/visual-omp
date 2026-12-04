@@ -105,4 +105,14 @@ describe("tool card result status", () => {
 		await renderStatus({ summary: { key: "bash.passed", values: { command: "npm test" }, status: "ok" } });
 		expect(status()).toBe("neutral");
 	});
+
+	it("shows output incomplete on a collapsed exit-0 bash card before expansion", async () => {
+		await renderStatus({
+			result: { content: [{ type: "text", text: "partial output" }], details: { exitCode: 0, outputIncomplete: true }, isError: false },
+		});
+		const toggle = element.querySelector<HTMLButtonElement>("button[aria-expanded]");
+		expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+		expect(toggle?.textContent).toContain("Ran npm test (output incomplete)");
+		expect(status()).toBe("ok");
+	});
 });

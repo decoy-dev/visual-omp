@@ -4,6 +4,26 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+visual-omp adds support for omp 19.4.2 through 19.4.4, including structured user prompt atoms, incomplete shell output warnings and updated slash commands and provider names. It supports omp 18.15.0 through 19.4.4.
+
+### Highlights
+
+- **Improved:** **Structured user prompts and incomplete output warnings.** Chat transcripts and Find in chat render omp 19.4.2+ secret, media, paste, model, skill and mention chips without revealing secret values, and bash tool cards warn when shell output was lost before completion.
+- **Changed:** **Support updated for omp 19.4.4.** Built-in slash command completion, Usage & limits provider names, vendored wire and TSP handling and the in-app omp update ceiling now cover omp 19.4.2 through 19.4.4 while keeping compatibility back to omp 18.15.0.
+
+### Detailed changes
+
+#### Improved
+
+- Chat transcripts render structured `UserMessage.richText` parts from omp 19.4.2+, showing named and ephemeral secret chips, image and video references, expanded pasted text, models, skills and mentions safely while keeping copy and Find in chat aligned.
+- Bash tool cards mark incomplete output in collapsed summaries and show an **Output incomplete** warning badge when expanded whenever omp 19.4.3+ sets `details.outputIncomplete`, including when output is folded into a nested tool command.
+- Built-in slash command completion includes `/sampling` (`19.4.2+`), `/secrets` (`19.4.2+`), `/model [model]` (`19.4.2+`), `/switch` `:speed` support (`19.4.2+`), `/slow [on|off]` (`19.4.2+`) and `/session unpin` (`19.4.3+`), filtered by the installed omp version.
+- Usage & limits reflects omp 19.4.3 and 19.4.4 provider names (**OpenCode Console**, **Umans AI** and **MiniMax CN**).
+
+#### Changed
+
+- Raised the supported in-app omp update ceiling (`MAX_SUPPORTED_OMP_VERSION`) to `19.4.4`, updated vendored wire and TSP contracts (`richText`, `chatPart`, span `fg`/`hovercard`/`from`/`to`, editor atom decorations and windowed picker ranges), and guarded read-only command reports and settled command panels so hovercard, linked-mark and status-mark overlays stay in the omp screen.
+
 ## [0.8.12] - 2026-12-02
 
 visual-omp 0.8.12 adds one-click chat handoffs, transcript-aware Find in chat, scheduled prompt visibility and close guards, a focused diff filter with preferred code editor support, separate-copy management, and omp 19.4.1 support. It supports omp 18.15.0 through 19.4.1.

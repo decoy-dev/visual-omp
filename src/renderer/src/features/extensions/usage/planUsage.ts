@@ -57,14 +57,18 @@ const PROVIDER_NAMES: Record<string, string> = {
 	"google-antigravity": "Antigravity",
 	cursor: "Cursor",
 	zai: "Z.ai",
+	minimax: "MiniMax",
+	"minimax-cn": "MiniMax CN",
 	"minimax-code": "MiniMax",
+	"minimax-code-cn": "MiniMax CN",
 	"xai-oauth": "Grok",
 	"alibaba-token-plan": "Alibaba",
 	"opencode-go": "OpenCode Go",
+	"opencode-zen": "OpenCode Console",
 	"ollama-cloud": "Ollama Cloud",
 	ollama: "Ollama",
 	synthetic: "Synthetic",
-	umans: "Umans",
+	umans: "Umans AI",
 };
 
 /** Short product name of a model provider; unknown ids are title-cased the way `omp usage` prints them. */

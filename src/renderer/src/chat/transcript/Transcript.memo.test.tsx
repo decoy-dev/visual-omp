@@ -209,4 +209,49 @@ describe('in-place form departure', () => {
 		expect(log.scrollTop).toBe(400);
 		expect(write).not.toHaveBeenCalled();
 	});
+
+	it('copies sanitized richText chip labels from UserMessage instead of raw message.content', async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+		try {
+			const richEntries: readonly SessionEntry[] = [
+				{
+					type: 'message',
+					id: 'user-rich-copy',
+					parentId: null,
+					timestamp: new Date(1000).toISOString(),
+					message: {
+						role: 'user',
+						content: 'raw_unmasked_secret_123 $$IMG4$$',
+						richText: [
+							'Use ',
+							{ type: 'secret', id: 'stripe_key', n: 1 },
+							' and ',
+							{ type: 'secret', id: 'hidden_ephemeral', n: 2, ephemeral: true, ref: 'sk_live_999' },
+							' with ',
+							{ type: 'image', n: 1, ref: 4 },
+							' and ',
+							{ type: 'paste', n: 1, content: 'pasted text' },
+						],
+						timestamp: 1000,
+					},
+				},
+			];
+			await act(async () => root.render(createElement(MotionProvider, null, createElement(TooltipProvider, null, createElement(TranscriptBody, {
+				scope: { tabId: 'copy-rich', projectPath: '/repo' },
+				entries: richEntries,
+				mode: 'normal',
+				ready: true,
+				identity: 'copy-rich',
+			})))));
+			const copyButton = container.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]');
+			expect(copyButton).not.toBeNull();
+			await act(async () => { copyButton!.click(); });
+			expect(writeText).toHaveBeenCalledWith('Use @s:stripe_key and Secret #2 with Image #4 and pasted text');
+		} finally {
+			if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
+			else Reflect.deleteProperty(navigator, 'clipboard');
+		}
+	});
 });

@@ -38,17 +38,84 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 	it("offers each command only to the omp versions that have it", () => {
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "commit")).toMatchObject({ description: "Commit only the changes this agent and its subagents made", hint: "[instructions]" });
 		const offered = (name: string, version: string | null) => builtinCommandsFor(version).some(entry => entry.name === name);
-		// omp 18.17.0 added /unpin, 18.20.1 added /commit, 19.3.0 added /ultrafast, 19.4.0 added /schedule; 18.20.3 removed /seance.
+		// omp 18.17.0 added /unpin, 18.20.1 added /commit, 19.3.0 added /ultrafast, 19.4.0 added /schedule,
+		// 19.4.2 added /sampling and /secrets; 18.20.3 removed /seance.
 		expect([offered("unpin", "18.16.9"), offered("unpin", "18.17.0")]).toEqual([false, true]);
 		expect([offered("commit", "18.15.0"), offered("commit", "18.20.0"), offered("commit", "18.20.1")]).toEqual([false, false, true]);
 		expect([offered("ultrafast", "19.2.1"), offered("ultrafast", "19.3.0"), offered("ultrafast", "19.4.0")]).toEqual([false, true, true]);
 		expect([offered("schedule", "19.2.1"), offered("schedule", "19.3.0"), offered("schedule", "19.4.0")]).toEqual([false, false, true]);
+		expect([offered("sampling", "19.4.0"), offered("sampling", "19.4.1"), offered("sampling", "19.4.2"), offered("sampling", "19.4.4")]).toEqual([false, false, true, true]);
+		expect([offered("secrets", "19.4.0"), offered("secrets", "19.4.1"), offered("secrets", "19.4.2"), offered("secrets", "19.4.4")]).toEqual([false, false, true, true]);
 		expect([offered("seance", "18.15.0"), offered("seance", "18.20.2"), offered("seance", "18.20.3"), offered("seance", "18.22.0")]).toEqual([true, true, false, false]);
 		// A version omp did not report keeps the whole catalog.
 		expect(builtinCommandsFor(null)).toEqual(OMP_BUILTIN_COMMANDS);
-		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
-		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
+		expect(builtinCommandsFor("19.4.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
+		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+	});
+	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
+		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
+		expect(names.indexOf("sampling")).toBe(names.indexOf("modelpreset") + 1);
+		expect(names.indexOf("effort")).toBe(names.indexOf("sampling") + 1);
+		expect(names.indexOf("secrets")).toBe(names.indexOf("open") + 1);
+		expect(names.indexOf("schedule")).toBe(names.indexOf("secrets") + 1);
+
+		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "sampling")).toMatchObject({
+			description: "Show or set sampling overrides for this session (provider support varies)",
+			hint: "[parameter] [value|default]",
+			subcommands: [
+				{ name: "temperature", description: "a finite non-negative number", usage: "[value|default]" },
+				{ name: "top_p", description: "a number from 0 to 1", usage: "[value|default]" },
+				{ name: "top_k", description: "a non-negative integer", usage: "[value|default]" },
+			],
+		});
+		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "secrets")).toMatchObject({
+			description: "Manage saved and session secrets (list, add, rm)",
+			hint: "[list|add|rm]",
+			subcommands: [
+				{ name: "list", description: "List saved and session-only secrets", usage: null },
+				{ name: "add", description: "Save a secret using hidden input", usage: null },
+				{ name: "rm", description: "Remove a saved secret", usage: null },
+			],
+		});
+		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "switch")).toMatchObject({
+			description: "Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level, :speed",
+			hint: "[model]",
+		});
+
+		const findIn = (version: string | null, name: string) => builtinCommandsFor(version).find(entry => entry.name === name)!;
+
+		for (const version of ["18.22.0", "19.3.0", "19.4.0", "19.4.1"]) {
+			expect(findIn(version, "model").hint).toBeNull();
+			expect(findIn(version, "switch").description).toBe("Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level");
+			expect(findIn(version, "slow").hint).toBe("[on|off|status]");
+			expect(findIn(version, "slow").subcommands.map(sub => sub.name)).toEqual(["on", "off", "status"]);
+		}
+		for (const version of ["19.4.2", "19.4.3", "19.4.4", null]) {
+			expect(findIn(version, "model").hint).toBe("[model]");
+			expect(findIn(version, "switch").description).toBe("Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level, :speed");
+			expect(findIn(version, "slow").hint).toBe("[on|off]");
+			expect(findIn(version, "slow").subcommands.map(sub => sub.name)).toEqual(["on", "off"]);
+		}
+
+		for (const version of ["18.22.0", "19.3.0", "19.4.0", "19.4.1", "19.4.2"]) {
+			expect(findIn(version, "session").hint).toBe("[info|delete|pin [account]]");
+			expect(findIn(version, "session").subcommands.map(sub => sub.name)).toEqual(["info", "delete", "pin"]);
+		}
+		for (const version of ["19.4.3", "19.4.4", null]) {
+			const session = findIn(version, "session");
+			expect(session.hint).toBe("[info|delete|pin [account]|unpin]");
+			expect(session.subcommands.map(sub => sub.name)).toEqual(["info", "delete", "pin", "unpin"]);
+			expect(session.subcommands.find(sub => sub.name === "unpin")).toEqual({
+				name: "unpin",
+				description: "Unpin the current provider's account so it is selected automatically again",
+				usage: null,
+			});
+		}
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
 		const fast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "fast")!;

@@ -3,8 +3,9 @@
  * collapsed tool groups, tool arguments/output and thinking blocks). Pure, so matching and reveal resolution are
  * tested directly.
  */
-import type { SessionEntry, ToolResultMessage } from "@oh-my-pi/pi-wire";
+import type { SessionEntry, ToolResultMessage, UserMessage } from "@oh-my-pi/pi-wire";
 import { modelSetupVisible } from "../../collab/lib/modelFallback";
+import { isRecord } from "../../tool-render/util";
 import { isReplyWrite } from "../friendly";
 import { contentText, noticeVisible, parseNotice } from "./notices";
 import { isExecutionMessage } from "./RunRow";
@@ -37,6 +38,170 @@ export interface FindRevealTarget {
 }
 
 const MAX_ARG_CHARS = 65_536;
+const MAX_RICH_TEXT_LIST_DEPTH = 32;
+/** Maximum nested paste expansion depth for structured user prompt richText (omp 19.4.2+). */
+export const MAX_PASTE_DEPTH = 8;
+
+export type NormalizedRichTextPart =
+	| { kind: "text"; text: string }
+	| { kind: "secret"; label: string }
+	| { kind: "image"; label: string; title?: string }
+	| { kind: "video"; label: string; title?: string }
+	| { kind: "paste"; fallbackLabel: string; content: unknown }
+	| { kind: "model"; label: string; title?: string }
+	| { kind: "skill"; label: string }
+	| { kind: "mention"; label: string; title?: string };
+
+function nonEmptyString(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function finiteNonNegative(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function formatRichTextDims(dims: unknown): string | undefined {
+	if (!isRecord(dims)) return undefined;
+	const { w, h } = dims;
+	if (typeof w !== "number" || !Number.isFinite(w) || w <= 0) return undefined;
+	if (typeof h !== "number" || !Number.isFinite(h) || h <= 0) return undefined;
+	return `${w}x${h}`;
+}
+
+/**
+ * Flatten nested `RichText` lists without expanding `paste` atoms, guarding against malformed JSONL
+ * inputs, deep list nesting and cyclic array references.
+ */
+export function safeFlattenRichText(input: unknown): unknown[] {
+	const parts: unknown[] = [];
+	const seen = new WeakSet<object>();
+	function append(value: unknown, listDepth: number): void {
+		if (value === null || value === undefined) return;
+		if (typeof value === "string") {
+			if (!value) return;
+			const last = parts[parts.length - 1];
+			if (typeof last === "string") parts[parts.length - 1] = last + value;
+			else parts.push(value);
+			return;
+		}
+		if (Array.isArray(value)) {
+			if (listDepth >= MAX_RICH_TEXT_LIST_DEPTH || seen.has(value)) return;
+			seen.add(value);
+			for (const item of value) append(item, listDepth + 1);
+			seen.delete(value);
+			return;
+		}
+		if (typeof value === "object") parts.push(value);
+	}
+	append(input, 0);
+	return parts;
+}
+
+/** Normalize one `RichTextPart` into a safe display descriptor; returns null for unknown or malformed parts. */
+export function normalizeRichTextPart(part: unknown): NormalizedRichTextPart | null {
+	if (typeof part === "string") return part.length > 0 ? { kind: "text", text: part } : null;
+	if (!isRecord(part)) return null;
+	switch (part.type) {
+		case "md":
+			return typeof part.data === "string" && part.data.length > 0 ? { kind: "text", text: part.data } : null;
+		case "secret": {
+			const id = nonEmptyString(part.id);
+			const n = finiteNonNegative(part.n) ?? 1;
+			return { kind: "secret", label: part.ephemeral === true || !id ? `Secret #${n}` : `@s:${id}` };
+		}
+		case "image": {
+			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);
+			return { kind: "image", label: n !== null ? `Image #${n}` : "Image", title: formatRichTextDims(part.dims) };
+		}
+		case "video": {
+			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);
+			return { kind: "video", label: n !== null ? `Video #${n}` : "Video", title: formatRichTextDims(part.dims) };
+		}
+		case "paste": {
+			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);
+			return { kind: "paste", fallbackLabel: n !== null ? `Paste #${n}` : "Paste", content: part.content };
+		}
+		case "model": {
+			const name = nonEmptyString(part.name);
+			const selector = nonEmptyString(part.selector);
+			const display = name ?? selector;
+			if (!display) return null;
+			return { kind: "model", label: `^${display}`, title: selector && selector !== display ? selector : undefined };
+		}
+		case "skill": {
+			const name = nonEmptyString(part.name);
+			return name ? { kind: "skill", label: `/skill:${name}` } : null;
+		}
+		case "mention": {
+			const label = nonEmptyString(part.label);
+			const fallbackLabel = nonEmptyString(part.fallbackLabel);
+			const url = nonEmptyString(part.url);
+			const display = label ?? fallbackLabel ?? url;
+			if (!display) return null;
+			return { kind: "mention", label: display, title: url && url !== display ? url : undefined };
+		}
+		default:
+			return null;
+	}
+}
+
+/** True when `richText` is an array carrying at least one recognized structured atom. */
+export function hasRichTextAtom(richText: unknown): richText is readonly unknown[] {
+	if (!Array.isArray(richText) || richText.length === 0) return false;
+	for (const raw of safeFlattenRichText(richText)) {
+		const part = normalizeRichTextPart(raw);
+		if (part !== null && part.kind !== "text") return true;
+	}
+	return false;
+}
+
+function collectRichTextVisible(input: unknown, depth: number): { text: string; hasVisible: boolean } {
+	let text = "";
+	let hasVisible = false;
+	for (const raw of safeFlattenRichText(input)) {
+		const part = normalizeRichTextPart(raw);
+		if (!part) continue;
+		switch (part.kind) {
+			case "text":
+				text += part.text;
+				if (part.text.trim().length > 0) hasVisible = true;
+				break;
+			case "paste": {
+				if (depth < MAX_PASTE_DEPTH) {
+					const inner = collectRichTextVisible(part.content, depth + 1);
+					if (inner.hasVisible) {
+						text += inner.text;
+						hasVisible = true;
+						break;
+					}
+				}
+				text += part.fallbackLabel;
+				hasVisible = true;
+				break;
+			}
+			default:
+				text += part.label;
+				hasVisible = true;
+				break;
+		}
+	}
+	return { text, hasVisible };
+}
+
+/** Rendered prompt text shared by Find in chat and message Copy so secret/chip masking stays aligned. */
+export function userPromptVisibleText(content: UserMessage["content"], richText: unknown): string {
+	const plain = contentText(content);
+	if (!hasRichTextAtom(richText)) return plain;
+	const visible = collectRichTextVisible(richText, 0).text;
+	return visible || plain;
+}
+
+/** Searchable prompt text matching the rendered bubble without falling back to raw masked content. */
+export function userPromptSearchText(content: UserMessage["content"], richText: unknown): string {
+	return userPromptVisibleText(content, richText);
+}
 
 /** Collect printable strings from tool arguments while skipping structured binary/blob fields. */
 function collectArgText(value: unknown, parts: string[], budget: { left: number }, depth = 0): void {
@@ -120,7 +285,7 @@ export function findTranscriptMatches(
 				if (message.role === "user") {
 					seenUser = true;
 					if (filter === "tools") break;
-					const text = contentText(message.content);
+					const text = userPromptSearchText(message.content, message.richText);
 					if (!needle || containsQuery(text, needle)) {
 						matches.push({ id: `${entry.id}:prompt`, entryId: entry.id, entryIndex, kind: "prompt" });
 					}

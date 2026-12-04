@@ -1,5 +1,7 @@
-import type { TspNode, TspText } from "../tsp";
+import type { TspNode, TspSpan, TspText } from "../tsp";
 import { TSP_ROLES } from "./roles";
+
+const hasInteractiveSpan = (value: TspText | undefined): boolean => Array.isArray(value) && value.some((span: TspSpan) => Boolean(span.href || span.hovercard || span.status));
 
 /** Plain panel copy omits font icons and keyboard-only dismissal hints. */
 export function panelText(node: TspNode): string {
@@ -23,9 +25,10 @@ export function settledCommandPanel(node: TspNode): SettledCommandPanel | null {
 	if (node.k !== "col" || node.p?.hidden || role !== TSP_ROLES.cleanse && role !== TSP_ROLES.omfg) return null;
 	const supported = (child: TspNode): boolean => child.p?.hidden === true || !child.p?.actions && !child.p?.href && !child.p?.hovercard
 		&& ["col", "row", "text", "md", "kbd", "icon", "spacer", "rule"].includes(child.k)
-		&& !(child.k === "text" && child.p?.spans?.some(span => span.href))
-		&& !(child.k === "rule" && Array.isArray(child.p?.label) && child.p.label.some(span => span.href))
-		&& !(child.k === "md" && child.p?.stream) && (child.c?.every(supported) ?? true);
+		&& !(child.k === "text" && hasInteractiveSpan(child.p?.spans))
+		&& !(child.k === "rule" && hasInteractiveSpan(child.p?.label))
+		&& !(child.k === "md" && (child.p?.stream || hasInteractiveSpan(child.p?.marks)))
+		&& (child.c?.every(supported) ?? true);
 	if (!supported(node)) return null;
 	const head = node.c?.find(child => child.p?.role === TSP_ROLES.sheetHead);
 	const footer = node.c?.at(-1);

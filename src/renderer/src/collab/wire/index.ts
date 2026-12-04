@@ -11,6 +11,8 @@
  * JSON boundary and every `switch` keeps a tolerant `default:` branch.
  */
 
+import type { RichTextPart } from "@shared/rich-text";
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Content blocks
 // ═══════════════════════════════════════════════════════════════════════════
@@ -77,6 +79,8 @@ export interface WireUsage {
 export interface UserMessage {
 	role: "user";
 	content: string | (TextContent | ImageContent)[];
+	/** Structured prompt parts for display and replay (omp 19.4.2+). */
+	richText?: readonly RichTextPart[];
 	/** True if the message was injected by the system (e.g. auto-continue). */
 	synthetic?: boolean;
 	/** Unix timestamp in milliseconds. */

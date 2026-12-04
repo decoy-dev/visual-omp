@@ -143,3 +143,61 @@ describe("omp 19.1 nested bash toolCommands", () => {
 		expect(html).toContain("ls-output-sentinel.txt");
 	});
 });
+
+describe("bash outputIncomplete badge", () => {
+	it("shows a warn badge when details.outputIncomplete is true, including with long output", () => {
+		const longText = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n");
+		const html = renderDetails({ exitCode: 0, outputIncomplete: true }, longText);
+		expect(html).toContain("tv-badge--warn");
+		expect(html).toContain("Output incomplete");
+		expect(html).toContain("Show 13 more lines");
+	});
+
+	it("keeps the Output incomplete badge visible when sole specialized toolCommands suppress outer bash text", () => {
+		const html = renderToStaticMarkup(createElement(bashRenderer.Body!, {
+			name: "bash",
+			args: { command: "generate_image --subject owl" },
+			result: {
+				content: [
+					{ type: "text", text: "suppressed-outer-sentinel" },
+					{ type: "image", mimeType: "image/png", data: "AAAA" },
+				],
+				details: {
+					exitCode: 0,
+					outputIncomplete: true,
+					toolCommands: [{ tool: "generate_image", mode: "execute", exitCode: 0, args: { subject: "owl" }, inner: { imagePaths: ["/tmp/owl.png"], imageCount: 1 } }],
+				},
+			},
+			running: false,
+		}));
+		expect(html).not.toContain("suppressed-outer-sentinel");
+		expect(html).toContain("tv-badge--warn");
+		expect(html).toContain("Output incomplete");
+	});
+
+	it("shows the Output incomplete warn badge in bash Summary as well as Body", () => {
+		const summaryHtml = renderToStaticMarkup(createElement(bashRenderer.Summary, {
+			name: "bash",
+			args: { command: "npm test" },
+			result: { content: [], details: { exitCode: 0, outputIncomplete: true } },
+			running: false,
+		}));
+		expect(summaryHtml).toContain("npm test");
+		expect(summaryHtml).toContain("tv-badge--warn");
+		expect(summaryHtml).toContain("Output incomplete");
+	});
+
+	it.each([
+		undefined,
+		{},
+		{ outputIncomplete: false },
+		{ outputIncomplete: "true" },
+		{ outputIncomplete: 1 },
+		{ outputIncomplete: null },
+		{ outputIncomplete: {} },
+	])("omits the Output incomplete badge when outputIncomplete is not strictly true (%j)", details => {
+		const html = renderDetails(details);
+		expect(html).not.toContain("Output incomplete");
+		expect(html).not.toContain("tv-badge--warn");
+	});
+});

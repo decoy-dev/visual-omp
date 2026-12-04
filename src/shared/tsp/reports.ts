@@ -1,13 +1,14 @@
-import type { TspNode, TspText } from "../tsp";
+import type { TspNode, TspSpan, TspText } from "../tsp";
 import { TSP_ROLES } from "./roles";
 
 const plain = (value: TspText | undefined): string => typeof value === "string" ? value : value?.filter(span => !span.s?.split(" ").some(token => token === "hide" || token === "icon")).map(span => span.t).join("") ?? "";
+const hasInteractiveSpan = (value: TspText | undefined): boolean => Array.isArray(value) && value.some((span: TspSpan) => Boolean(span.href || span.hovercard || span.status));
 export interface CommandReport { title: string; lines: string[]; markdown: boolean; close: { id: string; act: "close" } }
 
 /** Only read-only text and its one declared Close action can transfer to a Result row. */
 export function commandReport(node: TspNode): CommandReport | null {
 	if (node.k !== "overlay" || node.p?.role !== TSP_ROLES.report || node.p.hidden) return null;
-	if (Array.isArray(node.p.head) && node.p.head.some(span => span.href)) return null;
+	if (hasInteractiveSpan(node.p.head)) return null;
 	const title = plain(node.p.head);
 	const bodies: TspNode[] = [];
 	const closes: string[] = [];
@@ -30,8 +31,10 @@ export function commandReport(node: TspNode): CommandReport | null {
 		else if (current.k === "md") own = current.p?.text ?? "";
 		else if (current.k === "rule") own = plain(current.p?.label);
 		if (own && !inBody && !body) return null;
-		if (current.k === "text" && current.p?.spans?.some(span => span.href)) return null;
-		if (current.k === "rule" && Array.isArray(current.p?.label) && current.p.label.some(span => span.href)) return null;
+		if (current.k === "overlay" && hasInteractiveSpan(current.p?.head)) return null;
+		if (current.k === "text" && hasInteractiveSpan(current.p?.spans)) return null;
+		if (current.k === "rule" && hasInteractiveSpan(current.p?.label)) return null;
+		if (current.k === "md" && hasInteractiveSpan(current.p?.marks)) return null;
 		if (own && (inBody || body)) {
 			if (current.k === "md") hasMarkdown = true;
 			else hasPlainText = true;

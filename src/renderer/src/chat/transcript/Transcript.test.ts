@@ -2,7 +2,7 @@ import { createElement } from "react";
 import type * as ReactModule from "react";
 import type * as PaceModule from "./pace";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
-import type { AssistantMessage, SessionEntry } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, RichTextPart, SessionEntry } from "@oh-my-pi/pi-wire";
 import type { FileRef } from "@shared/contracts/fileRefs";
 import type { ReplyRefs } from "./fileRefs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -370,4 +370,161 @@ it("shows thinking duration when omp 19.4.1+ stamps duration on a thinking block
 	expect(html).toContain("Thought for 4.2s");
 	expect(html).toContain(">Thinking<");
 	expect(html).toContain("Thinking (hidden by the model)");
+});
+
+describe("structured user richText (omp 19.4.2+)", () => {
+	function renderUser(content: string | ({ type: "text"; text: string } | { type: "image"; mimeType: string; data: string })[], richText?: unknown): string {
+		const entries: SessionEntry[] = [
+			{
+				type: "message",
+				id: "u-rich",
+				parentId: null,
+				timestamp: "2026-12-04T12:00:00Z",
+				message: {
+					role: "user",
+					content,
+					...(richText !== undefined ? { richText: richText as readonly RichTextPart[] } : {}),
+					timestamp: 1000,
+				},
+			},
+		];
+		return renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "rich", projectPath: "/repo" },
+			entries,
+			mode: "normal",
+			ready: true,
+			identity: "rich",
+		}));
+	}
+
+	it("renders secret, image, video, nested paste, model, skill and mention atoms safely", () => {
+		const richText = [
+			"Run with ",
+			{ type: "secret", id: "stripe_key", n: 1 },
+			" and ",
+			{ type: "secret", id: "hidden_ephemeral_id", n: 2, ephemeral: true, ref: "sk_live_secret_value" },
+			" and ",
+			{ type: "secret", id: "", ephemeral: true },
+			" ",
+			{ type: "image", n: 1, ref: 4, dims: { w: 1280, h: 720 } },
+			" ",
+			{ type: "image", n: 2, dims: { w: 0, h: -5 } },
+			" ",
+			{ type: "video", n: 1, ref: 3, dims: { w: 1920, h: 1080 } },
+			" ",
+			{ type: "paste", n: 1, content: ["Outer ", { type: "paste", n: 2, content: "inner @src/app.ts" }] },
+			" ",
+			{ type: "paste", n: 5, content: "   " },
+			" ",
+			{ type: "model", name: "Claude Opus", selector: "anthropic/claude-opus" },
+			" ",
+			{ type: "model", name: "", selector: "openai/gpt-5" },
+			" ",
+			{ type: "skill", name: "deploy" },
+			" ",
+			{ type: "mention", url: "https://example.com/pr/9", category: "web", label: "PR #9" },
+			" ",
+			{ type: "mention", url: "https://example.com/raw", category: "web", label: "" },
+			" ",
+			{ type: "mention", url: "https://example.com/fallback-doc", category: "web", label: "  ", fallbackLabel: "Fallback Doc" },
+			{ type: "md", data: " and #112233" },
+		];
+		const html = renderUser("plain fallback", richText);
+		expect(html).toContain("@s:stripe_key");
+		expect(html).toContain("bg-warn/15");
+		expect(html).toContain("Secret #2");
+		expect(html).toContain("Secret #1");
+		expect(html).not.toContain("hidden_ephemeral_id");
+		expect(html).not.toContain("sk_live_secret_value");
+		expect(html).toContain('title="1280x720"');
+		expect(html).toContain("Image #4");
+		expect(html).toContain("Image #2");
+		expect(html).not.toContain('title="0x-5"');
+		expect(html).toContain('title="1920x1080"');
+		expect(html).toContain("Video #3");
+		expect(html).toContain("Outer ");
+		expect(html).toContain("@src/app.ts");
+		expect(html).toContain("Paste #5");
+		expect(html).toContain('title="anthropic/claude-opus"');
+		expect(html).toContain("^Claude Opus");
+		expect(html).toContain("^openai/gpt-5");
+		expect(html).not.toContain('title="openai/gpt-5"');
+		expect(html).toContain("/skill:deploy");
+		expect(html).toContain('title="https://example.com/pr/9"');
+		expect(html).toContain("PR #9");
+		expect(html).toContain("https://example.com/raw");
+		expect(html).not.toContain('title="https://example.com/raw"');
+		expect(html).toContain('title="https://example.com/fallback-doc"');
+		expect(html).toContain("Fallback Doc");
+		expect(html).toContain('title="#112233"');
+	});
+
+	it("escapes special HTML characters inside atom labels without raw HTML injection", () => {
+		const html = renderUser("fallback", [
+			{ type: "secret", id: "<script>alert(1)</script>" },
+			{ type: "skill", name: "<b>bad</b>" },
+			{ type: "mention", url: "https://example.com", category: "web", label: "<img onerror=1>" },
+		]);
+		expect(html).toContain("@s:&lt;script&gt;alert(1)&lt;/script&gt;");
+		expect(html).toContain("/skill:&lt;b&gt;bad&lt;/b&gt;");
+		expect(html).toContain("&lt;img onerror=1&gt;");
+		expect(html).not.toContain("<script>");
+		expect(html).not.toContain("<img onerror");
+	});
+
+	it("keeps pre-19.4.2 MentionText rendering when richText is absent, empty or carries no structured atoms", () => {
+		const baseline = renderUser("Inspect @src/index.ts and #112233");
+		expect(baseline).toContain("@src/index.ts");
+		expect(baseline).toContain('title="#112233"');
+		expect(renderUser("Inspect @src/index.ts and #112233", [])).toBe(baseline);
+		expect(renderUser("Inspect @src/index.ts and #112233", ["Ignored", { type: "md", data: " text" }])).toBe(baseline);
+		expect(renderUser("Inspect @src/index.ts and #112233", [null, 42, { type: "unknown_future" }])).toBe(baseline);
+	});
+
+	it("handles malformed JSONL richText inputs and retains base64 thumbnails", () => {
+		expect(() => renderUser("safe text", "not-an-array")).not.toThrow();
+		expect(renderUser("safe text", "not-an-array")).toContain("safe text");
+		const mixed = renderUser(
+			[
+				{ type: "text", text: "with image" },
+				{ type: "image", mimeType: "image/png", data: "AAAA" },
+			],
+			[
+				null,
+				123,
+				{ type: "unknown_atom", value: "skip" },
+				{ type: "model", name: "", selector: "" },
+				{ type: "skill", name: "" },
+				{ type: "mention", label: "", url: "" },
+				{ type: "image", n: Number.NaN, dims: { w: Number.POSITIVE_INFINITY, h: 10 } },
+				" ",
+				{ type: "secret", id: "ok_key" },
+			],
+		);
+		expect(mixed).toContain("data:image/png;base64,AAAA");
+		expect(mixed).toContain(">Image<");
+		expect(mixed).not.toContain("Image #NaN");
+		expect(mixed).toContain("@s:ok_key");
+		expect(mixed).not.toContain("skip");
+	});
+
+	it("caps paste recursion depth at 8 and survives cyclic paste and array graphs", () => {
+		let nested: unknown = "too-deep-sentinel";
+		for (let level = 10; level >= 1; level--) {
+			nested = { type: "paste", n: level, content: nested };
+		}
+		const deepHtml = renderUser("fallback", [nested]);
+		expect(deepHtml).toContain("Paste #9");
+		expect(deepHtml).not.toContain("too-deep-sentinel");
+
+		const cyclicPaste: Record<string, unknown> = { type: "paste", n: 7, content: [] };
+		(cyclicPaste.content as unknown[]).push(cyclicPaste);
+		const cyclicHtml = renderUser("fallback", [cyclicPaste]);
+		expect(cyclicHtml).toContain("Paste #7");
+
+		const cyclicArray: unknown[] = [];
+		cyclicArray.push(cyclicArray);
+		const cyclicArrayHtml = renderUser("fallback", [{ type: "paste", n: 6, content: cyclicArray }]);
+		expect(cyclicArrayHtml).toContain("Paste #6");
+	});
 });

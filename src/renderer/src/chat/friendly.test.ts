@@ -60,6 +60,24 @@ describe("friendlySummary", () => {
 		expect(summary).toMatchObject({ key: "bash.failed", values: { command: "npm test", code: 2 }, status: "error" });
 	});
 
+	it("surfaces outputIncomplete in collapsed bash summaries for exit-0 and failing commands", () => {
+		expect(summarize({ name: "bash", args: { command: "npm test" }, result: ok({ exitCode: 0, outputIncomplete: true }) })).toMatchObject({
+			key: "bash.incomplete",
+			values: { command: "npm test" },
+			status: "ok",
+		});
+		expect(summarize({ name: "bash", args: { command: "npm test" }, result: ok({ exitCode: 1, outputIncomplete: true }, true) })).toMatchObject({
+			key: "bash.failedIncomplete",
+			values: { command: "npm test", code: 1 },
+			status: "error",
+		});
+		expect(summarize({ name: "bash", args: { command: "npm test" }, result: ok({ exitCode: 0, outputIncomplete: false }) })).toMatchObject({
+			key: "bash.passed",
+			values: { command: "npm test" },
+			status: "ok",
+		});
+	});
+
 	it("shows xd:// device writes as the device tool", () => {
 		const summary = summarize({
 			name: "write",

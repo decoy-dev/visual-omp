@@ -49,7 +49,13 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const command = args.command === undefined ? "…" : str(args.command);
 	if (command === null) return <InvalidArg what="command" />;
 	const text = truncate(normalizeWs(command) || "…", 80);
-	return result?.isError ? <span className="tv-err-text">{text}</span> : <span>{text}</span>;
+	const outputIncomplete = detailsRecord(result)?.outputIncomplete === true;
+	return (
+		<>
+			{result?.isError ? <span className="tv-err-text">{text}</span> : <span>{text}</span>}
+			{outputIncomplete && <> <Badge tone="warn">Output incomplete</Badge></>}
+		</>
+	);
 }
 
 function Body({ args, result, running, host }: ToolRenderProps): ReactNode {
@@ -64,6 +70,7 @@ function Body({ args, result, running, host }: ToolRenderProps): ReactNode {
 	const wallTimeMs = num(details?.wallTimeMs);
 	const timeoutSeconds = num(args.timeout) ?? num(details?.timeoutSeconds);
 	const requestedTimeoutSeconds = num(details?.requestedTimeoutSeconds);
+	const outputIncomplete = details?.outputIncomplete === true;
 	const job = asyncDetailsOf(details);
 	const minimized = minimizedDetailsOf(details);
 	const notice = ARTIFACT_NOTICE.exec(resultTextOf(result));
@@ -112,6 +119,7 @@ function Body({ args, result, running, host }: ToolRenderProps): ReactNode {
 				{head !== null && <Badge>First {head} {head === 1 ? "line" : "lines"}</Badge>}
 				{tail !== null && <Badge>Last {tail} {tail === 1 ? "line" : "lines"}</Badge>}
 				{exitCode !== null && <Badge tone={exitCode === 0 ? "ok" : "err"}>Exit {exitCode}</Badge>}
+				{outputIncomplete && <Badge tone="warn">Output incomplete</Badge>}
 				{job && <Badge tone={job.state === "failed" ? "err" : job.state === "running" ? "accent" : job.state === "completed" ? "ok" : undefined}>Background {job.state}</Badge>}
 			</div>
 			{toolCommands.length > 0 ? (

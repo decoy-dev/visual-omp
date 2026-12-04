@@ -54,6 +54,26 @@ describe("read-only command reports", () => {
 		const node = recordedReport(); if (node.k === "overlay") node.p!.head = title;
 		expect(commandReport(node)?.title).toBe(title);
 	});
+	it.each(["head-hovercard", "text-hovercard", "rule-hovercard", "md-mark-hovercard", "md-mark-href", "md-mark-status"])("leaves report with %s to fallback", kind => {
+		const node = recordedReport();
+		const body = [...walkNodes(node)].find(item => item.p?.role === TSP_ROLES.reportBody)!;
+		const hovercard = { k: "text", p: { text: "Extra details" } } as const;
+		if (kind === "head-hovercard" && node.k === "overlay") node.p!.head = [{ t: "Advisor", hovercard }];
+		if (kind === "text-hovercard") body.c = [...body.c!, { id: "hover-text", k: "text", p: { spans: [{ t: "Hover me", hovercard }] } }];
+		if (kind === "rule-hovercard") body.c = [...body.c!, { id: "hover-rule", k: "rule", p: { label: [{ t: "Rule", hovercard }] } }];
+		if (kind === "md-mark-hovercard") body.c = [...body.c!, { id: "hover-md", k: "md", p: { text: "See mark", marks: [{ t: "mark", from: 4, to: 8, hovercard }] } }];
+		if (kind === "md-mark-href") body.c = [...body.c!, { id: "link-md", k: "md", p: { text: "See mark", marks: [{ t: "mark", from: 4, to: 8, href: "https://example.invalid" }] } }];
+		if (kind === "md-mark-status") body.c = [...body.c!, { id: "status-md", k: "md", p: { text: "See mark", marks: [{ t: "mark", from: 4, to: 8, status: "running" }] } }];
+		expect(commandReport(node)).toBeNull();
+		expect(isClaimable(node)).toBe(false);
+	});
+	it("accepts a report whose Markdown marks carry only styling without href or hovercard", () => {
+		const node = recordedReport();
+		const body = [...walkNodes(node)].find(item => item.p?.role === TSP_ROLES.reportBody)!;
+		body.c = [{ id: "styled-md", k: "md", p: { text: "Advisor is disabled.", marks: [{ t: "Advisor", from: 0, to: 7, s: "mark", fg: "#ffb366" }] } }];
+		expect(commandReport(node)).toMatchObject({ markdown: true, lines: ["Advisor is disabled."] });
+		expect(isClaimable(node)).toBe(true);
+	});
 });
 
 describe("settled command panels", () => {
@@ -126,11 +146,32 @@ it.each(["href", "hovercard", "children"])("leaves unsupported Close button %s c
 	expect(commandReport(node)).toBeNull();
 });
 
-it("keeps rule labels and leaves linked panel spans to fallback", () => {
-	const node = recordedPanel("cleanse"); node.c = [node.c![0]!, { id: "rule-label", k: "rule", p: { label: "Checker details" } }, ...node.c!.slice(1)];
+it("keeps rule labels and leaves linked or hovercard panel spans and md marks to fallback", () => {
+	const hovercard = { k: "text", p: { text: "Extra details" } } as const;
+	const node = recordedPanel("cleanse");
+	node.c = [node.c![0]!, { id: "rule-label", k: "rule", p: { label: "Checker details" } }, ...node.c!.slice(1)];
 	expect(settledCommandPanel(node)?.lines).toContain("Checker details");
-	node.c = [node.c![0]!, { id: "link", k: "text", p: { spans: [{ t: "Checker help", href: "https://example.invalid" }] } }, ...node.c!.slice(1)];
-	expect(settledCommandPanel(node)).toBeNull();
+
+	const benignMd = recordedPanel("cleanse");
+	benignMd.c = [benignMd.c![0]!, { id: "styled-md", k: "md", p: { text: "Checker note", marks: [{ t: "Checker", from: 0, to: 7, s: "mark", fg: "#ffb366" }] } }, ...benignMd.c!.slice(1)];
+	expect(settledCommandPanel(benignMd)?.lines).toContain("Checker note");
+	expect(isClaimable(benignMd)).toBe(true);
+
+	const blocked: TspNode[] = [
+		{ id: "link", k: "text", p: { spans: [{ t: "Checker help", href: "https://example.invalid" }] } },
+		{ id: "hover-text", k: "text", p: { spans: [{ t: "Checker help", hovercard }] } },
+		{ id: "link-rule", k: "rule", p: { label: [{ t: "Checker details", href: "https://example.invalid" }] } },
+		{ id: "hover-rule", k: "rule", p: { label: [{ t: "Checker details", hovercard }] } },
+		{ id: "link-md", k: "md", p: { text: "Checker note", marks: [{ t: "Checker", from: 0, to: 7, href: "https://example.invalid" }] } },
+		{ id: "hover-md", k: "md", p: { text: "Checker note", marks: [{ t: "Checker", from: 0, to: 7, hovercard }] } },
+		{ id: "status-md", k: "md", p: { text: "Checker note", marks: [{ t: "Checker", from: 0, to: 7, status: "running" }] } },
+	];
+	for (const child of blocked) {
+		const panel = recordedPanel("cleanse");
+		panel.c = [panel.c![0]!, child, ...panel.c!.slice(1)];
+		expect(settledCommandPanel(panel), child.id).toBeNull();
+		expect(isClaimable(panel), child.id).toBe(false);
+	}
 });
 
 it("keeps unsupported ask content out of automatic screens without hiding it from manual views", () => {

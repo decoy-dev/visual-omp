@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.4.0 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.4.4 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -7,20 +7,50 @@
  * here. The `/effort` and `/compact` subcommands are spelled out from omp's thinking levels and
  * compact modes. Smithery's `/mcp` subcommands are omitted: Smithery shut down its API on October 31,
  * 2026, and omp 18.18.9 removed them. `/unpin` arrived in omp 18.17.0, `/commit` in omp 18.20.1,
- * `/ultrafast` in omp 19.3.0, and `/schedule` in omp 19.4.0; omp 18.20.3 removed `/seance`. `addedIn`
- * and `removedIn` keep each one to the omp versions that have it (`builtinCommandsFor`).
+ * `/ultrafast` in omp 19.3.0, `/schedule` in omp 19.4.0, `/sampling` and `/secrets` in omp 19.4.2,
+ * and `/session unpin` in omp 19.4.3. omp 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow`
+ * `status`, added `[model]` to `/model`, and added `:speed` to `/switch`. `addedIn`, `removedIn`,
+ * `hintSince` and `descriptionSince` keep commands, subcommands, hints and descriptions matched to
+ * the omp version (`builtinCommandsFor`).
  *
- * When omp is asked, its own entries replace these by name (`mergeSlashCommands`).
+ * When omp is asked, known builtins keep this catalog's terminal UI entry while unknown newer
+ * builtins and dynamic commands are appended (`mergeSlashCommands`).
  */
 import type { SlashCommandInfo } from "@shared/contracts/composer";
 import { compareSemver } from "@shared/semver";
+
+interface BuiltinSubcommandSpec {
+	name: string;
+	description?: string;
+	usage?: string;
+	/** The first omp version with this subcommand; older omp does not offer it. */
+	addedIn?: string;
+	/** The first omp version without this subcommand; older omp still offers it. */
+	removedIn?: string;
+}
+
+interface BuiltinHintVersion {
+	/** The first omp version using this hint. */
+	version: string;
+	hint: string | null;
+}
+
+interface BuiltinDescriptionVersion {
+	/** The first omp version using this description. */
+	version: string;
+	description: string;
+}
 
 interface BuiltinSpec {
 	name: string;
 	aliases?: string[];
 	description: string;
+	/** Versioned description overrides; older omp keeps `description`, and newer omp uses the latest matching entry. */
+	descriptionSince?: readonly BuiltinDescriptionVersion[];
 	hint?: string;
-	subcommands?: { name: string; description?: string; usage?: string }[];
+	/** Versioned hint overrides; older omp keeps `hint` (or null), and newer omp uses the latest matching entry. */
+	hintSince?: readonly BuiltinHintVersion[];
+	subcommands?: BuiltinSubcommandSpec[];
 	/** The first omp version with this command; older omp does not offer it. */
 	addedIn?: string;
 	/** The first omp version without this command; older omp still offers it. */
@@ -74,8 +104,13 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "guided-goal", description: "Have the agent interview you in chat, then set up goal mode", hint: "[rough objective]" },
 	{ name: "loop", description: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop; /loop again to disable.", hint: "[count|duration] [--while|--until '<cmd>'] [prompt]" },
 	{ name: "queue", description: "Queue a message for after the agent yields", hint: "<message>" },
-	{ name: "model", aliases: ["models"], description: "Switch model for this session" },
-	{ name: "switch", description: "Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level", hint: "[model]" },
+	{ name: "model", aliases: ["models"], description: "Switch model for this session", hintSince: [{ version: "19.4.2", hint: "[model]" }] },
+	{
+		name: "switch",
+		description: "Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level",
+		descriptionSince: [{ version: "19.4.2", description: "Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level, :speed" }],
+		hint: "[model]",
+	},
 	{
 		name: "fast",
 		description: "Toggle fast service (priority tier)",
@@ -99,10 +134,11 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		name: "slow",
 		description: "Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at low priority after the Claude session limit",
 		hint: "[on|off|status]",
+		hintSince: [{ version: "19.4.2", hint: "[on|off]" }],
 		subcommands: [
 			{ name: "on", description: "Flex tier, or Anthropic low priority at the session limit (auto)" },
 			{ name: "off", description: "Standard service; stop Anthropic low priority" },
-			{ name: "status", description: "Show slow mode status" },
+			{ name: "status", description: "Show slow mode status", removedIn: "19.4.2" },
 		],
 	},
 	{
@@ -153,6 +189,17 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "save", description: "Save the current role models and thinking level", usage: "<name>" },
 			{ name: "switch", description: "Apply a saved preset", usage: "<name>" },
 			{ name: "delete", description: "Delete a saved preset", usage: "<name>" },
+		],
+	},
+	{
+		name: "sampling",
+		description: "Show or set sampling overrides for this session (provider support varies)",
+		hint: "[parameter] [value|default]",
+		addedIn: "19.4.2",
+		subcommands: [
+			{ name: "temperature", description: "a finite non-negative number", usage: "[value|default]" },
+			{ name: "top_p", description: "a number from 0 to 1", usage: "[value|default]" },
+			{ name: "top_k", description: "a non-negative integer", usage: "[value|default]" },
 		],
 	},
 	{
@@ -219,6 +266,17 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "copy", description: "Pick text or code from the conversation to copy" },
 	{ name: "open", description: "Open the last link from the conversation in your browser (or pick one with /copy)" },
 	{
+		name: "secrets",
+		description: "Manage saved and session secrets (list, add, rm)",
+		hint: "[list|add|rm]",
+		addedIn: "19.4.2",
+		subcommands: [
+			{ name: "list", description: "List saved and session-only secrets" },
+			{ name: "add", description: "Save a secret using hidden input" },
+			{ name: "rm", description: "Remove a saved secret" },
+		],
+	},
+	{
 		name: "schedule",
 		description: "Send a prompt later: after a duration, at a time, or when the rate limit resets",
 		hint: "[<when> <prompt>|list|cancel]",
@@ -250,10 +308,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		name: "session",
 		description: "Session management commands",
 		hint: "[info|delete|pin [account]]",
+		hintSince: [{ version: "19.4.3", hint: "[info|delete|pin [account]|unpin]" }],
 		subcommands: [
 			{ name: "info", description: "Show session info and stats" },
 			{ name: "delete", description: "Delete current session and return to selector" },
 			{ name: "pin", description: "Pin a stored OAuth account to the current provider for this session", usage: "[account]" },
+			{ name: "unpin", description: "Unpin the current provider's account so it is selected automatically again", addedIn: "19.4.3" },
 		],
 	},
 	{
@@ -453,27 +513,59 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "quit", aliases: ["q"], description: "Quit the application" },
 ];
 
-export const OMP_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = BUILTINS.map(spec => ({
-	name: spec.name,
-	aliases: spec.aliases ?? [],
-	description: spec.description,
-	hint: spec.hint ?? null,
-	subcommands: (spec.subcommands ?? []).map(sub => ({ name: sub.name, description: sub.description ?? null, usage: sub.usage ?? null })),
-	source: "builtin",
-}));
+function versionMatches(entry: { addedIn?: string; removedIn?: string }, version: string): boolean {
+	return (!entry.addedIn || compareSemver(version, entry.addedIn) >= 0)
+		&& (!entry.removedIn || compareSemver(version, entry.removedIn) < 0);
+}
 
-const SPECS = new Map(BUILTINS.map(spec => [spec.name, spec]));
+function resolveVersioned<T extends { version: string }>(history: readonly T[] | undefined, version: string | null): T | null {
+	if (!history?.length) return null;
+	if (version === null) {
+		return history.reduce((latest, entry) => (compareSemver(entry.version, latest.version) > 0 ? entry : latest));
+	}
+	let matched: T | null = null;
+	for (const entry of history) {
+		if (compareSemver(version, entry.version) >= 0 && (!matched || compareSemver(entry.version, matched.version) > 0)) {
+			matched = entry;
+		}
+	}
+	return matched;
+}
+
+function resolveHint(spec: BuiltinSpec, version: string | null): string | null {
+	const matched = resolveVersioned(spec.hintSince, version);
+	return matched ? matched.hint : (spec.hint ?? null);
+}
+
+function resolveDescription(spec: BuiltinSpec, version: string | null): string {
+	return resolveVersioned(spec.descriptionSince, version)?.description ?? spec.description;
+}
+
+function toSlashCommand(spec: BuiltinSpec, version: string | null): SlashCommandInfo {
+	const subcommands = (spec.subcommands ?? [])
+		.filter(sub => (version === null ? !sub.removedIn : versionMatches(sub, version)))
+		.map(sub => ({ name: sub.name, description: sub.description ?? null, usage: sub.usage ?? null }));
+	return {
+		name: spec.name,
+		aliases: spec.aliases ?? [],
+		description: resolveDescription(spec, version),
+		hint: resolveHint(spec, version),
+		subcommands,
+		source: "builtin",
+	};
+}
+
+export const OMP_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = BUILTINS.map(spec => toSlashCommand(spec, null));
 
 /**
- * The catalog for the installed omp: commands it does not have yet, or no longer has, are left out.
- * An unknown version keeps them all.
+ * The catalog for the installed omp: commands, subcommands and hints are filtered to the installed
+ * version. An unknown version returns the full catalog with the current hints and active subcommands.
  */
 export function builtinCommandsFor(version: string | null): SlashCommandInfo[] {
 	if (version === null) return [...OMP_BUILTIN_COMMANDS];
-	return OMP_BUILTIN_COMMANDS.filter(command => {
-		const { addedIn, removedIn } = SPECS.get(command.name)!;
-		return (!addedIn || compareSemver(version, addedIn) >= 0) && (!removedIn || compareSemver(version, removedIn) < 0);
-	});
+	return BUILTINS
+		.filter(spec => versionMatches(spec, version))
+		.map(spec => toSlashCommand(spec, version));
 }
 
 /**
@@ -481,9 +573,9 @@ export function builtinCommandsFor(version: string | null): SlashCommandInfo[] {
  * this catalog lacks (a newer omp), then omp's skill, extension, custom, MCP prompt and file commands.
  * A builtin the catalog knows keeps the catalog's entry: RPC sends the description, hint and
  * subcommands written for ACP clients ("Show current model selection" and `[selector]` for `/model`),
- * while chats here run omp's terminal UI, where `/model` opens the model hub and an argument goes to
- * the model as a prompt. A dynamic command that shares a builtin's name or alias is dropped, because
- * omp's terminal UI runs the builtin first and the dynamic one can't be reached.
+ * while chats here run omp's terminal UI, so the catalog carries the terminal UI description and
+ * versioned `[model]` hint on omp 19.4.2+. A dynamic command that shares a builtin's name or alias
+ * is dropped, because omp's terminal UI runs the builtin first and the dynamic one can't be reached.
  */
 export function mergeSlashCommands(builtins: readonly SlashCommandInfo[], rpc: readonly SlashCommandInfo[]): SlashCommandInfo[] {
 	const known = new Set(builtins.map(command => command.name));

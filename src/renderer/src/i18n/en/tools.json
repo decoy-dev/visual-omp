@@ -13,7 +13,9 @@
 	"bash": {
 		"running": "Running {{command}}…",
 		"passed": "Ran {{command}}",
+		"incomplete": "Ran {{command}} (output incomplete)",
 		"failed": "{{command}} failed with exit code {{code}}",
+		"failedIncomplete": "{{command}} failed with exit code {{code}} (output incomplete)",
 		"background": "Started {{command}} in the background",
 		"savedOutput": {
 			"loading": "Loading saved output…",

@@ -1,4 +1,4 @@
-import type { AssistantMessage, SessionEntry, ToolResultMessage } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, RichTextPart, SessionEntry, ToolResultMessage } from "@oh-my-pi/pi-wire";
 import { describe, expect, it } from "vitest";
 import { findMatchGroup, findTranscriptMatches, rowFindTarget, turnWindowStart } from "./find";
 import { transcriptLayout } from "./turns";
@@ -169,5 +169,84 @@ describe("findTranscriptMatches", () => {
 		expect(findTranscriptMatches(testEntries, "unique prose needle", "tools").map(m => m.toolCallId)).toEqual(["tc-prose"]);
 		expect(findTranscriptMatches(testEntries, "hiddenbinaryneedle", "tools")).toEqual([]);
 		expect(findTranscriptMatches(testEntries, "hiddenuriencodedneedle", "tools")).toEqual([]);
+	});
+
+	it("matches visible structured richText chips and pasted text in user prompts without leaking ephemeral secrets", () => {
+		const richEntry = (id: string, content: string, richText: unknown, ts = 1000): SessionEntry => ({
+			type: "message",
+			id,
+			parentId: null,
+			timestamp: new Date(ts).toISOString(),
+			message: { role: "user", content, richText: richText as readonly RichTextPart[], timestamp: ts },
+		});
+
+		let deepPaste: unknown = "beyond-cap-needle";
+		for (let level = 10; level >= 1; level--) {
+			deepPaste = { type: "paste", n: level, content: deepPaste };
+		}
+		const cyclicPaste: Record<string, unknown> = { type: "paste", n: 4, content: [] };
+		(cyclicPaste.content as unknown[]).push(cyclicPaste);
+
+		const richEntries: SessionEntry[] = [
+			richEntry("u-atoms", "raw_unmasked_secret_123 $$IMG4$$ plain copy token", [
+				"Check ",
+				{ type: "secret", id: "stripe_key", n: 1 },
+				" and ",
+				{ type: "secret", id: "ephemeral_secret_id", n: 2, ephemeral: true, ref: "sk_live_hidden" },
+				" with ",
+				{ type: "image", n: 1, ref: 4 },
+				" ",
+				{ type: "video", n: 1 },
+				" ",
+				{ type: "model", name: "Claude Opus", selector: "anthropic/claude-opus" },
+				" ",
+				{ type: "skill", name: "deploy" },
+				" ",
+				{ type: "mention", url: "https://example.com/docs", category: "web", label: "API Docs" },
+				" ",
+				{ type: "mention", url: "https://example.com/fallback", category: "web", label: "" },
+				" ",
+				{ type: "mention", url: "https://example.com/with-fallback", category: "web", label: "   ", fallbackLabel: "Fallback Docs" },
+				" ",
+				{ type: "paste", n: 1, content: ["outer ", { type: "paste", n: 2, content: "nested pasted needle" }] },
+				" ",
+				{ type: "paste", n: 5, content: "   " },
+			], 1000),
+			richEntry("u-deep", "deep fallback", [deepPaste], 2000),
+			richEntry("u-cyclic", "cyclic fallback", [cyclicPaste, null, 99, { type: "unknown_atom" }], 3000),
+			userEntry("u-legacy", "pre-19.4.2 legacy prompt", 4000),
+		];
+
+		for (const query of [
+			"@s:stripe_key",
+			"Secret #2",
+			"Image #4",
+			"Video #1",
+			"Claude Opus",
+			"^Claude Opus",
+			"/skill:deploy",
+			"API Docs",
+			"https://example.com/fallback",
+			"Fallback Docs",
+			"nested pasted needle",
+			"Paste #5",
+		]) {
+			expect(findTranscriptMatches(richEntries, query, "all").map(m => m.entryId), query).toEqual(["u-atoms"]);
+			expect(findTranscriptMatches(richEntries, query, "prompts").map(m => m.entryId), query).toEqual(["u-atoms"]);
+			expect(findTranscriptMatches(richEntries, query, "tools"), query).toEqual([]);
+		}
+
+		// Substrings present only in raw message.content must not match Find when richText masks the prompt.
+		expect(findTranscriptMatches(richEntries, "raw_unmasked_secret_123", "all")).toEqual([]);
+		expect(findTranscriptMatches(richEntries, "$$IMG4$$", "all")).toEqual([]);
+		expect(findTranscriptMatches(richEntries, "plain copy token", "all")).toEqual([]);
+		expect(findTranscriptMatches(richEntries, "ephemeral_secret_id", "all")).toEqual([]);
+		expect(findTranscriptMatches(richEntries, "sk_live_hidden", "all")).toEqual([]);
+
+		expect(findTranscriptMatches(richEntries, "Paste #9", "all").map(m => m.entryId)).toEqual(["u-deep"]);
+		expect(findTranscriptMatches(richEntries, "beyond-cap-needle", "all")).toEqual([]);
+
+		expect(findTranscriptMatches(richEntries, "Paste #4", "all").map(m => m.entryId)).toEqual(["u-cyclic"]);
+		expect(findTranscriptMatches(richEntries, "legacy prompt", "prompts").map(m => m.entryId)).toEqual(["u-legacy"]);
 	});
 });
