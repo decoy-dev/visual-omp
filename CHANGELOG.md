@@ -4,7 +4,9 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
-visual-omp adds support for omp 19.4.2 through 19.4.4, including structured user prompt atoms, incomplete shell output warnings and updated slash commands and provider names. It supports omp 18.15.0 through 19.4.4.
+## [0.8.13] - 2026-12-04
+
+visual-omp 0.8.13 adds support for omp 19.4.2 through 19.4.4, including structured user prompt atoms, incomplete shell output warnings and updated slash commands and provider names. It supports omp 18.15.0 through 19.4.4.
 
 ### Highlights
 
