@@ -34,6 +34,7 @@ const fakes = vi.hoisted(() => {
 		close(): void {}
 		setForeground(): void {}
 		sendPrompt = vi.fn(async (_text: string, _images: unknown[], beforeSend?: () => void) => { beforeSend?.(); });
+		sendResume = vi.fn(async (beforeSend?: () => void) => { beforeSend?.(); });
 		sendAgentCmd = vi.fn(async (_cmd: string, _agentId: string, _text?: string) => {});
 		settleAsyncWait(revision: number): void {
 			if (!this.snapshot.awaitingAsyncWork || revision !== (this.snapshot.asyncWaitRevision ?? 0)) return;
@@ -163,23 +164,179 @@ describe("Continue editor action", () => {
 		role: "assistant", content: [], model: "fixture", timestamp, stopReason,
 		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
 	});
-	const ready = (working = true) => {
+	const ready = (working = true, state?: GuestSnapshot["state"], ompVersion = "18.18.6") => {
 		const session = new SessionController({ tabId: "continue", projectPath: "/p", sessionFile: null });
 		session.attach(host({ link: "L1", transport: "tsp", tspAvailability: { available: true, reason: null } }));
 		const guest = fakes.guests[0]!;
 		const aborted: MessageEntry = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(0, "aborted") };
-		guest.emit("live", [u1, aborted], working);
-		respond = channel => channel === "native:snapshot" ? Promise.resolve({ modes: null, theme: null, ompVersion: "18.18.6", asyncJobsGeneration: 1 }) : undefined;
+		guest.emit("live", [u1, aborted], working, state !== undefined ? { state } : {});
+		respond = channel => channel === "native:snapshot" ? Promise.resolve({ modes: null, theme: null, ompVersion, asyncJobsGeneration: 1 }) : undefined;
 		invoked = [];
 		return { session, guest };
 	};
-	it.each([true, false])("submits the shortcut through the immediate editor route while working=%s", async working => {
-		const { session, guest } = ready(working);
+	const sessionState = (continueShortcuts?: string[]): NonNullable<GuestSnapshot["state"]> => ({
+		isStreaming: false,
+		queuedMessageCount: 0,
+		cwd: "/p",
+		participants: [],
+		...(continueShortcuts !== undefined ? { continueShortcuts } : {}),
+	});
+	it.each([true, false])("submits the shortcut through the immediate editor route while working=%s when continueShortcuts is absent", async working => {
+		const { session, guest } = ready(working, sessionState());
 		await session.continueTurn();
 		expect(invoked).toEqual([["native:snapshot", "h1"], ["host:submit", "h1", ".", "steer"]]);
+		expect(guest.sendResume).not.toHaveBeenCalled();
 		expect(guest.sendPrompt).not.toHaveBeenCalled();
 		expect(session.getSnapshot().inputHistory).toEqual([]);
 		expect(session.getSnapshot().queue).toEqual([]);
+	});
+	it.each([
+		{ shortcuts: [] as string[], working: true },
+		{ shortcuts: [] as string[], working: false },
+		{ shortcuts: ["c"], working: true },
+		{ shortcuts: ["c"], working: false },
+		{ shortcuts: [".", "c"], working: true },
+		{ shortcuts: [".", "c"], working: false },
+	])("uses collab sendResume on omp 19.4.8+ with continueShortcuts=$shortcuts while working=$working", async ({ shortcuts, working }) => {
+		const { session, guest } = ready(working, sessionState(shortcuts), "19.4.8");
+		await session.continueTurn();
+		expect(guest.sendResume).toHaveBeenCalledTimes(1);
+		expect(invoked).toEqual([["native:snapshot", "h1"]]);
+		expect(guest.sendPrompt).not.toHaveBeenCalled();
+		expect(session.getSnapshot().inputHistory).toEqual([]);
+		expect(session.getSnapshot().queue).toEqual([]);
+		// A message sent while awaiting Continue's acknowledgement queues until the resumed turn finishes.
+		await session.send("Next message");
+		expect(session.getSnapshot().queue.map(item => item.text)).toEqual(["Next message"]);
+		expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		if (working) {
+			guest.emit("live", [u1, a1], false, { state: sessionState(shortcuts) });
+			expect(session.getSnapshot().queue.map(item => item.text)).toEqual(["Next message"]);
+			expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		}
+		guest.emit("live", [u1, a1], true, { state: sessionState(shortcuts) });
+		expect(session.getSnapshot().queue.map(item => item.text)).toEqual(["Next message"]);
+		guest.emit("live", [u1, a1], false, { state: sessionState(shortcuts) });
+		await vi.waitFor(() => expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(1));
+		expect(invoked.find(([, , text]) => text === "Next message")).toEqual(["host:submit", "h1", "Next message", "steer", undefined, expect.any(String)]);
+	});
+	it("acknowledges collab sendResume when working stays true with a newer assistant request", async () => {
+		const { session, guest } = ready(true, sessionState([]), "19.4.8");
+		const original = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(100, "aborted") } satisfies MessageEntry;
+		const resumed = { ...original, id: "resumed", message: { ...original.message, timestamp: 200, stopReason: "stop" } } satisfies MessageEntry;
+		guest.emit("live", [u1], true, { state: sessionState([]), stream: assistant(100, "aborted") });
+		await session.send("Next message");
+		await session.continueTurn();
+		expect(guest.sendResume).toHaveBeenCalledTimes(1);
+		expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		expect(session.canContinue).toBe(false);
+		guest.emit("live", [u1, original], true, { state: sessionState([]), stream: assistant(200, "stop") });
+		expect(session.getSnapshot().queue).toHaveLength(1);
+		guest.emit("live", [u1, original, resumed], false, { state: sessionState([]) });
+		await vi.waitFor(() => expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(1));
+	});
+	it("does not clear feedback or emit sent when collab sendResume rejects before writing", async () => {
+		const { session, guest } = ready(false, sessionState([]), "19.4.8");
+		guest.sendResume.mockRejectedValueOnce(new Error("The chat is not ready to receive a message."));
+		const endFeedback = vi.spyOn(session.tspNotices, "endMainFeedback");
+		const events: string[] = [];
+		session.onEvent(event => events.push(event.kind));
+		await expect(session.continueTurn()).rejects.toThrow("not ready");
+		expect(endFeedback).not.toHaveBeenCalled();
+		expect(events).not.toContain("sent");
+		expect(session.canContinue).toBe(true);
+	});
+	it("clears the Continue awaiting lock on host error frames while ignoring unrelated session error notices", async () => {
+		const { session, guest } = ready(false, sessionState([]), "19.4.8");
+		const aborted: MessageEntry = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(0, "aborted") };
+		await session.continueTurn();
+		expect(session.canContinue).toBe(false);
+		// An unrelated session notice (without fromErrorFrame) must not prematurely release the Continue wait.
+		guest.emit("live", [u1, aborted], false, {
+			state: sessionState([]),
+			notices: [{ id: 1, level: "error", message: "Turn error notice", at: Date.now() }],
+		});
+		expect(session.canContinue).toBe(false);
+		// A targeted host { t: "error" } frame unlocks Continue immediately.
+		guest.emit("live", [u1, aborted], false, {
+			state: sessionState([]),
+			notices: [
+				{ id: 1, level: "error", message: "Turn error notice", at: Date.now() },
+				{ id: 2, level: "error", message: "Nothing to resume", at: Date.now(), fromErrorFrame: true },
+			],
+		});
+		expect(session.canContinue).toBe(true);
+
+		// While working is true, a host error frame unlocks Continue immediately without draining queued messages until idle,
+		// and stays unlocked even if notices are evicted before working clears.
+		guest.emit("live", [u1, aborted], true, { state: sessionState([]), notices: [{ id: 2, level: "error", message: "Nothing to resume", at: Date.now(), fromErrorFrame: true }] });
+		await session.continueTurn();
+		await session.send("Queued after failed resume");
+		expect(session.canContinue).toBe(false);
+		guest.emit("live", [u1, aborted], true, {
+			state: sessionState([]),
+			notices: [{ id: 3, level: "error", message: "resuming is disabled", at: Date.now(), fromErrorFrame: true }],
+		});
+		expect(session.canContinue).toBe(true);
+		expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		guest.emit("live", [u1, aborted], false, { state: sessionState([]), notices: [] });
+		await vi.waitFor(() => expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(1));
+		expect(invoked.find(([, , text]) => text === "Queued after failed resume")).toEqual(["host:submit", "h1", "Queued after failed resume", "steer", undefined, expect.any(String)]);
+	});
+	it("captures collabResumeNoticeId inside beforeSend so pre-send error frames do not falsely unlock Continue", async () => {
+		const { session, guest } = ready(false, sessionState([]), "19.4.8");
+		const aborted: MessageEntry = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(0, "aborted") };
+		// An error frame arriving before beforeSend runs must be included in the baseline, not treated as a new rejection.
+		guest.sendResume.mockImplementationOnce(async (beforeSend?: () => void) => {
+			guest.emit("live", [u1, aborted], false, {
+				state: sessionState([]),
+				notices: [{ id: 10, level: "error", message: "Nothing to resume", at: Date.now(), fromErrorFrame: true }],
+			});
+			beforeSend?.();
+		});
+		await session.continueTurn();
+		expect(session.canContinue).toBe(false);
+	});
+	it("unlocks Continue when a host error frame arrives after beforeSend but before sendResume resolves", async () => {
+		const { session, guest } = ready(false, sessionState([]), "19.4.8");
+		const aborted: MessageEntry = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(0, "aborted") };
+		guest.sendResume.mockImplementationOnce(async (beforeSend?: () => void) => {
+			beforeSend?.();
+			guest.emit("live", [u1, aborted], false, {
+				state: sessionState([]),
+				notices: [{ id: 1, level: "error", message: "Nothing to resume", at: Date.now(), fromErrorFrame: true }],
+			});
+		});
+		await session.continueTurn();
+		expect(session.canContinue).toBe(true);
+	});
+	it("keeps queued prompts held through the idle edge when a targeted helper error arrives after Continue", async () => {
+		const { session, guest } = ready(true, sessionState([]), "19.4.8");
+		const aborted: MessageEntry = { type: "message", id: "a1", parentId: "u1", timestamp: "", message: assistant(0, "aborted") };
+		guest.sendResume.mockImplementationOnce(async (beforeSend?: () => void) => {
+			beforeSend?.();
+			guest.emit("live", [u1, aborted], true, {
+				state: sessionState([]),
+				notices: [{ id: 1, level: "error", message: "agent Atlas: helper failed", at: Date.now(), fromErrorFrame: true }],
+			});
+		});
+		await session.continueTurn();
+		await session.send("Queued prompt after helper error");
+		expect(session.canContinue).toBe(false);
+		expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		// The interrupted turn crosses working: true -> false while the helper error stays visible.
+		guest.emit("live", [u1, aborted], false, {
+			state: sessionState([]),
+			notices: [{ id: 1, level: "error", message: "agent Atlas: helper failed", at: Date.now(), fromErrorFrame: true }],
+		});
+		expect(session.canContinue).toBe(false);
+		expect(session.getSnapshot().queue.map(item => item.text)).toEqual(["Queued prompt after helper error"]);
+		expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(0);
+		// Once the resumed turn starts and completes, the queued prompt drains.
+		guest.emit("live", [u1, aborted], true, { state: sessionState([]) });
+		guest.emit("live", [u1, a1], false, { state: sessionState([]) });
+		await vi.waitFor(() => expect(invoked.filter(([channel]) => channel === "host:submit")).toHaveLength(1));
+		expect(invoked.find(([, , text]) => text === "Queued prompt after helper error")).toEqual(["host:submit", "h1", "Queued prompt after helper error", "steer", undefined, expect.any(String)]);
 	});
 	it("refuses an older running engine before writing input", async () => {
 		const { session } = ready();

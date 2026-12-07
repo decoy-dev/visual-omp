@@ -182,7 +182,7 @@ Repeated quit requests cannot bypass the pending cleanup.
 
 
 Stop and redirect uses the controller's existing `holdQueue` before `abort`. The renderer waits for `working` to clear, then uses the composer draft API to prepend the correction prefix and focus that tab. Composer send and Escape notifications release the hold; a ten-second stop deadline releases it without modifying the draft.
-The main chat header's Continue action requires the running host's current-generation native version to be at least 18.18.2. `state/continue.ts` checks editor readiness and the current branch's interrupted tail. `SessionController.continueTurn` serializes `host:submit` with the `.` shortcut and steer mode, bypassing collab prompts, app message history and ordinary submission tracking. Its room-scoped queue acknowledgement waits for a new turn or a newer assistant request timestamp, including when collab keeps `working` true across the interruption. Helper conversations have no Continue action.
+The main chat header's Continue action requires the running host's current-generation native version to be at least 18.18.2. `state/continue.ts` checks editor readiness and the current branch's interrupted tail. On omp 19.4.8 and later (hosts reporting `SessionState.continueShortcuts`), `SessionController.continueTurn` sends collab `{ t: "resume" }`, so Continue works when `input.continueShortcuts` omits the `.` shortcut. Older omp releases (18.18.2 through 19.4.7) keep `host:submit` with `.` and steer mode, bypassing collab prompts, app message history and ordinary submission tracking. Its room-scoped queue acknowledgement waits for a new turn or a newer assistant request timestamp, including when collab keeps `working` true across the interruption. Helper conversations have no Continue action.
 
 The opt-in `visualProofs` preference is offered by the lazy `features/live-preview/ProofsSetting.tsx` in General. `main/features/skills.ts` registers `proofs:status` and `proofs:set` beside the existing skill handlers. `services/visual-proofs.ts` writes only its marked `SKILL.md` under `ompAgentDir()/skills/visual-proofs`, so omp's normal native discovery and the existing Settings > Skills & plugins listing handle it. Availability reuses `SkillService.nativeUserAvailability` and the existing filter attribution. Managed writes are serialized, personal files and linked paths are refused, startup repairs older managed versions when opted in, and file changes broadcast `skills:changed`. The skill requests the cheapest proof, prints its absolute path and calls `ask`, waiting for an explicit Yes before a full render. This is model-followed guidance, with token and possible provider-credit costs, rather than an app-enforced gate.
 
@@ -574,9 +574,13 @@ startup failures retain Start omp again. The credential-free `startup-missing-re
 contains only pre-TUI error bytes, with an empty TSP journal and no emitted input.
 
 `src/main/omp/tsp/` applies frames with omp 18.15.0's MIT-licensed reference document applier,
-unchanged upstream since 18.14.0. Hello advertises all 46 kinds, including `button` and the 18.17 `shell` addition; the semantic renderer covers each kind or its documented fallback.
-The terminal feature list remains empty, so blob caching, aside layout and semantic scrolling
-are not advertised. The reply grants two credits per surface and an APC body limit of 65,536
+unchanged upstream since 18.14.0. Hello advertises `TSP_ADVERTISED_KINDS` (the `TSP_KINDS`
+vocabulary minus `web`, `buttons`, `doc` and `el`) so omp uses fallback presentations such as
+semantic pickers where interactive document editors, web frames or CSS-styled `el` graphs are
+unsupported; the wire parser still accepts all `TSP_KINDS` so unconditional emitters do not
+break the stream, and the semantic renderer covers each kind or its documented fallback.
+The terminal feature list remains empty, so blob caching, scoped stylesheets, aside layout and
+semantic scrolling are not advertised, and `TspSession.receive` ignores unadvertised verbs (`b`, `s`). The reply grants two credits per surface and an APC body limit of 65,536
 bytes. Applied frames receive cumulative acknowledgments, which may coalesce to the newest
 applied sequence while the writer is occupied. Ordinary terminal replies, including DA1, follow
 the hello reply through the ordered protocol queue. Width, theme and motion are carried in hello
@@ -681,8 +685,11 @@ editor ownership and availability facts exclusively. A classic overlay hold also
 a ready TSP host replaces it, preventing stale debug state from stopping queued delivery.
 
 TSP Go here opens omp's session tree and activates the current selector with the exact session
-entry id. The main writer rechecks selector identity, item presence, disabled state, current filter,
-room generation and protocol epoch immediately before the event. A mounted, busy TreeSheet claims
+entry id. When omp's picker omits the target entry from `items` or hides it in `order` (such as
+under omp 19.4.5's default Branches tab), `navigateSemantic` switches to the declared `all` tab
+and waits for the entry to appear before activating it. The main writer rechecks selector
+identity, item presence, disabled state, current filter, room generation and protocol epoch
+immediately before the event. A mounted, busy TreeSheet claims
 only that selector while its pinned scope remains current. Other callers retain the generic omp
 screen. The optional branch-summary hook chooses No summary through guarded local answering,
 or through collab when the question is replicated. Ambiguous questions stay unanswered.
@@ -1442,7 +1449,7 @@ src/
     theme/       design tokens (light default, dark, ink chrome regions)
 ```
 
-Tool details: `tool-render/tools/eval.tsx` replaces exact, ordered output spans from `details.cells[].views` with tables, lazy JSON field trees or the shared Markdown renderer. Views absent from truncated output keep no separate preview. The Submit Result renderer uses accepted `details.data` and `details.type` when available and retains the submitted fields with omp's rejection text on failure. Live tool cards pass structured partial results to their renderer while the explicit running state remains authoritative. MCP progress comes from `details.progress` or eval `statusEvents` with `op: "mcp_progress"`; counters without totals are never treated as percentages. Read-card paths separate jq query selectors from the file reference and preserve percent-decoded `+` operators. Read-card line selectors follow omp's grammar. From omp 18.19.0 that grammar also accepts a colon as the range dash inside a comma list (`a.ts:20:40,85:100` reads lines 20-40 and 85-100). Browser cards read omp 18.19.0's string `app` (a keyword, CDP endpoint or executable path) and top-level `target`, and still read the older `app` object. GitHub run-watch cards show omp 18.19.0's per-job step progress, with the ordered steps in a disclosure that starts closed; a job without `steps` keeps its single row. `tool-render/tools/gitlab.tsx` renders GitLab (`omp 19.3.0+`) merge request checkouts, searches and CI pipeline watch views across stages, allowed-to-fail jobs and failed job logs. Task cards show each `steps` spawn (`task.steps`) as numbered stages.
+Tool details: `tool-render/tools/eval.tsx` replaces exact, ordered output spans from `details.cells[].views` with tables, lazy JSON field trees or the shared Markdown renderer. Views absent from truncated output keep no separate preview. The Submit Result renderer uses accepted `details.data` and `details.type` when available and retains the submitted fields with omp's rejection text on failure. Live tool cards pass structured partial results to their renderer while the explicit running state remains authoritative. MCP progress comes from `details.progress` or eval `statusEvents` with `op: "mcp_progress"`; counters without totals are never treated as percentages. Read-card paths separate jq query selectors from the file reference and preserve percent-decoded `+` operators. Read-card line selectors follow omp's grammar. From omp 18.19.0 that grammar also accepts a colon as the range dash inside a comma list (`a.ts:20:40,85:100` reads lines 20-40 and 85-100). Browser cards read omp 18.19.0's string `app` (a keyword, CDP endpoint or executable path) and top-level `target`, and still read the older `app` object. GitHub run-watch cards show omp 18.19.0's per-job step progress, with the ordered steps in a disclosure that starts closed; a job without `steps` keeps its single row. `tool-render/tools/gitlab.tsx` renders GitLab (`omp 19.3.0+`) merge request checkouts, searches and CI pipeline watch views across stages, allowed-to-fail jobs and failed job logs. Task cards show each `steps` spawn (`task.steps`) as numbered stages. Job and wait cards (`tool-render/tools/job.tsx`) show omp 19.4.7's running-job `retry` attempt count, backoff duration and truncated error text.
 
 LSP details use omp's `request`, `action`, `serverName` and `success` fields when available. omp 18.15-18.17 supplies locations and diagnostics as formatted text, so `tool-render/tools/lsp-result.ts` parses its numbered source context and grouped diagnostic files without querying servers or reading files separately. Location headers take precedence over diagnostic-looking source lines. Counts cover all parsed rows and files; server failures, unverified files, partial failures and unparsed output remain visible. Result rows page in groups of 24. Web search details retain successful output and sources, then list `details.failures` in omp's provider order with each reason and optional HTTP status.
 

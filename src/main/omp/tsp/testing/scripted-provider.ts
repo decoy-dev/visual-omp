@@ -64,10 +64,12 @@ export async function scriptedProvider(script: ScriptedReply[], agent: string, m
   await listening.promise;
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing loopback provider port");
+  const defaultModels = [{ id: "fixture-model", name: "Local scripted fixture", reasoning: true, input: ["text", "image"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }];
+  const configuredModels = (models ?? defaultModels).map(model => ({ compat: { thinkingFormat: "openai" }, ...model }));
   await writeFile(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: {
     baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-fixture-only", api: "openai-completions",
-    models: models ?? [{ id: "fixture-model", name: "Local scripted fixture", reasoning: true, input: ["text", "image"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }],
+    models: configuredModels,
   } } }));
   return { requests, release, stop: () => { for (const gate of gates.values()) gate.resolve(); server.closeAllConnections(); server.close(); } };
 }

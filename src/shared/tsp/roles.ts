@@ -15,6 +15,7 @@ export const TSP_ROLES = {
 	actions: "omp.actions",
 	autocomplete: "omp.autocomplete",
 	mentionPicker: "omp.mention-picker",
+	pickerSessions: "omp.picker.sessions",
 	swipeDeck: "omp.swipe-deck",
 	swipeDeckContainer: "omp.swipe.deck",
 	swipeButtons: "omp.swipe.buttons",
@@ -76,6 +77,7 @@ export const TSP_ACTIONS = {
 	unpin: "unpin", follow: "follow",
 	undo: "undo", skip: "skip", remove: "remove",
 	shellViz: "shell-viz",
+	family: "family",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */
@@ -276,8 +278,9 @@ export function isHookNode(node: TspNode): boolean {
 export function isNativeHookNode(node: TspNode): boolean {
 	return node.p?.role ? nativeHookRoles.has(node.p.role) : isHookNode(node);
 }
-/** Select commits in omp's tree selector, so pointer selection must stay local. */
+/** Select commits in omp's tree selector, so pointer selection must stay local. Session fork pickers preview on select instead. */
 export function selectionCommits(role?: string, layout?: string): boolean {
+	if (role === TSP_ROLES.pickerSessions) return false;
 	return role === TSP_ROLES.tree || role === TSP_ROLES.treeSelector || layout === "tree";
 }
 /** Baseline roles plus reviewed 18.16 additions. Unclaimed content stays in the omp screen. */
@@ -347,6 +350,8 @@ const knownRoles: ReadonlySet<string> = new Set([
 	"omp.composer.dictation.wave", "omp.composer.model.provider", "omp.schedule", "omp.stop", "omp.usage.session-aiu",
 	// omp 19.4.1 additions: read-file gallery and finished background job status blocks.
 	"omp.reads", "omp.reads.images", "omp.reads.files", "omp.reads.image", "omp.reads.peek", "omp.status-block",
+	// omp 19.4.5-19.4.8 additions: startup changelog card, session graph overlay/picker, and rewind map.
+	"omp.changelog", "omp.overlay.sessions.graph", "omp.picker.sessions.graph", "omp.rewind.map",
 ]);
 export function isKnownRole(role?: string): boolean {
 	return !role || knownRoles.has(role) || role.startsWith(`${TSP_ROLES.planToc}.`) || isReplicatedRole(role) || isHookDialog(role) || hookPartPrefixes.some(prefix => role === prefix || role.startsWith(`${prefix}.`));

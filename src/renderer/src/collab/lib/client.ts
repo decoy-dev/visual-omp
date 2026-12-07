@@ -30,6 +30,7 @@ import type {
 	SessionState,
 	SubagentLifecyclePayload,
 	SubagentProgressPayload,
+	TranscriptFileIdentity,
 } from "@oh-my-pi/pi-wire";
 import { takeAutoRejoin } from "@oh-my-pi/pi-wire";
 import { importRoomKey } from "./codec";
@@ -57,6 +58,8 @@ export interface Notice {
 	level: "info" | "warning" | "error";
 	message: string;
 	at: number;
+	/** True when this notice came directly from a targeted host `{ t: "error" }` frame. */
+	fromErrorFrame?: true;
 }
 
 /**
@@ -125,6 +128,11 @@ const BACKGROUND_PUBLISH_MS = 1_000;
 /** On screen, a display frame publishes them; this bounds the wait where no frame is drawn. */
 const FOREGROUND_PUBLISH_MS = 250;
 
+export interface TranscriptFetchOptions {
+	atRecordStart?: boolean;
+	file?: TranscriptFileIdentity;
+}
+
 /**
  * One fetch-transcript round trip.
  * - `rows`: decoded JSONL from `fromByte`; `newSize` is the next offset base.
@@ -132,7 +140,9 @@ const FOREGROUND_PUBLISH_MS = 250;
  *   callers must surface it and stop polling instead of hot retrying.
  * Transient failures (timeout, session end) resolve `null` and are retryable.
  */
-export type TranscriptResult = { kind: "rows"; text: string; newSize: number } | { kind: "error"; message: string };
+export type TranscriptResult =
+	| { kind: "rows"; text: string; newSize: number; file?: TranscriptFileIdentity }
+	| { kind: "error"; message: string };
 
 interface PendingTranscript {
 	resolve: (result: TranscriptResult | null) => void;
@@ -291,6 +301,10 @@ export class GuestClient {
 		return this.#sendWritable({ t: "prompt", text, ...(images.length ? { images } : {}) }, beforeSend);
 	}
 
+	async sendResume(beforeSend?: () => void): Promise<void> {
+		await this.#sendWritable({ t: "resume" }, beforeSend);
+	}
+
 	sendUiResponse(reqId: number, value?: CollabUiResponseValue): void {
 		if (this.#phase !== "live" || !this.#pendingUiRequests.has(reqId)) return;
 		this.#socket.send({ t: "ui-response", reqId, value });
@@ -353,7 +367,7 @@ export class GuestClient {
 	 * (`rows` or terminal `error`), or `null` on transient failure (10s timeout,
 	 * session end) where re-polling from the same cursor is correct.
 	 */
-	fetchTranscript(agentId: string, fromByte: number): Promise<TranscriptResult | null> {
+	fetchTranscript(agentId: string, fromByte: number, options?: TranscriptFetchOptions): Promise<TranscriptResult | null> {
 		const reqId = ++this.#reqSeq;
 		const { promise, resolve } = Promise.withResolvers<TranscriptResult | null>();
 		const timer = setTimeout(() => {
@@ -361,7 +375,14 @@ export class GuestClient {
 			resolve(null);
 		}, TRANSCRIPT_TIMEOUT_MS);
 		this.#pendingTranscripts.set(reqId, { resolve, timer });
-		this.#socket.send({ t: "fetch-transcript", reqId, agentId, fromByte });
+		this.#socket.send({
+			t: "fetch-transcript",
+			reqId,
+			agentId,
+			fromByte,
+			...(options?.atRecordStart ? { atRecordStart: true as const } : {}),
+			...(options?.file ? { file: options.file } : {}),
+		});
 		return promise;
 	}
 
@@ -639,7 +660,7 @@ export class GuestClient {
 					pending.resolve(
 						frame.error !== undefined
 							? { kind: "error", message: frame.error }
-							: { kind: "rows", text: frame.text, newSize: frame.newSize },
+							: { kind: "rows", text: frame.text, newSize: frame.newSize, ...(frame.file ? { file: frame.file } : {}) },
 					);
 				}
 				break;
@@ -661,7 +682,7 @@ export class GuestClient {
 					this.#end(frame.message);
 					return; // #end already committed
 				}
-				this.#pushNotice("error", frame.message);
+				this.#pushNotice("error", frame.message, true);
 				break;
 			default:
 				// unknown frame type from a newer host — ignore
@@ -911,8 +932,8 @@ export class GuestClient {
 		this.#scheduleIdle();
 	}
 
-	#pushNotice(level: Notice["level"], message: string): void {
-		const notice: Notice = { id: ++this.#noticeSeq, level, message, at: Date.now() };
+	#pushNotice(level: Notice["level"], message: string, fromErrorFrame?: true): void {
+		const notice: Notice = { id: ++this.#noticeSeq, level, message, at: Date.now(), ...(fromErrorFrame ? { fromErrorFrame } : {}) };
 		const next = [...this.#notices, notice];
 		if (next.length > MAX_NOTICES) next.splice(0, next.length - MAX_NOTICES);
 		this.#notices = next;

@@ -38,7 +38,7 @@ export const TSP_DEFAULT_APC_LIMIT = 65_536;
 export const TSP_DEFAULT_CREDITS = 2;
 
 /** One-letter message verb. */
-export type TspVerb = "q" | "o" | "f" | "b" | "x" | "r" | "e";
+export type TspVerb = "q" | "o" | "f" | "b" | "s" | "x" | "r" | "e";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Vocabulary
@@ -97,6 +97,7 @@ export const TSP_KINDS = [
 	"chart",
 	"meter",
 	"effort",
+	"el",
 ] as const;
 
 export type TspKind = (typeof TSP_KINDS)[number];
@@ -304,6 +305,8 @@ export interface TspColProps {
 	acted?: number;
 	/** On `omp.tray.card`: `false` when its closer look would add nothing to its face (`tray.peek` on it is ignored). */
 	look?: boolean;
+	/** On the `done` `omp.tray.card`: count of finished items folded into it. */
+	count?: number;
 	/** On `omp.tape`: epoch ms the time axis starts at (the first item's start). */
 	start?: number;
 	/** On `omp.tape`: epoch ms of the live edge, when the node was built. */
@@ -373,6 +376,10 @@ export interface TspRowProps {
 export interface TspCardProps {
 	/** Header content, inline. */
 	head?: TspText;
+	/** Header icon name. */
+	icon?: string;
+	/** Secondary header metadata (such as a startup changelog version summary). */
+	meta?: TspText;
 	status?: TspCardStatus;
 	collapsible?: boolean;
 	collapsed?: boolean;
@@ -417,7 +424,7 @@ export interface TspMarkdownProps {
 	text?: string;
 	/** The tail is still arriving. */
 	stream?: boolean;
-	/** Literal runs drawn as these spans wherever they occur in prose (a sent prompt's chip tokens). */
+	/** Inline marks drawn as these spans in prose: exact UTF-16 `from`/`to` ranges when set, otherwise literal runs matching `t` (such as a sent prompt's chip tokens). */
 	marks?: readonly TspSpan[];
 }
 /** One marked line of a {@link TspCodeProps.marks}. */
@@ -1379,6 +1386,14 @@ export interface TspButtonsProps {
 	label?: string;
 }
 
+/** Generic styled element emitted only when the terminal advertises `el`. */
+export interface TspElProps {
+	tag?: string;
+	class?: string;
+	text?: string;
+	attrs?: Readonly<Record<string, string | number | boolean>>;
+}
+
 /** Kind-specific props, indexed by kind. */
 export interface TspPropsByKind {
 	col: TspColProps;
@@ -1432,6 +1447,7 @@ export interface TspPropsByKind {
 	buttons: TspButtonsProps;
 	menu: TspMenuProps;
 	doc: TspDocProps;
+	el: TspElProps;
 }
 
 /**
@@ -1510,6 +1526,13 @@ export interface TspClose {
 	id: string;
 	/** Keep `main` in scrollback (true) or remove the surface (false). */
 	keep: boolean;
+}
+
+/** Verb `s`: scoped stylesheet for a named surface, or the live surface when `sf` is omitted (`css: null` removes it). */
+export interface TspStylesheet {
+	sf?: string;
+	name: string;
+	css: string | null;
 }
 
 /** Verb `q`. */

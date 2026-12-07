@@ -32,12 +32,13 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
 it("enumerates every advertised kind, failing when the wire vocabulary grows", () => {
 	expect(Object.keys(KIND_GROUPS).sort()).toEqual([...TSP_KINDS].sort());
-	expect(Object.keys(KIND_GROUPS)).toHaveLength(51);
+	expect(Object.keys(KIND_GROUPS)).toHaveLength(52);
 	expect(KIND_GROUPS.button).toBe("form");
 	expect(KIND_GROUPS.menu).toBe("choice");
 	expect(KIND_GROUPS.attachment).toBe("media");
+	expect(KIND_GROUPS.el).toBe("fallback");
 });
-it("mounts a renderer for all 50 kinds without invoking application input", async () => {
+it("mounts a renderer for all 52 kinds without invoking application input", async () => {
 	for (const k of TSP_KINDS) {
 		await render({ id: `kind-${k}`, k } as TspNode);
 		expect(element.querySelector("[data-tsp-kind]")?.getAttribute("data-tsp-kind")).toBe(k);
@@ -69,6 +70,39 @@ it("keeps roleless data-first tree pickers local until confirmation", async () =
 	await render({ id: "tree-picker", k: "picker", p: { title: "Session tree", layout: "tree", query: null, items: [{ id: "entry", label: "Earlier turn" }], actions: [{ id: "switch", label: "Switch", primary: true }] } });
 	await click('[role="option"]'); expect(send).not.toHaveBeenCalled();
 	await click("button"); expect(send).toHaveBeenCalledExactlyOnceWith({ ev: "activate", sf: "s:1", id: "tree-picker", item: "entry" });
+});
+it("previews unfolded session fork pickers on click and recognizes 19.4.5-19.4.8 roles without fallback warnings", async () => {
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	await render({
+		id: "sessions-graph",
+		k: "overlay",
+		p: { role: "omp.overlay.sessions.graph", head: "Sessions" },
+		c: [
+			{
+				id: "resume",
+				k: "picker",
+				p: {
+					role: "omp.picker.sessions",
+					layout: "tree",
+					query: null,
+					items: [{ id: "s1", label: "Root session" }, { id: "s2", label: "Fork", depth: 1 }],
+					actions: [{ id: "family", label: "Show forks" }],
+				},
+			},
+			{ id: "graph", k: "col", p: { role: "omp.picker.sessions.graph" } },
+			{ id: "rewind", k: "col", p: { role: "omp.rewind.map" } },
+			{ id: "changelog", k: "card", p: { role: "omp.changelog", icon: "newspaper", head: "What's New", meta: "v19.4.8 · 2 releases" } },
+		],
+	});
+	await click('[role="option"]');
+	expect(send).toHaveBeenCalledWith({ ev: "select", sf: "s:1", id: "resume", item: "s1" });
+	send.mockClear();
+	const family = [...element.querySelectorAll("button")].find(button => button.textContent?.trim() === "Show forks")!;
+	expect(family.disabled).toBe(false);
+	await act(async () => family.click());
+	expect(send).toHaveBeenCalledWith({ ev: "action", sf: "s:1", id: "resume", act: "family" });
+	expect(fallbackWarnings(warning)).toEqual([]);
+	warning.mockRestore();
 });
 it("preserves a tree label editor's explicit Save label action", async () => {
 	await render({ id: "tree-picker", k: "picker", p: { title: "Session tree", layout: "tree", query: null, selected: "entry", items: [{ id: "entry", label: "Earlier turn" }], actions: [{ id: "label-save", label: "Save label", primary: true }] } });

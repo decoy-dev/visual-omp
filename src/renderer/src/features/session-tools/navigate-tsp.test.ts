@@ -213,6 +213,89 @@ describe("TSP tree navigation", () => {
 		expect(replay.events.filter(event => event.ev === "activate")).toEqual([{ ev: "activate", sf: "s:1", id: "n.^picker", item: "00000003" }]);
 		expect(replay.setLeaf).toHaveBeenCalledExactlyOnceWith("00000002");
 	});
+	it("switches from omp 19.4.5+ Branches tab to All when the entry is absent from both items and order", async () => {
+		const replay = new Replay("tree-navigate");
+		const activation = replay.recording.inputs[1]!;
+		if (!("verb" in activation) || activation.body.ev !== "activate") throw new Error("Expected recorded tree activation");
+		replay.recording.inputs.splice(1, 0, { verb: "e", afterMessage: activation.afterMessage, body: {
+			ev: "action", sf: activation.body.sf, id: activation.body.id, act: "tab", value: "all",
+		} });
+		let switchedToAll = false;
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) for (const node of walkNodes(surface.document)) {
+				if (node.k !== "picker" || node.p?.layout !== "tree") continue;
+				node.p.tabs = [{ id: "branches", label: "Branches" }, ...(node.p.tabs ?? [])];
+				node.p.tab = switchedToAll ? "all" : "branches";
+				if (!switchedToAll) {
+					node.p.items = node.p.items?.filter(item => item.id !== "00000003");
+					node.p.order = node.p.order?.filter(id => id !== "00000003");
+				}
+			}
+		};
+		const invoke = bridge.invoke.getMockImplementation()!;
+		bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+			const event = args[2] as TspRendererEvent | undefined;
+			if (channel === "host:tsp-event" && event?.ev === "action" && event.act === "tab" && event.value === "all") switchedToAll = true;
+			return invoke(channel, ...args);
+		});
+		await expect(navigateTo(replay.session, "00000003")).resolves.toEqual({ draft });
+		expect(replay.events.map(event => event.ev)).toEqual(["send", "action", "activate", "edit"]);
+		expect(replay.events[1]).toMatchObject({ ev: "action", id: "n.^picker", act: "tab", value: "all" });
+		expect(replay.events.filter(event => event.ev === "activate")).toEqual([{ ev: "activate", sf: "s:1", id: "n.^picker", item: "00000003" }]);
+		expect(replay.setLeaf).toHaveBeenCalledExactlyOnceWith("00000002");
+	});
+	it("refuses without activating when the entry remains absent after switching from Branches to All", async () => {
+		const replay = new Replay("tree-navigate");
+		const activation = replay.recording.inputs[1]!;
+		if (!("verb" in activation) || activation.body.ev !== "activate") throw new Error("Expected recorded tree activation");
+		replay.recording.inputs.splice(1, 0, { verb: "e", afterMessage: activation.afterMessage, body: {
+			ev: "action", sf: activation.body.sf, id: activation.body.id, act: "tab", value: "all",
+		} });
+		let switchedToAll = false;
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) for (const node of walkNodes(surface.document)) {
+				if (node.k !== "picker" || node.p?.layout !== "tree") continue;
+				node.p.tabs = [{ id: "branches", label: "Branches" }, ...(node.p.tabs ?? [])];
+				node.p.tab = switchedToAll ? "all" : "branches";
+				node.p.items = node.p.items?.filter(item => item.id !== "00000003");
+				node.p.order = node.p.order?.filter(id => id !== "00000003");
+			}
+		};
+		const invoke = bridge.invoke.getMockImplementation()!;
+		bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+			const event = args[2] as TspRendererEvent | undefined;
+			if (channel === "host:tsp-event" && event?.ev === "action" && event.act === "tab" && event.value === "all") switchedToAll = true;
+			return invoke(channel, ...args);
+		});
+		const navigation = navigateTo(replay.session, "00000003");
+		const rejected = expect(navigation).rejects.toThrow("did not make this session entry available");
+		await vi.advanceTimersByTimeAsync(8001);
+		await rejected;
+		expect(replay.events.map(event => event.ev)).toEqual(["send", "action"]);
+		expect(bridge.invoke.mock.calls.some(([channel]) => channel === "host:tsp-tree-activate")).toBe(false);
+		expect(replay.setLeaf).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ label: "already on All tab", tab: "all", stripItems: true, stripAllTab: false, expected: "no longer in omp's session tree" },
+		{ label: "missing from items without an All tab", tab: "branches", stripItems: true, stripAllTab: true, expected: "no longer in omp's session tree" },
+		{ label: "hidden by order without an All tab", tab: "branches", stripItems: false, stripAllTab: true, expected: "hidden by omp's tree filter" },
+	])("refuses immediately without switching tabs when $label", async ({ tab, stripItems, stripAllTab, expected }) => {
+		const replay = new Replay("tree-navigate");
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) for (const node of walkNodes(surface.document)) {
+				if (node.k !== "picker" || node.p?.layout !== "tree") continue;
+				const tabs = [{ id: "branches", label: "Branches" }, ...(node.p.tabs ?? [])];
+				node.p.tabs = stripAllTab ? tabs.filter(candidate => candidate.id !== "all") : tabs;
+				node.p.tab = tab;
+				if (stripItems) node.p.items = node.p.items?.filter(item => item.id !== "00000003");
+				node.p.order = node.p.order?.filter(id => id !== "00000003");
+			}
+		};
+		await expect(navigateTo(replay.session, "00000003")).rejects.toThrow(expected);
+		expect(replay.events.map(event => event.ev)).toEqual(["send"]);
+		expect(bridge.invoke.mock.calls.some(([channel]) => channel === "host:tsp-tree-activate")).toBe(false);
+		expect(replay.setLeaf).not.toHaveBeenCalled();
+	});
 	it.each(["selector", "surface"] as const)("refuses a replacement %s during the All-filter wait without activating it", async replacement => {
 		const replay = filteredReplay(replacement);
 		await expect(navigateTo(replay.session, "00000003")).rejects.toThrow("selector changed while changing its filter");

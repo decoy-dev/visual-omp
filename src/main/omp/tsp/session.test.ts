@@ -54,12 +54,14 @@ describe("TSP session", () => {
 		h.hello();
 		await h.flush();
 		expect(h.bodies()[0]).toEqual({ r: "hello", v: 1, term: "visual-omp", kinds: [...TSP_ADVERTISED_KINDS], features: [], apc: 65536, credits: 2, cols: 110, dark: true, reduceMotion: true });
-		expect(TSP_KINDS).toHaveLength(51);
+		expect(TSP_KINDS).toHaveLength(52);
 		expect(TSP_KINDS).toContain("button");
 		expect(TSP_KINDS).toContain("menu");
 		expect(TSP_KINDS).toContain("attachment");
+		expect(TSP_KINDS).toContain("el");
 		expect(TSP_ADVERTISED_KINDS).toContain("menu");
 		expect(TSP_ADVERTISED_KINDS).not.toContain("doc");
+		expect(TSP_ADVERTISED_KINDS).not.toContain("el");
 		await h.session.resize(120);
 		await h.session.theme(false);
 		await h.session.motion(false);
@@ -603,7 +605,7 @@ it.each(["removed", "disabled"] as const)("revalidates a picker item that became
 	expect(h.bodies().filter(body => body.ev === "activate")).toEqual([event]);
 });
 
-it("advertises menu while keeping buttons, web and doc excluded from TSP hello", async () => {
+it("advertises menu while keeping buttons, web, doc and el excluded from TSP hello", async () => {
 	const h = harness();
 	h.hello();
 	await h.flush();
@@ -614,7 +616,30 @@ it("advertises menu while keeping buttons, web and doc excluded from TSP hello",
 	expect(hello?.kinds).not.toContain("buttons");
 	expect(hello?.kinds).not.toContain("web");
 	expect(hello?.kinds).not.toContain("doc");
+	expect(hello?.kinds).not.toContain("el");
 	expect(hello?.kinds).toHaveLength(48);
+});
+
+it("ignores stylesheet verb s cleanly and accepts family picker action while keeping el unadvertised", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [["add", "sessions", "s:1", null, { id: "sessions", k: "picker", p: { role: "omp.picker.sessions", layout: "tree", items: [{ id: "root", label: "Root session" }], actions: [{ id: "family", label: "Fold forks" }] } }]]);
+	await h.flush();
+	h.messages.length = 0;
+
+	h.receive("s", { sf: "s:1", name: "sessions-graph", css: ".node { color: inherit; }" });
+	h.receive("s", { name: "sessions-graph", css: null });
+	h.session.receive({ verb: "s", params: {}, body: "not JSON" });
+	await h.flush();
+	expect(h.errors).toEqual([]);
+	expect(h.messages).toEqual([]);
+	expect(TSP_KINDS).toHaveLength(52);
+	expect(TSP_KINDS).toContain("el");
+	expect(TSP_ADVERTISED_KINDS).not.toContain("el");
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "sessions", act: "family" });
+	expect(h.bodies()).toEqual([{ ev: "action", sf: "s:1", id: "sessions", act: "family" }]);
 });
 
 it("guards jobs source:<id> menu actions against enabled, string, separator, disabled, hidden and non-menu nodes", async () => {

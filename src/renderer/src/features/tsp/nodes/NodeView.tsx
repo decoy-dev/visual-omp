@@ -3,7 +3,7 @@ import { shellProps } from "@shared/tsp/shell";
 import type { TerminalColors } from "@shared/contracts/native";
 import { isHookNode, isKnownAction, isKnownRole, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { HookDialog } from "../interactive/HookDialog";
-import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Warning, X } from "@phosphor-icons/react";
+import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Newspaper, Warning, X } from "@phosphor-icons/react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
@@ -39,7 +39,7 @@ export const KIND_GROUPS = {
 	list: "choice", item: "choice", picker: "choice", tabs: "choice", checklist: "choice", tree: "choice", table: "choice", kv: "choice", menu: "choice",
 	prefs: "form", input: "form", editor: "form", effort: "form", button: "form", buttons: "form",
 	spinner: "live", shimmer: "live", elapsed: "live", progress: "live", meter: "live", rate: "live", chart: "live",
-	tool: "work", agent: "work", json: "work", shell: "work", image: "media", media: "media", web: "media", attachment: "media", toast: "notice", rows: "fallback", ansi: "fallback",
+	tool: "work", agent: "work", json: "work", shell: "work", image: "media", media: "media", web: "media", attachment: "media", toast: "notice", rows: "fallback", ansi: "fallback", el: "fallback",
 } as const satisfies Record<TspKind, string>;
 const warned = new Set<string>();
 function copyText(node: TspNode): string {
@@ -170,8 +170,14 @@ function Body({ node, context }: NodeProps) {
 		case "row": return <div className={(role && rowRoleClasses[role]) ?? "flex flex-wrap items-center gap-3"}>{children}</div>;
 		case "card": case "section": {
 			const p = node.p;
-			if (p?.collapsible) return <details open={!p.collapsed} onToggle={event => { const collapsed = !event.currentTarget.open; if (!context.readOnly && collapsed !== !!p.collapsed) context.send({ ev: "toggle", sf: context.sf, id: node.id, collapsed }); }}><summary className="cursor-pointer py-2 font-semibold">{plain(p.head)}</summary><div className="space-y-stack">{children}</div></details>;
-			return <section className="tsp-section">{p?.head && <h3 className="font-semibold">{plain(p.head)}</h3>}{children}</section>;
+			const head = plain(p?.head);
+			const meta = node.k === "card" ? plain(node.p?.meta) : "";
+			const CardIcon = node.k === "card" && node.p?.icon === "newspaper" ? Newspaper : undefined;
+			const iconEl = CardIcon ? <CardIcon className="size-4 shrink-0 text-fg-muted" aria-hidden="true" /> : null;
+			if (p?.collapsible) {
+				return <details open={!p.collapsed} onToggle={event => { const collapsed = !event.currentTarget.open; if (!context.readOnly && collapsed !== !!p.collapsed) context.send({ ev: "toggle", sf: context.sf, id: node.id, collapsed }); }}><summary className="cursor-pointer py-2 font-semibold">{iconEl ? <span className="inline-flex items-center gap-1.5 align-middle">{iconEl}{head}</span> : head}{meta && <span className={cn("text-sm font-normal text-fg-muted", (head || iconEl) && "ml-2")}>{meta}</span>}</summary><div className="space-y-stack">{children}</div></details>;
+			}
+			return <section className="tsp-section">{head ? (iconEl || meta ? <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{iconEl}<h3 className="m-0 text-md font-semibold">{head}</h3>{meta && <span className="text-sm text-fg-muted">{meta}</span>}</div> : <h3 className="font-semibold">{head}</h3>) : meta ? <p className={cn("text-sm text-fg-muted", iconEl && "flex items-center gap-1.5")}>{iconEl}{meta}</p> : iconEl}{children}</section>;
 		}
 		case "rule": return <div className="flex items-center gap-3 py-2 text-sm text-fg-muted"><hr className="flex-1 border-border" />{plain(node.p?.label)}{node.p?.label && <hr className="flex-1 border-border" />}</div>;
 		case "spacer": return <div className={node.p?.size === "lg" ? "h-section" : "h-stack"} />;
@@ -371,7 +377,7 @@ function Body({ node, context }: NodeProps) {
 		}
 		case "web": return <div className="flex items-center gap-3 rounded-sm bg-inset p-card text-fg-muted"><Globe aria-hidden className="size-5 shrink-0" /><span>{node.p?.title ?? node.p?.url}<span className="block text-sm">{t("tsp.mediaUnavailable")}</span></span></div>;
 		case "toast": return <p role="status" className="flex items-start gap-2 text-sm"><Info aria-hidden className="mt-0.5 size-4 shrink-0" /><span>{node.p?.text}{node.p?.sub && <span className="block text-fg-muted">{node.p.sub}</span>}</span></p>;
-		case "rows": case "ansi": return <Fallback node={node} context={context} />;
+		case "rows": case "ansi": case "el": return <Fallback node={node} context={context} />;
 		default: warnOnce(`kind:${(node as TspNode).k}`); return <Fallback node={node} context={context} />;
 	}
 }

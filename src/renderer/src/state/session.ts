@@ -74,6 +74,12 @@ function isRunResult(entry: SessionEntry, run: LocalRun): boolean {
 		: message.role === "pythonExecution" && message.code === run.source;
 }
 
+const RESUME_ERROR_PATTERN = /^(?:nothing to resume|resuming is (?:disabled|unavailable)\b)/i;
+
+function isResumeErrorNotice(notice: { fromErrorFrame?: true; message: string }): boolean {
+	return notice.fromErrorFrame === true && RESUME_ERROR_PATTERN.test(notice.message.trim());
+}
+
 /**
  * What a message delivered into omp waits for before the next one may go (see `#awaitAck`), all within
  * the room `room`: omp starts a turn for it (a turn start after `turns`), or, for a shell or Python line,
@@ -91,6 +97,8 @@ interface Acknowledgement {
 	collabPrompt?: string;
 	/** Continue can keep `working` true; a newer assistant request also acknowledges it. */
 	continuationAfter?: number;
+	/** Latest collab notice id before a collab resume, so a host error reply unlocks the wait promptly. */
+	collabResumeNoticeId?: number;
 	/** The main-owned rejection watch for an ordinary host submission. */
 	submissionId?: string;
 }
@@ -795,7 +803,7 @@ export class SessionController {
 			}
 		}
 		this.#reconcileSendingNow();
-		if (this.#awaiting && this.#acknowledged(this.#awaiting)) {
+		if (this.#awaiting && (this.#acknowledged(this.#awaiting) || this.#collabResumeRejected(this.#awaiting))) {
 			this.#awaiting = null;
 			// A shell or Python line finished without a turn: no turn end will move the queue on.
 			if (!working) this.#resumeQueue();
@@ -1018,7 +1026,7 @@ export class SessionController {
 			&& !this.#awaiting && continueEligible(this.#view);
 	}
 
-	/** Interrupt and resume through omp's editor shortcut, without a collab prompt or recalled message. */
+	/** Interrupt and resume through omp's collab resume frame on 19.4.8+, or its editor shortcut on older hosts, without a collab prompt or recalled message. */
 	async continueTurn(): Promise<void> {
 		if (!this.canContinue) {
 			throw new Error(i18n.t("chat:continue.unavailable"));
@@ -1040,11 +1048,32 @@ export class SessionController {
 			const ack = await this.#write(async (): Promise<Acknowledgement> => {
 				current();
 				const guest = this.#view.guest!;
-				const previous = guest.entries.findLast(entry => entry.type === "message" && entry.message.role === "assistant");
-				const continuationAfter = guest.stream?.timestamp ?? (previous?.type === "message" ? previous.message.timestamp : undefined) ?? Date.now();
-				const before = { room, turns: this.#turnStarts, entries: guest.entries.length, run: null, steered: false, continuationAfter };
-				this.tspNotices.endMainFeedback();
-				this.noteSent();
+				const useCollabResume = guest.state?.continueShortcuts !== undefined;
+				const client = this.#guest;
+				if (useCollabResume && !client) throw new Error(i18n.t("chat:continue.unavailable"));
+				const snapshotAck = (source: GuestSnapshot, collab: boolean): Acknowledgement => {
+					const previous = source.entries.findLast(entry => entry.type === "message" && entry.message.role === "assistant");
+					const continuationAfter = source.stream?.timestamp ?? (previous?.type === "message" ? previous.message.timestamp : undefined) ?? Date.now();
+					return {
+						room, turns: this.#turnStarts, entries: source.entries.length, run: null, steered: false, continuationAfter,
+						...(collab ? { collabResumeNoticeId: source.notices.at(-1)?.id ?? 0 } : {}),
+					};
+				};
+				const markSending = () => {
+					this.tspNotices.endMainFeedback();
+					this.noteSent();
+				};
+				if (useCollabResume) {
+					let before: Acknowledgement | undefined;
+					await client!.sendResume(() => {
+						current();
+						before = snapshotAck(this.#view.guest!, true);
+						markSending();
+					});
+					return before ?? snapshotAck(this.#view.guest ?? guest, true);
+				}
+				const before = snapshotAck(guest, false);
+				markSending();
 				await this.#submit(".", "steer");
 				return before;
 			});
@@ -1565,8 +1594,13 @@ export class SessionController {
 	 * message omp never acknowledges keeps the queue waiting rather than sending the next one into it; Send
 	 * now still delivers a queued message.
 	 */
+	#collabResumeRejected(ack: Acknowledgement): boolean {
+		if (ack.room !== this.#room || ack.collabResumeNoticeId === undefined) return false;
+		return this.#view.guest?.notices.some(notice => notice.id > ack.collabResumeNoticeId! && isResumeErrorNotice(notice)) ?? false;
+	}
+
 	#awaitAck(ack: Acknowledgement): void {
-		if (!this.#acknowledged(ack)) {
+		if (!this.#acknowledged(ack) && !this.#collabResumeRejected(ack)) {
 			this.#awaiting = ack;
 			return;
 		}

@@ -79,13 +79,23 @@ export default function visualOmpNative(pi) {
 					: undefined,
 		};
 	})();
+	const settingsModule = typeof ompSettings === "object" && ompSettings
+		? Promise.resolve(ompSettings)
+		: import("@oh-my-pi/pi-coding-agent/modes/settings").catch(() => undefined);
+	const continueShortcutsReader = Promise.all([settingsModule, sdkModule]).then(([handles, sdk]) => {
+		if (typeof handles?.cfgContinueShortcuts?.get !== "function" || !sdk?.settings) return null;
+		return () => {
+			const value = handles.cfgContinueShortcuts.get(sdk.settings);
+			return Array.isArray(value) ? value.filter(entry => typeof entry === "string") : null;
+		};
+	}).catch(() => null);
 	const keywordModules = Promise.all([
 		import("@oh-my-pi/pi-coding-agent/modes/magic-keywords"),
-		import("@oh-my-pi/pi-coding-agent/modes/settings"),
+		settingsModule,
 		sdkModule,
 		import("@oh-my-pi/pi-coding-agent/session/magic-keywords").catch(() => import(legacyKeywords)),
 	]).then(([words, handles, sdk, prose]) => {
-		if (!Array.isArray(words.MAGIC_KEYWORDS) || typeof prose.magicKeywordRanges !== "function" || typeof handles.cfgMagicKeywordsEnabled?.get !== "function" || !handles.cfgMagicKeyword) return;
+		if (!Array.isArray(words.MAGIC_KEYWORDS) || typeof prose.magicKeywordRanges !== "function" || typeof handles?.cfgMagicKeywordsEnabled?.get !== "function" || !handles?.cfgMagicKeyword) return;
 		keywordEngine = {
 			keywords: words.MAGIC_KEYWORDS,
 			ranges: (text, wordList) => prose.magicKeywordRanges(text, wordList),
@@ -290,6 +300,9 @@ export default function visualOmpNative(pi) {
 						}
 						const armed = { sessionId: watch.sessionId, text: watch.text, images: watch.images, epoch: item.epoch, timer: undefined };
 						try {
+							const readContinueShortcuts = await continueShortcutsReader;
+							if (stopped || current !== lifecycle) return;
+							const effectiveContinueShortcuts = readContinueShortcuts?.() ?? [".", "c"];
 							const checkEditor = () => {
 								if (!watch.classicEditor) return;
 								if (typeof watch.classicEditor.expected !== "string") throw new Error("omp could not check its editor before sending. Try again when omp is ready.");
@@ -304,7 +317,7 @@ export default function visualOmpNative(pi) {
 							checkEditor();
 							if (promptWatches.get(item.id) !== armed) throw new Error("omp received another input before this message could be written. Send it again.");
 							delete watch.text;
-							const branch = !armed.images && (armed.text === "." || armed.text === "c") && context.isIdle() && !context.hasPendingMessages() ? context.sessionManager.getBranch?.() : undefined;
+							const branch = !armed.images && effectiveContinueShortcuts.includes(armed.text) && context.isIdle() && !context.hasPendingMessages() ? context.sessionManager.getBranch?.() : undefined;
 							const emptyResume = Array.isArray(branch) && !branch.some(entry => entry.type === "message" && entry.message?.role === "user");
 							const confirmation = await promptState(item.id, armed, "armed", emptyResume);
 							if (!confirmation.ok && promptWatches.get(item.id) === armed) forgetPrompt(item.id);

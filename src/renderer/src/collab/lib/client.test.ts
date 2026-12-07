@@ -304,6 +304,65 @@ describe("user prompts while a question waits", () => {
 	});
 });
 
+describe("resume frames", () => {
+	it("sends a resume frame and runs beforeSend when live and writable", async () => {
+		const beforeSend = vi.fn();
+		await client.sendResume(beforeSend);
+		expect(beforeSend).toHaveBeenCalledTimes(1);
+		expect(socket.sent).toEqual([{ t: "resume" }]);
+	});
+
+	it("rejects when not live or read-only without running beforeSend or sending a frame", async () => {
+		const beforeSend = vi.fn();
+		socket.current!.onClose("reconnecting", true);
+		await expect(client.sendResume(beforeSend)).rejects.toThrow("not ready");
+		expect(beforeSend).not.toHaveBeenCalled();
+		expect(socket.sent).toEqual([]);
+		feed({ ...welcome, readOnly: true });
+		await expect(client.sendResume(beforeSend)).rejects.toThrow("not ready");
+		expect(beforeSend).not.toHaveBeenCalled();
+		expect(socket.sent).toEqual([]);
+		socket.current!.onClose("closed", false);
+		await expect(client.sendResume(beforeSend)).rejects.toThrow("not ready");
+		expect(beforeSend).not.toHaveBeenCalled();
+		expect(socket.sent).toEqual([]);
+	});
+
+	it("marks targeted host error frames separately from session error notices", () => {
+		feed({ t: "error", message: "Nothing to resume" });
+		feed({ t: "event", event: { type: "notice", level: "error", message: "Turn error notice" } });
+		expect(client.getSnapshot().notices).toMatchObject([
+			{ level: "error", message: "Nothing to resume", fromErrorFrame: true },
+			{ level: "error", message: "Turn error notice" },
+		]);
+		expect(client.getSnapshot().notices[1]?.fromErrorFrame).toBeUndefined();
+	});
+});
+
+describe("transcript fetches", () => {
+	it("forwards record-start and file identity options and returns file identity from host replies", async () => {
+		const file = { dev: "1", ino: "2", birthtimeNs: "3" };
+		const first = client.fetchTranscript("Atlas", 0);
+		expect(socket.sent).toEqual([{ t: "fetch-transcript", reqId: 1, agentId: "Atlas", fromByte: 0 }]);
+		feed({ t: "transcript", reqId: 1, text: "{\"type\":\"session\"}\n", newSize: 19, file });
+		await expect(first).resolves.toEqual({ kind: "rows", text: "{\"type\":\"session\"}\n", newSize: 19, file });
+
+		const partial = client.fetchTranscript("Atlas", 19, { atRecordStart: false });
+		expect(socket.sent[1]).toEqual({ t: "fetch-transcript", reqId: 2, agentId: "Atlas", fromByte: 19 });
+		feed({ t: "transcript", reqId: 2, text: "", newSize: 19 });
+		const partialResult = await partial;
+		expect(partialResult).toEqual({ kind: "rows", text: "", newSize: 19 });
+		expect(partialResult && "file" in partialResult).toBe(false);
+
+		const next = client.fetchTranscript("Atlas", 19, { atRecordStart: true, file });
+		expect(socket.sent[2]).toEqual({ t: "fetch-transcript", reqId: 3, agentId: "Atlas", fromByte: 19, atRecordStart: true, file });
+		feed({ t: "transcript", reqId: 3, text: "", newSize: 0 });
+		const restartResult = await next;
+		expect(restartResult).toEqual({ kind: "rows", text: "", newSize: 0 });
+		expect(restartResult && "file" in restartResult).toBe(false);
+	});
+});
+
 describe("helper Stop commands", () => {
 	it("rejects a terminally closed guest instead of silently dropping Stop", async () => {
 		socket.current!.onClose("closed", false);

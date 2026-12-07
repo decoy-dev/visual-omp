@@ -16,7 +16,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 	it("lists each builtin once", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
 		expect(new Set(names).size).toBe(names.length);
-		expect(OMP_BUILTIN_COMMANDS.flatMap(entry => entry.aliases).sort()).toEqual(["force:", "models", "plugin", "providers", "q", "rewind", "status", "subagents", "worktree"]);
+		expect(OMP_BUILTIN_COMMANDS.flatMap(entry => entry.aliases).sort()).toEqual(["cd", "force:", "models", "plugin", "providers", "q", "rewind", "status", "subagents", "worktree"]);
 	});
 
 	it("does not suggest the retired Smithery subcommands", () => {
@@ -56,6 +56,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.4.8")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -115,6 +116,19 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 				description: "Unpin the current provider's account so it is selected automatically again",
 				usage: null,
 			});
+		}
+	});
+	it("reflects omp 19.4.7+ /cd alias on /move and updated /loop description by version", () => {
+		const findIn = (version: string | null, name: string) => builtinCommandsFor(version).find(entry => entry.name === name)!;
+		const pre1947Loop = "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop; /loop again to disable.";
+		const since1947Loop = "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it.";
+
+		expect(findIn("19.4.6", "move").aliases).toEqual([]);
+		expect(findIn("19.4.6", "loop").description).toBe(pre1947Loop);
+
+		for (const version of ["19.4.7", "19.4.8", null] as const) {
+			expect(findIn(version, "move").aliases).toEqual(["cd"]);
+			expect(findIn(version, "loop").description).toBe(since1947Loop);
 		}
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {

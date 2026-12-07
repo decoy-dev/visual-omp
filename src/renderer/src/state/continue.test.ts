@@ -76,13 +76,17 @@ describe("Continue eligibility", () => {
 		expect(continueEligible(view({ host: { ...host, transport: "classic", tui: null } }))).toBe(false);
 		expect(continueEligible(view({ host: { ...host, transport: "classic", tui: { overlays: 0, focused: "Editor", altScreen: false, overlayKinds: [] } } }))).toBe(true);
 	});
+	it.each([undefined, [], ["c"], [".", "c"]])("remains eligible on omp 19.4.8 regardless of continueShortcuts=%j", continueShortcuts => {
+		const state = { isStreaming: false, queuedMessageCount: 0, cwd: "/project", participants: [], ...(continueShortcuts !== undefined ? { continueShortcuts } : {}) };
+		expect(continueEligible(view({ guest: guest({ state }) }))).toBe(true);
+	});
 });
 
 describe("Continue version gate", () => {
 	it.each(["18.15.0", "18.18.1", "18.18.2-beta.1", "invalid"])("hides Continue for %s", ompVersion => {
 		expect(supportsContinue({ modes: null, theme: null, ompVersion, asyncJobsGeneration: 2 }, view())).toBe(false);
 	});
-	it.each(["18.18.2", "18.18.6", "v18.18.7+test", "19.0.0"])("supports %s only in the matching host generation", ompVersion => {
+	it.each(["18.18.2", "18.18.6", "v18.18.7+test", "19.0.0", "19.4.8"])("supports %s only in the matching host generation", ompVersion => {
 		expect(supportsContinue({ modes: null, theme: null, ompVersion, asyncJobsGeneration: 2 }, view())).toBe(true);
 		expect(supportsContinue({ modes: null, theme: null, ompVersion, asyncJobsGeneration: 1 }, view())).toBe(false);
 	});

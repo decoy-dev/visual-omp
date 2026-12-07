@@ -46,24 +46,38 @@ export async function navigateSemantic(session: SessionController, entry: TreeEn
 		await session.command("/tree", assertCurrent);
 		await waitFor(watch, () => !!treeSelector(current(watch).surfaces), "omp did not open its session tree selector.");
 		let target = treeSelector(current(watch).surfaces)!;
-		if (target.node.k === "picker" && !target.node.p?.items?.some(item => item.id === entry.id && !item.disabled)) assertTreeEntry(target.node, entry.id);
-		// Filters affect which entries omp accepts. Ask its declared All tab rather than predicting rows.
-		if (target.node.k === "picker" && target.node.p?.order && !target.node.p.order.includes(entry.id)) {
-			if (!target.node.p.tabs?.some(tab => tab.id === "all") || !target.node.p.actions?.some(action => action.id === TSP_ACTIONS.switch)) throw new Error("This entry is hidden by omp's tree filter. Open the omp screen to change the filter.");
-			const surfaceId = target.surface.open.id;
-			const selectorId = target.node.id;
-			const filteredTarget = () => {
-				const next = treeSelector(current(watch).surfaces);
-				if (!next || next.surface.open.id !== surfaceId || next.node.id !== selectorId) throw new Error("omp's session tree selector changed while changing its filter. Open the tree again.");
-				return next;
-			};
-			assertCurrent();
-			await send(watch, { ev: "action", sf: surfaceId, id: selectorId, act: TSP_ACTIONS.tab, value: "all" });
-			await waitFor(watch, () => {
-				const node = filteredTarget().node;
-				return node.k === "picker" && node.p?.order?.includes(entry.id) === true;
-			}, "omp did not make this session entry available in its tree.");
-			target = filteredTarget();
+		if (target.node.k === "picker") {
+			const existing = target.node.p?.items?.find(item => item.id === entry.id);
+			if (existing?.disabled) assertTreeEntry(target.node, entry.id);
+			const missingFromItems = !existing;
+			const hiddenByOrder = !!target.node.p?.order && !target.node.p.order.includes(entry.id);
+			// Filters (including omp 19.4.5+'s default Branches tab) affect which entries omp accepts.
+			// Ask its declared All tab rather than predicting rows.
+			if (missingFromItems || hiddenByOrder) {
+				const canSwitchToAll = target.node.p?.tab !== "all"
+					&& target.node.p?.tabs?.some(tab => tab.id === "all") === true
+					&& target.node.p?.actions?.some(action => action.id === TSP_ACTIONS.switch) === true;
+				if (!canSwitchToAll) {
+					if (target.node.p?.tab === "all" || missingFromItems) assertTreeEntry(target.node, entry.id);
+					throw new Error("This entry is hidden by omp's tree filter. Open the omp screen to change the filter.");
+				}
+				const surfaceId = target.surface.open.id;
+				const selectorId = target.node.id;
+				const filteredTarget = () => {
+					const next = treeSelector(current(watch).surfaces);
+					if (!next || next.surface.open.id !== surfaceId || next.node.id !== selectorId) throw new Error("omp's session tree selector changed while changing its filter. Open the tree again.");
+					return next;
+				};
+				assertCurrent();
+				await send(watch, { ev: "action", sf: surfaceId, id: selectorId, act: TSP_ACTIONS.tab, value: "all" });
+				await waitFor(watch, () => {
+					const node = filteredTarget().node;
+					return node.k === "picker"
+						&& node.p?.items?.some(item => item.id === entry.id) === true
+						&& (!node.p?.order || node.p.order.includes(entry.id));
+				}, "omp did not make this session entry available in its tree.");
+				target = filteredTarget();
+			}
 		}
 		assertTreeEntry(target.node, entry.id);
 		const snapshot = current(watch);

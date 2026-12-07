@@ -7,7 +7,9 @@
  * result preview; we mirror that as rows plus the raw snapshot text.
  */
 import { toolIntentLabel } from "@oh-my-pi/pi-wire";
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { fmtDuration } from "../../collab/lib/format";
 import { JobWidget } from "../../features/panes/JobWidget";
 import { completionPercentOf, jobWidgetOf, type JobWidgetView } from "../../features/panes/jobWidgets";
@@ -15,6 +17,13 @@ import type { Tone } from "../parts";
 import { Badge, Badges, Note, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
+
+interface JobRetryLike {
+	attempt: number;
+	maxAttempts: number;
+	remainingMs: number;
+	errorMessage: string;
+}
 
 interface JobSnapshotLike {
 	id: string;
@@ -31,6 +40,7 @@ interface JobSnapshotLike {
 	stage: string | null;
 	completionPercent: number | null;
 	cwd: string | null;
+	retry: JobRetryLike | null;
 }
 
 interface CancelOutcomeLike {
@@ -70,6 +80,26 @@ function groupLabel(verb: string, ids: string[]): string {
 	return ids.length <= 2 ? `${verb} ${ids.join(", ")}` : `${verb} ${ids.length}`;
 }
 
+function jobRetryOf(value: unknown): JobRetryLike | null {
+	if (!isRecord(value)) return null;
+	const attempt = num(value.attempt);
+	const maxAttempts = num(value.maxAttempts);
+	const remainingMs = num(value.remainingMs);
+	if (
+		attempt === null || !Number.isInteger(attempt) || attempt <= 0
+		|| maxAttempts === null || !Number.isInteger(maxAttempts) || maxAttempts <= 0
+		|| remainingMs === null || remainingMs < 0
+	) {
+		return null;
+	}
+	return {
+		attempt,
+		maxAttempts,
+		remainingMs,
+		errorMessage: str(value.errorMessage) ?? "",
+	};
+}
+
 function jobOf(value: unknown): JobSnapshotLike | null {
 	if (!isRecord(value)) return null;
 	const id = str(value.id);
@@ -87,6 +117,7 @@ function jobOf(value: unknown): JobSnapshotLike | null {
 		stage: str(value.stage),
 		completionPercent: completionPercentOf(value.completionPercent),
 		cwd: str(value.cwd),
+		retry: jobRetryOf(value.retry),
 	};
 }
 
@@ -141,7 +172,22 @@ function stripTaskResultEnvelope(text: string): string {
 	return body?.trim() || text;
 }
 
+function retryLine(retry: JobRetryLike, t: TFunction<"tools">): string {
+	const reason = normalizeWs(retry.errorMessage);
+	const values = {
+		attempt: retry.attempt,
+		max: retry.maxAttempts,
+		...(retry.remainingMs > 0 ? { remaining: fmtDuration(retry.remainingMs) } : {}),
+		...(reason ? { reason: truncate(reason, 160) } : {}),
+	};
+	if (retry.remainingMs > 0) {
+		return reason ? t("job.retryInWithReason", values) : t("job.retryIn", values);
+	}
+	return reason ? t("job.retryWithReason", values) : t("job.retry", values);
+}
+
 function JobRow({ job }: { job: JobSnapshotLike }): ReactNode {
+	const { t } = useTranslation("tools");
 	const tone = statusTone(job.status);
 	const intent = normalizeWs(toolIntentLabel(job.intent));
 	const command = normalizeWs(job.label);
@@ -163,6 +209,7 @@ function JobRow({ job }: { job: JobSnapshotLike }): ReactNode {
 			</Row>
 			{intent && command && command !== intent && <p className="break-words font-mono text-xs text-fg-faint">{command}</p>}
 			{job.stage && <p className="break-words text-sm text-fg-muted">{job.stage}</p>}
+			{job.status === "running" && job.retry && <p className="break-words text-sm text-warn">{retryLine(job.retry, t)}</p>}
 			{job.cwd && <p className="break-all font-mono text-xs text-fg-faint">{job.cwd}</p>}
 			{job.widget && <div className="mt-2"><JobWidget widget={job.widget} /></div>}
 		</div>

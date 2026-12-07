@@ -1329,6 +1329,22 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		expect(takes()).toEqual([]);
 	});
 
+	it("does not misattribute a stale Nothing to resume diagnostic when c is sent as an ordinary prompt", async () => {
+		pty.watchPrompt.mockResolvedValueOnce({ emptyResume: true });
+		await host.submit(".", "steer", undefined, "dot-refused");
+		await diagnostic("Nothing to resume");
+		await vi.waitFor(() => expect(host.state.promptFailures).toEqual([{ id: "dot-refused", generation: 1, diagnostic: "Nothing to resume", cleared: true }]));
+		host.acknowledgeSubmission("dot-refused");
+
+		// With continueShortcuts: ["."], the host reports emptyResume: false for "c".
+		// Even with the earlier "Nothing to resume" diagnostic still visible, "c" is not marked failed.
+		pty.watchPrompt.mockResolvedValueOnce({ emptyResume: false });
+		await host.submit("c", "steer", undefined, "c-ordinary");
+		await diagnostic("Nothing to resume");
+		expect(host.state.promptFailures ?? []).toEqual([]);
+		expect(takes()).toEqual([]);
+	});
+
 	it("does not claim Nothing to resume when its trusted empty editor has acquired native text", async () => {
 		pty.watchPrompt.mockResolvedValueOnce({ emptyResume: true });
 		await host.submit(".", "steer", undefined, "resume-changed");

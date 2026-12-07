@@ -1,5 +1,5 @@
-import type { SessionEntry } from "@oh-my-pi/pi-wire";
-import type { GuestClient, TranscriptResult } from "../../collab/lib/client";
+import type { SessionEntry, TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
+import type { GuestClient, TranscriptFetchOptions, TranscriptResult } from "../../collab/lib/client";
 import { parseSessionHistory } from "../../state/history";
 import { backgroundJobs, type BackgroundJob } from "./derive";
 
@@ -16,8 +16,11 @@ export function fetchHelperTranscript(
 	id: string,
 	offset: number,
 	cancelled: () => boolean = () => false,
+	options?: TranscriptFetchOptions,
 ): Promise<TranscriptResult | null> {
-	const run = (tails.get(client) ?? Promise.resolve()).then(() => (cancelled() ? null : client.fetchTranscript(id, offset)));
+	const run = (tails.get(client) ?? Promise.resolve()).then(() =>
+		cancelled() ? null : options ? client.fetchTranscript(id, offset, options) : client.fetchTranscript(id, offset),
+	);
 	tails.set(client, run.catch(() => undefined));
 	return run;
 }
@@ -43,27 +46,49 @@ export function watchHelperJobs(
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let offset = 0;
 	let text = "";
+	let file: TranscriptFileIdentity | undefined;
+	let atRecordStart = false;
+	let pendingResetClear = false;
 	let jobs: readonly BackgroundJob[] = [];
 	const refresh = async () => {
 		let complete = false;
 		try {
 			let changed = false;
+			let restarted = false;
 			let error: string | null = null;
 			for (;;) {
-				const result = await fetchHelperTranscript(client, id, offset, () => cancelled);
+				const options: TranscriptFetchOptions | undefined =
+					offset > 0 && (atRecordStart || file)
+						? { ...(atRecordStart ? { atRecordStart: true } : {}), ...(file ? { file } : {}) }
+						: undefined;
+				const result = await fetchHelperTranscript(client, id, offset, () => cancelled, options);
 				if (cancelled) return;
 				if (!result) break;
 				if (result.kind === "error") {
 					error = result.message;
 					break;
 				}
-				if (result.newSize < offset) {
+				if (offset > 0 && result.newSize < offset) {
+					if (text.length > 0 || jobs.length > 0) pendingResetClear = true;
 					offset = 0;
 					text = "";
+					file = undefined;
+					atRecordStart = false;
+					changed = false;
+					if (restarted) break;
+					restarted = true;
 					continue;
 				}
+				if (result.newSize < offset) break;
+				if (offset === 0) file = result.newSize > 0 ? result.file : undefined;
+				else if (result.file) file = result.file;
 				text += result.text;
-				changed ||= result.text.length > 0;
+				if (result.text.length > 0) {
+					atRecordStart = result.text.endsWith("\n");
+					changed = true;
+				} else if (pendingResetClear && offset === 0 && result.newSize === 0) {
+					changed = true;
+				}
 				if (result.newSize <= offset || !result.text) {
 					complete = true;
 					break;
@@ -73,6 +98,7 @@ export function watchHelperJobs(
 			if (changed) {
 				const history = parseSessionHistory(text);
 				jobs = backgroundJobs(history.all as unknown as readonly SessionEntry[], true, undefined, undefined, history.header?.cwd ?? cwd);
+				pendingResetClear = false;
 			}
 			if (changed || error !== null) onUpdate({ jobs, error });
 			if (error !== null) return;

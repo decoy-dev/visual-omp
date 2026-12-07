@@ -20,11 +20,12 @@ import { assertShellEvent, shellProps } from "../../../shared/tsp/shell";
 /**
  * Kinds advertised to omp in `hello.kinds`. `TSP_KINDS` accepts the full wire grammar so
  * unconditional emitters (such as omp 19.1's Jobs panel `menu` and omp 19.2's PlanReview `doc` and
- * `buttons`) never fail the stream, while omitting `web`, `buttons` and `doc` keeps omp on fallback
- * presentations elsewhere until visual-omp implements interactive in-place document editing and web frames.
+ * `buttons`) never fail the stream, while omitting `web`, `buttons`, `doc` and `el` (alongside
+ * `features: []`) keeps omp on fallback presentations such as semantic pickers instead of
+ * interactive in-place document editors, web frames, or raw CSS-styled `el` graphs.
  * `projectPlanReview` supports both legacy `md` + `list` layouts and omp 19.2's `doc` + `dock` layout.
  */
-export const TSP_ADVERTISED_KINDS = TSP_KINDS.filter(kind => kind !== "web" && kind !== "buttons" && kind !== "doc");
+export const TSP_ADVERTISED_KINDS = TSP_KINDS.filter(kind => kind !== "web" && kind !== "buttons" && kind !== "doc" && kind !== "el");
 
 const Query = z.object({ q: z.string(), v: z.array(z.number()).optional(), features: z.array(z.string()).optional() });
 const Open = z.object({ id: z.string().min(1), mode: z.enum(["inline", "screen"]), title: z.string().optional(), role: z.string().optional(), adopt: z.boolean().optional() });
@@ -269,7 +270,7 @@ export class TspSession {
 	}
 
 	receive(message: TspMessage): void {
-		// Unknown verbs (including blobs, which we do not advertise) are deliberately ignored.
+		// Unknown verbs (including blobs and stylesheets, which we do not advertise) are deliberately ignored.
 		if (!["q", "o", "f", "x"].includes(message.verb)) return;
 		let body: unknown;
 		try { body = JSON.parse(message.body); }

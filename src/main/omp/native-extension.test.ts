@@ -14,6 +14,7 @@ interface CommandFixture {
 	shutdownUnavailable?: boolean;
 	ompVersion?: string | null;
 	modernTheme?: boolean;
+	continueShortcuts?: readonly string[];
 }
 // Exercise generated code with the public SDK exports injected; runtime integration uses the isolated binary fixture.
 function harness(options: CommandFixture = {}) {
@@ -37,12 +38,18 @@ function harness(options: CommandFixture = {}) {
 	const themeColor = options.modernTheme
 		? { resolveVarRefs: (value: string | number, vars: Record<string, string>) => vars[value] ?? value, paletteHex: () => "#eeeeee" }
 		: { resolveVarRefs: (value: string | number, vars: Record<string, string>) => vars[value] ?? value, ansi256ToHex: () => "#eeeeee" };
-	const sdkBase = options.modernTheme ? { getCurrentThemeName: () => "custom" } : {};
+	const sdkBase = {
+		...(options.modernTheme ? { getCurrentThemeName: () => "custom" } : {}),
+		...(options.continueShortcuts !== undefined ? { settings: { continueShortcuts: options.continueShortcuts } } : {}),
+	};
 	const ompSdk = options.ompVersion === null ? sdkBase : { ...sdkBase, VERSION: options.ompVersion ?? "18.17.0" };
-	const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+	const ompSettings = options.continueShortcuts !== undefined
+		? { cfgContinueShortcuts: { get: (settings: { continueShortcuts?: readonly string[] }) => settings.continueShortcuts } }
+		: undefined;
+	const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", "ompSettings", body)(
 		{ env, platform: "darwin" }, fetch, (callback: () => void | Promise<void>, delay: number) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; }, (id: number) => timers.delete(id),
 		async () => ({ vars: { background: "#123456" }, terminal: { background: "background", foreground: 255, ansi: Array(16).fill("#abcdef") } }),
-		themeColor, () => false, () => "/tmp/omp-1814/agent-HostParity/home", posix.join, discover, ompSdk,
+		themeColor, () => false, () => "/tmp/omp-1814/agent-HostParity/home", posix.join, discover, ompSdk, ompSettings,
 	);
 	factory({
 		pi: { getAgentDir: () => "/tmp/omp-1814/agent-HostParity" },
@@ -350,6 +357,24 @@ describe("exact native prompt observation", () => {
 		const unavailable = harness({ jobsEpoch: "current", requests: [watch("shortcut", "c")] });
 		await unavailable.handlers.get("session_start")!({}, unavailable.context);
 		expect(states(unavailable)[0].emptyResume).toBe(false);
+	});
+
+	it("gates emptyResume on the running host's effective continueShortcuts setting", async () => {
+		for (const [shortcuts, text, expected] of [
+			[[".", "c"], ".", true],
+			[[".", "c"], "c", true],
+			[["."], ".", true],
+			[["."], "c", false],
+			[["c"], ".", false],
+			[["c"], "c", true],
+			[[], ".", false],
+			[[], "c", false],
+		] as const) {
+			const test = harness({ jobsEpoch: "current", continueShortcuts: shortcuts, requests: [watch("check", text)] });
+			const context = { ...test.context, sessionManager: { ...test.context.sessionManager, getBranch: () => [] } };
+			await test.handlers.get("session_start")!({}, context);
+			expect(states(test)[0].emptyResume, `shortcuts=${JSON.stringify(shortcuts)} text=${text}`).toBe(expected);
+		}
 	});
 
 	it("matches exactly owned leading image markers and dimensions while preserving multiline authored text", async () => {

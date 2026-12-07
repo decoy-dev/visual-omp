@@ -475,3 +475,121 @@ it("renders omp 19.4.1 attachment chips with open/remove controls and enables fo
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.4.8 changelog card head and meta cleanly across collapsible, static, and meta-only variants", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const send = vi.fn();
+	const context: NodeContext = { sf: "surface", readOnly: false, send, keys: vi.fn(), render: () => null };
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const staticCard: TspNode = {
+			id: "changelog-static",
+			k: "card",
+			p: { role: "omp.changelog", icon: "newspaper", head: "What's New", meta: "v19.4.8 · 2 releases" },
+			c: [{ id: "body", k: "text", p: { text: "Session tree defaults to Branches." } }],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: staticCard, context })));
+		expect(container.querySelector("h3")?.textContent).toBe("What's New");
+		expect(container.querySelector("h3")?.parentElement?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		expect(container.textContent).toContain("v19.4.8 · 2 releases");
+		expect(container.textContent).toContain("Session tree defaults to Branches.");
+
+		const collapsibleCard: TspNode = {
+			id: "changelog-collapsible",
+			k: "card",
+			p: { role: "omp.changelog", icon: "newspaper", head: "What's New", meta: "v19.4.8 · 2 releases", collapsible: true, collapsed: false },
+			c: [{ id: "body-2", k: "text", p: { text: "Resume fork tree view." } }],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: collapsibleCard, context })));
+		const summary = container.querySelector("summary")!;
+		expect(summary.textContent).toContain("What's New");
+		expect(summary.textContent).toContain("v19.4.8 · 2 releases");
+		expect(summary.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		expect(container.textContent).toContain("Resume fork tree view.");
+
+		for (const unknownIcon of ["unknown-glyph", "constructor"]) {
+			const unknownIconCard: TspNode = {
+				id: `changelog-${unknownIcon}`,
+				k: "card",
+				p: { role: "omp.changelog", icon: unknownIcon, head: "What's New", meta: "v19.4.8 · 2 releases" },
+				c: [{ id: `body-${unknownIcon}`, k: "text", p: { text: "Unknown icons stay omitted." } }],
+			};
+			await act(async () => root.render(createElement(NodeView, { node: unknownIconCard, context })));
+			expect(container.querySelector("h3")?.textContent).toBe("What's New");
+			expect(container.textContent).toContain("Unknown icons stay omitted.");
+			expect(container.querySelector("svg")).toBeNull();
+		}
+
+		const metaOnlyCard: TspNode = {
+			id: "changelog-meta-only",
+			k: "card",
+			p: { role: "omp.changelog", meta: "v19.4.8 · 2 releases" },
+			c: [{ id: "body-3", k: "text", p: { text: "Details only." } }],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: metaOnlyCard, context })));
+		expect(container.querySelector("h3")).toBeNull();
+		expect(container.textContent).toContain("v19.4.8 · 2 releases");
+		expect(container.textContent).toContain("Details only.");
+
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("sends select on row click and enables the family action for unfolded /resume fork trees", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const send = vi.fn();
+	const context: NodeContext = { sf: "surface", readOnly: false, send, keys: vi.fn(), render: () => null };
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const sessionsPicker: TspNode = {
+			id: "resume-picker",
+			k: "picker",
+			p: {
+				role: "omp.picker.sessions",
+				title: "Resume session",
+				layout: "tree",
+				query: null,
+				selected: "s1",
+				items: [
+					{ id: "s1", label: "Main thread", depth: 0 },
+					{ id: "s2", label: "Forked branch", depth: 1 },
+				],
+				actions: [
+					{ id: "resume", label: "Resume", primary: true },
+					{ id: "family", label: "Fold forks" },
+				],
+			},
+		};
+		await act(async () => root.render(createElement(NodeView, { node: sessionsPicker, context })));
+		const options = [...container.querySelectorAll<HTMLElement>('[role="option"]')];
+		expect(options).toHaveLength(2);
+		await act(async () => options[1]!.click());
+		expect(send).toHaveBeenCalledWith({ ev: "select", sf: "surface", id: "resume-picker", item: "s2" });
+
+		send.mockClear();
+		const familyBtn = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Fold forks")!;
+		expect(familyBtn.disabled).toBe(false);
+		await act(async () => familyBtn.click());
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "resume-picker", act: "family" });
+
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

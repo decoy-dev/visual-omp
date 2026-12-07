@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.4.4 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.4.8 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -8,10 +8,11 @@
  * compact modes. Smithery's `/mcp` subcommands are omitted: Smithery shut down its API on October 31,
  * 2026, and omp 18.18.9 removed them. `/unpin` arrived in omp 18.17.0, `/commit` in omp 18.20.1,
  * `/ultrafast` in omp 19.3.0, `/schedule` in omp 19.4.0, `/sampling` and `/secrets` in omp 19.4.2,
- * and `/session unpin` in omp 19.4.3. omp 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow`
- * `status`, added `[model]` to `/model`, and added `:speed` to `/switch`. `addedIn`, `removedIn`,
- * `hintSince` and `descriptionSince` keep commands, subcommands, hints and descriptions matched to
- * the omp version (`builtinCommandsFor`).
+ * `/session unpin` in omp 19.4.3, and the `/cd` alias of `/move` plus `/loop` steer/replace text
+ * in omp 19.4.7. omp 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added
+ * `[model]` to `/model`, and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince` and
+ * `descriptionSince` keep commands, aliases, subcommands, hints and descriptions matched to the
+ * omp version (`builtinCommandsFor`).
  *
  * When omp is asked, known builtins keep this catalog's terminal UI entry while unknown newer
  * builtins and dynamic commands are appended (`mergeSlashCommands`).
@@ -41,9 +42,17 @@ interface BuiltinDescriptionVersion {
 	description: string;
 }
 
+interface BuiltinAliasSpec {
+	name: string;
+	/** The first omp version with this alias; older omp does not offer it. */
+	addedIn?: string;
+	/** The first omp version without this alias; older omp still offers it. */
+	removedIn?: string;
+}
+
 interface BuiltinSpec {
 	name: string;
-	aliases?: string[];
+	aliases?: readonly (string | BuiltinAliasSpec)[];
 	description: string;
 	/** Versioned description overrides; older omp keeps `description`, and newer omp uses the latest matching entry. */
 	descriptionSince?: readonly BuiltinDescriptionVersion[];
@@ -102,7 +111,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		],
 	},
 	{ name: "guided-goal", description: "Have the agent interview you in chat, then set up goal mode", hint: "[rough objective]" },
-	{ name: "loop", description: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop; /loop again to disable.", hint: "[count|duration] [--while|--until '<cmd>'] [prompt]" },
+	{
+		name: "loop",
+		description: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop; /loop again to disable.",
+		descriptionSince: [{ version: "19.4.7", description: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'`; the command's exit status decides whether the next iteration runs. Esc suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it." }],
+		hint: "[count|duration] [--while|--until '<cmd>'] [prompt]",
+	},
 	{ name: "queue", description: "Queue a message for after the agent yields", hint: "<message>" },
 	{ name: "model", aliases: ["models"], description: "Switch model for this session", hintSince: [{ version: "19.4.2", hint: "[model]" }] },
 	{
@@ -457,7 +471,7 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		],
 	},
 	{ name: "rename", description: "Rename the current session (omit title to generate)", hint: "[title]" },
-	{ name: "move", description: "Move the current session to a different directory", hint: "[<path>]" },
+	{ name: "move", aliases: [{ name: "cd", addedIn: "19.4.7" }], description: "Move the current session to a different directory", hint: "[<path>]" },
 	{ name: "wt", aliases: ["worktree"], description: "Move this session into a new worktree, changes included", hint: "[<branch>]" },
 	{ name: "add-dir", description: "Add a workspace directory to this session (multi-root)", hint: "<path>" },
 	{ name: "remove-dir", description: "Remove a workspace directory from this session", hint: "<path>" },
@@ -541,13 +555,25 @@ function resolveDescription(spec: BuiltinSpec, version: string | null): string {
 	return resolveVersioned(spec.descriptionSince, version)?.description ?? spec.description;
 }
 
+function resolveAliases(spec: BuiltinSpec, version: string | null): string[] {
+	const aliases: string[] = [];
+	for (const alias of spec.aliases ?? []) {
+		if (typeof alias === "string") {
+			aliases.push(alias);
+		} else if (version === null ? !alias.removedIn : versionMatches(alias, version)) {
+			aliases.push(alias.name);
+		}
+	}
+	return aliases;
+}
+
 function toSlashCommand(spec: BuiltinSpec, version: string | null): SlashCommandInfo {
 	const subcommands = (spec.subcommands ?? [])
 		.filter(sub => (version === null ? !sub.removedIn : versionMatches(sub, version)))
 		.map(sub => ({ name: sub.name, description: sub.description ?? null, usage: sub.usage ?? null }));
 	return {
 		name: spec.name,
-		aliases: spec.aliases ?? [],
+		aliases: resolveAliases(spec, version),
 		description: resolveDescription(spec, version),
 		hint: resolveHint(spec, version),
 		subcommands,
@@ -558,8 +584,9 @@ function toSlashCommand(spec: BuiltinSpec, version: string | null): SlashCommand
 export const OMP_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = BUILTINS.map(spec => toSlashCommand(spec, null));
 
 /**
- * The catalog for the installed omp: commands, subcommands and hints are filtered to the installed
- * version. An unknown version returns the full catalog with the current hints and active subcommands.
+ * The catalog for the installed omp: commands, aliases, subcommands, hints and descriptions are
+ * filtered to the installed version. An unknown version returns the full catalog with the current
+ * aliases, hints, descriptions and active subcommands.
  */
 export function builtinCommandsFor(version: string | null): SlashCommandInfo[] {
 	if (version === null) return [...OMP_BUILTIN_COMMANDS];
