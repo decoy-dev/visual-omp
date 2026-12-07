@@ -4,6 +4,33 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-07
+
+visual-omp 0.8.14 adds support for omp 19.4.5 through 19.4.8, including collab turn resume, Session Tree All-tab navigation, background job retry status, updated slash commands and TSP updates. It supports omp 18.15.0 through 19.4.8.
+
+### Highlights
+
+- **Improved:** **Collab turn resume and job retry status.** Continue resumes chats through omp 19.4.8's collab resume frame when `input.continueShortcuts` is empty, and running background job snapshots display retry counts, reported backoff waits and error reasons.
+- **Changed:** **Support updated for omp 19.4.8.** Built-in slash command completion, TSP protocol handling and card rendering, and the in-app omp update ceiling now cover omp 19.4.5 through 19.4.8 while keeping compatibility back to omp 18.15.0.
+- **Fixed:** Session Tree navigation switches omp 19.4.5+ `/tree` from the Branches tab to All when a target entry is outside the active branch view, and helper job polling resets from byte 0 when a task log is rewritten or rotated.
+
+### Detailed changes
+
+#### Improved
+
+- Continue sends omp 19.4.8's collab `{ t: "resume" }` frame when omp advertises `continueShortcuts`, so chats resume when `input.continueShortcuts` is empty and no shortcut text is added to the transcript. Older omp builds keep the prior shortcut-text fallback, and rejected resume requests clear the pending working state and display the error notice.
+- Background job (`wait`) tool cards display localized retry attempts, snapshot-reported backoff wait times and error reasons for running jobs when omp 19.4.7+ includes `retry` details.
+- Built-in slash command completion adds the `/cd` alias for `/move` (`19.4.7+`) and updates the `/loop` description (`19.4.7+`) to describe one-time steering while a loop runs, `/loop <prompt>` to replace its prompt and bare `/loop` to disable it, filtered by the installed omp version.
+
+#### Changed
+
+- visual-omp raises the supported in-app omp update ceiling (`MAX_SUPPORTED_OMP_VERSION`) to `19.4.8`, updates vendored TSP wire types (`col.count`, card `icon` and `meta`, and `omp.picker.sessions` `family` actions), ignores TSP stylesheet frames (`s`) in main while keeping unadvertised `el` semantic fallbacks, and renders `newspaper` card icons, muted card `meta` subtitles (used by omp startup changelog cards) and unfolded session-picker fork trees in `NodeView`.
+
+#### Fixed
+
+- Session Tree navigation switches omp 19.4.5+ `/tree` from its default **Branches** tab to **All** when a target entry is omitted from the branch list so entries outside the active branch can be selected.
+- Helper job transcript polling tracks file identity and record boundaries (`atRecordStart`) so rewritten or rotated task logs reset from byte 0 without truncating partial JSONL records or dropping pending clear notices.
+
 ## [0.8.13] - 2026-12-04
 
 visual-omp 0.8.13 adds support for omp 19.4.2 through 19.4.4, including structured user prompt atoms, incomplete shell output warnings and updated slash commands and provider names. It supports omp 18.15.0 through 19.4.4.
