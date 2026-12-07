@@ -1,10 +1,10 @@
 {
-    "version": "0.8.13",
+    "version": "0.8.14",
     "description": "Desktop app for the omp (oh-my-pi) coding agent",
     "homepage": "https://github.com/decoy-dev/visual-omp",
     "license": "MIT",
-    "url": "https://github.com/decoy-dev/visual-omp/releases/download/v0.8.13/visual-omp-0.8.13-win-x64.exe#/dl.7z",
-    "hash": "e8e169c45c28a2d6cdb97fd313ebd32e0e0e4fb2675f34e6248a31971383f74d",
+    "url": "https://github.com/decoy-dev/visual-omp/releases/download/v0.8.14/visual-omp-0.8.14-win-x64.exe#/dl.7z",
+    "hash": "45d6669e667eb1aa4b531fa3b38d46b63c22e0455018b76bb97177a194c710b3",
     "pre_install": "Expand-7zipArchive \"$dir\\`$PLUGINSDIR\\app-64.7z\" \"$dir\"",
     "post_install": "Remove-Item \"$dir\\`$PLUGINSDIR\", \"$dir\\`$R0\" -Force -Recurse",
     "shortcuts": [
