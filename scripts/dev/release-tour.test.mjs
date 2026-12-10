@@ -25,13 +25,14 @@ import release0810 from "./tours/0.8.10.mjs";
 import release0812 from "./tours/0.8.12.mjs";
 import release0813 from "./tours/0.8.13.mjs";
 import release0814 from "./tours/0.8.14.mjs";
+import release0815 from "./tours/0.8.15.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "0.8.14");
+  assert.equal(parseArguments([]).release, "0.8.15");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -348,8 +349,8 @@ test("0.8.13 covers omp 19.4.2-19.4.4 structured prompts, incomplete bash warnin
   assert.throws(() => validateRecordedPrompts(baseEntries, byId["structured-rich-text"].recordedPrompts), /Incomplete recorded tour prompt/);
 });
 
-test("0.8.14 is the default and covers omp 19.4.5-19.4.8 retry lines, collab Continue resume and slash commands", () => {
-  assert.equal(defaultRelease, "0.8.14");
+test("0.8.14 remains available and covers omp 19.4.5-19.4.8 retry lines, collab Continue resume and slash commands", () => {
+  assert.notEqual(defaultRelease, "0.8.14");
   assert.equal(release0814.version, "0.8.14");
   assert.deepEqual(release0814.config, { input: { continueShortcuts: [] } });
   assert.deepEqual(release0814.updateFixture, { ompUpdate: false });
@@ -382,6 +383,33 @@ test("0.8.14 is the default and covers omp 19.4.5-19.4.8 retry lines, collab Con
   assert.ok(release0814.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
   assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release0814.chats.flatMap(chat => chat.recordedTools ?? []))));
   assert.equal(tourLayout(release0814.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` }))).tabs.length, 3);
+});
+
+test("0.8.15 is the default and covers omp 19.4.9-19.4.11 ask result images, published background bash jobs and slash commands", () => {
+  assert.equal(defaultRelease, "0.8.15");
+  assert.equal(release0815.version, "0.8.15");
+  assert.deepEqual(release0815.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release0815.chats.map(chat => chat.id), [
+    "ask-result-images",
+    "published-background-jobs",
+    "commands-and-omp-19-4-11",
+  ]);
+  const byId = Object.fromEntries(release0815.chats.map(chat => [chat.id, chat]));
+  assert.deepEqual(byId["ask-result-images"].recordedTools.map(tool => tool.name), ["ask", "ask"]);
+  assert.ok(byId["ask-result-images"].recordedTools.every(tool => tool.result.content.some(block => block.type === "image" && block.mimeType === "image/png")));
+  assert.equal(byId["published-background-jobs"].pane, "tasks");
+  assert.deepEqual(byId["published-background-jobs"].recordedTools.map(tool => tool.name), ["bash", "wait"]);
+  assert.deepEqual(
+    byId["published-background-jobs"].recordedTools[0].result.details.backgroundJobs.map(job => [job.id, job.label]),
+    [["bg_1", "npm run dev"], ["bg_2", "tail -f app.log"]],
+  );
+  assert.match(byId["commands-and-omp-19-4-11"].prompts[0], /\/perf.*\/branch.*\/perf `.*\[days\].*\/resume `.*@agy.*\/debug `.*\/secrets rm.*\/compact `.*spotlight.*ComposerCompact\.test\.tsx.*19\.4\.11.*ompUpdates\.test\.ts.*OmpScreen\.test\.ts.*OMP_WIRE_SOURCE/s);
+  assert.doesNotMatch(byId["commands-and-omp-19-4-11"].prompts[0], /\bsurface\b/i);
+  assert.ok(release0815.chats.every(chat => !/[\u2013\u2014]/.test(chat.prompts.join(""))));
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release0815.chats.flatMap(chat => chat.recordedTools ?? []))));
+  const layout = tourLayout(release0815.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 3);
+  assert.equal(layout.docks["tour-published-background-jobs"].pane, "tasks");
 });
 
 test("the small 0.7.10 tour covers XDG discovery and states the room-replacement evidence limit", () => {
