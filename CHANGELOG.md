@@ -4,6 +4,33 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.8.15] - 2026-12-10
+
+visual-omp 0.8.15 adds support for omp 19.4.9 through 19.4.11, including published background bash jobs, live `/compact` mode completion, `ask` result images, `enabledExtensions` settings and updated slash commands. It supports omp 18.15.0 through 19.4.11.
+
+### Highlights
+
+- **Improved:** **Background bash tracking and live `/compact` modes.** Tasks tracks `cmd &` child jobs and promoted bash output from omp 19.4.10+ while keeping reused job IDs separate across restarts, and the slash menu queries the live omp host for session-gated `/compact` modes such as `spotlight`.
+- **Changed:** **Support updated for omp 19.4.11.** Built-in slash commands, skill and MCP `enabledExtensions` overrides, Usage & limits provider names, TSP and wire contracts, and the in-app omp update ceiling now cover omp 19.4.9 through 19.4.11 while keeping compatibility back to omp 18.15.0.
+- **Fixed:** Saved and inline `ask` tool result images appear on both question-list and form cards and open in the in-app zoomable viewer.
+
+### Detailed changes
+
+#### Improved
+
+- Tasks derives omp 19.4.10+ foreground `cmd &` child jobs from `details.backgroundJobs` and reads promoted bash update text from `partialResult.content` when omp omits `details.output`. Reused job IDs are archived by process across `session_exit` and `processStartedAt` restarts, live `wait` poll updates ignore timestamps earlier than a job's recorded launch, and Tasks assigns process-scoped row keys so archived jobs with the same ID keep independent state.
+- Built-in slash command completion adds `/perf [days]` (`19.4.10+`), 14 `/debug` subcommands (`19.4.9+`), `/secrets rm <name>|#<n>` (`19.4.9+`), the updated `/branch` description (`19.4.9+`), `/compact` `handoff`, `shake`, `smolscan` and Anthropic `remote` modes, and `/resume` `@agy` (`19.4.11+`), filtered by the installed omp version. Typing `/compact ` queries the live omp host so session-gated `spotlight` appears only when the current session offers it, and pressing Escape cancels pending lookups.
+- Usage & limits displays **Google AI Ultra** for `google-ai-ultra` plans.
+
+#### Changed
+
+- visual-omp raises the supported in-app omp update ceiling (`MAX_SUPPORTED_OMP_VERSION`) to `19.4.11` and updates vendored TSP and wire types for `TspTapeCommand`, `TspRowProps.runs`, `SessionState.isCompacting` and `isRetrying`, `AgentProgress` bash commands and 14 `omp.*` roles.
+- Skill and MCP settings subtract `enabledExtensions` from `disabledExtensions`, the per-session skills overlay emits the deduplicated union of `enabledExtensions` and disabled skill IDs, and skill config writes validate input before mutating YAML documents.
+
+#### Fixed
+
+- Both question-list and HTML-form `ask` tool cards render result image thumbnails, and tool result image previews load saved `blob:sha256` images through `panes:readBlob` and open in the in-app zoomable viewer.
+
 ## [0.8.14] - 2026-12-07
 
 visual-omp 0.8.14 adds support for omp 19.4.5 through 19.4.8, including collab turn resume, Session Tree All-tab navigation, background job retry status, updated slash commands and TSP updates. It supports omp 18.15.0 through 19.4.8.
