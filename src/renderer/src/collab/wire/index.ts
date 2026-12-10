@@ -12,6 +12,7 @@
  */
 
 import type { RichTextPart } from "@shared/rich-text";
+import type { TspTapeCommand } from "@shared/tsp";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Content blocks
@@ -297,6 +298,10 @@ export interface SessionState {
 	isAborting?: boolean;
 	/** Texts that, submitted alone, resume the agent instead of prompting; absent from hosts before omp 19.4.8 (where they are `.` and `c`). */
 	continueShortcuts?: string[];
+	/** Whether the host is currently running compaction; absent from hosts before omp 19.4.10. */
+	isCompacting?: boolean;
+	/** Whether the host currently has an auto-retry in progress (backoff or retried request); absent from hosts before omp 19.4.10. */
+	isRetrying?: boolean;
 }
 
 export interface AgentSnapshot {
@@ -334,7 +339,9 @@ export interface AgentProgress {
 	/** Intent the model attached to the current call; undefined when that call carried none. */
 	currentToolIntent?: string;
 	currentToolStartMs?: number;
-	recentTools: { tool: string; args: string; argsKey?: string; intent?: string; isError?: boolean; added?: number; removed?: number; endMs: number }[];
+	/** Slowest finished and oldest running bash invocations, for the Work Tape's highlight (omp 19.4.9+). */
+	currentToolCommands?: TspTapeCommand[];
+	recentTools: { tool: string; args: string; argsKey?: string; intent?: string; isError?: boolean; added?: number; removed?: number; commands?: TspTapeCommand[]; endMs: number }[];
 	recentOutput: string[];
 	toolCount: number;
 	requests: number;

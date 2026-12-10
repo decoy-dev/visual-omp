@@ -92,6 +92,10 @@ it("previews unfolded session fork pickers on click and recognizes 19.4.5-19.4.8
 			{ id: "graph", k: "col", p: { role: "omp.picker.sessions.graph" } },
 			{ id: "rewind", k: "col", p: { role: "omp.rewind.map" } },
 			{ id: "changelog", k: "card", p: { role: "omp.changelog", icon: "newspaper", head: "What's New", meta: "v19.4.8 · 2 releases" } },
+			{ id: "tape-cmd", k: "row", p: { role: "omp.tape.cmd", label: "rg -n main src", state: "ok", t0: 10, t1: 25, runs: 2 } },
+			{ id: "req-status", k: "col", p: { role: "omp.assistant.request" }, c: [{ id: "req-acts", k: "row", p: { role: "omp.assistant.request.actions" } }] },
+			{ id: "hud-jobs", k: "col", p: { role: "omp.hud.jobs" }, c: [{ id: "hud-job", k: "row", p: { role: "omp.hud.job" } }] },
+			{ id: "step-usage", k: "row", p: { role: "omp.usage.step" } },
 		],
 	});
 	await click('[role="option"]');
@@ -133,6 +137,27 @@ it("changes typed prefs values and sends page actions", async () => {
 	expect(send).toHaveBeenLastCalledWith({ ev: "change", sf: "s:1", id: "prefs", item: "theme", value: "dark" });
 	await click('[role="switch"]'); expect(send).toHaveBeenLastCalledWith({ ev: "change", sf: "s:1", id: "prefs", item: "enabled", value: true });
 	await click('[role="tab"]:nth-child(2)'); expect(send).toHaveBeenLastCalledWith({ ev: "action", sf: "s:1", id: "prefs", act: "page", value: "agent" });
+	// omp 19.4.9+ can report editing.draft/cursor for a filtered menu row; native Select keeps rendering narrowed options cleanly.
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	await render({
+		id: "prefs",
+		k: "prefs",
+		p: {
+			title: "Settings",
+			page: "appearance",
+			pages: [{ id: "appearance", label: "Appearance" }],
+			editing: { row: "theme", draft: "da", cursor: 2, option: "dark" },
+			sections: [{ id: "main", title: "Display", rows: [{ id: "theme", label: "Theme", control: { k: "choice", value: "light", options: [{ value: "dark", label: "Dark" }] } }] }],
+		},
+	});
+	await act(async () => element.querySelector('[role="combobox"][aria-label="Theme"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+	await act(async () => {
+		const dark = [...document.querySelectorAll('[role="option"]')].find(option => option.textContent === "Dark")!;
+		dark.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+	});
+	expect(send).toHaveBeenLastCalledWith({ ev: "change", sf: "s:1", id: "prefs", item: "theme", value: "dark" });
+	expect(warn).not.toHaveBeenCalled();
+	warn.mockRestore();
 });
 it("keeps a claimable hook visible when no native consumer owns its presentation", async () => {
 	const hook: TspNode = { id: "hook", k: "overlay", p: { role: TSP_ROLES.hookSelect, head: "Choose an option" }, c: [{ id: "picker", k: "picker", p: { items: [{ id: "yes", label: "Yes" }], query: null } }] };

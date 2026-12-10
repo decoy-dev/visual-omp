@@ -72,8 +72,9 @@ function HelperRow({ helper, jobs, error, session, layoutKey }: { helper: Helper
 	);
 }
 
-function jobRowKey(job: BackgroundJob): string {
-	return `${job.jobId}\0${job.toolCallId ?? job.startedAt ?? "unknown"}`;
+export function jobRowKey(job: BackgroundJob): string {
+	const identity = job.toolCallId ?? job.startedAt ?? "unknown";
+	return job.processKey ? `${job.jobId}\0${job.processKey}\0${identity}` : `${job.jobId}\0${identity}`;
 }
 
 /** Rows remeasure for order and visible-row structure, not progress text or elapsed time. */

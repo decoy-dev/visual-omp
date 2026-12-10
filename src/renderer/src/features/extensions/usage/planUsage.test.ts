@@ -543,7 +543,7 @@ describe("providerSummary", () => {
 		expect(formatBarlessAmount({ kind: "remaining", value: 5, unit: "unknown" }, "en-US", t)).toBe("5 remaining");
 	});
 
-	it("names omp 19.3/19.4 providers and preserves Copilot AI Credits rows", () => {
+	it("names omp 19.3/19.4 providers and preserves Copilot AI Credits and Google AI Ultra allowance rows", () => {
 		expect(providerName("kimi-code-global")).toBe("Kimi Global");
 		expect(providerName("arkanecloud")).toBe("ArkaneCloud");
 		expect(providerName("umans")).toBe("Umans AI");
@@ -553,6 +553,48 @@ describe("providerSummary", () => {
 		expect(providerName("minimax-cn")).toBe("MiniMax CN");
 		expect(providerName("minimax-code")).toBe("MiniMax");
 		expect(providerName("minimax-code-cn")).toBe("MiniMax CN");
+		expect(providerName("google-ai-ultra")).toBe("Google AI Ultra");
+		const ultraSnapshot = snapshot([
+			{
+				...report("google-ai-ultra", [
+					{
+						id: "gemini-3.5-pro:tokens",
+						label: "Pro",
+						scope: { provider: "google-ai-ultra", accountId: "u1", modelId: "gemini-3.5-pro", windowId: "allowance" },
+						window: { id: "allowance", label: "Allowance", resetsAt: 9_000 },
+						amount: { usedFraction: 0.15, unit: "percent" },
+						status: "ok",
+					},
+					{
+						id: "gemini-3.5-flash-lite:tokens",
+						label: "Flash Lite",
+						scope: { provider: "google-ai-ultra", accountId: "u1", modelId: "gemini-3.5-flash-lite", windowId: "allowance" },
+						window: { id: "allowance", label: "Allowance", resetsAt: 9_000 },
+						amount: { usedFraction: 0.05, unit: "percent" },
+						status: "ok",
+					},
+				]),
+				metadata: { accountId: "u1", email: "ultra@example.com" },
+			},
+		]);
+		const [ultraUsage] = planUsage(ultraSnapshot, [{ provider: "google-ai-ultra", modelId: "gemini-3.5-pro" }]);
+		expect(ultraUsage?.windows).toEqual([
+			{
+				id: "gemini-3.5-pro:tokens",
+				label: "Pro",
+				window: "Allowance",
+				detail: undefined,
+				fraction: 0.15,
+				status: "ok",
+				tone: "ok",
+				resetsAt: 9_000,
+			},
+		]);
+		const [ultraLimits] = planLimits(ultraSnapshot);
+		expect(ultraLimits?.accounts[0]?.rows.map(row => [row.id, row.label, row.qualifier, row.fraction])).toEqual([
+			["gemini-3.5-pro:tokens", "Pro", "gemini-3.5-pro", 0.15],
+			["gemini-3.5-flash-lite:tokens", "Flash Lite", "gemini-3.5-flash-lite", 0.05],
+		]);
 		const providers = planLimits(
 			snapshot([
 				report("github-copilot", [

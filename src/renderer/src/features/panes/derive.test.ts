@@ -36,7 +36,7 @@ import { pinnedHelpers } from "./pinnedHelpers";
 let seq = 0;
 const base = () => ({ id: `e${++seq}`, parentId: null, timestamp: "2026-01-01T00:00:00Z" });
 
-function call(id: string, name: string, args: Record<string, unknown>): SessionEntry {
+function call(id: string, name: string, args: Record<string, unknown>, timestamp = 0): SessionEntry {
 	return {
 		...base(),
 		type: "message",
@@ -46,16 +46,16 @@ function call(id: string, name: string, args: Record<string, unknown>): SessionE
 			model: "m",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
 			stopReason: "toolUse",
-			timestamp: 0,
+			timestamp,
 		},
 	};
 }
 
-function result(toolCallId: string, toolName: string, text: string, details?: unknown, isError = false): SessionEntry {
+function result(toolCallId: string, toolName: string, text: string, details?: unknown, isError = false, timestamp = 0): SessionEntry {
 	return {
 		...base(),
 		type: "message",
-		message: { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], details, isError, timestamp: 0 },
+		message: { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], details, isError, timestamp },
 	};
 }
 
@@ -239,6 +239,499 @@ describe("backgroundJobs", () => {
 			["b", tool({ command: "npm test" }, "jb")],
 		]);
 		expect(backgroundJobs([], true, active)).toMatchObject([{ jobId: "ja", command: "vite", state: "running", output: "listening" }]);
+	});
+
+	it("tracks omp 19.4.10+ backgrounded bash frames without args.async while ignoring active foreground bash frames", () => {
+		const entries = [
+			call("b1", "bash", { command: "npm run dev &" }),
+			result("b1", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }),
+		];
+		const streaming: ActiveTool = {
+			toolCallId: "b1",
+			toolName: "bash",
+			args: { command: "npm run dev &" },
+			startedAt: 200,
+			partialResult: { details: { output: "listening on 5173", async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		expect(backgroundJobs(entries, true, new Map(), new Map([["b1", streaming]]))).toMatchObject([
+			{ jobId: "bg_1", command: "npm run dev &", state: "running", output: "listening on 5173", toolCallId: "b1" },
+		]);
+
+		const completed: ActiveTool = {
+			...streaming,
+			partialResult: { details: { output: "done", async: { jobId: "bg_1", state: "completed", type: "bash" } } },
+		};
+		expect(backgroundJobs(entries, true, new Map(), new Map([["b1", completed]]))).toMatchObject([
+			{ jobId: "bg_1", state: "completed", output: "done", toolCallId: "b1" },
+		]);
+
+		// An active foreground bash call from a newer process must not hijack an earlier process's bg_1.
+		const oldEntries = [
+			call("old1", "bash", { command: "old job &" }, 1_000),
+			result("old1", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+		];
+		const foregroundNew: ActiveTool = {
+			toolCallId: "fg1",
+			toolName: "bash",
+			args: { command: "npm test" },
+			startedAt: 10_000,
+			partialResult: { details: { output: "running tests", async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		expect(backgroundJobs(oldEntries, true, new Map([["fg1", foregroundNew]]), new Map(), null, undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "old job &", state: "cancelled" },
+		]);
+
+		// Empty-entries backgroundTools bash frame without args.async isolates the fromBackground branch.
+		expect(backgroundJobs([], true, new Map(), new Map([["b1", streaming]]))).toMatchObject([
+			{ jobId: "bg_1", command: "npm run dev &", state: "running", output: "listening on 5173", toolCallId: "b1" },
+		]);
+
+		// A newer process's backgroundTools bash frame without args.async legitimately supersedes an earlier process's bg_1.
+		const bgNew: ActiveTool = {
+			toolCallId: "bg2",
+			toolName: "bash",
+			args: { command: "vite &" },
+			startedAt: 10_000,
+			partialResult: { details: { output: "ready", async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		expect(backgroundJobs(oldEntries, true, new Map(), new Map([["bg2", bgNew]]), null, undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "vite &", state: "running", output: "ready", toolCallId: "bg2" },
+			{ jobId: "bg_1", command: "old job &", state: "cancelled" },
+		]);
+
+		// A backgroundTools update without record args still updates output and terminal state while keeping saved command text.
+		const noArgsUpdate: ActiveTool = {
+			toolCallId: "b1",
+			toolName: "bash",
+			args: undefined,
+			startedAt: 200,
+			partialResult: { details: { output: "finished cleanly", async: { jobId: "bg_1", state: "completed", type: "bash" } } },
+		};
+		expect(backgroundJobs(entries, true, new Map(), new Map([["b1", noArgsUpdate]]))).toMatchObject([
+			{ jobId: "bg_1", command: "npm run dev &", state: "completed", output: "finished cleanly", toolCallId: "b1" },
+		]);
+
+		// Transient duplication of one toolCallId across activeTools and backgroundTools (where both frames
+		// match startedJob) attributes reportOwner once and prefers the newer backgroundTools frame in exited-job reuse.
+		const activeStale: ActiveTool = {
+			toolCallId: "bg2",
+			toolName: "bash",
+			args: { command: "vite &", async: true },
+			startedAt: 10_000,
+			partialResult: { details: { output: "stale active", async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		const bgFresh: ActiveTool = {
+			...activeStale,
+			partialResult: { details: { output: "fresh background", async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		const reportedEntries = [
+			call("w1", "wait", {}, 10_500),
+			result("w1", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "final" }] }, false, 10_500),
+		];
+		expect(backgroundJobs(reportedEntries, true, new Map([["bg2", activeStale]]), new Map([["bg2", bgFresh]]), null, undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", state: "completed", output: "final", toolCallId: "bg2" },
+		]);
+		const reused = backgroundJobs(oldEntries, true, new Map([["bg2", activeStale]]), new Map([["bg2", bgFresh]]), null, undefined, 5_000);
+		expect(reused).toHaveLength(2);
+		expect(reused).toMatchObject([
+			{ jobId: "bg_1", command: "vite &", state: "running", output: "fresh background", toolCallId: "bg2" },
+			{ jobId: "bg_1", command: "old job &", state: "cancelled" },
+		]);
+	});
+
+	it("reads omp 19.4.10+ bash onUpdate content without details.output and published details.backgroundJobs children", () => {
+		// Producer-shaped promoted bash job: omp's bash.ts strips `output` from `onUpdate` details and sends text in `content`.
+		const promotedEntries = [
+			call("p1", "bash", { command: "npm run build" }, 10_000),
+			result("p1", "bash", "Background job bg_1 started (promoted after 60s).", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 10_000),
+		];
+		const runningContentOnly: ActiveTool = {
+			toolCallId: "p1",
+			toolName: "bash",
+			args: { command: "npm run build" },
+			startedAt: 10_000,
+			partialResult: {
+				content: [{ type: "text", text: "compiling 12 files..." }],
+				details: { async: { jobId: "bg_1", state: "running", type: "bash" } },
+			},
+		};
+		expect(backgroundJobs(promotedEntries, true, new Map(), new Map([["p1", runningContentOnly]]))).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", state: "running", output: "compiling 12 files...", toolCallId: "p1" },
+		]);
+		const completedContentOnly: ActiveTool = {
+			...runningContentOnly,
+			partialResult: {
+				content: [{ type: "text", text: "dist/app.js built in 4.2s" }],
+				details: { async: { jobId: "bg_1", state: "completed", type: "bash" } },
+			},
+		};
+		expect(backgroundJobs(promotedEntries, true, new Map(), new Map([["p1", completedContentOnly]]))).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", state: "completed", output: "dist/app.js built in 4.2s", toolCallId: "p1" },
+		]);
+
+		// Cross-process reuse with content-only bash frame preserves the final content text on the new process's row.
+		const priorEntries = [
+			call("old1", "bash", { command: "old build" }, 1_000),
+			result("old1", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+		];
+		expect(backgroundJobs(priorEntries, true, new Map(), new Map([["p1", completedContentOnly]]), null, undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", state: "completed", output: "dist/app.js built in 4.2s", toolCallId: "p1" },
+			{ jobId: "bg_1", command: "old build", state: "cancelled" },
+		]);
+
+		// Producer-shaped completed foreground bash parent publishing `cmd &` children via `details.backgroundJobs` (no poll yet).
+		const parentEntries = [
+			call("c1", "bash", { command: "npm run dev &\ntail -f app.log &" }, 10_000),
+			result(
+				"c1",
+				"bash",
+				"Background jobs started:\n- bg_1: npm run dev\n- bg_2: tail -f app.log",
+				{
+					wallTimeNoticeEmitted: false,
+					cwd: "/repo/app",
+					backgroundJobs: [
+						{ id: "bg_1", token: 1, label: "npm run dev", pid: 4101, observeOnly: false, streams: true },
+						{ id: "bg_2", token: 2, label: "tail -f app.log", pid: 4102, observeOnly: false, streams: true },
+					],
+				},
+				false,
+				10_000,
+			),
+		];
+		expect(backgroundJobs(parentEntries, true)).toMatchObject([
+			{ jobId: "bg_2", command: "tail -f app.log", cwd: "/repo/app", state: "running", output: "", startedAt: 10_000, toolCallId: "c1" },
+			{ jobId: "bg_1", command: "npm run dev", cwd: "/repo/app", state: "running", output: "", startedAt: 10_000, toolCallId: "c1" },
+		]);
+		// Published children stop cleanly when omp is no longer live or when an earlier process ended.
+		expect(backgroundJobs(parentEntries, false).map(job => [job.jobId, job.state])).toEqual([
+			["bg_2", "cancelled"],
+			["bg_1", "cancelled"],
+		]);
+		// An active foreground bash call from a newer process must not hijack an earlier process's published bg_1.
+		const fgNew: ActiveTool = {
+			toolCallId: "fg9",
+			toolName: "bash",
+			args: { command: "echo hi" },
+			startedAt: 20_000,
+			partialResult: { content: [{ type: "text", text: "hi" }], details: { async: { jobId: "bg_1", state: "running", type: "bash" } } },
+		};
+		expect(backgroundJobs(parentEntries, true, new Map([["fg9", fgNew]]), new Map(), null, undefined, 15_000)).toMatchObject([
+			{ jobId: "bg_2", command: "tail -f app.log", state: "cancelled" },
+			{ jobId: "bg_1", command: "npm run dev", state: "cancelled" },
+		]);
+		// A newer process publishing bg_1 archives the earlier process's published bg_1 cleanly.
+		const reusedParentEntries = [
+			...parentEntries,
+			call("c2", "bash", { command: "vite &" }, 20_000),
+			result("c2", "bash", "started", { backgroundJobs: [{ id: "bg_1", token: 1, label: "vite", observeOnly: false, streams: true }] }, false, 20_000),
+		];
+		expect(backgroundJobs(reusedParentEntries, true, new Map(), new Map(), null, undefined, 15_000)).toMatchObject([
+			{ jobId: "bg_1", command: "vite", state: "running", startedAt: 20_000, toolCallId: "c2" },
+			{ jobId: "bg_2", command: "tail -f app.log", state: "cancelled", startedAt: 10_000 },
+			{ jobId: "bg_1", command: "npm run dev", state: "cancelled", startedAt: 10_000 },
+		]);
+
+		// Completed wait report arriving before the parent's `details.backgroundJobs` result must not revert to running,
+		// including when an earlier process already used the same `bg_1` id.
+		const waitBeforeParentEntries = [
+			call("old0", "bash", { command: "old job", cwd: "/repo/old" }, 1_000),
+			result("old0", "bash", "old launch", { cwd: "/repo/old", async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+			call("w0", "wait", {}, 10_200),
+			result("w0", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "built ok\nCommand exited with code 0", durationMs: 420 }] }, false, 10_200),
+			call("c3", "bash", { command: "npm run build &" }, 10_000),
+			result("c3", "bash", "started", { cwd: "/repo/pkg", backgroundJobs: [{ id: "bg_1", token: 1, label: "npm run build", observeOnly: false, streams: true }] }, false, 10_300),
+		];
+		expect(backgroundJobs(waitBeforeParentEntries, true, new Map(), new Map(), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", cwd: "/repo/pkg", state: "completed", output: "built ok\nCommand exited with code 0", durationMs: 420, exitCode: 0, startedAt: 10_000, toolCallId: "c3" },
+			{ jobId: "bg_1", command: "old job", cwd: "/repo/old", state: "cancelled", startedAt: 1_000, toolCallId: "old0" },
+		]);
+
+		// Variant where the earlier process's bg_1 was known only from a poll (`startedAt: null`):
+		// archiving before applying the new process's wait keeps both rows distinct.
+		const reportOnlyEarlierEntries = [
+			call("wOld", "wait", {}, 1_000),
+			result("wOld", "wait", "", { jobs: [{ id: "bg_1", type: "bash", label: "old poll job", status: "failed", errorText: "old boom\nCommand exited with code 2" }] }, false, 1_000),
+			call("wNew", "wait", {}, 10_200),
+			result("wNew", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "built ok\nCommand exited with code 0", durationMs: 420 }] }, false, 10_200),
+			call("c4", "bash", { command: "npm run build &" }, 10_000),
+			result("c4", "bash", "started", { cwd: "/repo/pkg", backgroundJobs: [{ id: "bg_1", token: 1, label: "npm run build", observeOnly: false, streams: true }] }, false, 10_300),
+		];
+		expect(backgroundJobs(reportOnlyEarlierEntries, true, new Map(), new Map(), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", cwd: "/repo/pkg", state: "completed", output: "built ok\nCommand exited with code 0", durationMs: 420, exitCode: 0, startedAt: 10_000, toolCallId: "c4" },
+			{ jobId: "bg_1", command: "old poll job", state: "failed", output: "old boom\nCommand exited with code 2", exitCode: 2 },
+		]);
+
+		// Across a recorded session_exit (even without processStartedAt), a newly published child starts running
+		// with empty output instead of inheriting the exited job's failure and output.
+		const exitBoundaryEntries: SessionEntry[] = [
+			call("oldFail", "bash", { command: "broken server &" }, 1_000),
+			result("oldFail", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+			call("wFail", "wait", {}, 1_500),
+			result("wFail", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "failed", errorText: "crash\nCommand exited with code 1" }] }, false, 1_500),
+			{ ...base(), type: "custom", customType: "session_exit", data: { reason: "exit" } } as unknown as SessionEntry,
+			call("c5", "bash", { command: "vite &" }, 3_000),
+			result("c5", "bash", "started", { cwd: "/repo/web", backgroundJobs: [{ id: "bg_1", token: 1, label: "vite", observeOnly: false, streams: true }] }, false, 3_100),
+		];
+		expect(backgroundJobs(exitBoundaryEntries, true, new Map(), new Map(), "/repo")).toMatchObject([
+			{ jobId: "bg_1", command: "vite", cwd: "/repo/web", state: "running", output: "", exitCode: null, startedAt: 3_000, toolCallId: "c5" },
+			{ jobId: "bg_1", command: "broken server &", state: "failed", output: "crash\nCommand exited with code 1", exitCode: 1, toolCallId: "oldFail" },
+		]);
+
+		// Reused job ID with an old bg_1, a new saved bg_1 (distinct command and folder), and a content-only update without args
+		// preserves the current saved job's command and folder instead of falling back to empty command and chat cwd.
+		const reusedSavedEntries = [
+			call("old1", "bash", { command: "old build", cwd: "/repo/old" }, 1_000),
+			result("old1", "bash", "old launch", { cwd: "/repo/old", async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+			call("new1", "bash", { command: "npm run pkg-test", cwd: "/repo/pkg-a" }, 10_000),
+			result("new1", "bash", "new launch", { cwd: "/repo/pkg-a", async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 10_000),
+		];
+		const noArgsContentOnly: ActiveTool = {
+			toolCallId: "new1",
+			toolName: "bash",
+			args: undefined,
+			startedAt: 10_000,
+			partialResult: {
+				content: [{ type: "text", text: "12 tests passed" }],
+				details: { async: { jobId: "bg_1", state: "completed", type: "bash" } },
+			},
+		};
+		expect(backgroundJobs(reusedSavedEntries, true, new Map(), new Map([["new1", noArgsContentOnly]]), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run pkg-test", cwd: "/repo/pkg-a", state: "completed", output: "12 tests passed", toolCallId: "new1" },
+			{ jobId: "bg_1", command: "old build", cwd: "/repo/old", state: "cancelled", toolCallId: "old1" },
+		]);
+	});
+
+	it("preserves an earlier report-only job when a newer process reuses its id via start then report", () => {
+		const waitThenAsyncStart: SessionEntry[] = [
+			call("wOld", "wait", {}, 1_000),
+			result("wOld", "wait", "", { jobs: [{ id: "bg_1", type: "bash", label: "old poll job", status: "failed", errorText: "old boom\nCommand exited with code 2" }] }, false, 1_000),
+			call("newAsync", "bash", { command: "npm test", async: true }, 10_000),
+			result("newAsync", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 10_000),
+			call("wNew", "wait", {}, 10_500),
+			result("wNew", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "all green\nCommand exited with code 0", durationMs: 500 }] }, false, 10_500),
+		];
+		expect(backgroundJobs(waitThenAsyncStart, true, new Map(), new Map(), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm test", state: "completed", output: "all green\nCommand exited with code 0", durationMs: 500, exitCode: 0, startedAt: 10_000, toolCallId: "newAsync" },
+			{ jobId: "bg_1", command: "old poll job", state: "failed", output: "old boom\nCommand exited with code 2", exitCode: 2 },
+		]);
+
+		const deliveredThenAsyncStart: SessionEntry[] = [
+			{
+				...base(),
+				timestamp: new Date(1_000).toISOString(),
+				type: "custom_message",
+				customType: "async-result",
+				content: "<system-notice>\nBackground job bg_1 has completed. Resume your work using the result below.\nold delivery fail\nCommand exited with code 3\n</system-notice>",
+				display: true,
+				details: { jobs: [{ jobId: "bg_1", type: "bash", label: "old delivered job", durationMs: 120 }] },
+			} as unknown as SessionEntry,
+			call("newAsync2", "bash", { command: "npm run lint", async: true }, 10_000),
+			result("newAsync2", "bash", "started", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 10_000),
+			{
+				...base(),
+				timestamp: new Date(10_500).toISOString(),
+				type: "custom_message",
+				customType: "async-result",
+				content: "<system-notice>\nBackground job bg_1 has completed. Resume your work using the result below.\nlint passed\n</system-notice>",
+				display: true,
+				details: { jobs: [{ jobId: "bg_1", type: "bash", label: "npm run lint", durationMs: 300 }] },
+			} as unknown as SessionEntry,
+		];
+		expect(backgroundJobs(deliveredThenAsyncStart, true, new Map(), new Map(), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run lint", state: "completed", output: "lint passed", durationMs: 300, startedAt: 10_000, toolCallId: "newAsync2" },
+			{ jobId: "bg_1", command: "old delivered job", state: "failed", output: "old delivery fail\nCommand exited with code 3", durationMs: 120, exitCode: 3 },
+		]);
+	});
+
+	it("archives each process separately across repeated session_exit boundaries without processStartedAt", () => {
+		const exitRecord = { ...base(), type: "custom", customType: "session_exit", data: { reason: "exit" } } as unknown as SessionEntry;
+		const entries: SessionEntry[] = [
+			call("p1", "bash", { command: "first server", async: true }, 1_000),
+			result("p1", "bash", "first launch", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+			call("w1", "wait", {}, 1_200),
+			result("w1", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "first ok\nCommand exited with code 0", durationMs: 200 }] }, false, 1_200),
+			exitRecord,
+			call("p2", "bash", { command: "second server", async: true }, 2_000),
+			result("p2", "bash", "second launch", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 2_000),
+			call("w2", "wait", {}, 2_400),
+			result("w2", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "failed", errorText: "second crash\nCommand exited with code 1", durationMs: 400 }] }, false, 2_400),
+			exitRecord,
+			call("p3", "bash", { command: "third server", async: true }, 3_000),
+			result("p3", "bash", "third launch", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 3_000),
+		];
+		expect(backgroundJobs(entries, true, new Map(), new Map(), "/repo")).toMatchObject([
+			{ jobId: "bg_1", command: "third server", state: "running", output: "third launch", toolCallId: "p3" },
+			{ jobId: "bg_1", command: "second server", state: "failed", output: "second crash\nCommand exited with code 1", exitCode: 1, toolCallId: "p2" },
+			{ jobId: "bg_1", command: "first server", state: "completed", output: "first ok\nCommand exited with code 0", exitCode: 0, toolCallId: "p1" },
+		]);
+	});
+
+	it("preserves saved output when a same-process status-only poll omits resultText under processStartedAt", () => {
+		const entries: SessionEntry[] = [
+			call("old1", "bash", { command: "npm run build", async: true }, 1_000),
+			result("old1", "bash", "initial build output", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+			call("w1", "wait", {}, 2_000),
+			result("w1", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", durationMs: 900 }] }, false, 2_000),
+		];
+		expect(backgroundJobs(entries, true, new Map(), new Map(), "/repo", undefined, 5_000)).toMatchObject([
+			{ jobId: "bg_1", command: "npm run build", state: "completed", output: "initial build output", durationMs: 900, toolCallId: "old1" },
+		]);
+	});
+
+	it("keeps a reused job identified only by a current live wait poll without assigning a launch owner", () => {
+		const entries: SessionEntry[] = [
+			call("old1", "bash", { command: "old watcher", async: true }, 1_000),
+			result("old1", "bash", "old launch", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+		];
+		const livePoll: ActiveTool = {
+			toolCallId: "wait-live",
+			toolName: "wait",
+			args: {},
+			startedAt: 10_000,
+			partialResult: {
+				details: {
+					jobs: [{ id: "bg_1", type: "bash", status: "running", label: "new watcher", resultText: "watching..." }],
+				},
+			},
+		};
+		const jobs = backgroundJobs(entries, true, new Map([["wait-live", livePoll]]), new Map(), "/repo", undefined, 5_000);
+		expect(jobs).toMatchObject([
+			{ jobId: "bg_1", command: "new watcher", state: "running", output: "watching..." },
+			{ jobId: "bg_1", command: "old watcher", state: "cancelled", output: "old launch", toolCallId: "old1" },
+		]);
+		expect(jobs[0]?.toolCallId).toBeUndefined();
+		expect(workSummary(null, [], jobs).jobsRunning).toBe(1);
+
+		// When a saved poll already settled the reused job and a current live wait frame also lists it
+		// with no launch frame, both rows remain, saved output is preserved, and toolCallId stays undefined.
+		const savedCompletedWithLivePoll: SessionEntry[] = [
+			...entries,
+			call("wDone", "wait", {}, 10_200),
+			result("wDone", "wait", "", { jobs: [{ id: "bg_1", type: "bash", label: "new watcher", status: "completed", resultText: "saved final output", durationMs: 320 }] }, false, 10_200),
+		];
+		const confirmed = backgroundJobs(savedCompletedWithLivePoll, true, new Map([["wait-live", livePoll]]), new Map(), "/repo", undefined, 5_000);
+		expect(confirmed).toMatchObject([
+			{ jobId: "bg_1", command: "new watcher", state: "completed", output: "saved final output", durationMs: 320 },
+			{ jobId: "bg_1", command: "old watcher", state: "cancelled", output: "old launch", toolCallId: "old1" },
+		]);
+		expect(confirmed[0]?.toolCallId).toBeUndefined();
+		expect(workSummary(null, [], confirmed).jobsRunning).toBe(0);
+
+		// A later running launch (startedAt 11_000 > saved completion at 10_200) must stay running
+		// and must not inherit the earlier saved completion or output even when a live wait frame confirms bg_1.
+		const laterLaunch: ActiveTool = {
+			toolCallId: "later1",
+			toolName: "bash",
+			args: { command: "later watcher", async: true },
+			startedAt: 11_000,
+			partialResult: {
+				content: [{ type: "text", text: "fresh stream" }],
+				details: { async: { jobId: "bg_1", state: "running", type: "bash" } },
+			},
+		};
+		const withLaterLaunch = backgroundJobs(savedCompletedWithLivePoll, true, new Map([["wait-live", livePoll]]), new Map([["later1", laterLaunch]]), "/repo", undefined, 5_000);
+		expect(withLaterLaunch).toMatchObject([
+			{ jobId: "bg_1", command: "later watcher", state: "running", output: "fresh stream", toolCallId: "later1" },
+			{ jobId: "bg_1", command: "old watcher", state: "cancelled", output: "old launch", toolCallId: "old1" },
+		]);
+		expect(withLaterLaunch[0]?.output).not.toContain("saved final output");
+		expect(workSummary(null, [], withLaterLaunch).jobsRunning).toBe(1);
+
+		// When an active wait frame reports the reused job completed while backgroundTools retains a stale
+		// running launch frame (and no saved poll exists), reconciliation keeps the live terminal result.
+		const completedLivePoll: ActiveTool = {
+			toolCallId: "wait-done",
+			toolName: "wait",
+			args: {},
+			startedAt: 10_200,
+			partialResult: {
+				details: {
+					jobs: [{ id: "bg_1", type: "bash", status: "completed", label: "new watcher", resultText: "live poll finished\nCommand exited with code 0" }],
+				},
+			},
+		};
+		const staleRunningLaunch: ActiveTool = {
+			toolCallId: "new1",
+			toolName: "bash",
+			args: { command: "new watcher", async: true },
+			startedAt: 10_000,
+			partialResult: {
+				content: [{ type: "text", text: "still running..." }],
+				details: { async: { jobId: "bg_1", state: "running", type: "bash" } },
+			},
+		};
+		const liveTerminated = backgroundJobs(entries, true, new Map([["wait-done", completedLivePoll]]), new Map([["new1", staleRunningLaunch]]), "/repo", undefined, 5_000);
+		expect(liveTerminated).toMatchObject([
+			{ jobId: "bg_1", command: "new watcher", state: "completed", output: "live poll finished\nCommand exited with code 0", exitCode: 0, toolCallId: "new1" },
+			{ jobId: "bg_1", command: "old watcher", state: "cancelled", output: "old launch", toolCallId: "old1" },
+		]);
+		expect(workSummary(null, [], liveTerminated).jobsRunning).toBe(0);
+
+		// When a later launch already has a saved running start (startedAt 11_000), an earlier terminal
+		// live wait poll (startedAt 10_200) must not overwrite it or drop jobsRunning to 0.
+		const savedLaterStart: SessionEntry[] = [
+			...entries,
+			call("later1", "bash", { command: "later watcher", async: true }, 11_000),
+			result("later1", "bash", "started later", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 11_000),
+		];
+		const withSavedLaterStart = backgroundJobs(savedLaterStart, true, new Map([["wait-done", completedLivePoll]]), new Map([["later1", laterLaunch]]), "/repo", undefined, 5_000);
+		expect(withSavedLaterStart).toMatchObject([
+			{ jobId: "bg_1", command: "later watcher", state: "running", output: "fresh stream", toolCallId: "later1" },
+			{ jobId: "bg_1", command: "old watcher", state: "cancelled", output: "old launch", toolCallId: "old1" },
+		]);
+		expect(workSummary(null, [], withSavedLaterStart).jobsRunning).toBe(1);
+	});
+
+	it("prefers a terminal outcome over a running snapshot for a reused job in both directions", () => {
+		const oldEntries: SessionEntry[] = [
+			call("old1", "bash", { command: "old job", async: true }, 1_000),
+			result("old1", "bash", "old launch", { async: { jobId: "bg_1", state: "running", type: "bash" } }, false, 1_000),
+		];
+		// Saved running poll followed by a terminal live frame keeps the terminal frame's state and output.
+		const runningPollEntries: SessionEntry[] = [
+			...oldEntries,
+			call("wRun", "wait", {}, 10_200),
+			result("wRun", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "running", resultText: "halfway..." }] }, false, 10_200),
+		];
+		const completedFrame: ActiveTool = {
+			toolCallId: "new1",
+			toolName: "bash",
+			args: { command: "npm test", async: true },
+			startedAt: 10_000,
+			partialResult: {
+				content: [{ type: "text", text: "all done\nCommand exited with code 0" }],
+				details: { async: { jobId: "bg_1", state: "completed", type: "bash" } },
+			},
+		};
+		const finished = backgroundJobs(runningPollEntries, true, new Map(), new Map([["new1", completedFrame]]), "/repo", undefined, 5_000);
+		expect(finished).toMatchObject([
+			{ jobId: "bg_1", command: "npm test", state: "completed", output: "all done\nCommand exited with code 0", exitCode: 0, toolCallId: "new1" },
+			{ jobId: "bg_1", command: "old job", state: "cancelled", toolCallId: "old1" },
+		]);
+		expect(workSummary(null, [], finished).jobsRunning).toBe(0);
+
+		// Inverse: saved completed poll survives a stale running live frame for the reused job.
+		const completedPollEntries: SessionEntry[] = [
+			...oldEntries,
+			call("wDone", "wait", {}, 10_200),
+			result("wDone", "wait", "", { jobs: [{ id: "bg_1", type: "bash", status: "completed", resultText: "final poll output" }] }, false, 10_200),
+		];
+		const staleRunningFrame: ActiveTool = {
+			toolCallId: "new1",
+			toolName: "bash",
+			args: { command: "npm test", async: true },
+			startedAt: 10_000,
+			partialResult: {
+				content: [{ type: "text", text: "stale streaming" }],
+				details: { async: { jobId: "bg_1", state: "running", type: "bash" } },
+			},
+		};
+		const settled = backgroundJobs(completedPollEntries, true, new Map(), new Map([["new1", staleRunningFrame]]), "/repo", undefined, 5_000);
+		expect(settled).toMatchObject([
+			{ jobId: "bg_1", command: "npm test", state: "completed", output: "final poll output", toolCallId: "new1" },
+			{ jobId: "bg_1", command: "old job", state: "cancelled", toolCallId: "old1" },
+		]);
+		expect(workSummary(null, [], settled).jobsRunning).toBe(0);
 	});
 
 	it.each(["completed", "failed", "cancelled"] as const)("takes %s from a late background frame without reviving the job", state => {

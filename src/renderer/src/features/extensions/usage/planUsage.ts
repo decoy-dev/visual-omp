@@ -55,6 +55,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 	"github-copilot": "Copilot",
 	"google-gemini-cli": "Gemini",
 	"google-antigravity": "Antigravity",
+	"google-ai-ultra": "Google AI Ultra",
 	cursor: "Cursor",
 	zai: "Z.ai",
 	minimax: "MiniMax",

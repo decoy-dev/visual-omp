@@ -352,6 +352,11 @@ const knownRoles: ReadonlySet<string> = new Set([
 	"omp.reads", "omp.reads.images", "omp.reads.files", "omp.reads.image", "omp.reads.peek", "omp.status-block",
 	// omp 19.4.5-19.4.8 additions: startup changelog card, session graph overlay/picker, and rewind map.
 	"omp.changelog", "omp.overlay.sessions.graph", "omp.picker.sessions.graph", "omp.rewind.map",
+	// omp 19.4.9-19.4.11 additions: Work Tape command rows, stalled request status, dock job tree, and step captions.
+	"omp.tape.cmd", "omp.assistant.request", "omp.assistant.request.actions", "omp.marker.request",
+	"omp.hud.jobs", "omp.hud.job", "omp.hud.job.dot", "omp.hud.job.dot.queued", "omp.hud.job.hook",
+	"omp.hud.job.more", "omp.hud.job.name", "omp.hud.job.tail", "omp.hud.job.time",
+	"omp.usage.step",
 ]);
 export function isKnownRole(role?: string): boolean {
 	return !role || knownRoles.has(role) || role.startsWith(`${TSP_ROLES.planToc}.`) || isReplicatedRole(role) || isHookDialog(role) || hookPartPrefixes.some(prefix => role === prefix || role.startsWith(`${prefix}.`));

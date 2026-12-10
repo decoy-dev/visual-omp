@@ -30,4 +30,16 @@ describe("MCP discovery settings", () => {
 			disabledExtensions: [],
 		});
 	});
+
+	it("subtracts omp 19.4.11 enabledExtensions overrides from disabledExtensions", () => {
+		expect(
+			parseMcpDiscoverySettings({
+				disabledExtensions: { value: ["mcp:alpha", "mcp:beta", "skill:gamma"] },
+				enabledExtensions: { value: ["mcp:alpha"] },
+			}),
+		).toEqual({
+			...DEFAULT_MCP_DISCOVERY_SETTINGS,
+			disabledExtensions: ["mcp:beta", "skill:gamma"],
+		});
+	});
 });

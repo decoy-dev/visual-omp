@@ -111,6 +111,7 @@ export type SkillsSettingsPatch = z.infer<typeof SkillsSettingsPatchSchema>;
 export interface SkillConfig {
 	skills: SkillsSettings;
 	disabledExtensions: string[];
+	enabledExtensions: string[];
 	enabledProviders: string[];
 	disabledProviders: string[];
 }
@@ -123,7 +124,10 @@ export function parseSkillConfig(stdout: string): SkillConfig {
 		schema.catch(fallback).parse(value(SKILL_SETTINGS[field].path.join(".")));
 	const bool = (field: SettingField) => setting(field, z.boolean(), SKILL_SETTINGS[field].default === true);
 	const list = (field: SettingField) => setting(field, z.array(z.string()), []);
-	const disabledExtensions = StringList.parse(value("disabledExtensions"));
+	// omp 19.4.11+ combines `disabledExtensions` across layers and subtracts `enabledExtensions`.
+	const enabledExtensions = StringList.parse(value("enabledExtensions"));
+	const enabledSet = new Set(enabledExtensions);
+	const disabledExtensions = StringList.parse(value("disabledExtensions")).filter(id => !enabledSet.has(id));
 	return {
 		skills: {
 			enabled: bool("enabled"),
@@ -143,6 +147,7 @@ export function parseSkillConfig(stdout: string): SkillConfig {
 			disabledSkills: disabledExtensions.filter(id => id.startsWith("skill:")).map(id => id.slice(6)),
 		},
 		disabledExtensions,
+		enabledExtensions,
 		enabledProviders: StringList.parse(value("enabledProviders")),
 		disabledProviders: StringList.parse(value("disabledProviders")),
 	};
@@ -156,25 +161,26 @@ function writeSetting(doc: Document, path: readonly string[], value: JsonValue, 
 	else setDocumentPath(doc, path, value);
 }
 
-/** `disabledExtensions` as written in this config file (not the effective, layered value). */
-function documentDisabledExtensions(doc: Document): string[] {
-	const parsed = z.array(z.string()).optional().safeParse(documentJson(doc).disabledExtensions);
-	if (!parsed.success) throw new Error("disabledExtensions in config.yml is not a list of names");
+/** Extension id list (`disabledExtensions` or `enabledExtensions`) as written in this config file. */
+function documentExtensionList(doc: Document, key: "disabledExtensions" | "enabledExtensions"): string[] {
+	const parsed = z.array(z.string()).nullish().safeParse(documentJson(doc)[key]);
+	if (!parsed.success) throw new Error(`${key} in config.yml is not a list of names`);
 	return parsed.data ?? [];
 }
 
 /**
- * Rewrite the file's `disabledExtensions` to `next`. An existing block list is edited item by item, so
- * comments on the entries that stay are kept; an emptied list is removed (omp's default is `[]`).
+ * Rewrite a file's extension list (`disabledExtensions` or `enabledExtensions`) to `next`. An existing
+ * block list is edited item by item, so comments on the entries that stay are kept; an emptied list is
+ * removed (omp's default is `[]`).
  */
-function writeDisabledExtensions(doc: Document, next: readonly string[]): void {
-	const node = doc.get("disabledExtensions", true);
+function writeExtensionList(doc: Document, key: "disabledExtensions" | "enabledExtensions", next: readonly string[]): void {
+	const node = doc.get(key, true);
 	if (next.length === 0) {
-		deleteDocumentPath(doc, ["disabledExtensions"]);
+		deleteDocumentPath(doc, [key]);
 		return;
 	}
 	if (!isSeq(node)) {
-		setDocumentPath(doc, ["disabledExtensions"], [...next]);
+		setDocumentPath(doc, [key], [...next]);
 		return;
 	}
 	const keep = new Set(next);
@@ -185,20 +191,38 @@ function writeDisabledExtensions(doc: Document, next: readonly string[]): void {
 
 /** Enable/disable one skill in the file's `disabledExtensions` (read-modify-write on the same document). */
 export function setSkillEnabledInDocument(doc: Document, name: string, enabled: boolean): void {
-	writeDisabledExtensions(doc, toggleDisabledExtensions(documentDisabledExtensions(doc), name, enabled));
+	const currentDisabled = documentExtensionList(doc, "disabledExtensions");
+	const entry = `skill:${name}`;
+	const currentEnabled = !enabled && documentJson(doc).enabledExtensions !== undefined
+		? documentExtensionList(doc, "enabledExtensions")
+		: null;
+	writeExtensionList(doc, "disabledExtensions", toggleDisabledExtensions(currentDisabled, name, enabled));
+	// On omp 19.4.11+, a matching entry in `enabledExtensions` overrides `disabledExtensions`, so disabling removes it too.
+	if (currentEnabled?.includes(entry)) {
+		writeExtensionList(doc, "enabledExtensions", currentEnabled.filter(id => id !== entry));
+	}
 }
 
 /** Apply a validated settings patch to a config document; `disabledSkills` replaces only the `skill:` entries. */
 export function applySkillSettingsToDocument(doc: Document, patch: SkillsSettingsPatch): void {
 	const { disabledSkills, ...rest } = patch;
+	const disabledIds = disabledSkills?.map(name => `skill:${name}`) ?? null;
+	const nextDisabled = disabledIds
+		? [...documentExtensionList(doc, "disabledExtensions").filter(id => !id.startsWith("skill:")), ...disabledIds]
+		: null;
+	const currentEnabled = disabledIds && disabledIds.length > 0 && documentJson(doc).enabledExtensions !== undefined
+		? documentExtensionList(doc, "enabledExtensions")
+		: null;
 	const values: Partial<Record<string, JsonValue>> = rest;
 	for (const [field, spec] of Object.entries(SKILL_SETTINGS)) {
 		const value = values[field];
 		if (value !== undefined) writeSetting(doc, spec.path, value, spec.default);
 	}
-	if (disabledSkills) {
-		const others = documentDisabledExtensions(doc).filter(id => !id.startsWith("skill:"));
-		writeDisabledExtensions(doc, [...others, ...disabledSkills.map(name => `skill:${name}`)]);
+	if (nextDisabled) writeExtensionList(doc, "disabledExtensions", nextDisabled);
+	if (currentEnabled && disabledIds) {
+		const disabledSet = new Set(disabledIds);
+		const nextEnabled = currentEnabled.filter(id => !disabledSet.has(id));
+		if (nextEnabled.length !== currentEnabled.length) writeExtensionList(doc, "enabledExtensions", nextEnabled);
 	}
 }
 
@@ -209,9 +233,13 @@ export function applySkillSettingsToDocument(doc: Document, patch: SkillsSetting
  */
 export function allSkillsOverlay(config: SkillConfig): string {
 	const keep = config.disabledExtensions.filter(id => !id.startsWith("skill:"));
+	const reenable = [...new Set([...config.enabledExtensions, ...config.disabledExtensions.filter(id => id.startsWith("skill:"))])];
 	return `${JSON.stringify(
 		{
 			disabledExtensions: keep,
+			// On omp 19.4.11+, a non-empty `disabledExtensions` list appends across config layers instead
+			// of replacing global entries, so `enabledExtensions` preserves existing overrides and re-enables disabled skills.
+			...(reenable.length > 0 ? { enabledExtensions: reenable } : {}),
 			enabledProviders: ["*"],
 			disabledProviders: [],
 			skills: {

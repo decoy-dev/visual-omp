@@ -8,12 +8,12 @@ import type { TranscriptResult } from "../../collab/lib/client";
 import "../../i18n";
 import type { SessionController, SessionView } from "../../state/session";
 import { TooltipProvider } from "../../ui";
-import { TasksPane } from "./TasksPane";
+import { jobRowKey, TasksPane } from "./TasksPane";
 import { openHelper } from "./helperFocus";
 import { helperCardFit, HelperStrip } from "./HelperStrip";
 import { usePinnedHelpers } from "./pinnedHelpers";
 import { TaskRuns } from "../../tool-render/tools/task";
-import type { Helper } from "./derive";
+import { backgroundJobs, type Helper } from "./derive";
 
 import { useApp } from "../../state/app";
 import { useComposerDrafts } from "../../chat/composer/drafts";
@@ -486,5 +486,46 @@ describe("structural list motion", () => {
 		const rows = [...test.container.querySelectorAll("[data-layout-mode]")];
 		expect(rows.length).toBeGreaterThan(0);
 		expect(rows.every(row => row.getAttribute("data-layout-mode") === "off")).toBe(true);
+	});
+	it("assigns distinct stable keys to two archived report-only jobs with the same id across session_exit boundaries", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const entries = [
+			{
+				type: "message", id: "r1", parentId: null, timestamp: "2026-10-01T00:00:01.000Z",
+				message: { role: "toolResult", toolCallId: "w1", toolName: "wait", content: [{ type: "text", text: "" }], details: { jobs: [{ id: "bg_1", type: "bash", label: "first job", status: "completed", resultText: "first report output" }] }, isError: false, timestamp: 1_000 },
+			},
+			{ type: "custom", id: "e1", parentId: "r1", timestamp: "2026-10-01T00:00:02.000Z", customType: "session_exit", data: { reason: "exit" } },
+			{
+				type: "message", id: "r2", parentId: "e1", timestamp: "2026-10-01T00:00:03.000Z",
+				message: { role: "toolResult", toolCallId: "w2", toolName: "wait", content: [{ type: "text", text: "" }], details: { jobs: [{ id: "bg_1", type: "bash", label: "second job", status: "failed", errorText: "second report output" }] }, isError: false, timestamp: 3_000 },
+			},
+			{ type: "custom", id: "e2", parentId: "r2", timestamp: "2026-10-01T00:00:04.000Z", customType: "session_exit", data: { reason: "exit" } },
+		] as unknown as NonNullable<SessionView["guest"]>["entries"];
+		const derived = backgroundJobs(entries, true);
+		expect(derived).toHaveLength(2);
+		expect(derived[0]?.toolCallId).toBeUndefined();
+		expect(derived[1]?.toolCallId).toBeUndefined();
+		expect(derived[0]?.startedAt).toBeNull();
+		expect(derived[1]?.startedAt).toBeNull();
+		expect(jobRowKey(derived[0]!)).not.toBe(jobRowKey(derived[1]!));
+
+		const test = await mountJobs();
+		await test.update({
+			guest: {
+				phase: "live", entries, header: { id: "session", cwd: "/project" }, agents: [], progress: new Map(), lifecycle: new Map(), activeTools: new Map(), backgroundTools: new Map(),
+			} as unknown as SessionView["guest"],
+		});
+		const rows = [...test.container.querySelectorAll<HTMLLIElement>("li[data-layout-key]")];
+		expect(rows).toHaveLength(2);
+		const layoutKey = rows[0]?.getAttribute("data-layout-key") ?? "";
+		expect(layoutKey).toContain(jobRowKey(derived[0]!));
+		expect(layoutKey).toContain(jobRowKey(derived[1]!));
+		const firstToggle = rows[0]?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+		expect(firstToggle).not.toBeNull();
+		await act(async () => firstToggle!.click());
+		expect(rows[0]?.textContent).toContain("second report output");
+		expect(rows[1]?.textContent).not.toContain("first report output");
+		expect(errorSpy.mock.calls.flat().join(" ")).not.toContain("same key");
+		errorSpy.mockRestore();
 	});
 });

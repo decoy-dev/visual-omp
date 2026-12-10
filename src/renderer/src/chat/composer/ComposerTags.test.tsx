@@ -3,8 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { ComposerMirror, modelTagAtCaret, useComposerAssist } from "./ComposerTags";
-import type { ComposerAssist, ComposerAssistRequest } from "@shared/contracts/composer";
+vi.hoisted(() => {
+	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
+});
+import { ComposerMirror, modelTagAtCaret, useCompactModes, useComposerAssist } from "./ComposerTags";
+import { slashAtCaret, slashOptions } from "./SlashMenu";
+import type { ComposerAssist, ComposerAssistRequest, ComposerModelItem, SlashCommandInfo } from "@shared/contracts/composer";
 
 it("recognizes only omp's whitespace-delimited model token at the caret", () => {
 	for (const [text, query] of [["^", ""], ["use ^gpt-6", "gpt-6"], ["first\n^provider/id:h", "provider/id:h"], ["^local/qwen:8b:", "local/qwen:8b:"]]) {
@@ -60,5 +64,156 @@ it("keeps decorations during caret movement, skips keyword rereads and cancels s
 		expect(latest?.items?.[0]?.value).toBe("new");
 		await act(async () => { root.render(createElement(Probe, { cursor: text.length, generation: 2 })); });
 		expect(latest?.keywords).toEqual([]);
+	} finally { await act(async () => root.unmount()); }
+});
+
+it("offers /compact spotlight only when the live host advertises it, omitting it on ineligible or unknown sessions", async () => {
+	vi.useFakeTimers(); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const staticCompact: SlashCommandInfo = {
+		name: "compact",
+		aliases: [],
+		description: "Manually compact the session context",
+		hint: "[remote|snapcompact|handoff|shake|smolscan|soft] [focus]",
+		subcommands: [
+			{ name: "soft", description: "Local summary", usage: "[focus]" },
+			{ name: "remote", description: "Server compaction", usage: "[focus]" },
+			{ name: "snapcompact", description: "Bitmap archive", usage: null },
+			{ name: "handoff", description: "Handoff summary", usage: "[focus]" },
+			{ name: "shake", description: "Elide heavy blocks", usage: null },
+			{ name: "smolscan", description: "Extract key turns", usage: "[focus]" },
+		],
+		source: "builtin",
+	};
+	const ctx = slashAtCaret("/compact ", 9)!;
+	const spCtx = slashAtCaret("/compact sp", 11)!;
+
+	// Unknown / offline session (no host completions): omits spotlight from both list and hint.
+	const unknown = slashOptions([staticCompact], ctx, null);
+	expect(unknown.items.map(item => item.label)).not.toContain("spotlight");
+	expect(unknown.command?.hint).not.toContain("spotlight");
+	expect(slashOptions([staticCompact], spCtx, null).items).toEqual([]);
+
+	// Ineligible live session: host omits spotlight.
+	const ineligibleModes: ComposerModelItem[] = [
+		{ value: "remote ", description: "Server compaction" },
+		{ value: "snapcompact ", description: "Bitmap archive" },
+		{ value: "handoff ", description: "Handoff summary" },
+		{ value: "shake ", description: "Elide heavy blocks" },
+		{ value: "smolscan ", description: "Extract key turns" },
+		{ value: "soft ", description: "Local summary" },
+	];
+	const ineligible = slashOptions([staticCompact], ctx, ineligibleModes);
+	expect(ineligible.items.map(item => item.label)).toEqual(["remote", "snapcompact", "handoff", "shake", "smolscan", "soft"]);
+	expect(ineligible.command?.hint).toBe("[remote|snapcompact|handoff|shake|smolscan|soft] [focus]");
+	expect(slashOptions([staticCompact], spCtx, ineligibleModes).items).toEqual([]);
+
+	// Live eligibility transitions within the same session ID:
+	// 1. Ineligible -> eligible after a background probe when typing `/compact sp` (new argument query).
+	// 2. Eligible -> pending (omits spotlight while pending on reopen or provider/account switch) -> ineligible.
+	const eligibleModes: ComposerModelItem[] = [
+		...ineligibleModes.slice(0, 3),
+		{ value: "spotlight ", description: "Rank context against a followup query with Spotlight and progressively trim to budget" },
+		...ineligibleModes.slice(3),
+	];
+	const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+	const emit = (channel: string, ...args: unknown[]) => {
+		for (const listener of listeners.get(channel) ?? []) listener(...args);
+	};
+	const pending: { resolve(result: ComposerAssist): void }[] = [];
+	const invoke = vi.fn((channel: string, _host: string, _generation: number, request?: ComposerAssistRequest | string) => {
+		if (channel === "composer:cancelAssist") return Promise.resolve();
+		if (channel === "composer:assist" && typeof request === "object" && request?.text === "/compact ") {
+			const deferred = Promise.withResolvers<ComposerAssist>();
+			pending.push({ resolve: deferred.resolve });
+			return deferred.promise;
+		}
+		return Promise.resolve({ items: null, keywords: [] });
+	});
+	Object.assign(window, {
+		vomp: {
+			platform: "darwin",
+			on: (channel: string, listener: (...args: unknown[]) => void) => {
+				const set = listeners.get(channel) ?? new Set();
+				set.add(listener);
+				listeners.set(channel, set);
+				return () => set.delete(listener);
+			},
+			invoke,
+		},
+	});
+	let latest: ComposerModelItem[] | null = null;
+	function Probe({ enabled, query = "", provider = "anthropic", hostId = "host" }: { enabled: boolean; query?: string; provider?: string; hostId?: string | null }) {
+		latest = useCompactModes(hostId, 1, "same-session", provider, query, enabled).items;
+		return null;
+	}
+	const element = document.createElement("div"); const root = createRoot(element);
+	try {
+		await act(async () => { root.render(createElement(Probe, { enabled: false })); });
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(invoke).not.toHaveBeenCalled();
+
+		// Open `/compact `: initially ineligible.
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "" })); });
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(1);
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+		await act(async () => { pending[0]!.resolve({ items: ineligibleModes, keywords: [] }); });
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+
+		// Background probe finishes; typing `/compact sp` triggers a fresh lookup in the same session and picks up spotlight.
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "sp" })); });
+		expect(latest).toBeNull();
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(2);
+		await act(async () => { pending[1]!.resolve({ items: eligibleModes, keywords: [] }); });
+		const eligible = slashOptions([staticCompact], ctx, latest);
+		expect(eligible.items.map(item => item.label)).toContain("spotlight");
+		expect(eligible.items.find(item => item.label === "spotlight")?.usage).toBe("[focus]");
+		expect(eligible.command?.hint).toBe("[remote|snapcompact|handoff|spotlight|shake|smolscan|soft] [focus]");
+		expect(slashOptions([staticCompact], spCtx, latest).items.map(item => item.label)).toEqual(["spotlight"]);
+
+		// Close and reopen in the same session: omits spotlight while the new lookup is pending, never reusing the prior positive result.
+		await act(async () => { root.render(createElement(Probe, { enabled: false, query: "" })); });
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "" })); });
+		expect(latest).toBeNull();
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(3);
+		await act(async () => { pending[2]!.resolve({ items: eligibleModes, keywords: [] }); });
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).toContain("spotlight");
+
+		// Round trip `"" -> "sp" -> ""` before `"sp"` resolves: must not reuse the earlier `""` positive result while pending.
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "sp" })); });
+		expect(latest).toBeNull();
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(4);
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "" })); });
+		expect(latest).toBeNull();
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(5);
+		await act(async () => { pending[3]!.resolve({ items: eligibleModes, keywords: [] }); });
+		expect(latest).toBeNull();
+		await act(async () => { pending[4]!.resolve({ items: eligibleModes, keywords: [] }); });
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).toContain("spotlight");
+
+		// Account change via native:changed (same session ID): even the first account update omits spotlight while pending and drops it when ineligible.
+		await act(async () => {
+			emit("native:changed", { hostId: "host", snapshot: { sessionAccounts: { provider: "anthropic", sessionId: "same-session", accounts: [{ credentialId: 2, label: "b", active: true }] } } });
+		});
+		expect(latest).toBeNull();
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(6);
+		await act(async () => { pending[5]!.resolve({ items: ineligibleModes, keywords: [] }); });
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).not.toContain("spotlight");
+
+		// Provider change (same session ID) also refreshes.
+		await act(async () => { root.render(createElement(Probe, { enabled: true, query: "", provider: "openai-codex" })); });
+		expect(latest).toBeNull();
+		await act(async () => { vi.advanceTimersByTime(150); });
+		expect(pending).toHaveLength(7);
+		await act(async () => { pending[6]!.resolve({ items: eligibleModes, keywords: [] }); });
+		expect(slashOptions([staticCompact], ctx, latest).items.map(item => item.label)).toContain("spotlight");
 	} finally { await act(async () => root.unmount()); }
 });

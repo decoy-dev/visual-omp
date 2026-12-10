@@ -52,6 +52,8 @@ export interface BackgroundJob {
 	widget?: JobWidgetView | null;
 	/** The tool call that started the job, when its result or live frame names it. omp reuses job ids across processes. */
 	toolCallId?: string;
+	/** Process-scoped key distinguishing reused job ids across omp restarts, even when toolCallId and startedAt are absent. */
+	processKey?: string;
 }
 
 type TranscriptItem =
@@ -376,69 +378,149 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 		};
 		jobs.set(jobId, { ...existing, ...patch });
 	};
-	const exitedJobs = new Map<string, BackgroundJob>();
+	let processEpoch = 0;
+	const jobEpoch = new Map<string, number>();
+	const jobScope = new Map<string, "previous" | "current">();
+	const archivedJobs = new Map<string, BackgroundJob>();
+	const archivedJobIds = new Set<string>();
 	const savedReports = new Map<string, JobReport>();
+	/** When the latest poll or delivery for each job in the active process was saved. */
+	const reportedAt = new Map<string, number>();
+	const scopeOf = (time: number): "previous" | "current" => (typeof processStartedAt === "number" && time < processStartedAt ? "previous" : "current");
 	const reportKey = (jobId: string, scope: "previous" | "current") => `${jobId}:${scope}`;
-	const stopRunning = (exitingProcess = false) => {
-		for (const job of jobs.values()) {
-			if (exitingProcess && !exitedJobs.has(job.jobId)) exitedJobs.set(job.jobId, { ...job, state: job.state === "running" ? "cancelled" : job.state });
-			if (job.state === "running") upsert(job.jobId, { state: "cancelled" });
+	const archiveJob = (job: BackgroundJob, epoch: number, scope: "previous" | "current") => {
+		const key = `${epoch}:${scope}:${job.jobId}`;
+		if (!archivedJobs.has(key)) {
+			archivedJobs.set(key, {
+				...job,
+				processKey: job.processKey ?? `${epoch}:${scope}`,
+				state: job.state === "running" ? "cancelled" : job.state,
+			});
 		}
+		archivedJobIds.add(job.jobId);
+	};
+	const clearActiveJob = (jobId: string) => {
+		jobs.delete(jobId);
+		jobEpoch.delete(jobId);
+		jobScope.delete(jobId);
+		savedReports.delete(reportKey(jobId, "current"));
+		reportedAt.delete(jobId);
+	};
+	const archiveEarlierProcess = (jobId: string, time: number) => {
+		const existing = jobs.get(jobId);
+		if (!existing || scopeOf(time) !== "current" || jobScope.get(jobId) !== "previous") return false;
+		archiveJob(existing, jobEpoch.get(jobId) ?? processEpoch, "previous");
+		clearActiveJob(jobId);
+		return true;
+	};
+	const stopRunning = (exitingProcess = false) => {
 		if (exitingProcess) {
+			for (const job of jobs.values()) {
+				archiveJob(job, jobEpoch.get(job.jobId) ?? processEpoch, jobScope.get(job.jobId) ?? "current");
+			}
+			jobs.clear();
+			jobEpoch.clear();
+			jobScope.clear();
 			savedReports.clear();
 			reportedAt.clear();
+			processEpoch += 1;
+			return;
+		}
+		for (const job of jobs.values()) {
+			if (job.state === "running") upsert(job.jobId, { state: "cancelled" });
 		}
 	};
-	/** When the latest poll or delivery for each job was saved. */
-	const reportedAt = new Map<string, number>();
 	for (const item of transcriptItems(entries)) {
 		if (item.kind === "exit") {
 			stopRunning(true);
 			continue;
 		}
-		if (item.kind === "result" && (item.name === "bash" || item.name === "eval") && item.details && isRecord(item.details.async)) {
-			const jobId = str(item.details.async.jobId);
-			const state = item.details.async.state;
-			if (jobId && isJobState(state)) {
-				const existing = jobs.get(jobId);
-				if (existing && typeof processStartedAt === "number" && item.start >= processStartedAt && existing.startedAt !== null && existing.startedAt < processStartedAt) {
-					if (!exitedJobs.has(jobId)) exitedJobs.set(jobId, { ...existing, state: existing.state === "running" ? "cancelled" : existing.state });
-					savedReports.delete(reportKey(jobId, "current"));
-					reportedAt.delete(jobId);
-				}
+		if (item.kind === "result" && (item.name === "bash" || item.name === "eval") && item.details) {
+			const hasAsync = isRecord(item.details.async);
+			const published = item.name === "bash" && Array.isArray(item.details.backgroundJobs) ? item.details.backgroundJobs : null;
+			if (hasAsync || published) {
 				const folder = str(item.details.cwd) ?? str(item.args.cwd);
-				upsert(jobId, { command: str(item.args.command) ?? str(item.args.code) ?? "", cwd: folder ? resolveOutputPath(folder, { cwd, home: null }) ?? folder : cwd, intent: item.intent, state, output: resultText(item.message), startedAt: item.start, durationMs: null, exitCode: null, caption: null, widget: null, toolCallId: item.message.toolCallId });
+				const resolvedCwd = folder ? resolveOutputPath(folder, { cwd, home: null }) ?? folder : cwd;
+				if (hasAsync) {
+					const async = item.details.async as Record<string, unknown>;
+					const jobId = str(async.jobId);
+					const state = async.state;
+					if (jobId && isJobState(state)) {
+						const scope = scopeOf(item.start);
+						archiveEarlierProcess(jobId, item.start);
+						jobEpoch.set(jobId, processEpoch);
+						jobScope.set(jobId, scope);
+						upsert(jobId, { processKey: `${processEpoch}:${scope}`, command: str(item.args.command) ?? str(item.args.code) ?? "", cwd: resolvedCwd, intent: item.intent, state, output: resultText(item.message), startedAt: item.start, durationMs: null, exitCode: null, caption: null, widget: null, toolCallId: item.message.toolCallId });
+					}
+				}
+				// omp 19.4.10+ foreground `cmd &` shells publish background child jobs on `details.backgroundJobs`.
+				// Publication establishes identity and start time while preserving any outcome a `wait` poll already recorded for the same process.
+				if (published) {
+					const reportScope = scopeOf(item.start);
+					for (const raw of published) {
+						if (!isRecord(raw)) continue;
+						const childId = str(raw.id);
+						if (!childId) continue;
+						archiveEarlierProcess(childId, item.start);
+						const existing = jobs.get(childId);
+						const sameProcess = existing !== undefined && jobScope.get(childId) === reportScope;
+						const scopeReport = savedReports.get(reportKey(childId, reportScope));
+						const prior = sameProcess ? existing : undefined;
+						const outcomeState = scopeReport ? scopeReport.state : prior?.state;
+						const keepOutcome = outcomeState !== undefined && outcomeState !== "running";
+						const outcomeOutput = scopeReport?.output ?? prior?.output ?? "";
+						jobEpoch.set(childId, processEpoch);
+						jobScope.set(childId, reportScope);
+						upsert(childId, {
+							processKey: prior?.processKey ?? `${processEpoch}:${reportScope}`,
+							command: str(raw.label) || scopeReport?.label || prior?.command || "",
+							cwd: scopeReport?.cwd || prior?.cwd || resolvedCwd,
+							intent: scopeReport?.intent ?? prior?.intent ?? item.intent,
+							state: keepOutcome ? outcomeState : "running",
+							output: outcomeOutput,
+							startedAt: item.start,
+							durationMs: keepOutcome ? (scopeReport?.durationMs ?? prior?.durationMs ?? null) : null,
+							exitCode: keepOutcome ? (exitCodeOf(outcomeOutput) ?? prior?.exitCode ?? null) : null,
+							caption: keepOutcome ? (prior?.caption ?? null) : null,
+							widget: scopeReport?.widget ?? prior?.widget ?? null,
+							toolCallId: item.message.toolCallId,
+						});
+					}
+				}
+				continue;
 			}
-			continue;
 		}
 		for (const report of jobReports(item)) {
+			if (report.type && report.type !== "bash" && report.type !== "eval") continue;
 			const reportAt = item.kind === "result" ? item.message.timestamp : item.kind === "custom" ? item.time : 0;
+			const reportScope = scopeOf(reportAt);
+			archiveEarlierProcess(report.id, reportAt);
+			const existing = jobs.get(report.id);
+			if (!existing && report.type !== "bash" && report.type !== "eval") continue;
 			reportedAt.set(report.id, reportAt);
-			const job = jobs.get(report.id);
-			const reportScope = typeof processStartedAt === "number" && reportAt < processStartedAt ? "previous" : "current";
-			if (reportScope === "current" && job && typeof processStartedAt === "number" && job.startedAt !== null && job.startedAt < processStartedAt && !exitedJobs.has(report.id)) {
-				exitedJobs.set(report.id, { ...job, state: job.state === "running" ? "cancelled" : job.state });
+			if (!existing) {
+				jobEpoch.set(report.id, processEpoch);
+				jobScope.set(report.id, reportScope);
+				upsert(report.id, { processKey: `${processEpoch}:${reportScope}`, command: report.label ?? "", intent: report.intent, state: report.state });
 			}
-			if (!job && report.type !== "bash" && report.type !== "eval") continue;
-			if (!job) upsert(report.id, { command: report.label ?? "", intent: report.intent, state: report.state });
+			const currentJob = existing && jobScope.get(report.id) === reportScope ? existing : undefined;
 			const key = reportKey(report.id, reportScope);
-			const currentJob = job && (reportScope === "previous" ? typeof processStartedAt !== "number" || job.startedAt === null || job.startedAt < processStartedAt : typeof processStartedAt !== "number" || job.startedAt === null || job.startedAt >= processStartedAt) ? job : undefined;
 			const previousReport = savedReports.get(key);
 			const reportState = report.delivered && previousReport && previousReport.state !== "running" ? previousReport.state : report.state;
+			// A delivery ends a running job. A poll in the same process can establish its outcome.
+			const state = report.delivered && currentJob && currentJob.state !== "running" ? currentJob.state : reportState;
 			const savedReport: JobReport = {
 				...report,
 				label: report.label ?? previousReport?.label ?? null,
 				intent: report.intent ?? previousReport?.intent ?? null,
-				state: reportState,
+				state,
 				output: report.output ?? previousReport?.output ?? null,
 				durationMs: report.durationMs ?? previousReport?.durationMs ?? null,
 				cwd: report.cwd ?? previousReport?.cwd ?? null,
 				widget: report.widget ?? previousReport?.widget ?? null,
 			};
 			savedReports.set(key, savedReport);
-			// A delivery ends a running job. A poll in the same process can establish its outcome.
-			const state = report.delivered && currentJob && currentJob.state !== "running" ? currentJob.state : reportState;
-			const output = report.output ?? currentJob?.output ?? "";
+			const output = savedReport.output ?? currentJob?.output ?? "";
 			upsert(report.id, {
 				state,
 				output,
@@ -450,27 +532,36 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 		}
 	}
 	// A resumed chat's omp cannot be running jobs an earlier process started, even when that process left no exit record.
-	const earlierProcess = new Set<string>();
 	if (ompLive && typeof processStartedAt === "number") {
 		for (const job of jobs.values()) {
-			if (job.state !== "running" || job.startedAt === null || job.startedAt >= processStartedAt) continue;
+			if (job.state !== "running" || jobScope.get(job.jobId) !== "previous") continue;
 			upsert(job.jobId, { state: "cancelled" });
-			earlierProcess.add(job.jobId);
 		}
 	}
-	// omp numbers jobs per process, so a live frame from the current process can reuse an earlier process's id.
-	// It starts a fresh row instead of inheriting that job's output, run time or exit code.
-	const replacesEarlier = (jobId: string, tool: ActiveTool) => {
-		if (!earlierProcess.has(jobId) || typeof processStartedAt !== "number" || tool.startedAt < processStartedAt) return false;
-		earlierProcess.delete(jobId);
-		jobs.delete(jobId);
-		return true;
-	};
-	const frames = [...(activeTools?.values() ?? []), ...(backgroundTools?.values() ?? [])];
-	/** The job a live frame's call started. Only calls the model sent to the background count; a foreground wait also runs as a managed job. */
-	const startedJob = (tool: ActiveTool): string | null => {
+	// Snapshot saved job owners before live frames mutate `jobs`, so ownership checks stay order-independent.
+	const savedJobOwners = new Map<string, string>();
+	for (const [id, job] of jobs) {
+		if (job.toolCallId) savedJobOwners.set(id, job.toolCallId);
+	}
+	const frameEntries = [
+		...(activeTools ? [...activeTools.values()].map(tool => ({ tool, fromBackground: false })) : []),
+		...(backgroundTools ? [...backgroundTools.values()].map(tool => ({ tool, fromBackground: true })) : []),
+	];
+	/**
+	 * The job a live frame's call started. Active foreground bash calls also run as managed jobs, so only
+	 * explicit async args, already-ended background bash updates (omp 19.4.10+ cmd & / promoted jobs) or a
+	 * saved job owned by the same call count.
+	 */
+	const startedJob = (tool: ActiveTool, fromBackground: boolean): string | null => {
 		const details = isRecord(tool.partialResult) && isRecord(tool.partialResult.details) ? tool.partialResult.details : null;
-		return isRecord(tool.args) && (tool.args.async === true || tool.toolName === "eval") && isRecord(details?.async) ? str(details.async.jobId) : null;
+		if (!isRecord(details?.async)) return null;
+		const jobId = str(details.async.jobId);
+		if (!jobId) return null;
+		if (tool.toolName === "eval") return jobId;
+		if (fromBackground && tool.toolName === "bash") return jobId;
+		if (isRecord(tool.args) && tool.args.async === true) return jobId;
+		if (savedJobOwners.get(jobId) === tool.toolCallId) return jobId;
+		return null;
 	};
 	/**
 	 * Polls and deliveries name no call, and omp reuses job ids across processes. A settled row takes a call only when
@@ -479,10 +570,31 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 	const reportOwner = (jobId: string): string | null => {
 		const reported = reportedAt.get(jobId);
 		if (reported === undefined) return null;
-		const owners = frames.filter(tool => startedJob(tool) === jobId && tool.startedAt <= reported && (typeof processStartedAt !== "number" || tool.startedAt >= processStartedAt));
-		return owners.length === 1 ? owners[0].toolCallId : null;
+		const ownerIds = new Set<string>();
+		for (const { tool, fromBackground } of frameEntries) {
+			if (startedJob(tool, fromBackground) === jobId && tool.startedAt <= reported && (typeof processStartedAt !== "number" || tool.startedAt >= processStartedAt)) {
+				ownerIds.add(tool.toolCallId);
+			}
+		}
+		return ownerIds.size === 1 ? [...ownerIds][0] : null;
 	};
-	for (const tool of frames) {
+	/**
+	 * Live output from a tool update frame. omp's bash producer strips `output` from `onUpdate` details and
+	 * puts the text in `partialResult.content`, so both bash and eval fall back to `content` when `details.output` is absent.
+	 */
+	const liveOutput = (tool: ActiveTool, partial: Record<string, unknown> | null, details: Record<string, unknown> | null): string | null => {
+		const fromDetails = str(details?.output);
+		if (fromDetails) return fromDetails;
+		if ((tool.toolName === "bash" || tool.toolName === "eval") && Array.isArray(partial?.content)) {
+			const text = resultText({ content: partial.content });
+			if (text) return text;
+		}
+		return fromDetails;
+	};
+	const livePolledJobs = new Set<string>();
+	const liveTerminalPollAt = new Map<string, number>();
+	for (const { tool, fromBackground } of frameEntries) {
+		if (typeof processStartedAt === "number" && tool.startedAt < processStartedAt) continue;
 		const partial = isRecord(tool.partialResult) ? tool.partialResult : null;
 		const details = partial && isRecord(partial.details) ? partial.details : null;
 		if (Array.isArray(details?.jobs)) {
@@ -490,13 +602,24 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 				if (!isRecord(raw)) continue;
 				const id = str(raw.id);
 				if (!id || (raw.type !== "bash" && raw.type !== "eval") || !isJobState(raw.status)) continue;
-				const existing = replacesEarlier(id, tool) ? undefined : jobs.get(id);
+				archiveEarlierProcess(id, tool.startedAt);
+				const existing = jobs.get(id);
+				if (existing && existing.startedAt !== null && tool.startedAt < existing.startedAt) continue;
+				livePolledJobs.add(id);
 				if (existing && existing.state !== "running") continue;
+				if (raw.status !== "running") {
+					const previous = liveTerminalPollAt.get(id);
+					if (previous === undefined || tool.startedAt > previous) liveTerminalPollAt.set(id, tool.startedAt);
+				}
 				const output = str(raw.resultText) || str(raw.errorText);
 				const widget = jobWidgetOf(raw.widget);
 				const rawIntent = str(raw.intent)?.trim();
 				const intent = rawIntent ? toolIntentLabel(rawIntent) : undefined;
+				const scope = scopeOf(tool.startedAt);
+				jobEpoch.set(id, processEpoch);
+				jobScope.set(id, scope);
 				upsert(id, {
+					processKey: existing?.processKey ?? `${processEpoch}:${scope}`,
 					command: existing?.command || str(raw.label) || "",
 					...(intent ? { intent } : {}),
 					state: raw.status,
@@ -506,26 +629,27 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 				});
 			}
 		}
-		if (!isRecord(tool.args)) continue;
-		const jobId = startedJob(tool);
+		const jobId = startedJob(tool, fromBackground);
 		if (!jobId) continue;
-		const previousJob = jobs.get(jobId);
-		if (previousJob && typeof processStartedAt === "number" && previousJob.startedAt !== null && previousJob.startedAt < processStartedAt && !exitedJobs.has(jobId)) {
-			exitedJobs.set(jobId, { ...previousJob, state: previousJob.state === "running" ? "cancelled" : previousJob.state });
-		}
+		const args = isRecord(tool.args) ? tool.args : null;
+		archiveEarlierProcess(jobId, tool.startedAt);
 		const async = isRecord(details?.async) ? details.async : null;
-		const output = str(details?.output) ?? (tool.toolName === "eval" && Array.isArray(partial?.content) ? resultText({ content: partial.content }) : null);
-		const existing = replacesEarlier(jobId, tool) ? undefined : jobs.get(jobId);
+		const output = liveOutput(tool, partial, details);
+		const existing = jobs.get(jobId);
 		// A saved poll or delivery can be newer than the last live frame kept for this call.
 		if (existing && existing.state !== "running") {
 			if (!existing.toolCallId && reportOwner(jobId) === tool.toolCallId) upsert(jobId, { toolCallId: tool.toolCallId });
 			continue;
 		}
 		const state = isJobState(async?.state) ? async.state : existing?.state ?? "running";
-		const folder = str(details?.cwd) ?? str(tool.args.cwd);
+		const folder = str(details?.cwd) ?? (args ? str(args.cwd) : null);
+		const scope = scopeOf(tool.startedAt);
+		jobEpoch.set(jobId, processEpoch);
+		jobScope.set(jobId, scope);
 		upsert(jobId, {
-			command: str(tool.args.command) ?? str(tool.args.code) ?? "",
-			intent: callIntent({ intent: tool.intent, arguments: tool.args }) ?? existing?.intent ?? null,
+			processKey: existing?.processKey ?? `${processEpoch}:${scope}`,
+			command: (args ? (str(args.command) ?? str(args.code)) : null) ?? existing?.command ?? "",
+			intent: callIntent({ intent: tool.intent, arguments: args ?? undefined }) ?? existing?.intent ?? null,
 			cwd: folder ? resolveOutputPath(folder, { cwd, home: null }) ?? folder : existing?.cwd ?? cwd,
 			state,
 			startedAt: existing?.startedAt ?? tool.startedAt,
@@ -539,47 +663,77 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 		if (job?.state === "running") upsert(native.id, { intent: job.intent || native.intent, caption: native.caption });
 	}
 	if (!ompLive) stopRunning();
-	const exitedRows = [...exitedJobs.values()];
+	const exitedRows = [...archivedJobs.values()];
 	const currentRows = new Map(jobs);
 	const currentFrames: BackgroundJob[] = [];
-	for (const exited of exitedRows) {
-		const jobId = exited.jobId;
+	for (const jobId of archivedJobIds) {
 		const savedJob = jobs.get(jobId);
 		const savedReport = savedReports.get(reportKey(jobId, "current"));
 		const reportOwnerId = reportOwner(jobId);
-		const candidates = frames.filter(tool => startedJob(tool) === jobId && tool.startedAt > (exited.startedAt ?? -1) && (typeof processStartedAt !== "number" || tool.startedAt >= processStartedAt));
+		const maxArchivedStart = Math.max(-1, ...exitedRows.filter(row => row.jobId === jobId).map(row => row.startedAt ?? -1));
+		// Deduplicate by toolCallId (preferring the later backgroundTools frame) if a call transiently appears in both maps.
+		const candidatesByCall = new Map<string, ActiveTool>();
+		for (const { tool, fromBackground } of frameEntries) {
+			if (startedJob(tool, fromBackground) === jobId && tool.startedAt > maxArchivedStart && (typeof processStartedAt !== "number" || tool.startedAt >= processStartedAt)) {
+				candidatesByCall.set(tool.toolCallId, tool);
+			}
+		}
+		const candidates = [...candidatesByCall.values()];
 		const owners = reportOwnerId ? candidates.filter(tool => tool.toolCallId === reportOwnerId) : candidates;
 		currentRows.delete(jobId);
 		if (owners.length) {
+			const livePollTime = liveTerminalPollAt.get(jobId);
 			for (const owner of owners) {
 				const report = owner.toolCallId === reportOwnerId ? savedReport : undefined;
+				const matchedSaved = savedJob && (
+					savedJob.toolCallId === owner.toolCallId
+					|| (!savedJob.toolCallId && owners.length === 1 && livePollTime !== undefined && owner.startedAt <= livePollTime)
+				) ? savedJob : undefined;
 				const args = isRecord(owner.args) ? owner.args : {};
 				const partial = isRecord(owner.partialResult) ? owner.partialResult : null;
 				const details = partial && isRecord(partial.details) ? partial.details : null;
 				const folder = str(details?.cwd) ?? str(args.cwd) ?? report?.cwd;
-				const output = report?.output ?? str(details?.output) ?? (owner.toolName === "eval" && Array.isArray(partial?.content) ? resultText({ content: partial.content }) : "");
 				const async = isRecord(details?.async) ? details.async : null;
+				const frameState = isJobState(async?.state) ? async.state : null;
+				const frameOutput = liveOutput(owner, partial, details);
+				const reportTerminal = report !== undefined && report.state !== "running";
+				const frameTerminal = frameState !== null && frameState !== "running";
+				const savedTerminal = matchedSaved !== undefined && matchedSaved.state !== "running";
+				const state = reportTerminal
+					? report.state
+					: frameTerminal
+						? frameState
+						: savedTerminal
+							? matchedSaved.state
+							: frameState ?? report?.state ?? matchedSaved?.state ?? "running";
+				const output = reportTerminal
+					? (report.output ?? frameOutput ?? matchedSaved?.output ?? "")
+					: frameTerminal
+						? (frameOutput ?? report?.output ?? matchedSaved?.output ?? "")
+						: savedTerminal
+							? (matchedSaved.output || frameOutput || report?.output || "")
+							: (frameOutput ?? report?.output ?? matchedSaved?.output ?? "");
 				const native = owners.length === 1 ? nativeJobs?.find(job => job.id === jobId) : undefined;
 				currentFrames.push({
 					jobId,
-					command: str(args.command) ?? str(args.code) ?? report?.label ?? "",
-					intent: callIntent({ intent: owner.intent, arguments: args }) ?? report?.intent ?? native?.intent ?? null,
-					state: report?.state ?? (isJobState(async?.state) ? async.state : "running"),
+					processKey: matchedSaved?.processKey ?? `${processEpoch}:${scopeOf(owner.startedAt)}`,
+					command: str(args.command) ?? str(args.code) ?? report?.label ?? matchedSaved?.command ?? "",
+					intent: callIntent({ intent: owner.intent, arguments: args }) ?? report?.intent ?? matchedSaved?.intent ?? native?.intent ?? null,
+					state,
 					output,
-					startedAt: owner.startedAt,
-					durationMs: report?.durationMs ?? null,
-					exitCode: exitCodeOf(output),
-					cwd: folder ? resolveOutputPath(folder, { cwd, home: null }) ?? folder : cwd,
-					widget: report?.widget ?? null,
+					startedAt: matchedSaved?.startedAt ?? owner.startedAt,
+					durationMs: report?.durationMs ?? matchedSaved?.durationMs ?? null,
+					exitCode: exitCodeOf(output) ?? matchedSaved?.exitCode ?? null,
+					cwd: folder ? resolveOutputPath(folder, { cwd, home: null }) ?? folder : matchedSaved?.cwd ?? cwd,
+					widget: report?.widget ?? matchedSaved?.widget ?? null,
 					...(native?.caption ? { caption: native.caption } : {}),
 					toolCallId: owner.toolCallId,
 				});
 			}
 			continue;
 		}
-		if (savedJob?.toolCallId && savedJob.toolCallId !== exited.toolCallId && savedJob.startedAt !== null && savedJob.startedAt > (exited.startedAt ?? -1)) {
-			const ownsReport = (reportedAt.get(jobId) ?? 0) >= savedJob.startedAt;
-			const report = ownsReport ? savedReport : undefined;
+		if (savedJob && (savedJob.toolCallId || livePolledJobs.has(jobId))) {
+			const report = savedJob.state === "running" && savedReport && savedReport.state !== "running" ? savedReport : undefined;
 			const output = report?.output ?? savedJob.output;
 			currentRows.set(jobId, {
 				...savedJob,

@@ -47,8 +47,29 @@ describe("parseSkillConfig", () => {
 	it("keeps non-skill disables in the all-skills overlay and clears every filter", () => {
 		const overlay = JSON.parse(allSkillsOverlay(config));
 		expect(overlay.disabledExtensions).toEqual(["ext:other"]);
+		expect(overlay.enabledExtensions).toEqual(["skill:delta"]);
 		expect(overlay.skills).toMatchObject({ ignoredSkills: [], includeSkills: [], enableCodexUser: true, enabled: true });
 		expect(overlay.enabledProviders).toEqual(["*"]);
+	});
+
+	it("subtracts omp 19.4.11 enabledExtensions from disabledExtensions, preserves existing overrides in allSkillsOverlay, and omits enabledExtensions when unused", () => {
+		const parsed = parseSkillConfig(
+			JSON.stringify({
+				disabledExtensions: { value: ["skill:delta", "skill:omega", "ext:other"] },
+				enabledExtensions: { value: ["skill:delta", "ext:reenabled"] },
+			}),
+		);
+		expect(parsed.disabledExtensions).toEqual(["skill:omega", "ext:other"]);
+		expect(parsed.enabledExtensions).toEqual(["skill:delta", "ext:reenabled"]);
+		expect(parsed.skills.disabledSkills).toEqual(["omega"]);
+		expect(JSON.parse(allSkillsOverlay(parsed)).enabledExtensions).toEqual(["skill:delta", "ext:reenabled", "skill:omega"]);
+
+		const noDisabledSkills = parseSkillConfig(
+			JSON.stringify({
+				disabledExtensions: { value: ["ext:other"] },
+			}),
+		);
+		expect(JSON.parse(allSkillsOverlay(noDisabledSkills)).enabledExtensions).toBeUndefined();
 	});
 });
 
@@ -174,10 +195,53 @@ describe("config.yml document edits", () => {
 		expect(onlySkills.toJS()).toEqual({});
 	});
 
-	it("refuses to rewrite a disabledExtensions value that is not a list", () => {
-		expect(() => setSkillEnabledInDocument(parseConfigDocument("disabledExtensions: nope\n"), "a", false)).toThrow(
+	it("removes newly disabled skills from enabledExtensions while keeping comments and unrelated entries", () => {
+		const doc = parseConfigDocument([
+			"enabledExtensions:",
+			"  - ext:keep # preserve",
+			"  - skill:delta",
+			"  - skill:gamma",
+			"",
+		].join("\n"));
+		setSkillEnabledInDocument(doc, "delta", false);
+		expect(doc.toJS()).toEqual({
+			enabledExtensions: ["ext:keep", "skill:gamma"],
+			disabledExtensions: ["skill:delta"],
+		});
+		expect(doc.toString()).toContain("- ext:keep # preserve");
+
+		applySkillSettingsToDocument(doc, { disabledSkills: ["delta", "gamma"] });
+		expect(doc.toJS()).toEqual({
+			enabledExtensions: ["ext:keep"],
+			disabledExtensions: ["skill:delta", "skill:gamma"],
+		});
+
+		const onlySkillEnabled = parseConfigDocument("enabledExtensions:\n  - skill:delta\n");
+		setSkillEnabledInDocument(onlySkillEnabled, "delta", false);
+		expect(onlySkillEnabled.toJS()).toEqual({ disabledExtensions: ["skill:delta"] });
+
+		const commentedNull = parseConfigDocument("enabledExtensions:\n  # - skill:delta\n");
+		setSkillEnabledInDocument(commentedNull, "delta", false);
+		expect(commentedNull.toJS().disabledExtensions).toEqual(["skill:delta"]);
+	});
+
+	it("refuses to rewrite a disabledExtensions or enabledExtensions value that is not a list without mutating doc", () => {
+		const badDisabled = parseConfigDocument("disabledExtensions: nope\n");
+		const badDisabledBefore = badDisabled.toString();
+		expect(() => setSkillEnabledInDocument(badDisabled, "a", false)).toThrow(/not a list/);
+		expect(badDisabled.toString()).toBe(badDisabledBefore);
+
+		const badEnabled = parseConfigDocument("enabledExtensions: nope\n");
+		const badEnabledBefore = badEnabled.toString();
+		expect(() => setSkillEnabledInDocument(badEnabled, "a", false)).toThrow(/not a list/);
+		expect(badEnabled.toString()).toBe(badEnabledBefore);
+
+		const badPatch = parseConfigDocument("enabledExtensions: nope\nskills:\n  enableCodexUser: false\n");
+		const badPatchBefore = badPatch.toString();
+		expect(() => applySkillSettingsToDocument(badPatch, { enableCodexUser: true, disabledSkills: ["a"] })).toThrow(
 			/not a list/,
 		);
+		expect(badPatch.toString()).toBe(badPatchBefore);
 	});
 });
 

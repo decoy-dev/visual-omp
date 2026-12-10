@@ -16,11 +16,14 @@ export const DEFAULT_MCP_DISCOVERY_SETTINGS: McpDiscoverySettings = {
 /** Parse `omp config list --json` entries used to shape MCP discovery. */
 export function parseMcpDiscoverySettings(value: unknown): McpDiscoverySettings {
 	const list = ConfigList.parse(value);
+	// omp 19.4.11+ combines `disabledExtensions` across layers and subtracts `enabledExtensions`.
+	const enabledExtensions = new Set(Names.parse(list.enabledExtensions?.value));
+	const disabledExtensions = Names.parse(list.disabledExtensions?.value).filter(id => !enabledExtensions.has(id));
 	return {
 		enableProjectConfig: Flag(true).parse(list["mcp.enableProjectConfig"]?.value),
 		browserEnabled: Flag(true).parse(list["browser.enabled"]?.value),
 		enabledProviders: Names.parse(list.enabledProviders?.value),
 		disabledProviders: Names.parse(list.disabledProviders?.value),
-		disabledExtensions: Names.parse(list.disabledExtensions?.value),
+		disabledExtensions,
 	};
 }

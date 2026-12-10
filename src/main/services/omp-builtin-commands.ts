@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.4.8 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.4.11 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -8,11 +8,13 @@
  * compact modes. Smithery's `/mcp` subcommands are omitted: Smithery shut down its API on October 31,
  * 2026, and omp 18.18.9 removed them. `/unpin` arrived in omp 18.17.0, `/commit` in omp 18.20.1,
  * `/ultrafast` in omp 19.3.0, `/schedule` in omp 19.4.0, `/sampling` and `/secrets` in omp 19.4.2,
- * `/session unpin` in omp 19.4.3, and the `/cd` alias of `/move` plus `/loop` steer/replace text
- * in omp 19.4.7. omp 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added
- * `[model]` to `/model`, and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince` and
- * `descriptionSince` keep commands, aliases, subcommands, hints and descriptions matched to the
- * omp version (`builtinCommandsFor`).
+ * `/session unpin` in omp 19.4.3, `/cd` (alias of `/move`) and `/loop` steer/replace text in omp
+ * 19.4.7, `/debug` subcommands, `/secrets rm #<n>` and updated `/branch` wording in omp 19.4.9,
+ * `/perf` and expanded `/compact` modes in omp 19.4.10, and `/resume @agy` in omp 19.4.11. omp
+ * 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added `[model]` to `/model`,
+ * and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and
+ * `usageSince` keep commands, aliases, subcommands, hints and descriptions matched to the omp
+ * version (`builtinCommandsFor`).
  *
  * When omp is asked, known builtins keep this catalog's terminal UI entry while unknown newer
  * builtins and dynamic commands are appended (`mergeSlashCommands`).
@@ -23,7 +25,11 @@ import { compareSemver } from "@shared/semver";
 interface BuiltinSubcommandSpec {
 	name: string;
 	description?: string;
+	/** Versioned description overrides; older omp keeps `description`, and newer omp uses the latest matching entry. */
+	descriptionSince?: readonly BuiltinDescriptionVersion[];
 	usage?: string;
+	/** Versioned usage overrides; older omp keeps `usage` (or null), and newer omp uses the latest matching entry. */
+	usageSince?: readonly BuiltinUsageVersion[];
 	/** The first omp version with this subcommand; older omp does not offer it. */
 	addedIn?: string;
 	/** The first omp version without this subcommand; older omp still offers it. */
@@ -40,6 +46,12 @@ interface BuiltinDescriptionVersion {
 	/** The first omp version using this description. */
 	version: string;
 	description: string;
+}
+
+interface BuiltinUsageVersion {
+	/** The first omp version using this usage hint. */
+	version: string;
+	usage: string | null;
 }
 
 interface BuiltinAliasSpec {
@@ -287,7 +299,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		subcommands: [
 			{ name: "list", description: "List saved and session-only secrets" },
 			{ name: "add", description: "Save a secret using hidden input" },
-			{ name: "rm", description: "Remove a saved secret" },
+			{
+				name: "rm",
+				description: "Remove a saved secret",
+				descriptionSince: [{ version: "19.4.9", description: "Remove a saved secret, or a session-only one by its number" }],
+				usageSince: [{ version: "19.4.9", usage: "<name>|#<n>" }],
+			},
 		],
 	},
 	{
@@ -349,6 +366,7 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		],
 	},
 	{ name: "stats", description: "Launch the local stats dashboard", hint: "[--port <port>] [--host <host>]" },
+	{ name: "perf", description: "Show the CPU sampling report: top CPU eaters and worst stalls", hint: "[days]", addedIn: "19.4.10" },
 	{
 		name: "changelog",
 		description: "Show changelog entries",
@@ -366,7 +384,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "agents", description: "Open the agents hub (per-agent model, prewalk, and advisor)" },
 	{ name: "git", description: "Open the git UI (split diff viewer, staging, commit composer)", hint: "[revision]" },
 	{ name: "hub", aliases: ["subagents"], description: "Open the live Agent Hub (subagents, including finished ones)" },
-	{ name: "branch", aliases: ["rewind"], description: "Rewind to a previous message in a new session, keeping this one unchanged" },
+	{
+		name: "branch",
+		aliases: ["rewind"],
+		description: "Rewind to a previous message in a new session, keeping this one unchanged",
+		descriptionSince: [{ version: "19.4.9", description: "Rewind to a previous message, keeping the old path as a branch" }],
+	},
 	{
 		name: "fork",
 		description: "Fork this session, or open it in a multiplexer pane or window",
@@ -420,10 +443,24 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		name: "compact",
 		description: "Manually compact the session context",
 		hint: "[soft|remote|snapcompact] [focus]",
+		// Upstream `offeredCompactModes()` offers `spotlight` only when `session.offersSpotlightCompaction()` is true.
+		// The static catalog omits it; live host completions add `spotlight` for eligible sessions, while explicit typing still goes to omp.
+		hintSince: [
+			{ version: "19.4.0", hint: "[soft|remote|snapcompact|handoff] [focus]" },
+			{ version: "19.4.10", hint: "[remote|snapcompact|handoff|shake|smolscan|soft] [focus]" },
+		],
 		subcommands: [
 			{ name: "soft", description: "Summarize locally with the active model (skip server compaction)", usage: "[focus]" },
-			{ name: "remote", description: "Summarize via OpenAI-compatible server compaction, then fall back to a local summary", usage: "[focus]" },
+			{
+				name: "remote",
+				description: "Summarize via OpenAI-compatible server compaction, then fall back to a local summary",
+				descriptionSince: [{ version: "19.4.10", description: "Summarize via OpenAI-compatible or Anthropic server compaction, then fall back to a local summary" }],
+				usage: "[focus]",
+			},
 			{ name: "snapcompact", description: "Archive history onto dense bitmap images the model reads back (no LLM call)" },
+			{ name: "handoff", description: "Generate a handoff summary in the background and compact in place", usage: "[focus]", addedIn: "19.4.0" },
+			{ name: "shake", description: "Progressively compact and elide heavy tool results, arguments, and blocks in place (no LLM call)", addedIn: "19.4.10" },
+			{ name: "smolscan", description: "Use @smol to extract and mark key turns verbatim tailored to a followup query", usage: "[focus]", addedIn: "19.4.10" },
 		],
 	},
 	{
@@ -438,7 +475,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	},
 	{ name: "handoff", description: "Compact the session with a handoff summary", hint: "[focus instructions]" },
 	{ name: "seance", description: "Consult a saved session without resuming it", hint: "[session id|path] [--model selector]", removedIn: "18.20.3" },
-	{ name: "resume", description: "Resume a different session", hint: "[session id|@claude|@codex]" },
+	{
+		name: "resume",
+		description: "Resume a different session",
+		hint: "[session id|@claude|@codex]",
+		hintSince: [{ version: "19.4.11", hint: "[session id|@claude|@codex|@agy]" }],
+	},
 	{ name: "pin", description: "Pin or unpin a session at the top of the resume list", hint: "[session id]" },
 	{ name: "unpin", description: "Unpin a session from the top of the resume list", hint: "[session id]", addedIn: "18.17.0" },
 	{ name: "btw", description: "Ask a side question, or browse this session's BTW history", hint: "[question]" },
@@ -446,7 +488,26 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "omfg", description: "Forge a TTSR rule from a complaint to stop a recurring behavior", hint: "<complaint>" },
 	{ name: "cleanse", description: "Detect and fix project diagnostics with weighted parallel subagents", hint: "[request] [--all]" },
 	{ name: "retry", description: "Retry the last failed agent turn" },
-	{ name: "debug", description: "Open debug tools selector" },
+	{
+		name: "debug",
+		description: "Open debug tools selector",
+		subcommands: [
+			{ name: "open-artifacts", description: "Open session artifacts in file manager", addedIn: "19.4.9" },
+			{ name: "performance", description: "Profile CPU, reproduce, then bundle", addedIn: "19.4.9" },
+			{ name: "work", description: "Open flamegraph of last 30s", addedIn: "19.4.9" },
+			{ name: "dump", description: "Create report bundle immediately", addedIn: "19.4.9" },
+			{ name: "memory", description: "Memory statistics + bundle", addedIn: "19.4.9" },
+			{ name: "logs", description: "Show last 50 log entries", addedIn: "19.4.9" },
+			{ name: "system", description: "Show environment details", addedIn: "19.4.9" },
+			{ name: "terminal", description: "Subprotocols, geometry, scrollback strategy", addedIn: "19.4.9" },
+			{ name: "protocols", description: "Styling, links, text sizing, graphics, notify", addedIn: "19.4.9" },
+			{ name: "request", description: "Every agent's current request: phase, timing, retries and headers", addedIn: "19.4.9" },
+			{ name: "raw-sse", description: "Show live provider SSE frames", addedIn: "19.4.9" },
+			{ name: "remote-debugger", description: "Expose JavaScriptCore inspector socket (experimental)", addedIn: "19.4.9" },
+			{ name: "transcript", description: "Write visible TUI conversation to a temp txt", addedIn: "19.4.9" },
+			{ name: "clear-cache", description: "Remove saved tool outputs from sessions unused for 30 days", addedIn: "19.4.9" },
+		],
+	},
 	{
 		name: "memory",
 		description: "Inspect and operate memory maintenance",
@@ -567,10 +628,23 @@ function resolveAliases(spec: BuiltinSpec, version: string | null): string[] {
 	return aliases;
 }
 
+function resolveSubcommandDescription(sub: BuiltinSubcommandSpec, version: string | null): string | null {
+	return resolveVersioned(sub.descriptionSince, version)?.description ?? sub.description ?? null;
+}
+
+function resolveSubcommandUsage(sub: BuiltinSubcommandSpec, version: string | null): string | null {
+	const matched = resolveVersioned(sub.usageSince, version);
+	return matched ? matched.usage : (sub.usage ?? null);
+}
+
 function toSlashCommand(spec: BuiltinSpec, version: string | null): SlashCommandInfo {
 	const subcommands = (spec.subcommands ?? [])
 		.filter(sub => (version === null ? !sub.removedIn : versionMatches(sub, version)))
-		.map(sub => ({ name: sub.name, description: sub.description ?? null, usage: sub.usage ?? null }));
+		.map(sub => ({
+			name: sub.name,
+			description: resolveSubcommandDescription(sub, version),
+			usage: resolveSubcommandUsage(sub, version),
+		}));
 	return {
 		name: spec.name,
 		aliases: resolveAliases(spec, version),

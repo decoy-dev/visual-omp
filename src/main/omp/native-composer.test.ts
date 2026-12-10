@@ -11,12 +11,29 @@ describe("omp composer projection", () => {
 		complete.mockResolvedValue({ prefix: "^model:", items: [] });
 		expect((await readComposerAssist({ text, cursor: text.length, complete: true }, { complete })).items).toEqual([]);
 	});
-	it("never asks non-model provider branches or changes the draft", async () => {
+	it("never asks non-model provider branches other than /compact arguments or changes the draft", async () => {
 		const complete = vi.fn();
-		for (const text of ["email^model", "^model done", "@file", "ultrathink", "/model"]) {
+		for (const text of ["email^model", "^model done", "@file", "ultrathink", "/model", "/compact", "/compact soft more"]) {
 			await readComposerAssist({ text, cursor: text.length, complete: true }, { complete });
 		}
 		expect(complete).not.toHaveBeenCalled();
+	});
+	it("reads session-specific /compact mode completions from the live host provider", async () => {
+		const complete = vi.fn(async () => ({
+			prefix: "",
+			items: [
+				{ value: "remote ", description: "Server compaction" },
+				{ value: "spotlight ", description: "Spotlight compaction" },
+			],
+		}));
+		expect(await readComposerAssist({ text: "/compact ", cursor: 9, complete: true, keywords: false }, { complete })).toEqual({
+			items: [
+				{ value: "remote ", description: "Server compaction" },
+				{ value: "spotlight ", description: "Spotlight compaction" },
+			],
+			keywords: [],
+		});
+		expect(complete).toHaveBeenCalledExactlyOnceWith(["/compact "], 0, 9);
 	});
 	it("honors both effective enablement handles and uses only omp's prose ranges", async () => {
 		const text = "ultrathink `ultrathink` chillax";

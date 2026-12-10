@@ -1,5 +1,5 @@
 import type { ComposerAssist, ComposerAssistRequest, ComposerKeyword, ComposerModelItem } from "@shared/contracts/composer";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../ui";
 import { menuContent, menuItem, menuItemActive, menuLabel } from "../../ui/styles";
@@ -51,6 +51,50 @@ export function useComposerAssist(hostId: string | null, generation: number, tex
 	const decorations = useAssistQuery(hostId, generation, decorationKey, readable ? { text, cursor: 0, complete: false, keywords: true } : null);
 	const completion = useAssistQuery(hostId, generation, completionKey, readable && complete ? { text, cursor, complete: true, keywords: false } : null);
 	return { keywords: decorations?.keywords ?? EMPTY.keywords, items: completion?.items ?? null, pending: readable && complete && completion === null };
+}
+
+/**
+ * Live `/compact ` mode completions from the running host, so session-gated modes (such as Spotlight)
+ * appear only when omp offers them for the active session, provider and account. Re-queries on each menu
+ * open, argument query change, provider/account switch or config change, and returns null while pending
+ * so a prior positive result is never reused across eligibility transitions.
+ */
+export function useCompactModes(
+	hostId: string | null,
+	generation: number,
+	sessionId: string,
+	provider: string,
+	query: string,
+	enabled: boolean,
+): { items: ComposerModelItem[] | null; pending: boolean } {
+	const [revision, setRevision] = useState(0);
+	const lastAccountsRef = useRef<{ hostId: string; value: string } | null>(null);
+	useEffect(() => {
+		if (!hostId || !enabled) return;
+		const bump = () => setRevision(value => value + 1);
+		const offConfig = window.vomp.on("config:changed", bump);
+		const offProviders = window.vomp.on("providers:changed", bump);
+		const offNative = window.vomp.on("native:changed", event => {
+			if (event.hostId !== hostId || event.snapshot.sessionAccounts === undefined) return;
+			const nextAccounts = JSON.stringify(event.snapshot.sessionAccounts);
+			const prev = lastAccountsRef.current;
+			lastAccountsRef.current = { hostId, value: nextAccounts };
+			if (prev && prev.hostId === hostId && prev.value === nextAccounts) return;
+			bump();
+		});
+		return () => { offConfig(); offProviders(); offNative(); };
+	}, [hostId, enabled]);
+	// Every change in lookup inputs gets a fresh monotonic lookup instance, so returning to an earlier
+	// query (e.g. `"" -> "sp" -> ""`) never reuses a prior positive result while the new lookup is pending.
+	const baseKey = JSON.stringify([hostId, generation, sessionId, provider, query, enabled, revision, "/compact "]);
+	const [lookup, setLookup] = useState<{ base: string; nonce: number }>({ base: baseKey, nonce: 0 });
+	if (lookup.base !== baseKey) {
+		setLookup({ base: baseKey, nonce: lookup.nonce + 1 });
+	}
+	const key = `${lookup.nonce}:${baseKey}`;
+	const active = !!hostId && enabled;
+	const completion = useAssistQuery(hostId, generation, key, active ? { text: "/compact ", cursor: 9, complete: true, keywords: false } : null);
+	return { items: completion?.items ?? null, pending: active && completion === null };
 }
 
 /** Preserve text metrics while marking enabled prose with the existing teal token. */

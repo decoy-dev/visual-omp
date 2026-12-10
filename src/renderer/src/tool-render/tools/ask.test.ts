@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { friendlySummary } from "../../chat/friendly";
 import { ToolCard } from "../../chat/transcript/ToolCard";
+import { TooltipProvider } from "../../ui";
 import { ToolView } from "../ToolView";
 import "../../i18n";
 
@@ -71,4 +73,110 @@ it("summarizes cancelled multi-card booldeck forms with plural form-cancel summa
 	const html = renderToStaticMarkup(createElement(ToolView, { name: "ask", args: { html: deckHtml }, defaultOpen: false }));
 	expect(html).toContain("First?");
 	expect(html).toContain("2 cards");
+});
+
+it("opens inline ask answer images in the app image viewer without calling window.open", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+	const formHtml = `<form><textarea name="notes" label="Notes"></textarea></form>`;
+	const formResult = {
+		content: [
+			{ type: "text", text: '{"notes":"See [Image #1]"}' },
+			{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+		],
+		details: {
+			answers: [{ name: "notes", question: "Notes", answer: "See [Image #1]" }],
+		},
+	};
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(createElement(TooltipProvider, null, createElement(ToolView, { name: "ask", args: { html: formHtml }, result: formResult, defaultOpen: true })));
+		});
+		const thumb = host.querySelector<HTMLButtonElement>('button[aria-label="Open tool result image 1"]')!;
+		expect(thumb).not.toBeNull();
+		expect(thumb.disabled).toBe(false);
+		expect(thumb.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+		await act(async () => { thumb.click(); });
+		await act(async () => { await import("../../features/panes/media"); });
+		expect(openSpy).not.toHaveBeenCalled();
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog).not.toBeNull();
+		expect(dialog?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+		const close = dialog?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+		await act(async () => { close?.click(); });
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+		// Standard question-list ask result with pasted note image opens in the same viewer.
+		const questionResult = {
+			content: [
+				{ type: "text", text: "User answered with [Image #1]" },
+				{ type: "image", mimeType: "image/png", data: "QUJDRA==" },
+			],
+			details: {
+				results: [{ id: "db", selectedOptions: ["SQLite"], note: "Mockup [Image #1]" }],
+			},
+		};
+		await act(async () => {
+			root.render(createElement(TooltipProvider, null, createElement(ToolView, { name: "ask", args, result: questionResult, defaultOpen: true })));
+		});
+		const qThumb = host.querySelector<HTMLButtonElement>('button[aria-label="Open tool result image 1"]')!;
+		expect(host.textContent).toContain("Mockup [Image #1]");
+		expect(qThumb.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QUJDRA==");
+		await act(async () => { qThumb.click(); });
+		expect(openSpy).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe("data:image/png;base64,QUJDRA==");
+	} finally {
+		await act(async () => { root.unmount(); });
+		host.remove();
+		openSpy.mockRestore();
+	}
+});
+
+it("loads saved blob:sha256 ask images through panes:readBlob, opens them in the viewer, and revokes the grant on unmount", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const hash = "a".repeat(64);
+	const grantUrl = "vomp-preview://tok-blob-1/blob.png";
+	const prevVomp = (window as { vomp?: unknown }).vomp;
+	const invoke = vi.fn(async (channel: string, arg: unknown) => {
+		if (channel === "panes:readBlob" && arg === hash) return { token: "tok-blob-1", url: grantUrl };
+		if (channel === "preview:revoke") return undefined;
+		return null;
+	});
+	Object.assign(window, { vomp: { invoke } });
+	const savedResult = {
+		content: [
+			{ type: "text", text: "User answered with [Image #1]" },
+			{ type: "image", mimeType: "image/png", data: `blob:sha256:${hash}` },
+		],
+		details: {
+			results: [{ id: "db", selectedOptions: ["SQLite"], note: "Saved [Image #1]" }],
+		},
+	};
+	// Static markup must never interpolate blob:sha256 into a base64 data URL.
+	const staticHtml = renderToStaticMarkup(createElement(ToolView, { name: "ask", args, result: savedResult, defaultOpen: true }));
+	expect(staticHtml).not.toContain("data:image/png;base64,blob:");
+
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(createElement(TooltipProvider, null, createElement(ToolView, { name: "ask", args, result: savedResult, defaultOpen: true })));
+		});
+		expect(invoke).toHaveBeenCalledWith("panes:readBlob", hash);
+		const thumb = host.querySelector<HTMLButtonElement>('button[aria-label="Open tool result image 1"]')!;
+		expect(thumb.disabled).toBe(false);
+		expect(thumb.querySelector("img")?.getAttribute("src")).toBe(grantUrl);
+		await act(async () => { thumb.click(); });
+		await act(async () => { await import("../../features/panes/media"); });
+		expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe(grantUrl);
+	} finally {
+		await act(async () => { root.unmount(); });
+		host.remove();
+		Object.assign(window, { vomp: prevVomp });
+	}
+	expect(invoke).toHaveBeenCalledWith("preview:revoke", "tok-blob-1");
 });

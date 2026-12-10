@@ -1,6 +1,6 @@
 /** Interactive ask calls, including saved question lists and HTML forms. */
 import type { ReactNode } from "react";
-import { Badge, InvalidArg, Note, ResultText, Row } from "../parts";
+import { Badge, InvalidArg, Note, ResultImages, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isAskClosedByMessage, isRecord, normalizeWs, num, str } from "../util";
 import { ColorText } from "../../transcript/ColorText";
@@ -254,6 +254,7 @@ function FormBody({ args, result }: ToolRenderProps): ReactNode {
 			</div>)}
 		</> : null}
 		{form?.images.map((alt, index) => <Row key={`image:${index}`}><ColorText text={alt} /></Row>)}
+		<ResultImages result={result} />
 		{details?.timedOut === true && <Note tone="warn">Submitted the current values after the timeout.</Note>}
 		{isAskClosedByMessage(result) ? <Note>Question closed after a message. The reply can continue.</Note> : !answers && <ResultText result={result} maxLines={10} />}
 	</>;
@@ -272,6 +273,7 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 				return <QuestionBlock key={i} q={q} answer={answer} />;
 			})}
 			{questions.length === 0 && !result && <InvalidArg what="questions" />}
+			<ResultImages result={result} />
 			{isAskClosedByMessage(result) ? <Note>Question closed after a message. The reply can continue.</Note> : !answers && <ResultText result={result} maxLines={10} />}
 		</>
 	);

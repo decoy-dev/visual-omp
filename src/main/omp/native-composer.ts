@@ -32,10 +32,12 @@ export async function readComposerAssist(
 	} catch { keywords = []; } // Optional keyword metadata must never disable model completion.
 	let items: ComposerAssist["items"] = null;
 	const before = request.text.slice(0, request.cursor);
-	// Only ask for model tokens. Other provider branches can walk files or invoke extension logic.
-	const prefix = /(?:^|\s)(\^[^\s]*)$/.exec(before)?.[1];
+	// Only ask for model tokens or `/compact ` mode completions. Other provider branches can walk files or invoke extension logic.
+	const modelPrefix = /(?:^|\s)(\^[^\s]*)$/.exec(before)?.[1];
+	const compactPrefix = modelPrefix === undefined ? /^\/compact[ \t]+(\S*)$/.exec(before)?.[1] : undefined;
+	const prefix = modelPrefix ?? compactPrefix;
 	try {
-		if (request.complete && prefix && engine.complete) {
+		if (request.complete && prefix !== undefined && engine.complete) {
 			const lines = request.text.split("\n");
 			const prior = before.split("\n");
 			const result = await engine.complete(lines, prior.length - 1, prior.at(-1)!.length);

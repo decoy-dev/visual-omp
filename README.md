@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  visual-omp runs the <a href="https://github.com/can1357/oh-my-pi">omp</a> you already use and puts every chat in one window, with each chat's status in the sidebar and its files, pages and helpers beside it. It supports omp 18.15.0 through 19.4.8.
+  visual-omp runs the <a href="https://github.com/can1357/oh-my-pi">omp</a> you already use and puts every chat in one window, with each chat's status in the sidebar and its files, pages and helpers beside it. It supports omp 18.15.0 through 19.4.11.
 </p>
 
 <p align="center">
@@ -209,7 +209,7 @@ The computer stays awake while sharing, though closing its lid can still put it 
 
 ## Installation
 
-visual-omp runs the omp you already have installed, so install omp first. If it is missing, visual-omp detects that on first launch and offers to run the installer for you. visual-omp supports macOS on Apple Silicon and Intel, Windows 10 and later, and omp 18.15.0 through 19.4.8. An older omp opens the setup screen, where **Update omp** runs omp's updater without a separate terminal.
+visual-omp runs the omp you already have installed, so install omp first. If it is missing, visual-omp detects that on first launch and offers to run the installer for you. visual-omp supports macOS on Apple Silicon and Intel, Windows 10 and later, and omp 18.15.0 through 19.4.11. An older omp opens the setup screen, where **Update omp** runs omp's updater without a separate terminal.
 
 **omp on macOS or Linux**
 

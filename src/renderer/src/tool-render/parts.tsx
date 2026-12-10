@@ -3,8 +3,9 @@
  * instead of inventing new CSS — see tool-render.css for the `tv-` classes.
  */
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { SYN_CLASS, tokenizeLines } from "../features/panes/highlight";
+import { type FileSource, sourceForGrant } from "../features/panes/file-source";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import { getHljs, replaceTabs, resultImagesOf, resultTextOf, shortenPath, stripAnsi, visibleBidi } from "./util";
 
@@ -186,37 +187,110 @@ export function ResultText({
 	);
 }
 
-function openImage(img: ToolResultImage): void {
-	try {
-		const bin = atob(img.data);
-		const bytes = new Uint8Array(bin.length);
-		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-		const url = URL.createObjectURL(new Blob([bytes], { type: img.mimeType }));
-		window.open(url, "_blank", "noopener");
-		setTimeout(() => URL.revokeObjectURL(url), 60_000);
-	} catch {
-		// undecodable image data — the broken thumbnail already conveys it
-	}
+const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
+
+/** Lazy-loaded on click so importing `parts.tsx` never pulls pane/store modules into lightweight callers. */
+const ResultImageViewer = lazy(() =>
+	import("../features/panes/media").then(({ ExpandPreview, ZoomImage }) => ({
+		default: function ToolResultImageViewer({ src, alt, name, path, onClose }: { src: string; alt: string; name: string; path: string | null; onClose(): void }) {
+			return (
+				<ExpandPreview
+					open
+					onOpenChange={next => { if (!next) onClose(); }}
+					hideTrigger
+					name={name}
+					path={path}
+					image
+					render={zoom => <ZoomImage src={src} alt={alt} control={zoom} />}
+				/>
+			);
+		},
+	})),
+);
+
+function imageDisplayName(path: string | null | undefined, index: number): string {
+	const base = path ? path.split(/[\\/]/).filter(Boolean).pop() : null;
+	return base || `Tool result image ${index + 1}`;
 }
 
-/** Thumbnails for every image block in a result; click opens full size. */
+/**
+ * Resolves a tool-result image block: inline base64 builds a data URL synchronously, while omp's saved
+ * `blob:sha256:<hash>` reference loads through `panes:readBlob` and revokes its preview grant on unmount.
+ */
+function useToolResultImageSrc(img: ToolResultImage): string | null {
+	const blobHash = BLOB_REF.exec(img.data)?.[1] ?? null;
+	const inlineSrc = !img.data.startsWith("blob:") && img.data ? `data:${img.mimeType};base64,${img.data}` : null;
+	const [loaded, setLoaded] = useState<{ hash: string; src: string | null } | null>(null);
+	useEffect(() => {
+		if (!blobHash || typeof window === "undefined" || typeof window.vomp?.invoke !== "function") return;
+		let live = true;
+		let source: FileSource | null = null;
+		void window.vomp
+			.invoke("panes:readBlob", blobHash)
+			.then(grant => {
+				if (!grant) {
+					if (live) setLoaded({ hash: blobHash, src: null });
+					return;
+				}
+				const next = sourceForGrant(grant);
+				if (!live) {
+					next.release();
+					return;
+				}
+				source = next;
+				setLoaded({ hash: blobHash, src: next.src });
+			})
+			.catch(() => {
+				if (live) setLoaded({ hash: blobHash, src: null });
+			});
+		return () => {
+			live = false;
+			source?.release();
+		};
+	}, [blobHash]);
+	if (!blobHash) return inlineSrc;
+	return loaded?.hash === blobHash ? loaded.src : null;
+}
+
+function ResultImageTile({ img, index, path, literalPaths }: { img: ToolResultImage; index: number; path: string | null; literalPaths: boolean }): ReactNode {
+	const src = useToolResultImageSrc(img);
+	const [open, setOpen] = useState(false);
+	const alt = `tool result ${index + 1}`;
+	const title = imageDisplayName(path, index);
+	return (
+		<>
+			<button
+				type="button"
+				className="tv-img-btn"
+				data-context-path={literalPaths ? path ?? undefined : undefined}
+				data-context-tool-path={!literalPaths ? path ?? undefined : undefined}
+				disabled={!src}
+				onClick={() => { if (src) setOpen(true); }}
+				aria-label={`Open tool result image ${index + 1}`}
+			>
+				{src ? (
+					<img className="tv-img" src={src} crossOrigin={src.startsWith("data:") ? undefined : "anonymous"} alt={alt} />
+				) : (
+					<span className="tv-muted">{title}</span>
+				)}
+			</button>
+			{open && src && (
+				<Suspense fallback={null}>
+					<ResultImageViewer src={src} alt={alt} name={title} path={literalPaths ? path : null} onClose={() => setOpen(false)} />
+				</Suspense>
+			)}
+		</>
+	);
+}
+
+/** Thumbnails for every image block in a result; click opens full size in the app image viewer. */
 export function ResultImages({ result, paths, literalPaths = false }: { result: ToolResultLike | undefined; paths?: readonly (string | null)[]; literalPaths?: boolean }): ReactNode {
 	const images = resultImagesOf(result);
 	if (images.length === 0) return null;
 	return (
 		<div className="tv-imgs">
 			{images.map((img, i) => (
-				<button
-					key={i}
-					type="button"
-					className="tv-img-btn"
-					data-context-path={literalPaths ? paths?.[i] ?? undefined : undefined}
-					data-context-tool-path={!literalPaths ? paths?.[i] ?? undefined : undefined}
-					onClick={() => openImage(img)}
-					aria-label={`Open tool result image ${i + 1}`}
-				>
-					<img className="tv-img" src={`data:${img.mimeType};base64,${img.data}`} alt={`tool result ${i + 1}`} />
-				</button>
+				<ResultImageTile key={`${i}:${img.data.slice(0, 76)}`} img={img} index={i} path={paths?.[i] ?? null} literalPaths={literalPaths} />
 			))}
 		</div>
 	);

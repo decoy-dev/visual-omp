@@ -17,6 +17,7 @@ export function composerSelection(view: SessionView) {
 		displayLeaf: view.displayLeaf,
 		entries: liveEntries(view),
 		sessionId: host?.sessionId ?? view.guest?.header?.id ?? view.history?.header?.id ?? null,
+		provider: view.guest?.state?.model?.provider ?? null,
 		hostId: host?.hostId ?? null,
 		hostRunning: host !== null && host.phase !== "exited" && view.mode !== "exited",
 		scheduledPrompts: host?.scheduledPrompts,

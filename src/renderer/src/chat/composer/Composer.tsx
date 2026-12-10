@@ -69,7 +69,7 @@ import { type Attachment, appendWithSpace, composerText, notifyComposerAction, r
 import { fuzzyFiles, mentionAtCaret } from "./fuzzy";
 import { formatFileMention } from "../fileMentions";
 import { usePresentedForm } from "../transcript/formPresentation";
-import { ComposerMirror, keywordAtPoint, modelTagAtCaret, ModelTagMenu, useComposerAssist } from "./ComposerTags";
+import { ComposerMirror, keywordAtPoint, modelTagAtCaret, ModelTagMenu, useCompactModes, useComposerAssist } from "./ComposerTags";
 import { MentionPicker, useProjectFiles } from "./MentionPicker";
 import { type LibraryTab, PromptLibrary } from "./PromptLibrary";
 import { applyMode, deliver, tspComposerReason } from "./send";
@@ -298,7 +298,16 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const files = useProjectFiles(projectPath, mention !== null);
 	const matches = useMemo(() => (mention && files ? fuzzyFiles(files, mention.query, 40) : null), [mention, files]);
 	const slashList = useSlashCommands(projectPath, slash !== null && !mode);
-	const slashMenu = useMemo(() => (slash && slashList ? slashOptions(slashList, slash) : null), [slash, slashList]);
+	const compactActive = slash?.kind === "args" && slash.name === "compact" && !mode && !mention && !slashClosed && !view.readOnly && view.mode === "live";
+	const compactLookup = useCompactModes(
+		view.hostId ?? null,
+		view.generation ?? 0,
+		view.sessionId ?? "",
+		view.provider ?? "",
+		compactActive ? slash.token : "",
+		compactActive,
+	);
+	const slashMenu = useMemo(() => (slash && slashList ? slashOptions(slashList, slash, compactLookup.items) : null), [slash, slashList, compactLookup.items]);
 	// The command name always shows the menu (loading, matches or "no match"); after the name it shows
 	// only when there are subcommands to offer, or the argument hint before anything is typed.
 	const slashOpen =
@@ -588,7 +597,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				event.preventDefault();
 				event.stopPropagation();
 				setMention(null);
-			} else if (slashOpen) {
+			} else if (slashOpen || compactLookup.pending) {
 				event.preventDefault();
 				event.stopPropagation();
 				setSlashClosed(true);

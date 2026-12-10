@@ -46,17 +46,21 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect([offered("schedule", "19.2.1"), offered("schedule", "19.3.0"), offered("schedule", "19.4.0")]).toEqual([false, false, true]);
 		expect([offered("sampling", "19.4.0"), offered("sampling", "19.4.1"), offered("sampling", "19.4.2"), offered("sampling", "19.4.4")]).toEqual([false, false, true, true]);
 		expect([offered("secrets", "19.4.0"), offered("secrets", "19.4.1"), offered("secrets", "19.4.2"), offered("secrets", "19.4.4")]).toEqual([false, false, true, true]);
+		expect([offered("perf", "19.4.8"), offered("perf", "19.4.9"), offered("perf", "19.4.10"), offered("perf", "19.4.11")]).toEqual([false, false, true, true]);
 		expect([offered("seance", "18.15.0"), offered("seance", "18.20.2"), offered("seance", "18.20.3"), offered("seance", "18.22.0")]).toEqual([true, true, false, false]);
 		// A version omp did not report keeps the whole catalog.
 		expect(builtinCommandsFor(null)).toEqual(OMP_BUILTIN_COMMANDS);
-		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
-		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.4.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
-		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
-		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
-		expect(builtinCommandsFor("19.4.8")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.4.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.8")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
+		expect(builtinCommandsFor("19.4.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.4.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -80,7 +84,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 			subcommands: [
 				{ name: "list", description: "List saved and session-only secrets", usage: null },
 				{ name: "add", description: "Save a secret using hidden input", usage: null },
-				{ name: "rm", description: "Remove a saved secret", usage: null },
+				{ name: "rm", description: "Remove a saved secret, or a session-only one by its number", usage: "<name>|#<n>" },
 			],
 		});
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "switch")).toMatchObject({
@@ -126,9 +130,58 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(findIn("19.4.6", "move").aliases).toEqual([]);
 		expect(findIn("19.4.6", "loop").description).toBe(pre1947Loop);
 
-		for (const version of ["19.4.7", "19.4.8", null] as const) {
+		for (const version of ["19.4.7", "19.4.8", "19.4.11", null] as const) {
 			expect(findIn(version, "move").aliases).toEqual(["cd"]);
 			expect(findIn(version, "loop").description).toBe(since1947Loop);
+		}
+	});
+	it("reflects omp 19.4.9-19.4.11 debug subcommands, secrets rm #<n>, branch wording, perf, compact modes and resume @agy by version", () => {
+		const findIn = (version: string | null, name: string) => builtinCommandsFor(version).find(entry => entry.name === name)!;
+
+		expect(findIn("19.4.8", "debug").subcommands).toEqual([]);
+		expect(findIn("19.4.8", "secrets").subcommands.find(sub => sub.name === "rm")).toEqual({
+			name: "rm",
+			description: "Remove a saved secret",
+			usage: null,
+		});
+		expect(findIn("19.4.8", "branch").description).toBe("Rewind to a previous message in a new session, keeping this one unchanged");
+		expect(findIn("19.3.0", "compact").subcommands.map(sub => sub.name)).toEqual(["soft", "remote", "snapcompact"]);
+		expect(findIn("19.4.0", "compact").subcommands.map(sub => sub.name)).toEqual(["soft", "remote", "snapcompact", "handoff"]);
+		expect(findIn("19.4.8", "compact").hint).toBe("[soft|remote|snapcompact|handoff] [focus]");
+		expect(findIn("19.4.8", "compact").subcommands.map(sub => sub.name)).toEqual(["soft", "remote", "snapcompact", "handoff"]);
+		expect(findIn("19.4.9", "compact").subcommands.map(sub => sub.name)).toEqual(["soft", "remote", "snapcompact", "handoff"]);
+		expect(findIn("19.4.9", "compact").subcommands.find(sub => sub.name === "remote")?.description).toBe(
+			"Summarize via OpenAI-compatible server compaction, then fall back to a local summary",
+		);
+		expect(findIn("19.4.10", "resume").hint).toBe("[session id|@claude|@codex]");
+
+		for (const version of ["19.4.9", "19.4.10", "19.4.11", null] as const) {
+			expect(findIn(version, "debug").subcommands.map(sub => sub.name)).toContain("request");
+			expect(findIn(version, "debug").subcommands.map(sub => sub.name)).toContain("raw-sse");
+			expect(findIn(version, "debug").subcommands).toHaveLength(14);
+			expect(findIn(version, "secrets").subcommands.find(sub => sub.name === "rm")).toEqual({
+				name: "rm",
+				description: "Remove a saved secret, or a session-only one by its number",
+				usage: "<name>|#<n>",
+			});
+			expect(findIn(version, "branch").description).toBe("Rewind to a previous message, keeping the old path as a branch");
+		}
+		for (const version of ["19.4.10", "19.4.11", null] as const) {
+			expect(findIn(version, "perf")).toMatchObject({
+				description: "Show the CPU sampling report: top CPU eaters and worst stalls",
+				hint: "[days]",
+			});
+			expect(findIn(version, "compact").hint).toBe("[remote|snapcompact|handoff|shake|smolscan|soft] [focus]");
+			expect(findIn(version, "compact").subcommands.map(sub => sub.name)).toEqual([
+				"soft", "remote", "snapcompact", "handoff", "shake", "smolscan",
+			]);
+			expect(findIn(version, "compact").subcommands.some(sub => sub.name === "spotlight")).toBe(false);
+			expect(findIn(version, "compact").subcommands.find(sub => sub.name === "remote")?.description).toBe(
+				"Summarize via OpenAI-compatible or Anthropic server compaction, then fall back to a local summary",
+			);
+		}
+		for (const version of ["19.4.11", null] as const) {
+			expect(findIn(version, "resume").hint).toBe("[session id|@claude|@codex|@agy]");
 		}
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
@@ -143,7 +196,8 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(skills.subcommands.map(sub => sub.name)).toEqual(["search", "install", "installed", "update", "learned", "forget"]);
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "setup")?.subcommands.map(sub => sub.name)).toEqual(["providers"]);
 		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "jobs")).toMatchObject({ description: "Show async background jobs status", hint: "[full|kill <id>|kill all]" });
-		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "compact")).toMatchObject({ description: "Manually compact the session context", hint: "[soft|remote|snapcompact] [focus]" });
+		expect(OMP_BUILTIN_COMMANDS.find(entry => entry.name === "compact")).toMatchObject({ description: "Manually compact the session context", hint: "[remote|snapcompact|handoff|shake|smolscan|soft] [focus]" });
+		expect(builtinCommandsFor("18.22.0").find(entry => entry.name === "compact")?.hint).toBe("[soft|remote|snapcompact] [focus]");
 	});
 });
 

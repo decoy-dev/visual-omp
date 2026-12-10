@@ -6,7 +6,7 @@
  * move, Tab completes the highlighted entry, Esc closes. Enter completes a partial name and sends
  * once the text already holds a complete command (Composer.tsx); picking never sends by itself.
  */
-import type { SlashCommandInfo, SlashCommandSource } from "@shared/contracts/composer";
+import type { ComposerModelItem, SlashCommandInfo, SlashCommandSource } from "@shared/contracts/composer";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { slashCommands } from "../../features/session-tools/slash";
@@ -70,7 +70,36 @@ function rankCommand(command: SlashCommandInfo, query: string): number | null {
 	return null;
 }
 
-export function slashOptions(commands: readonly SlashCommandInfo[], context: SlashContext): SlashOptions {
+/**
+ * Reconciles `/compact` modes and hint against the live host's offered completions when available.
+ * When `hostModes` is null or empty (offline, saved, or older omp), the static catalog stays in effect
+ * and omits session-gated modes such as `spotlight`.
+ */
+export function applyCompactModes(command: SlashCommandInfo, hostModes: readonly ComposerModelItem[] | null | undefined): SlashCommandInfo {
+	if (command.name !== "compact" || !hostModes || hostModes.length === 0) return command;
+	const known = new Map(command.subcommands.map(sub => [sub.name, sub]));
+	const seen = new Set<string>();
+	const subcommands: SlashCommandInfo["subcommands"] = [];
+	for (const item of hostModes) {
+		const name = item.value.trim();
+		if (!name || seen.has(name)) continue;
+		seen.add(name);
+		const existing = known.get(name);
+		subcommands.push({
+			name,
+			description: item.description || existing?.description || null,
+			usage: existing ? existing.usage : (name === "snapcompact" || name === "shake" ? null : "[focus]"),
+		});
+	}
+	if (subcommands.length === 0) return command;
+	return {
+		...command,
+		hint: `[${subcommands.map(sub => sub.name).join("|")}] [focus]`,
+		subcommands,
+	};
+}
+
+export function slashOptions(commands: readonly SlashCommandInfo[], context: SlashContext, compactModes?: readonly ComposerModelItem[] | null): SlashOptions {
 	if (context.kind === "name") {
 		const query = context.query.toLowerCase();
 		const ranked = commands.flatMap((command, index) => {
@@ -92,8 +121,9 @@ export function slashOptions(commands: readonly SlashCommandInfo[], context: Sla
 			})),
 		};
 	}
-	const command = commands.find(entry => entry.name === context.name || entry.aliases.includes(context.name)) ?? null;
-	if (!command) return { command: null, items: [] };
+	const found = commands.find(entry => entry.name === context.name || entry.aliases.includes(context.name)) ?? null;
+	if (!found) return { command: null, items: [] };
+	const command = applyCompactModes(found, compactModes);
 	const token = context.token.toLowerCase();
 	return {
 		command,
