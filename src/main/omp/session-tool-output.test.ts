@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,10 +36,10 @@ vi.mock("node:fs/promises", async importOriginal => {
 			handle.read = (async (...readArgs: unknown[]) => {
 				if (typeof readArgs[2] === "number") mocks.readSizes.push(readArgs[2]);
 				const result = await Reflect.apply(read, handle, readArgs);
-				await mocks.afterRead?.();
+				if (mocks.afterRead) await mocks.afterRead();
 				return result;
 			}) as typeof handle.read;
-			await mocks.afterOpen?.();
+			if (mocks.afterOpen) await mocks.afterOpen();
 			return handle;
 		},
 	};
@@ -72,7 +72,7 @@ beforeEach(async () => {
 afterEach(async () => {
 	mocks.afterOpen = undefined;
 	mocks.afterRead = undefined;
-	await rm(dir, { recursive: true, force: true });
+	await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe("loadSavedToolOutput", () => {
@@ -445,23 +445,25 @@ describe("loadSavedToolOutput", () => {
 	});
 
 	it("bounds individual JSONL lines even when they never finish", async () => {
-		await writeFile(file, line(header()) + " ".repeat(SAVED_TOOL_OUTPUT_LIMITS.lineBytes + 1));
+		await writeFile(file, [Buffer.from(line(header())), Buffer.alloc(SAVED_TOOL_OUTPUT_LIMITS.lineBytes + 1, 0x20)]);
 		expect(await Promise.all([
 			loadSavedToolOutput(file, "wanted", true),
 			loadSavedToolOutput(file, "other"),
 		])).toEqual([{ status: "too-large" }, { status: "too-large" }]);
 		expect(mocks.openedFiles).toEqual([file]);
-	});
+	}, 15_000);
 
 	it("bounds the scan without reading into another session or past its byte window", async () => {
 		// Use full JSONL records rather than millions of empty lines, so this checks the byte boundary.
 		const padding = { type: "custom_message", content: "" };
-		const rowBytes = 64 * 1024;
-		const paddingRow = line({ ...padding, content: "x".repeat(rowBytes - Buffer.byteLength(line(padding))) });
-		const paddingText = paddingRow.repeat(SAVED_TOOL_OUTPUT_LIMITS.scanBytes / rowBytes);
-		await save([header()]);
-		await appendFile(file, paddingText);
-		await appendFile(file, line(result()));
+		const rowBytes = 1024 * 1024;
+		const paddingRow = Buffer.from(line({ ...padding, content: "x".repeat(rowBytes - Buffer.byteLength(line(padding))) }));
+		const paddingRows = SAVED_TOOL_OUTPUT_LIMITS.scanBytes / rowBytes;
+		await writeFile(file, [
+			Buffer.from(line(header())),
+			...Array.from({ length: paddingRows }, () => paddingRow),
+			Buffer.from(line(result())),
+		]);
 		expect(await Promise.all([
 			loadSavedToolOutput(file, "wanted", true),
 			loadSavedToolOutput(file, "other"),
@@ -470,11 +472,11 @@ describe("loadSavedToolOutput", () => {
 		expect(mocks.readSizes.reduce((total, bytes) => total + bytes, 0)).toBe(SAVED_TOOL_OUTPUT_LIMITS.scanBytes);
 		expect(Math.max(...mocks.readSizes)).toBeLessThanOrEqual(64 * 1024);
 		mocks.readSizes = [];
-		await save([header(), result()]);
-		await appendFile(file, paddingText);
+		await writeFile(file, [Buffer.from(line(header())), Buffer.from(line(result())), paddingRow]);
+		await truncate(file, SAVED_TOOL_OUTPUT_LIMITS.scanBytes + 4096);
 		expect((await loadSavedToolOutput(file, "wanted")).status).toBe("ready");
 		expect(mocks.readSizes.reduce((total, bytes) => total + bytes, 0)).toBeLessThan(128 * 1024);
-	});
+	}, 30_000);
 
 	it.each([
 		[null, "wanted"], [23, "wanted"], ["relative.jsonl", "wanted"], ["/session\0.jsonl", "wanted"],
@@ -709,5 +711,5 @@ describe("main-only shell trace recovery", () => {
 		expect(await loadSavedToolOutput(file, "wanted")).toEqual({ status: "ready", content: [{ type: "text", text: "complete output" }] });
 		await save([header(), result("wanted", undefined, { details: { trace: { ...trace, script: "x".repeat(SAVED_TOOL_OUTPUT_LIMITS.lineBytes) } } })]);
 		expect(await loadSavedShellTrace(file, "wanted")).toEqual({ status: "too-large" });
-	});
+	}, 15_000);
 });

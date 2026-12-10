@@ -223,7 +223,7 @@ try {
 	persist();
 	// Do not bypass SessionHost to dispose a retained native worker or kill an unconfirmed process.
 	if (!current || current.state.phase === "exited") {
-		try { await rm(root, { recursive: true, force: true }); }
+		try { await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); }
 		catch (error) { report.error = [report.error, `Scratch cleanup: ${String(error)}`].filter(Boolean).join("\n"); process.exitCode = 1; persist(); }
 	}
 }

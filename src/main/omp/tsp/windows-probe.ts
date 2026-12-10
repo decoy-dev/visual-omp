@@ -34,11 +34,14 @@ export interface WindowsProbeResult {
 	activeResourcesAtExit?: string[];
 }
 
-// Per probe: 45s work + two 2s cleanup waits. Coordinator: two 60s subprocesses.
+// Per probe: 45s work + 2s PTY kill wait + 5s retrying profile cleanup. Coordinator: two 60s subprocesses.
 // Live and packaged parents allow 140s; Vitest allows 150s.
 const PROBE_TIMEOUT_MS = 45_000;
 const CHILD_TIMEOUT_MS = 60_000;
 const CLEANUP_TIMEOUT_MS = 2_000;
+const PROFILE_CLEANUP_TIMEOUT_MS = 5_000;
+const PROFILE_CLEANUP_RETRY_DELAY_MS = 100;
+const RETRYABLE_RM_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
 function diagnostic(error: unknown): string {
 	return (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 8192);
@@ -52,12 +55,41 @@ async function bounded<T>(work: Promise<T>, timeout: number, label: string): Pro
 	finally { clearTimeout(timer); }
 }
 
+function errorCode(error: unknown): string | undefined {
+	return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+async function removeProfileRoot(root: string, remove: typeof rm, timeoutMs: number, retryDelayMs: number): Promise<void> {
+	const deadline = Date.now() + Math.max(1, timeoutMs);
+	const step = Math.max(1, retryDelayMs);
+	let attempt = 0;
+	let lastError: unknown;
+	while (true) {
+		attempt++;
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) throw lastError ?? new Error("Profile cleanup timed out");
+		try {
+			await bounded(remove(root, { recursive: true, force: true }), remaining, "Profile cleanup timed out");
+			return;
+		} catch (error) {
+			const code = errorCode(error);
+			if (!code || !RETRYABLE_RM_CODES.has(code)) throw error;
+			lastError = error;
+			const delay = Math.min(step * attempt, 500);
+			const left = deadline - Date.now();
+			if (left <= delay) throw error;
+			await sleep(delay);
+		}
+	}
+}
+
 type ProbeDependencies = {
 	spawn?: typeof spawnPty;
 	mkdir?: typeof mkdir;
 	rm?: typeof rm;
 	timeoutMs?: number;
 	cleanupTimeoutMs?: number;
+	cleanupRetryDelayMs?: number;
 };
 
 /** Each child writes an initial snapshot, a traffic journal, and snapshots before and after cleanup. */
@@ -67,7 +99,9 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 	const persist = () => writeFileSync(destination, JSON.stringify(result));
 	persist();
 	const deadline = Date.now() + (deps.timeoutMs ?? PROBE_TIMEOUT_MS);
-	const cleanupTimeout = deps.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS;
+	const killTimeout = deps.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS;
+	const profileCleanupTimeout = deps.cleanupTimeoutMs ?? PROFILE_CLEANUP_TIMEOUT_MS;
+	const cleanupRetryDelay = deps.cleanupRetryDelayMs ?? PROFILE_CLEANUP_RETRY_DELAY_MS;
 	let root: string | undefined;
 	let child: IPty | undefined;
 	let exited = false;
@@ -172,10 +206,10 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 		} catch (error) { result.error ??= diagnostic(error); }
 		persist();
 		try {
-			if (child && !exited) { stopping = true; child.kill(); await bounded(exit.promise, cleanupTimeout, "PTY exit was not observed after kill"); }
+			if (child && !exited) { stopping = true; child.kill(); await bounded(exit.promise, killTimeout, "PTY exit was not observed after kill"); }
 		} catch (error) { result.cleanupErrors.push(diagnostic(error)); }
 		persist();
-		try { if (root) await bounded((deps.rm ?? rm)(root, { recursive: true, force: true }), cleanupTimeout, "Profile cleanup timed out"); }
+		try { if (root) await removeProfileRoot(root, deps.rm ?? rm, profileCleanupTimeout, cleanupRetryDelay); }
 		catch (error) { result.cleanupErrors.push(diagnostic(error)); }
 		result.status = "complete";
 		persist();

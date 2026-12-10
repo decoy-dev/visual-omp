@@ -15,7 +15,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform !== "win32")("Windows C
 			bundle: true, platform: "node", format: "esm", external: ["node-pty"],
 		});
 	});
-	afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }); });
+	afterAll(async () => { if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 	async function run(system: boolean) {
 		const directory = resolve(process.env.VOMP_TSP_WINDOWS_EVIDENCE ?? root);
