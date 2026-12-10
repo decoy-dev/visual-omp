@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TspDocument } from "../../../../main/omp/tsp/apply";
 import { hookAnswerEvents } from "@shared/tsp/dialogs";
@@ -24,7 +25,11 @@ vi.mock("motion/react", () => {
 	return { AnimatePresence: ({ children }: PropsWithChildren) => children, MotionConfig: ({ children }: PropsWithChildren) => children, motion: { div: tag("div"), span: tag("span"), ul: tag("ul"), li: tag("li") }, useReducedMotionConfig: () => true };
 });
 
-const fixtures = import.meta.glob<string>("../../../../main/omp/tsp/fixtures/18.15.0/*.jsonl", { query: "?raw", import: "default", eager: true });
+function fixtureLines<T>(file: string): T[] {
+	const text = readTspFixture(`18.15.0/${file}`);
+	if (text === undefined) throw new Error(`Missing omp 18.15.0 ${file} recording`);
+	return text.trim().split("\n").map(line => JSON.parse(line) as T);
+}
 
 let root: Root;
 let element: HTMLDivElement;
@@ -36,12 +41,11 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); Reflect.deleteProperty(window, "vomp"); });
 
 it.each(["hook-select", "hook-confirm", "hook-input", "hook-editor", "hook-select-cancel", "hook-confirm-cancel", "hook-input-cancel", "hook-editor-cancel", "hook-select-open", "hook-confirm-open", "hook-input-open", "hook-editor-open"])("completes recorded %s through the omp screen with the accepted native events", async name => {
-	const prefix = "../../../../main/omp/tsp/fixtures/18.15.0/";
 	// Open-only captures use the next accepted event and response from their submit recording.
 	const completion = name.replace(/-open$/, "");
-	const responses: { verb: string; body: unknown }[] = fixtures[`${prefix}${completion}.messages.jsonl`]!.trim().split("\n").map(line => JSON.parse(line));
-	const messages: { verb: string; body: unknown }[] = fixtures[`${prefix}${name}.messages.jsonl`]!.trim().split("\n").map(line => JSON.parse(line));
-	const recorded: { verb: string; body: TspRendererEvent; afterMessage: number }[] = fixtures[`${prefix}${completion}.events.jsonl`]!.trim().split("\n").map(line => JSON.parse(line));
+	const responses = fixtureLines<{ verb: string; body: unknown }>(`${completion}.messages.jsonl`);
+	const messages = fixtureLines<{ verb: string; body: unknown }>(`${name}.messages.jsonl`);
+	const recorded = fixtureLines<{ verb: string; body: TspRendererEvent; afterMessage: number }>(`${completion}.events.jsonl`);
 	const candidates = recorded.filter(record => record.verb === "e" && ["activate", "edit", "action"].includes(record.body.ev));
 	const edit = candidates.findLastIndex(record => record.body.ev === "edit");
 	const expected = name.endsWith("cancel") ? candidates.slice(-1) : edit >= 0 ? candidates.slice(edit) : candidates;
@@ -113,10 +117,8 @@ it.each(["hook-select", "hook-confirm", "hook-input", "hook-editor", "hook-selec
 });
 
 it.each(["matched", "ambiguous"] as const)("keeps the collab question card answerable while the recorded %s hook screen is display-only", async status => {
-	const prefix = "../../../../main/omp/tsp/fixtures/18.15.0/";
 	const document = new TspDocument("s:1");
-	for (const line of fixtures[`${prefix}hook-collab-aware.messages.jsonl`]!.trim().split("\n")) {
-		const message: { verb: string; body: TspFrame } = JSON.parse(line);
+	for (const message of fixtureLines<{ verb: string; body: TspFrame }>("hook-collab-aware.messages.jsonl")) {
 		if (message.verb === "f") document.applyFrame(message.body);
 	}
 	const surface: TspHostSnapshot["surfaces"][number] = { open: { id: "s:1", mode: "inline" }, documentGeneration: 1, document: document.snapshot(), sequence: 3, closed: false, suspended: false, settled: [], focus: document.focus };

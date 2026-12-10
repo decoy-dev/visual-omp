@@ -1,3 +1,4 @@
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { describe, expect, it } from "vitest";
 import { TspDocument } from "../../main/omp/tsp/apply";
 import type { TspFrame, TspNode, TspOpen } from "../tsp";
@@ -18,11 +19,10 @@ function snapshot(nodes: readonly TspNode[], revision = 1): TspHostSnapshot {
 }
 
 const text = (id: string, value: string): TspNode => ({ id, k: "text", p: { text: value } });
-const feedbackRecordings = import.meta.glob<string>("../../main/omp/tsp/fixtures/18.18.3-feedback/*.messages.jsonl", { query: "?raw", import: "default", eager: true });
 
 /** Actual decoded omp 18.18.3 messages, replayed without a process, provider or owner profile. */
 function recordingFrames(name: string): TspHostSnapshot[] {
-	const recording = Object.entries(feedbackRecordings).find(([path]) => path.endsWith(`/${name}.messages.jsonl`))?.[1];
+	const recording = readTspFixture(`18.18.3-feedback/${name}.messages.jsonl`);
 	if (!recording) throw new Error(`Missing recorded command feedback: ${name}`);
 	const documents = new Map<string, { open: TspOpen; doc: TspDocument; sequence: number; closed: boolean }>();
 	const frames: TspHostSnapshot[] = [];

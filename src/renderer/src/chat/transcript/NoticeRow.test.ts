@@ -5,12 +5,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import "../../i18n";
 import { NoticeRow } from "./NoticeRow";
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { FixtureDocuments } from "../../features/tsp/testing/documents";
 import { TspNoticeProjection } from "../../state/tsp/notices";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { KeyCombinations } from "../../ui/KeyCombinations";
 
-const recordings = import.meta.glob<string>("../../../../main/omp/tsp/fixtures/18.15.0/*.messages.jsonl", { query: "?raw", import: "default", eager: true });
+function recordingLines(name: string): string[] {
+	const text = readTspFixture(`18.15.0/${name}.messages.jsonl`);
+	if (text === undefined) throw new Error(`Missing omp 18.15.0 ${name}.messages.jsonl recording`);
+	return text.trim().split("\n");
+}
 
 it("renders projected notices literally with preserved whitespace and a wrapping body", async () => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -31,7 +36,7 @@ it.each([{ name: "notice-error", level: "error", text: "No model selected." }, {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	const projection = new TspNoticeProjection(); projection.collab([], []);
 	const session = new FixtureDocuments();
-	for (const line of recordings[`../../../../main/omp/tsp/fixtures/18.15.0/${name}.messages.jsonl`]!.trim().split("\n")) {
+	for (const line of recordingLines(name)) {
 		const message: { verb: string; body: unknown } = JSON.parse(line);
 		session.receive({ verb: message.verb, params: {}, body: JSON.stringify(message.body) });
 		const snapshot: TspHostSnapshot = { ...session.snapshot(), hostId: "host", generation: 1, revision: 1, lifecycle: "live", documentGeneration: 1, availability: { available: true, reason: null }, failure: null, surfaces: session.snapshot().surfaces.map(surface => ({ ...surface, documentGeneration: 1 })) };
@@ -58,7 +63,7 @@ it.each([
 ])("renders the recorded session-only model notice with shared $platform shortcut keycaps", ({ platform, keys, chord, spoken }) => {
 	const projection = new TspNoticeProjection(); projection.collab([], []);
 	const session = new FixtureDocuments();
-	for (const line of recordings["../../../../main/omp/tsp/fixtures/18.15.0/model-switch-compact.messages.jsonl"]!.trim().split("\n")) {
+	for (const line of recordingLines("model-switch-compact")) {
 		const message: { verb: string; body: unknown } = JSON.parse(line);
 		session.receive({ verb: message.verb, params: {}, body: JSON.stringify(message.body) });
 		const snapshot: TspHostSnapshot = { ...session.snapshot(), hostId: "host", generation: 1, revision: 1, lifecycle: "live", documentGeneration: 1, availability: { available: true, reason: null }, failure: null, surfaces: session.snapshot().surfaces.map(surface => ({ ...surface, documentGeneration: 1 })) };

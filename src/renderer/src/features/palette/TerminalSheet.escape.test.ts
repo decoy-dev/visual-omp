@@ -11,6 +11,7 @@ import { hookQuestions } from "@shared/tsp/hook-questions";
 import { QuestionArbitrator } from "@shared/tsp/question-arbitrator";
 import { TSP_ROLES } from "@shared/tsp/roles";
 import type * as SheetModule from "../../ui/Sheet";
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { FixtureDocuments } from "../tsp/testing/documents";
 import { openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
 import type * as ButtonModule from "../../ui/Button";
@@ -193,9 +194,10 @@ it("closes the claimed hook sheet without entering a competing local answer queu
 	expect(fake.invoke.mock.calls.some(call => call[0] === "host:keys")).toBe(false);
 });
 
-const recordings = import.meta.glob<string>("../../../../main/omp/tsp/fixtures/18.15.0/*.jsonl", { query: "?raw", import: "default", eager: true });
 function recorded<T = unknown>(name: string, suffix: string): { verb?: string; body: T; keys?: string; afterMessage?: number }[] {
-	return recordings[`../../../../main/omp/tsp/fixtures/18.15.0/${name}.${suffix}.jsonl`]!.trim().split("\n").map(line => JSON.parse(line));
+	const text = readTspFixture(`18.15.0/${name}.${suffix}.jsonl`);
+	if (text === undefined) throw new Error(`Missing omp 18.15.0 ${name}.${suffix}.jsonl recording`);
+	return text.trim().split("\n").map(line => JSON.parse(line));
 }
 function replayedScreen(name: string) {
 	const session = new FixtureDocuments();

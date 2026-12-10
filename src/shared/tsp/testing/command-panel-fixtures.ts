@@ -1,11 +1,11 @@
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import type { TspNode } from "../../tsp";
 import type { TspHostSnapshot } from "../../tsp-host";
 import { FixtureDocuments } from "../../../renderer/src/features/tsp/testing/documents";
-const recordings = import.meta.glob<string>("../../../main/omp/tsp/fixtures/18.18.3-panels/*.messages.jsonl", { query: "?raw", import: "default", eager: true });
 
 /** Fresh omp 18.18.3 wire captures, without a provider profile or recorded model context. */
 export function commandPanelFrames(name: string): TspHostSnapshot[] {
-	const text = Object.entries(recordings).find(([path]) => path.endsWith(`/${name}.messages.jsonl`))?.[1];
+	const text = readTspFixture(`18.18.3-panels/${name}.messages.jsonl`);
 	if (!text) throw new Error(`Missing omp 18.18.3 panel recording: ${name}`);
 	const documents = new FixtureDocuments();
 	const snapshots: TspHostSnapshot[] = [];

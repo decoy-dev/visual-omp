@@ -1,5 +1,6 @@
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { expect, it } from "vitest";
-import { loadFixtureRecording, parseFixtureInputs } from "./documents";
+import { loadCommandFeedbackRecording, loadFixtureRecording, parseFixtureInputs } from "./documents";
 
 it("keeps application focus, actions and raw keys while excluding only named protocol housekeeping", () => {
 	const focus = { verb: "e", body: { ev: "focus", sf: "s:1", id: "field" }, afterMessage: 3 };
@@ -37,4 +38,38 @@ it("loads the recorded extension selection and Close without losing either appli
 	expect(inputs.map(input => "keys" in input ? input.keys : input.body.ev)).toEqual(["select", "action"]);
 	const last = inputs.at(-1);
 	expect(last && !("keys" in last) && last.body.ev === "action" ? last.body.act : null).toBe("close");
+});
+
+it("loads an explicit non-default fixture version and reports missing recordings with the expected message", () => {
+	const recording = loadFixtureRecording("model-switch", "18.22.0");
+	expect(recording.messages.length).toBeGreaterThan(0);
+	expect(() => loadFixtureRecording("does-not-exist")).toThrow("Missing omp 18.15.0 does-not-exist.messages.jsonl recording");
+	expect(() => loadFixtureRecording("does-not-exist", "18.22.0")).toThrow("Missing omp 18.22.0 does-not-exist.messages.jsonl recording");
+});
+
+it("loads recorded command feedback slices and reports missing feedback recordings", () => {
+	const slice = loadCommandFeedbackRecording("move-success", "/move /tmp/vomp-fixture/destination");
+	expect(slice.messages.length).toBeGreaterThan(0);
+	expect(slice.end).toBeGreaterThan(slice.start);
+	expect(() => loadCommandFeedbackRecording("does-not-exist", "/move")).toThrow("Missing command feedback recording does-not-exist.messages.jsonl");
+});
+
+it("returns fresh mutable recordings on repeated loads so caller mutations do not poison the cache", () => {
+	const first = loadFixtureRecording("extensions");
+	const originalCount = first.inputs.length;
+	expect(originalCount).toBeGreaterThan(0);
+	first.inputs.length = 0;
+	const second = loadFixtureRecording("extensions");
+	expect(second.inputs).toHaveLength(originalCount);
+	expect(second).not.toBe(first);
+});
+
+it.each([
+	"../README.md",
+	"/etc/passwd",
+	"C:/Windows/win.ini",
+	"18.15.0/../../package.json",
+	"",
+])("rejects unsafe TSP fixture paths: %j", unsafePath => {
+	expect(() => readTspFixture(unsafePath)).toThrow("Invalid TSP fixture path");
 });

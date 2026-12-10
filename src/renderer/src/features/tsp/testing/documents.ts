@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { TspFrame, TspOpen } from "@shared/tsp";
 import type { TspSurfaceSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
+import { readTspFixture } from "virtual:vomp-tsp-fixtures";
 import { TspDocument } from "../../../../../main/omp/tsp/apply";
 
 const Open = z.object({ id: z.string(), mode: z.enum(["inline", "screen"]), title: z.string().optional(), role: z.string().optional(), adopt: z.boolean().optional() });
@@ -10,7 +11,6 @@ const Close = z.object({ id: z.string(), keep: z.boolean() });
 
 /** Change this selector when replacing the pinned recordings; consumers do not own fixture paths. */
 export const FIXTURE_VERSION = "18.15.0";
-const recordings = import.meta.glob<string>("../../../../../main/omp/tsp/fixtures/*/*.{messages,events}.jsonl", { query: "?raw", import: "default", eager: true });
 const Message = z.object({ verb: z.string(), body: z.unknown() });
 const EventRecord = z.object({ verb: z.string().optional(), body: z.unknown().optional(), keys: z.string().optional(), afterMessage: z.number().int().nonnegative().optional() });
 export interface FixtureMessage { verb: string; body: unknown }
@@ -39,9 +39,9 @@ export function parseFixtureInputs(text: string): FixtureInput[] {
 /** A recording from the pinned baseline, or from a later comparison folder such as `18.22.0`. */
 export function loadFixtureRecording(name: string, version: string = FIXTURE_VERSION): FixtureRecording {
 	const source = (kind: "messages" | "events"): string => {
-		const entry = Object.entries(recordings).find(([path]) => path.endsWith(`/${version}/${name}.${kind}.jsonl`));
-		if (!entry) throw new Error(`Missing omp ${version} ${name}.${kind}.jsonl recording`);
-		return entry[1];
+		const text = readTspFixture(`${version}/${name}.${kind}.jsonl`);
+		if (text === undefined) throw new Error(`Missing omp ${version} ${name}.${kind}.jsonl recording`);
+		return text;
 	};
 	const text = source("messages").trim();
 	const messages = (text ? text.split("\n") : []).map(line => Message.parse(JSON.parse(line)));
@@ -51,7 +51,7 @@ export function loadFixtureRecording(name: string, version: string = FIXTURE_VER
 /** Feedback recordings stop at the next submitted line, excluding the recorder's later /exit. */
 export function loadCommandFeedbackRecording(name: string, command: string): { messages: FixtureMessage[]; start: number; end: number } {
 	const source = (kind: "messages" | "events") => {
-		const value = Object.entries(recordings).find(([path]) => path.endsWith(`/18.18.3-feedback/${name}.${kind}.jsonl`))?.[1];
+		const value = readTspFixture(`18.18.3-feedback/${name}.${kind}.jsonl`);
 		if (!value) throw new Error(`Missing command feedback recording ${name}.${kind}.jsonl`);
 		return value;
 	};
