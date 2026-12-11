@@ -4,6 +4,52 @@ import { build, preview, transformWithEsbuild } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const TRANSPARENT_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1cAAAAASUVORK5CYII=',
+  'base64',
+);
+const MINIMAL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>';
+const MINIMAL_HTML = '<!doctype html><html><body><p>Speed preview fixture</p></body></html>';
+
+function attachSpeedPreviewRoutes(middlewares) {
+  middlewares.use((req, res, next) => {
+    const pathname = (req.url ?? '').split('?')[0];
+    if (pathname === '/favicon.ico') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (pathname.startsWith('/__vomp_speed_preview/')) {
+      res.statusCode = 200;
+      if (/\.(?:png|jpe?g|webp)$/i.test(pathname)) {
+        res.setHeader('Content-Type', 'image/png');
+        res.end(TRANSPARENT_PNG);
+      } else if (/\.svg$/i.test(pathname)) {
+        res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        res.end(MINIMAL_SVG);
+      } else {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(MINIMAL_HTML);
+      }
+      return;
+    }
+    next();
+  });
+}
+
+/** Speed-harness-only server middleware for /favicon.ico and headless preview URLs. */
+export function speedServerMiddleware() {
+  return {
+    name: 'vomp:speed-server-middleware',
+    configureServer(server) {
+      attachSpeedPreviewRoutes(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      attachSpeedPreviewRoutes(server.middlewares);
+    },
+  };
+}
+
 /** Dedicated measurement graph: never used by electron.vite.config.ts or shipped output. */
 export async function productionRenderer({ sourceRoot, checkout, workspace }) {
   sourceRoot = await realpath(sourceRoot);
@@ -55,7 +101,7 @@ export async function productionRenderer({ sourceRoot, checkout, workspace }) {
   };
   const config = {
     configFile: false, root, base: '/', cacheDir: evidence.cacheDir,
-    mode: 'production', plugins: [plugin, dependencies(), react(), tailwindcss()],
+    mode: 'production', plugins: [plugin, dependencies(), speedServerMiddleware(), react(), tailwindcss()],
     worker: { plugins: () => [dependencies()] },
     resolve: { alias: { '@shared': join(sourceRoot, 'src/shared'), '@': join(root, 'src'), '@oh-my-pi/pi-wire': join(root, 'src/collab/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(root, 'src/collab/math-delimiters.ts'), 'tailwindcss': join(checkout, 'node_modules/tailwindcss/index.css'), '@fontsource-variable/geist': join(checkout, 'node_modules/@fontsource-variable/geist/index.css'), '@fontsource-variable/geist-mono': join(checkout, 'node_modules/@fontsource-variable/geist-mono/index.css') } },
     build: { outDir: evidence.outputDir, emptyOutDir: true, minify: true, sourcemap: true },

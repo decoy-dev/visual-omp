@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket, { WebSocketServer } from 'ws';
 import { initializeFixture } from '../../live-preview-fixture/environment.mjs';
 import { prepareScenario, checkout } from './scenario.mjs';
+import { resolveChromeBinary } from './chrome.mjs';
 const args = process.argv.slice(2);
 const value = (flag, fallback) => args.includes(flag) ? args[args.indexOf(flag) + 1] : fallback;
 const seconds = Number(value('--seconds', 30));
@@ -169,7 +170,7 @@ try {
     server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[sourceRoot,checkout,await realpath(join(checkout,'node_modules'))]}},
   });
   await vite.listen();const url=vite.resolvedUrls.local[0];setAppRendererUrl(url);
-  chrome=spawn(process.env.CHROME_BIN??'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-timer-throttling','--disable-renderer-backgrounding','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
+  chrome=spawn(resolveChromeBinary(),['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-timer-throttling','--disable-renderer-backgrounding','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
   const ready=Promise.withResolvers();let chromeLog='';chrome.stderr.on('data',bytes=>{chromeLog+=bytes;const match=chromeLog.match(/DevTools listening on (ws:\/\/\S+)/);if(match)ready.resolve(new URL(match[1]));});chrome.once('error',ready.reject);
   const endpoint=await Promise.race([ready.promise,sleep(20000).then(()=>{throw Error('Chrome startup timed out')})]);
   const target=await fetch(`http://${endpoint.host}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());page=await connect(target.webSocketDebuggerUrl);
