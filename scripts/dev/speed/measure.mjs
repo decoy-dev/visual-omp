@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -45,11 +46,13 @@ const ownedTempDirs = new Set();
 const shutdownTempDirs = new Set();
 const activeResources = {
   vite: null,
+  viteListen: null,
   chrome: null,
   page: null,
   main: null,
   wsServer: null,
 };
+const viteClosePromises = new WeakMap();
 let cleaningAll = null;
 let shuttingDown = false;
 let shutdownExitCode = null;
@@ -145,6 +148,39 @@ async function cleanupScenarioResources(resources) {
   resources.scenarioRoot = null;
 }
 
+async function stopViteBundledEsbuild() {
+  try {
+    const req = createRequire(import.meta.url);
+    const vitePkg = req.resolve('vite/package.json');
+    const viteEsbuildPath = req.resolve('esbuild', { paths: [dirname(vitePkg)] });
+    const viteEsbuild = req(viteEsbuildPath);
+    if (typeof viteEsbuild?.stop === 'function') {
+      await Promise.race([Promise.resolve(viteEsbuild.stop()).catch(() => {}), sleep(1000)]);
+    }
+  } catch {
+    // Ignore when Vite or its bundled esbuild is unavailable or uninitialized.
+  }
+}
+
+async function closeViteServer(server) {
+  if (!server) return;
+  const existing = viteClosePromises.get(server);
+  if (existing) return existing;
+  const closing = (async () => {
+    await Promise.race([server.close().catch(() => {}), sleep(2000)]);
+    const envs = server.environments ? Object.values(server.environments) : [];
+    if (envs.length > 0) {
+      await Promise.race([
+        Promise.allSettled(envs.map(env => env?.depsOptimizer?.close?.())),
+        sleep(2000),
+      ]);
+    }
+    await stopViteBundledEsbuild();
+  })();
+  viteClosePromises.set(server, closing);
+  return closing;
+}
+
 async function cleanupAll() {
   if (cleaningAll) return cleaningAll;
   cleaningAll = (async () => {
@@ -178,9 +214,16 @@ async function cleanupAll() {
       await terminateChrome(activeResources.chrome);
       activeResources.chrome = null;
     }
+    if (activeResources.viteListen) {
+      await Promise.race([activeResources.viteListen.catch(() => {}), sleep(2000)]);
+      activeResources.viteListen = null;
+    }
     if (activeResources.vite) {
-      await Promise.race([activeResources.vite.close().catch(() => {}), sleep(2000)]);
-      activeResources.vite = null;
+      const server = activeResources.vite;
+      await closeViteServer(server);
+      if (activeResources.vite === server) activeResources.vite = null;
+    } else if (headless && !production) {
+      await stopViteBundledEsbuild();
     }
     const dirs = [...ownedTempDirs];
     ownedTempDirs.clear();
@@ -373,7 +416,7 @@ async function startSharedServer() {
     registerOwnedTempDir(workspace);
     const server = await productionRenderer({ sourceRoot, checkout, workspace });
     if (shuttingDown) {
-      await server.close().catch(() => {});
+      await closeViteServer(server);
       throw new Error('Measurement interrupted during shutdown.');
     }
     activeResources.vite = server;
@@ -427,13 +470,19 @@ async function startSharedServer() {
   }
   activeResources.vite = server;
   if (shuttingDown) {
-    await server.close().catch(() => {});
+    await closeViteServer(server);
     if (activeResources.vite === server) activeResources.vite = null;
     throw new Error('Measurement interrupted during shutdown.');
   }
-  await server.listen();
+  const listenPromise = server.listen();
+  activeResources.viteListen = listenPromise;
+  try {
+    await listenPromise;
+  } finally {
+    if (activeResources.viteListen === listenPromise) activeResources.viteListen = null;
+  }
   if (shuttingDown) {
-    await server.close().catch(() => {});
+    await closeViteServer(server);
     if (activeResources.vite === server) activeResources.vite = null;
     throw new Error('Measurement interrupted during shutdown.');
   }

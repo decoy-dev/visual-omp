@@ -316,4 +316,30 @@ describe('main-loop-probes.ts', () => {
     },
     30_000,
   );
+
+  it('serializes concurrent in-process runMainLoopProbes calls without counter corruption or env races', async () => {
+    const dirA = await realpath(await mkdtemp(join(tmpdir(), 'vomp-main-loop-concurrent-a-')));
+    const dirB = await realpath(await mkdtemp(join(tmpdir(), 'vomp-main-loop-concurrent-b-')));
+    try {
+      const [reportA, reportB] = await Promise.all([
+        runMainLoopProbes({ checkoutRoot: REPO_ROOT, scale: 'quick', tempRoot: dirA }),
+        runMainLoopProbes({ checkoutRoot: REPO_ROOT, scale: 'quick', tempRoot: dirB }),
+      ]);
+
+      for (const report of [reportA, reportB]) {
+        expect(report.errors).toEqual([]);
+        expect(report.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(15);
+        expect(report.probes.sessions?.coldScan.fsCounts.readdir).toBe(4);
+        expect(report.probes.mnemopi?.lockContention.readUnderExclusiveLock?.blockedMainLoop).toBe(true);
+      }
+
+      expect(await listMainProbeTempDirs(dirA)).toEqual([]);
+      expect(await listMainProbeTempDirs(dirB)).toEqual([]);
+    } finally {
+      await Promise.all([
+        rm(dirA, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+        rm(dirB, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+      ]);
+    }
+  }, 90_000);
 });

@@ -259,9 +259,68 @@ const DEFAULT_CHECKOUT = resolve(fileURLToPath(new URL('../../..', import.meta.u
 const activeProbeTempDirs = new Set<string>();
 const activeProbeChildren = new Set<ChildProcess>();
 
+interface MainLoopProbeLockWaiter {
+  acquire: () => void;
+  aborted: boolean;
+}
+
+let mainLoopProbeLocked = false;
+const mainLoopProbeWaiters: MainLoopProbeLockWaiter[] = [];
+
 function assertProbeNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new Error('Main-loop probe interrupted during shutdown.');
+  }
+}
+
+function releaseMainLoopProbeLock(): void {
+  while (mainLoopProbeWaiters.length > 0) {
+    const next = mainLoopProbeWaiters.shift();
+    if (!next) break;
+    if (!next.aborted) {
+      next.acquire();
+      return;
+    }
+  }
+  mainLoopProbeLocked = false;
+}
+
+async function withMainLoopProbeLock<T>(
+  signal: AbortSignal | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  assertProbeNotAborted(signal);
+  if (mainLoopProbeLocked) {
+    await new Promise<void>((resolveWait, rejectWait) => {
+      const waiter: MainLoopProbeLockWaiter = {
+        aborted: false,
+        acquire: () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolveWait();
+        },
+      };
+      const onAbort = (): void => {
+        waiter.aborted = true;
+        const index = mainLoopProbeWaiters.indexOf(waiter);
+        if (index >= 0) mainLoopProbeWaiters.splice(index, 1);
+        rejectWait(new Error('Main-loop probe interrupted during shutdown.'));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      mainLoopProbeWaiters.push(waiter);
+    });
+  } else {
+    mainLoopProbeLocked = true;
+  }
+
+  try {
+    assertProbeNotAborted(signal);
+    return await fn();
+  } finally {
+    releaseMainLoopProbeLock();
   }
 }
 
@@ -676,7 +735,7 @@ interface SessionsBundleApi {
   userEnv(): Promise<NodeJS.ProcessEnv>;
 }
 
-export async function runSessionsProbe(options: ProbeOptions = {}): Promise<SessionsProbeReport> {
+async function runSessionsProbeUnlocked(options: ProbeOptions = {}): Promise<SessionsProbeReport> {
   assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
@@ -1067,11 +1126,15 @@ export async function runSessionsProbe(options: ProbeOptions = {}): Promise<Sess
   }
 }
 
+export function runSessionsProbe(options: ProbeOptions = {}): Promise<SessionsProbeReport> {
+  return withMainLoopProbeLock(options.signal, () => runSessionsProbeUnlocked(options));
+}
+
 interface RecapsBundleApi {
   readSessionRecaps(file: string, sessionId: string): { id: string; kind: string; text: string }[] | null | Promise<{ id: string; kind: string; text: string }[] | null>;
 }
 
-export async function runRecapsProbe(options: ProbeOptions = {}): Promise<RecapsProbeReport> {
+async function runRecapsProbeUnlocked(options: ProbeOptions = {}): Promise<RecapsProbeReport> {
   assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
@@ -1224,6 +1287,10 @@ export async function runRecapsProbe(options: ProbeOptions = {}): Promise<Recaps
   }
 }
 
+export function runRecapsProbe(options: ProbeOptions = {}): Promise<RecapsProbeReport> {
+  return withMainLoopProbeLock(options.signal, () => runRecapsProbeUnlocked(options));
+}
+
 interface MnemopiBundleApi {
   listMnemopiEntries(
     path: string,
@@ -1325,7 +1392,7 @@ async function runWithSqliteLockHolder(
   }
 }
 
-export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<MnemopiProbeReport> {
+async function runMnemopiProbeUnlocked(options: ProbeOptions = {}): Promise<MnemopiProbeReport> {
   assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
@@ -1601,6 +1668,10 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
   }
 }
 
+export function runMnemopiProbe(options: ProbeOptions = {}): Promise<MnemopiProbeReport> {
+  return withMainLoopProbeLock(options.signal, () => runMnemopiProbeUnlocked(options));
+}
+
 interface ExecResult {
   status: 'ok' | 'timeout' | 'error';
   stdout: string;
@@ -1649,7 +1720,7 @@ async function isExecutableFile(candidate: string): Promise<boolean> {
   }
 }
 
-export async function runColdStartProbe(options: ProbeOptions = {}): Promise<ColdStartProbeReport> {
+async function runColdStartProbeUnlocked(options: ProbeOptions = {}): Promise<ColdStartProbeReport> {
   assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const root = createProbeTempDir('vomp-speed-main-coldstart-', options.tempRoot);
@@ -2080,6 +2151,10 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
   }
 }
 
+export function runColdStartProbe(options: ProbeOptions = {}): Promise<ColdStartProbeReport> {
+  return withMainLoopProbeLock(options.signal, () => runColdStartProbeUnlocked(options));
+}
+
 export async function runMainLoopProbes(options: MainLoopRunOptions = {}): Promise<MainLoopReport> {
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
@@ -2089,30 +2164,40 @@ export async function runMainLoopProbes(options: MainLoopRunOptions = {}): Promi
   const errors: string[] = [];
   const totalStart = performance.now();
 
-  const probeOpts: ProbeOptions = {
-    checkoutRoot,
-    scale,
-    ompBin: options.ompBin ?? null,
-    skipLockContention: options.skipLockContention ?? false,
-    ...(options.tempRoot !== undefined ? { tempRoot: options.tempRoot } : {}),
-    ...(options.signal !== undefined ? { signal: options.signal } : {}),
-  };
-
-  for (const name of selected) {
-    if (options.signal?.aborted) break;
+  if (!options.signal?.aborted) {
     try {
-      if (name === 'sessions') {
-        probes.sessions = await runSessionsProbe(probeOpts);
-      } else if (name === 'recaps') {
-        probes.recaps = await runRecapsProbe(probeOpts);
-      } else if (name === 'mnemopi') {
-        probes.mnemopi = await runMnemopiProbe(probeOpts);
-      } else if (name === 'coldStart') {
-        probes.coldStart = await runColdStartProbe(probeOpts);
-      }
+      await withMainLoopProbeLock(options.signal, async () => {
+        const probeOpts: ProbeOptions = {
+          checkoutRoot,
+          scale,
+          ompBin: options.ompBin ?? null,
+          skipLockContention: options.skipLockContention ?? false,
+          ...(options.tempRoot !== undefined ? { tempRoot: options.tempRoot } : {}),
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        };
+
+        for (const name of selected) {
+          if (options.signal?.aborted) break;
+          try {
+            if (name === 'sessions') {
+              probes.sessions = await runSessionsProbeUnlocked(probeOpts);
+            } else if (name === 'recaps') {
+              probes.recaps = await runRecapsProbeUnlocked(probeOpts);
+            } else if (name === 'mnemopi') {
+              probes.mnemopi = await runMnemopiProbeUnlocked(probeOpts);
+            } else if (name === 'coldStart') {
+              probes.coldStart = await runColdStartProbeUnlocked(probeOpts);
+            }
+          } catch (error) {
+            if (options.signal?.aborted) break;
+            errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      });
     } catch (error) {
-      if (options.signal?.aborted) break;
-      errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+      if (!options.signal?.aborted) {
+        throw error;
+      }
     }
   }
 
