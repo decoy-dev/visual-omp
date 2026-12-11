@@ -4,6 +4,7 @@
  */
 import type { AssistantMessage, ImageContent, RichTextPart, SessionEntry, TextContent, ToolResultMessage } from "@oh-my-pi/pi-wire";
 import type { FileRef } from "@shared/contracts/fileRefs";
+import type { TspHostSnapshot } from "@shared/tsp-host";
 import { ArrowDown, ArrowUUpLeft, CaretRight, Copy, GitFork, Warning, XCircle } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -39,7 +40,7 @@ import { type CommandResultRecord, dismissCommandResult, placeResults, roomKey, 
 import { thinkingState } from "../../features/session-tools/thinking";
 import { thinkingLabel } from "../../features/session-tools/ThinkingLabel";
 import { placeTspNotices, type TspNotice } from "../../state/tsp/notices";
-import { useTsp } from "../../state/tsp/useTsp";
+import { useTspSelection } from "../../state/tsp/useTsp";
 import { liveGuest, type SessionController, type SessionView } from "../../state/session";
 import { useVisualSnapshot } from "../../state/visualSnapshot";
 import { useApp } from "../../state/app";
@@ -72,7 +73,7 @@ import { TurnSummary } from "./TurnSummary";
 import { thoughtKey, ThoughtChoices, thoughtOpen, writingThought } from "./thoughtChoices";
 import { TranscriptTime, type TranscriptTimestamp } from "./TranscriptTime";
 import { isExecutionMessage, SavedRunRow } from "./RunRow";
-import { nativeRuns, type RunProjection } from "./localRuns";
+import { nativeRuns, sameUserRunSlice, selectUserRunSlice, type RunProjection } from "./localRuns";
 import { NativeRunRows } from "./NativeRunRows";
 import { LiveShellProvider } from "../../features/shell-visualization/context";
 import { ObservedShellProvider, type ObservedShellStore } from "../../features/shell-visualization/observed";
@@ -908,9 +909,12 @@ function EmptyChat({ session }: { session: SessionController }): ReactNode {
 
 export interface TranscriptProps {
 	session: SessionController;
-	view: SessionView;
+	view?: SessionView;
 	mode: TranscriptMode;
 }
+
+const noopSubscribe = () => () => {};
+const nullSnapshot = (): SessionView | null => null;
 
 interface TranscriptScope { tabId: string; projectPath: string }
 const NO_HELPERS: ReadonlyMap<string, readonly Helper[]> = new Map();
@@ -1012,14 +1016,29 @@ function useOutOfSight(ref: RefObject<HTMLElement | null>): boolean {
 	return hidden;
 }
 
-export function Transcript({ session, view, mode }: TranscriptProps): ReactNode {
-	const slots = chatSlots.use().filter(slot => slot.placement === "transcriptEnd");
+export const Transcript = memo(function Transcript({ session, view: viewProp, mode }: TranscriptProps): ReactNode {
+	const subscribed = useVisualSnapshot(
+		viewProp !== undefined ? noopSubscribe : session.subscribe,
+		viewProp !== undefined ? nullSnapshot : session.getSnapshot,
+	);
+	const view = viewProp ?? subscribed!;
+	const allSlots = chatSlots.use();
+	const footer = useMemo(
+		() => allSlots.filter(slot => slot.placement === "transcriptEnd").map(slot => <slot.component key={slot.id} session={session} />),
+		[allSlots, session],
+	);
 	const guest = liveGuest(view);
 	const entries = useDisplayedEntries(view);
 	const tspHost = view.host?.transport === "tsp" ? view.host : null;
-	const { snapshot: tspSnapshot } = useTsp(tspHost?.hostId ?? null);
+	const tspHostId = tspHost?.hostId ?? null;
+	const tspGeneration = tspHost?.generation;
+	const selectUserRuns = useCallback(
+		(snapshot: TspHostSnapshot | null) => selectUserRunSlice(snapshot, tspHostId, tspGeneration),
+		[tspHostId, tspGeneration],
+	);
+	const userRunSlice = useTspSelection(tspHostId, selectUserRuns, sameUserRunSlice);
 	const previousRuns = useRef<RunProjection | undefined>(undefined);
-	const runProjection = useMemo(() => nativeRuns(tspSnapshot, tspHost?.hostId ?? null, tspHost?.generation, entries, previousRuns.current), [tspSnapshot, tspHost?.hostId, tspHost?.generation, entries]);
+	const runProjection = useMemo(() => nativeRuns(userRunSlice, entries, previousRuns.current), [userRunSlice, entries]);
 	useLayoutEffect(() => { previousRuns.current = runProjection; }, [runProjection]);
 	const pendingQuestion = usePendingQuestion(session, guest?.uiRequest ?? null);
 	const commandResults = useCommandResults(session);
@@ -1037,7 +1056,10 @@ export function Transcript({ session, view, mode }: TranscriptProps): ReactNode 
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
+	const onDismissResult = useCallback((id: string) => dismissCommandResult(session, id), [session]);
 	const onHelper = useCallback((helper: Helper) => openHelper(session, helper), [session]);
+	const showEmpty = view.mode === "live" || view.mode === "starting" && !view.history;
+	const emptyState = useMemo(() => (showEmpty ? <EmptyChat session={session} /> : null), [showEmpty, session]);
 	const observedIdentity = JSON.stringify([view.host?.hostId, view.host?.generation, guest?.header?.id, view.displayLeaf]);
 	const observedStore = useMemo<ObservedShellStore>(() => {
 		const hostId = view.host?.hostId;
@@ -1065,9 +1087,9 @@ export function Transcript({ session, view, mode }: TranscriptProps): ReactNode 
 		commandResults={commandResults} room={roomKey(view)} tspNotices={tspNotices}
 		made={outputs?.made}
 		localRuns={runProjection.runs} pendingQuestion={pendingQuestion}
-		footer={slots.map(slot => <slot.component key={slot.id} session={session} />)}
-		emptyState={(view.mode === "live" || view.mode === "starting" && !view.history) ? <EmptyChat session={session} /> : null}
-		onSent={onSent} onCommand={onCommand} onDismissResult={id => dismissCommandResult(session, id)}
+		footer={footer}
+		emptyState={emptyState}
+		onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
 		onHelper={onHelper} findEnabled
 	/>;
 	const observedBody = view.mode === "live" && guest?.phase === "live"
@@ -1075,7 +1097,7 @@ export function Transcript({ session, view, mode }: TranscriptProps): ReactNode 
 	return tspHost && tspHost.tspEpoch !== undefined && view.mode === "live" && view.guest?.phase === "live"
 		? <LiveShellProvider hostId={tspHost.hostId} generation={tspHost.generation} epoch={tspHost.tspEpoch} readOnly={view.readOnly}>{observedBody}</LiveShellProvider>
 		: observedBody;
-}
+});
 
 export function TranscriptBody({
 	scope, sessionFile = null, outputIdentity, entries, mode, working = false, stream = null, streamDone = true, activeTools = EMPTY_TOOLS,

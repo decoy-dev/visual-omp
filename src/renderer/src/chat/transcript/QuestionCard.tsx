@@ -14,7 +14,7 @@ import { ASK_CHAT, ASK_NEXT, ASK_OTHER, CUSTOM_ANSWER_PREFIX, formSkipReason, pa
 import { useAskSeries, type AskSeriesState } from "./askSeriesStore";
 import { CardActionsMenu, ChoiceGrid, cardClass, Heading, otherInputClass } from "./QuestionChoices";
 import { FormContext } from "./FormContext";
-import { useTsp } from "../../state/tsp/useTsp";
+import { useTsp, useTspSelection } from "../../state/tsp/useTsp";
 import { usePresentationClaim, type PresentationTarget } from "../../state/tsp/presentation-claims";
 import { useApp } from "../../state/app";
 import { ColorText } from "../../transcript/ColorText";
@@ -26,6 +26,68 @@ import type { TspHostSnapshot } from "@shared/tsp-host";
 interface FormOwner extends PresentationTarget { generation: number; html: string; toolCallId: string }
 interface FormOwnerRef { current: FormOwner | null }
 interface NativeForms { snapshot: TspHostSnapshot; roots: TspNodeTarget[] }
+
+const EMPTY_FORM_ROOTS: readonly TspNodeTarget[] = [];
+
+function selectNativeForms(
+	snapshot: TspHostSnapshot | null,
+	hostId: string | null,
+	generation: number | undefined,
+): NativeForms | null {
+	if (!snapshot || snapshot.hostId !== hostId || snapshot.generation !== generation || snapshot.lifecycle !== "live") return null;
+	const roots: TspNodeTarget[] = [];
+	for (const surface of snapshot.surfaces) {
+		if (surface.closed || surface.suspended || surface.documentGeneration !== snapshot.generation) continue;
+		for (const node of walkNodes(surface.document)) {
+			if (node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden) {
+				roots.push({ surface, node });
+			}
+		}
+	}
+	return roots.length > 0 ? { snapshot, roots } : null;
+}
+
+function sameQuestionMatches(
+	a: TspHostSnapshot["questionMatches"],
+	b: TspHostSnapshot["questionMatches"],
+): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const left = a[i]!;
+		const right = b[i]!;
+		if (
+			left.reqId !== right.reqId
+			|| left.status !== right.status
+			|| left.surfaceId !== right.surfaceId
+			|| left.nodeId !== right.nodeId
+		) return false;
+	}
+	return true;
+}
+
+function sameNativeForms(a: NativeForms | null, b: NativeForms | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	if (
+		a.snapshot.hostId !== b.snapshot.hostId
+		|| a.snapshot.generation !== b.snapshot.generation
+		|| a.snapshot.epoch !== b.snapshot.epoch
+		|| a.roots.length !== b.roots.length
+		|| !sameQuestionMatches(a.snapshot.questionMatches, b.snapshot.questionMatches)
+	) return false;
+	for (let i = 0; i < a.roots.length; i++) {
+		const left = a.roots[i]!;
+		const right = b.roots[i]!;
+		if (
+			left.surface.open.id !== right.surface.open.id
+			|| left.surface.closed !== right.surface.closed
+			|| left.surface.suspended !== right.surface.suspended
+			|| left.node !== right.node
+		) return false;
+	}
+	return true;
+}
 
 /** Initial ownership is exact; a known form can settle through its local presentation changes. */
 function useFormPresentation(context: NativeForms | null, reqId: number | undefined, form: RunningFormAsk, owner: FormOwnerRef): boolean {
@@ -438,11 +500,15 @@ export function usePendingQuestion(session: SessionController, request: CollabUi
 	if (series?.formHtml && lastFormSeries !== series) setLastFormSeries(series);
 	const view = session.getSnapshot();
 	const host = view.host;
-	const { snapshot } = useTsp(host?.transport === "tsp" ? host.hostId : null);
-	const current = snapshot?.hostId === host?.hostId && snapshot?.generation === host?.generation && snapshot?.lifecycle === "live" ? snapshot : null;
-	const roots = current?.surfaces.flatMap(surface => surface.closed || surface.suspended || surface.documentGeneration !== current.generation ? [] : [...walkNodes(surface.document)]
-		.filter(node => node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden).map(node => ({ surface, node }))) ?? [];
-	const context = current ? { snapshot: current, roots } : null;
+	const tspHostId = host?.transport === "tsp" ? host.hostId : null;
+	const tspGeneration = host?.generation;
+	const selectForms = useCallback(
+		(snapshot: TspHostSnapshot | null) => selectNativeForms(snapshot, tspHostId, tspGeneration),
+		[tspHostId, tspGeneration],
+	);
+	const context = useTspSelection(tspHostId, selectForms, sameNativeForms);
+	const current = context?.snapshot ?? null;
+	const roots = context?.roots ?? EMPTY_FORM_ROOTS;
 	const writable = view.mode === "live" && !view.readOnly && view.guest?.phase === "live" && !view.guest.readOnly;
 	const question = questionPresentation(view);
 	const active = question.form;

@@ -20,7 +20,10 @@ const data = vi.hoisted(() => {
 	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin" } });
 	return { snapshot: null as TspHostSnapshot | null };
 });
-vi.mock("../../state/tsp/useTsp", () => ({ useTsp: () => ({ snapshot: data.snapshot }) }));
+vi.mock("../../state/tsp/useTsp", () => ({
+	useTsp: () => ({ snapshot: data.snapshot }),
+	useTspSelection: (_hostId: string | null, select: (snapshot: TspHostSnapshot | null) => unknown) => select(data.snapshot),
+}));
 vi.mock("./FileLinks", async () => {
 	// Vitest hoists mock factories before static imports, so load React within this factory.
 	const { createElement } = await import("react");

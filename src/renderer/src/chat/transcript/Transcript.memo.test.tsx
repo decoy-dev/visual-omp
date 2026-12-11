@@ -6,8 +6,9 @@ import type { AssistantMessage, SessionEntry } from '@oh-my-pi/pi-wire';
 import type { RiseProps } from '../../ui/motion';
 import type * as MotionModule from '../../ui/motion';
 import type * as PaceModule from './pace';
+import type { SessionController, SessionView } from '../../state/session';
 import { MotionProvider, TooltipProvider } from '../../ui';
-import { TranscriptBody, type TranscriptBodyProps } from './Transcript';
+import { Transcript, TranscriptBody, type TranscriptBodyProps } from './Transcript';
 import '../../i18n';
 
 const observed = vi.hoisted(() => {
@@ -253,5 +254,72 @@ describe('in-place form departure', () => {
 			if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
 			else Reflect.deleteProperty(navigator, 'clipboard');
 		}
+	});
+
+	it('keeps footer and onDismissResult stable across Transcript re-renders so scroll-follow does not re-trigger', async () => {
+		const listeners = new Set<() => void>();
+		const emptyNotices: readonly never[] = [];
+		const noopNotices = { subscribe: () => () => {}, getSnapshot: () => emptyNotices };
+		let currentView: SessionView = {
+			mode: 'live',
+			readOnly: false,
+			follow: false,
+			ownerUnverified: false,
+			title: null,
+			working: true,
+			workingSince: 1000,
+			queue: [],
+			displayLeaf: null,
+			error: null,
+			history: null,
+			host: null,
+			guest: {
+				phase: 'live',
+				loading: null,
+				readOnly: false,
+				header: { id: 'sess-1', cwd: '/repo', timestamp: new Date(1000).toISOString(), version: 3 },
+				entries: [...entries],
+				stream: assistant('First token'),
+				streamDone: false,
+				activeTools: new Map(),
+				backgroundTools: new Map(),
+				agents: new Map(),
+				progress: new Map(),
+				lifecycle: new Map(),
+				state: null,
+				uiRequest: null,
+			},
+		} as unknown as SessionView;
+		const session = {
+			tabId: 'stable-props',
+			projectPath: '/repo',
+			sessionFile: null,
+			subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			tspNotices: noopNotices,
+		} as unknown as SessionController;
+
+		await act(async () => root.render(createElement(MotionProvider, null, createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: 'normal' })))));
+		const log = container.querySelector<HTMLElement>('[role=log]')!;
+		let scrollWrites = 0;
+		Object.defineProperties(log, {
+			clientHeight: { configurable: true, value: 200 },
+			scrollHeight: { configurable: true, value: 800 },
+		});
+		log.scrollTop = 600;
+		await act(async () => log.dispatchEvent(new Event('scroll', { bubbles: true })));
+		log.scrollTop = 100;
+		await act(async () => log.dispatchEvent(new Event('scroll', { bubbles: true })));
+		let top = 100;
+		Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { scrollWrites++; top = v; } });
+
+		// Re-render Transcript with a changed non-stream field while entries/stream stay identical.
+		currentView = { ...currentView, workingSince: 2000 };
+		await act(async () => root.render(createElement(MotionProvider, null, createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: 'normal' })))));
+		// Since footer, emptyState, and onDismissResult stay memoized, scroll-follow does not re-fire or mark unseen activity.
+		expect(scrollWrites).toBe(0);
+		expect(container.querySelector('[aria-label="Show new activity"]')).toBeNull();
 	});
 });

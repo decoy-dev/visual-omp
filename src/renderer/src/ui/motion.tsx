@@ -488,6 +488,125 @@ export function releaseScrollFollow(target: Element): void {
 	target.dispatchEvent(new Event(SCROLL_FOLLOW_RELEASE, { bubbles: true }));
 }
 
+const VERTICAL_CONTAINER_TAGS = new Set([
+	"DIV",
+	"SECTION",
+	"ARTICLE",
+	"MAIN",
+	"ASIDE",
+	"UL",
+	"OL",
+	"LI",
+	"BLOCKQUOTE",
+	"DETAILS",
+]);
+const MAX_ANCHOR_DEPTH = 8;
+
+interface AnchorHit {
+	element: Element;
+	rect: DOMRect;
+}
+
+/**
+ * Find the first visible (height > 0) child in `children[startLo..startHi]` whose bottom is below `targetY`,
+ * skipping `display: none` / zero-height children without corrupting binary-search monotonicity.
+ */
+function findFirstVisibleChild(
+	children: HTMLCollection,
+	targetY: number,
+	startLo = 0,
+	startHi = children.length - 1,
+	initialBest: AnchorHit | null = null,
+): AnchorHit | null {
+	let lo = startLo;
+	let hi = startHi;
+	let best = initialBest;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		let probe = mid;
+		let hit: AnchorHit | null = null;
+		while (probe <= hi) {
+			const candidate = children[probe]!;
+			const rect = candidate.getBoundingClientRect();
+			if (rect.bottom > rect.top) {
+				hit = { element: candidate, rect };
+				break;
+			}
+			probe++;
+		}
+		if (!hit) {
+			hi = mid - 1;
+			continue;
+		}
+		if (hit.rect.bottom <= targetY) {
+			lo = probe + 1;
+		} else {
+			best = hit;
+			hi = mid - 1;
+		}
+	}
+	return best;
+}
+
+/**
+ * Descend into a vertical block container without calling `getComputedStyle`. Horizontal flex/grid rows
+ * and overlapping positioned overlays fail the endpoint verticality check and stop descent cleanly.
+ */
+function findVerticalDescendant(children: HTMLCollection, targetY: number): AnchorHit | null {
+	const count = children.length;
+	if (count === 0) return null;
+	if (count === 1) {
+		const only = children[0]!;
+		const rect = only.getBoundingClientRect();
+		return rect.bottom > rect.top && rect.bottom > targetY ? { element: only, rect } : null;
+	}
+	let firstIndex = -1;
+	let firstHit: AnchorHit | null = null;
+	for (let i = 0; i < count; i++) {
+		const child = children[i]!;
+		const rect = child.getBoundingClientRect();
+		if (rect.bottom > rect.top) {
+			firstIndex = i;
+			firstHit = { element: child, rect };
+			break;
+		}
+	}
+	if (!firstHit) return null;
+
+	let lastIndex = -1;
+	let lastHit: AnchorHit | null = null;
+	for (let i = count - 1; i >= firstIndex; i--) {
+		const child = children[i]!;
+		const rect = child.getBoundingClientRect();
+		if (rect.bottom > rect.top) {
+			lastIndex = i;
+			lastHit = { element: child, rect };
+			break;
+		}
+	}
+	if (!lastHit || firstIndex === lastIndex) {
+		return firstHit.rect.bottom > targetY ? firstHit : null;
+	}
+	// Reject horizontal rows and overlapping positioned overlays (allow up to 4px margin overlap, e.g. -m-1).
+	if (lastHit.rect.top < firstHit.rect.bottom - 4 || lastHit.rect.bottom < firstHit.rect.bottom) return null;
+	if (firstHit.rect.bottom > targetY) return firstHit;
+	if (lastHit.rect.bottom <= targetY) return null;
+	return findFirstVisibleChild(children, targetY, firstIndex + 1, lastIndex - 1, lastHit);
+}
+
+/** Locate the deepest vertical block spanning or immediately below `targetY` inside `root` without `elementFromPoint`. */
+function findScrollAnchor(root: Element, targetY: number): AnchorHit | null {
+	let hit = findFirstVisibleChild(root.children, targetY);
+	if (!hit) return null;
+	for (let depth = 0; depth < MAX_ANCHOR_DEPTH; depth++) {
+		if (hit.rect.top > targetY || hit.element.children.length === 0 || !VERTICAL_CONTAINER_TAGS.has(hit.element.tagName)) break;
+		const child = findVerticalDescendant(hit.element.children, targetY);
+		if (!child) break;
+		hit = child;
+	}
+	return hit;
+}
+
 /**
  * Keeps a scroller pinned to its bottom while content grows (DESIGN §1.12). One rAF loop reads the geometry once and
  * writes `scrollTop` once per frame, easing toward the bottom (30% of the gap per frame, at most 24px) and snapping
@@ -512,29 +631,54 @@ export function useScrollFollow(
 		let draggingScrollbar = false;
 		let touchY: number | null = null;
 		let geometry: { anchor: Element | null; offset: number; height: number; viewport: number } | null = null;
-		const anchorOffset = (anchor: Element, el: HTMLElement) => anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
-		const remember = (el: HTMLElement) => {
-			const bounds = el.getBoundingClientRect();
-			const hit = el.ownerDocument.elementFromPoint(bounds.left + el.clientLeft + el.clientWidth / 2, bounds.top + 1);
+		const remember = (el: HTMLElement, reuseAnchor = false, knownBounds?: DOMRect) => {
+			const bounds = knownBounds ?? el.getBoundingClientRect();
 			const grown = content?.current;
-			let anchor = hit && hit !== grown && grown?.contains(hit) ? hit : null;
-			if (!anchor && grown) {
-				for (const child of grown.children) {
-					if (child.getBoundingClientRect().bottom <= bounds.top) continue;
-					anchor = child;
-					break;
+			let anchor: Element | null = null;
+			let anchorTop = 0;
+			if (reuseAnchor && geometry?.anchor && geometry.anchor.isConnected && grown?.contains(geometry.anchor)) {
+				const rect = geometry.anchor.getBoundingClientRect();
+				if (rect.bottom > rect.top && rect.top <= bounds.top && rect.bottom > bounds.top) {
+					anchor = geometry.anchor;
+					anchorTop = rect.top;
 				}
 			}
-			geometry = { anchor, offset: anchor ? anchorOffset(anchor, el) : 0, height: el.scrollHeight, viewport: el.clientHeight };
+			if (!anchor && grown) {
+				const hit = findScrollAnchor(grown, bounds.top);
+				if (hit) {
+					anchor = hit.element;
+					anchorTop = hit.rect.top;
+				}
+			}
+			geometry = {
+				anchor,
+				offset: anchor ? anchorTop - bounds.top + el.scrollTop : 0,
+				height: el.scrollHeight,
+				viewport: el.clientHeight,
+			};
 		};
 		const reconcile = (el: HTMLElement) => {
 			const top = el.scrollTop;
-			const distance = el.scrollHeight - top - el.clientHeight;
+			const height = el.scrollHeight;
+			const viewport = el.clientHeight;
+			const distance = height - top - viewport;
+			let bounds: DOMRect | undefined;
+			let anchorTop = 0;
+			let anchorStillSpans = false;
+			let layoutChanged = true;
 			// A scrollbar gesture owns its movement, including the final read before mouseup clears the gesture.
 			if (geometry && !draggingScrollbar) {
-				const delta = geometry.anchor?.isConnected ? anchorOffset(geometry.anchor, el) - geometry.offset : 0;
-				let expected = Math.max(0, Math.min(ledger.position + delta, el.scrollHeight - el.clientHeight));
-				if (el.clientHeight > geometry.viewport) expected = Math.min(expected, Math.max(0, geometry.height - el.clientHeight));
+				let delta = 0;
+				if (geometry.anchor?.isConnected) {
+					bounds = el.getBoundingClientRect();
+					const rect = geometry.anchor.getBoundingClientRect();
+					anchorTop = rect.top;
+					delta = anchorTop - bounds.top + top - geometry.offset;
+					anchorStillSpans = rect.bottom > rect.top && rect.top <= bounds.top && rect.bottom > bounds.top;
+				}
+				layoutChanged = delta !== 0 || height !== geometry.height || viewport !== geometry.viewport;
+				let expected = Math.max(0, Math.min(ledger.position + delta, height - viewport));
+				if (viewport > geometry.viewport) expected = Math.min(expected, Math.max(0, geometry.height - viewport));
 				const layout = expected - ledger.position;
 				const moved = top - ledger.position;
 				// Attribute only the observed movement explained by measured layout. Any remainder keeps its direction.
@@ -543,7 +687,11 @@ export function useScrollFollow(
 			}
 			const move = ledger.read(top, distance);
 			if (move !== "known") pinnedRef.current = pinnedAfterScroll(move, pinnedRef.current, distance, threshold);
-			remember(el);
+			if (geometry?.anchor && bounds && anchorStillSpans && !layoutChanged && move === "known" && content?.current?.contains(geometry.anchor)) {
+				geometry = { anchor: geometry.anchor, offset: anchorTop - bounds.top + top, height, viewport };
+				return;
+			}
+			remember(el, false, bounds);
 		};
 		const stop = () => {
 			if (frame) cancelAnimationFrame(frame);
@@ -553,7 +701,7 @@ export function useScrollFollow(
 		const write = (el: HTMLElement, top: number) => {
 			el.scrollTop = top;
 			ledger.wrote(el.scrollTop);
-			remember(el);
+			remember(el, true);
 		};
 		/** ResizeObserver runs before paint; instant forms must settle in this callback rather than the next frame. */
 		const settleInstant = (el: HTMLElement) => {
@@ -664,7 +812,7 @@ export function useScrollFollow(
 				draggingScrollbar = event.clientX >= left + el.clientWidth || event.clientX < left;
 				if (draggingScrollbar) {
 					ledger.wrote(el.scrollTop);
-					remember(el);
+					remember(el, false, bounds);
 					stop();
 				}
 			},
