@@ -1,13 +1,13 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import {
   access,
   appendFile,
   chmod,
   copyFile,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   realpath,
@@ -236,6 +236,8 @@ export interface MainLoopRunOptions {
   only?: readonly ProbeName[];
   ompBin?: string | null;
   skipLockContention?: boolean;
+  tempRoot?: string;
+  signal?: AbortSignal;
 }
 
 export interface ProbeOptions {
@@ -243,6 +245,8 @@ export interface ProbeOptions {
   scale?: ProbeScale;
   ompBin?: string | null;
   skipLockContention?: boolean;
+  tempRoot?: string;
+  signal?: AbortSignal;
 }
 
 interface CounterGlobals {
@@ -251,6 +255,60 @@ interface CounterGlobals {
 }
 
 const DEFAULT_CHECKOUT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+
+const activeProbeTempDirs = new Set<string>();
+const activeProbeChildren = new Set<ChildProcess>();
+
+function assertProbeNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error('Main-loop probe interrupted during shutdown.');
+  }
+}
+
+function createProbeTempDir(prefix: string, baseDir?: string): string {
+  const dir = realpathSync(mkdtempSync(join(baseDir ?? tmpdir(), prefix)));
+  activeProbeTempDirs.add(dir);
+  return dir;
+}
+
+async function removeProbeTempDir(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  activeProbeTempDirs.delete(dir);
+}
+
+function trackProbeChild(child: ChildProcess): () => void {
+  activeProbeChildren.add(child);
+  const untrack = (): void => {
+    activeProbeChildren.delete(child);
+  };
+  child.once('exit', untrack);
+  child.once('close', untrack);
+  return untrack;
+}
+
+export function cleanupActiveMainLoopProbesSync(): void {
+  for (const child of activeProbeChildren) {
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+      }
+    } catch {
+      // Ignore already-exited child processes.
+    }
+  }
+  activeProbeChildren.clear();
+
+  for (const dir of [...activeProbeTempDirs]) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      activeProbeTempDirs.delete(dir);
+    } catch {
+      if (!existsSync(dir)) {
+        activeProbeTempDirs.delete(dir);
+      }
+    }
+  }
+}
 
 function counterGlobals(): CounterGlobals {
   return globalThis as unknown as CounterGlobals;
@@ -399,11 +457,13 @@ interface BundleOptions {
   shimEnvForOmp?: boolean;
   countFs?: boolean;
   countSqlite?: boolean;
+  signal?: AbortSignal;
 }
 
 async function bundleTarget(options: BundleOptions): Promise<string> {
-  const { checkoutRoot, outFile, entryContents, shimEnvForOmp = false, countFs = false, countSqlite = false } = options;
-  await mkdir(resolve(outFile, '..'), { recursive: true });
+  const { checkoutRoot, outFile, entryContents, shimEnvForOmp = false, countFs = false, countSqlite = false, signal } =
+    options;
+  assertProbeNotAborted(signal);
 
   const plugin: Plugin = {
     name: 'vomp-speed-main-probe',
@@ -545,7 +605,7 @@ async function bundleTarget(options: BundleOptions): Promise<string> {
     },
   };
 
-  await build({
+  const built = await build({
     stdin: {
       contents: entryContents,
       resolveDir: checkoutRoot,
@@ -556,6 +616,7 @@ async function bundleTarget(options: BundleOptions): Promise<string> {
     platform: 'node',
     target: 'node22',
     outfile: outFile,
+    write: false,
     alias: {
       '@shared': join(checkoutRoot, 'src/shared'),
     },
@@ -563,6 +624,14 @@ async function bundleTarget(options: BundleOptions): Promise<string> {
     plugins: [plugin],
     logLevel: 'silent',
   });
+
+  assertProbeNotAborted(signal);
+  const outputFile = built.outputFiles[0];
+  if (!outputFile) {
+    throw new Error(`esbuild produced no output for ${outFile}`);
+  }
+  await mkdir(resolve(outFile, '..'), { recursive: true });
+  await writeFile(outFile, outputFile.contents);
 
   return outFile;
 }
@@ -608,9 +677,10 @@ interface SessionsBundleApi {
 }
 
 export async function runSessionsProbe(options: ProbeOptions = {}): Promise<SessionsProbeReport> {
+  assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'vomp-speed-main-sessions-')));
+  const root = createProbeTempDir('vomp-speed-main-sessions-', options.tempRoot);
 
   try {
     const projectCount = scale === 'quick' ? 3 : 6;
@@ -874,6 +944,7 @@ export async function runSessionsProbe(options: ProbeOptions = {}): Promise<Sess
       ),
       shimEnvForOmp: true,
       countFs: true,
+      signal: options.signal,
     });
 
     let report: SessionsProbeReport | null = null;
@@ -992,7 +1063,7 @@ export async function runSessionsProbe(options: ProbeOptions = {}): Promise<Sess
 
     return report!;
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeProbeTempDir(root);
   }
 }
 
@@ -1001,9 +1072,10 @@ interface RecapsBundleApi {
 }
 
 export async function runRecapsProbe(options: ProbeOptions = {}): Promise<RecapsProbeReport> {
+  assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'vomp-speed-main-recaps-')));
+  const root = createProbeTempDir('vomp-speed-main-recaps-', options.tempRoot);
 
   try {
     const activeTabCount = scale === 'quick' ? 3 : 5;
@@ -1059,6 +1131,7 @@ export async function runRecapsProbe(options: ProbeOptions = {}): Promise<Recaps
       outFile: join(root, 'bundles', 'recaps-probe.mjs'),
       entryContents: `export { readSessionRecaps } from './src/main/omp/host-observations.ts';`,
       countSqlite: true,
+      signal: options.signal,
     });
     const api = (await import(pathToFileURL(bundleFile).href)) as RecapsBundleApi;
     const tabIds = Array.from({ length: activeTabCount }, (_, idx) => `tab-${idx}`);
@@ -1147,7 +1220,7 @@ export async function runRecapsProbe(options: ProbeOptions = {}): Promise<Recaps
       },
     };
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeProbeTempDir(root);
   }
 }
 
@@ -1194,6 +1267,7 @@ async function runWithSqliteLockHolder(
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  const untrackChild = trackProbeChild(child);
   const exitPromise = once(child, 'exit');
   const hardTimeout = setTimeout(() => {
     try {
@@ -1247,13 +1321,15 @@ async function runWithSqliteLockHolder(
     } else {
       await exitPromise;
     }
+    untrackChild();
   }
 }
 
 export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<MnemopiProbeReport> {
+  assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
   const scale: ProbeScale = options.scale ?? 'default';
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'vomp-speed-main-mnemopi-')));
+  const root = createProbeTempDir('vomp-speed-main-mnemopi-', options.tempRoot);
 
   try {
     const sharedWorkingRows = scale === 'quick' ? 120 : 700;
@@ -1404,6 +1480,7 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
         export { listMnemopiEntries, deleteMnemopiEntry, mnemopiScopes } from './src/main/features/memory/mnemopi.ts';
       `,
       countSqlite: true,
+      signal: options.signal,
     });
     const api = (await import(pathToFileURL(bundleFile).href)) as MnemopiBundleApi;
 
@@ -1457,12 +1534,15 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
     let writeUnderImmediateLock: MnemopiLockCaseReport | null = null;
 
     if (!options.skipLockContention) {
+      assertProbeNotAborted(options.signal);
       const lockReadDb = join(root, 'lock-read.db');
       const lockWriteDb = join(root, 'lock-write.db');
       await copyFile(dbPath, lockReadDb);
       await copyFile(dbPath, lockWriteDb);
 
+      assertProbeNotAborted(options.signal);
       await runWithSqliteLockHolder(lockReadDb, 'DELETE', 'BEGIN EXCLUSIVE', holdMs, async () => {
+        assertProbeNotAborted(options.signal);
         resetSqliteCounts();
         const timed = await measureEventLoop(() =>
           api.listMnemopiEntries(lockReadDb, '~shared', { query: '', limit: 20, offset: 0 }),
@@ -1476,7 +1556,9 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
         };
       });
 
+      assertProbeNotAborted(options.signal);
       await runWithSqliteLockHolder(lockWriteDb, 'WAL', 'BEGIN IMMEDIATE', holdMs, async () => {
+        assertProbeNotAborted(options.signal);
         resetSqliteCounts();
         const timed = await measureEventLoop(() =>
           api.deleteMnemopiEntry(lockWriteDb, {
@@ -1515,7 +1597,7 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
       },
     };
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeProbeTempDir(root);
   }
 }
 
@@ -1532,11 +1614,13 @@ function runNodeChild(
   timeoutMs: number,
 ): Promise<ExecResult> {
   return new Promise(resolvePromise => {
-    execFile(
+    let untrackChild: (() => void) | null = null;
+    const child = execFile(
       process.execPath,
       args,
       { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
+        untrackChild?.();
         if (!error) {
           resolvePromise({ status: 'ok', stdout, stderr });
           return;
@@ -1550,6 +1634,7 @@ function runNodeChild(
         });
       },
     );
+    untrackChild = trackProbeChild(child);
   });
 }
 
@@ -1565,8 +1650,9 @@ async function isExecutableFile(candidate: string): Promise<boolean> {
 }
 
 export async function runColdStartProbe(options: ProbeOptions = {}): Promise<ColdStartProbeReport> {
+  assertProbeNotAborted(options.signal);
   const checkoutRoot = options.checkoutRoot ?? DEFAULT_CHECKOUT;
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'vomp-speed-main-coldstart-')));
+  const root = createProbeTempDir('vomp-speed-main-coldstart-', options.tempRoot);
 
   try {
     const fakeHome = join(root, 'fake-home');
@@ -1621,6 +1707,7 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
         export { projectPath } from './src/main/omp/project-path.ts';
       `,
       countFs: true,
+      signal: options.signal,
     });
 
     let prefsLoadReport: ColdStartProbeReport['prefsLoad'] | null = null;
@@ -1656,10 +1743,12 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
     });
 
     // 2. userEnv probe in isolated child process with synthetic HOME.
+    assertProbeNotAborted(options.signal);
     const envBundle = await bundleTarget({
       checkoutRoot,
       outFile: join(root, 'bundles', 'env-probe.mjs'),
       entryContents: `export { userEnv } from './src/main/env.ts';`,
+      signal: options.signal,
     });
     const envRunner = `
       import { performance } from 'node:perf_hooks';
@@ -1727,10 +1816,12 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
     }
 
     // 3. locateOmp probe: 20-dir synthetic PATH probe + optional real ompStatus(true).
+    assertProbeNotAborted(options.signal);
     const execBundle = await bundleTarget({
       checkoutRoot,
       outFile: join(root, 'bundles', 'executable-probe.mjs'),
       entryContents: `export { resolveExecutable } from './src/main/services/executable.ts';`,
+      signal: options.signal,
     });
     const execApi = (await import(pathToFileURL(execBundle).href)) as {
       resolveExecutable(command: string, env?: NodeJS.ProcessEnv): Promise<string | null>;
@@ -1802,6 +1893,7 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
         checkoutRoot,
         outFile: join(root, 'bundles', 'locate-probe.mjs'),
         entryContents: `export { ompStatus } from './src/main/omp/locate.ts';`,
+        signal: options.signal,
       });
       const locateRunner = `
         import { performance } from 'node:perf_hooks';
@@ -1984,7 +2076,7 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
       mainBundle: mainBundleReport,
     };
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeProbeTempDir(root);
   }
 }
 
@@ -2002,9 +2094,12 @@ export async function runMainLoopProbes(options: MainLoopRunOptions = {}): Promi
     scale,
     ompBin: options.ompBin ?? null,
     skipLockContention: options.skipLockContention ?? false,
+    ...(options.tempRoot !== undefined ? { tempRoot: options.tempRoot } : {}),
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
   };
 
   for (const name of selected) {
+    if (options.signal?.aborted) break;
     try {
       if (name === 'sessions') {
         probes.sessions = await runSessionsProbe(probeOpts);
@@ -2016,6 +2111,7 @@ export async function runMainLoopProbes(options: MainLoopRunOptions = {}): Promi
         probes.coldStart = await runColdStartProbe(probeOpts);
       }
     } catch (error) {
+      if (options.signal?.aborted) break;
       errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

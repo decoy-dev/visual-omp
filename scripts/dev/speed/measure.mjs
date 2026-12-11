@@ -10,7 +10,11 @@ import { checkout, prepareScenario } from './scenario.mjs';
 import { resolveChromeBinary } from './chrome.mjs';
 import { parseMeasureArgs } from './cli.mjs';
 import { startWsReplayServer } from './ws-replay-server.mjs';
-import { collectHostMetadata, runMainLoopProbes } from './main-loop-probes.ts';
+import {
+  cleanupActiveMainLoopProbesSync,
+  collectHostMetadata,
+  runMainLoopProbes,
+} from './main-loop-probes.ts';
 import { requireFixture } from '../../live-preview-fixture/environment.mjs';
 
 const options = parseMeasureArgs(process.argv.slice(2));
@@ -48,6 +52,8 @@ const activeResources = {
 };
 let cleaningAll = null;
 let shuttingDown = false;
+let shutdownExitCode = null;
+const shutdownController = new AbortController();
 
 function registerOwnedTempDir(dir) {
   ownedTempDirs.add(dir);
@@ -55,6 +61,7 @@ function registerOwnedTempDir(dir) {
 }
 
 function sweepShutdownTempDirsSync() {
+  cleanupActiveMainLoopProbesSync();
   for (const dir of new Set([...ownedTempDirs, ...shutdownTempDirs])) {
     try {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -185,14 +192,18 @@ async function cleanupAll() {
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => {
+  process.on(signal, () => {
+    if (shuttingDown) return;
     shuttingDown = true;
+    shutdownController.abort();
+    const signalExitCode = signal === 'SIGINT' ? 130 : 143;
+    shutdownExitCode = signalExitCode;
     process.on('unhandledRejection', () => {});
     process.on('uncaughtException', () => {});
-    process.exitCode = signal === 'SIGINT' ? 130 : 143;
+    process.exitCode = signalExitCode;
     void cleanupAll().finally(() => {
       sweepShutdownTempDirsSync();
-      process.exit(process.exitCode ?? 1);
+      process.exit(signalExitCode);
     });
   });
 }
@@ -1177,13 +1188,15 @@ async function runScenario(scenarioId, sharedServer, hostMeta, chromeBinary) {
       );
     }
   } catch (error) {
-    report.failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    if (resources.page) {
-      report.failureContext = await resources.page
-        .evaluate('({ text: document.body.innerText.slice(0, 5000), unhandled: [...(window.__speedUnhandled ?? [])] })')
-        .catch(() => null);
+    if (!shuttingDown) {
+      report.failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      if (resources.page) {
+        report.failureContext = await resources.page
+          .evaluate('({ text: document.body.innerText.slice(0, 5000), unhandled: [...(window.__speedUnhandled ?? [])] })')
+          .catch(() => null);
+      }
+      console.error(`[${scenarioId}] FAILED:\n${report.failure}`);
     }
-    console.error(`[${scenarioId}] FAILED:\n${report.failure}`);
   } finally {
     await cleanupScenarioResources(resources);
   }
@@ -1268,7 +1281,7 @@ try {
     const singleReport = await runScenario(scenarioId, sharedServer, hostMeta, chromeBinary);
     finalOutputObject = singleReport;
     finalTextSummary = formatSingleSummary(singleReport);
-    if (singleReport.failure) process.exitCode = 1;
+    if (!shuttingDown && singleReport.failure) process.exitCode = 1;
   } else {
     const startedAt = new Date().toISOString();
     const scenariosMap = {};
@@ -1297,6 +1310,7 @@ try {
         checkoutRoot: checkout,
         scale: 'default',
         ompBin,
+        signal: shutdownController.signal,
       });
     }
 
@@ -1324,7 +1338,7 @@ try {
     };
     finalOutputObject = combined;
     finalTextSummary = formatCombinedSummary(combined);
-    if (failedScenarios > 0 || mainProcessErrors > 0) {
+    if (!shuttingDown && (failedScenarios > 0 || mainProcessErrors > 0)) {
       process.exitCode = 1;
     }
   }
@@ -1348,4 +1362,8 @@ try {
 
 // Vite's native development tooling can retain background handles after close().
 // All owned browsers, sockets and servers have been closed before this CLI exits.
+if (shuttingDown) {
+  sweepShutdownTempDirsSync();
+  process.exit(shutdownExitCode ?? 143);
+}
 process.exit(process.exitCode ?? 0);

@@ -1,6 +1,21 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { ALL_PROBE_NAMES, runMainLoopProbes } from './main-loop-probes.ts';
+import {
+  ALL_PROBE_NAMES,
+  cleanupActiveMainLoopProbesSync,
+  runMainLoopProbes,
+} from './main-loop-probes.ts';
+
+let shuttingDown = false;
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const exitCode = signal === 'SIGINT' ? 130 : 143;
+    cleanupActiveMainLoopProbesSync();
+    process.exit(exitCode);
+  });
+}
 
 function parseArgs(argv) {
   let json = false;
