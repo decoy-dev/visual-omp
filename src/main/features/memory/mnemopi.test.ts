@@ -1,9 +1,26 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import type * as SqliteModule from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deleteMnemopiEntry, listMnemopiEntries, readMnemopiEntry } from "./mnemopi";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sqlSpies = vi.hoisted(() => ({ prepared: [] as string[] }));
+vi.mock("node:sqlite", async importOriginal => {
+	const actual = await importOriginal<typeof SqliteModule>();
+	class SpyDatabaseSync extends actual.DatabaseSync {
+		override prepare(sql: string) {
+			sqlSpies.prepared.push(String(sql));
+			return super.prepare(sql);
+		}
+	}
+	return { ...actual, DatabaseSync: SpyDatabaseSync };
+});
+
+import { deleteMnemopiEntry, listMnemopiEntries, mnemopiScopes, readMnemopiEntry } from "./mnemopi";
 import { entryId, parseEntryId } from "./paths";
 
 /** Schema + rows of a real mnemopi project bank (see the fixture header). */
@@ -15,6 +32,7 @@ let dir: string;
 let dbPath: string;
 
 beforeEach(() => {
+	sqlSpies.prepared.length = 0;
 	dir = mkdtempSync(join(tmpdir(), "vomp-mnemopi-"));
 	dbPath = join(dir, "mnemopi.db");
 	const db = new DatabaseSync(dbPath);
@@ -39,9 +57,55 @@ const count = (table: string, where = "1"): number => {
 const ref = (kind: "working" | "episodic" | "fact", item: string) =>
 	parseEntryId(entryId({ backend: "mnemopi", key: KEY, kind, item }));
 
+async function withExternalLock(
+	file: string,
+	mode: "DELETE" | "WAL",
+	lockStatement: "BEGIN EXCLUSIVE" | "BEGIN IMMEDIATE",
+	holdMs: number,
+	fn: () => Promise<void>,
+): Promise<void> {
+	const script = `
+		import { DatabaseSync } from "node:sqlite";
+		const [target, mode, stmt, holdRaw] = process.argv.slice(1);
+		const db = new DatabaseSync(target);
+		db.exec("PRAGMA journal_mode = " + mode);
+		db.exec(stmt);
+		process.stdout.write("LOCKED\\n");
+		setTimeout(() => {
+			try { db.exec("ROLLBACK"); } catch {}
+			try { db.close(); } catch {}
+			process.exit(0);
+		}, Number(holdRaw));
+	`;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", script, file, mode, lockStatement, String(holdMs)], {
+		stdio: ["ignore", "pipe", "pipe"],
+		windowsHide: true,
+	});
+	const exited = once(child, "exit");
+	try {
+		await new Promise<void>((resolveLocked, rejectLocked) => {
+			let out = "";
+			child.stdout.on("data", chunk => {
+				out += String(chunk);
+				if (out.includes("LOCKED")) resolveLocked();
+			});
+			child.once("exit", code => {
+				if (!out.includes("LOCKED")) rejectLocked(new Error(`Lock holder exited early (${code ?? "null"})`));
+			});
+		});
+		await fn();
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) {
+			try { child.kill("SIGTERM"); } catch {}
+		}
+		await exited;
+	}
+}
+
 describe("listMnemopiEntries", () => {
-	it("lists working, episodic and fact rows newest first with tags", () => {
-		const { entries, total } = listMnemopiEntries(dbPath, KEY, {});
+	it("lists working, episodic and fact rows newest first with tags and omits LIKE on empty queries", async () => {
+		sqlSpies.prepared.length = 0;
+		const { entries, total } = await listMnemopiEntries(dbPath, KEY, {});
 		expect(total).toBe(4);
 		expect(entries.map(entry => entry.kind)).toEqual(["working", "working", "fact", "episodic"]);
 		expect(entries.map(entry => entry.deletable)).toEqual([true, true, false, false]);
@@ -49,21 +113,35 @@ describe("listMnemopiEntries", () => {
 		expect(transcript).toMatchObject({ title: "Episode", createdAt: Date.parse("2026-09-30T17:43:34.496Z") });
 		expect(transcript?.tags).toEqual(["episode", "coding-agent-transcript", "occurred_on:2026-09-30"]);
 		expect(entries.at(-1)?.tags).toEqual(["summary", "consolidation", "2026-09"]);
+		expect(sqlSpies.prepared.some(sql => /\bLIKE\b/i.test(sql))).toBe(false);
+
+		sqlSpies.prepared.length = 0;
+		const whitespace = await listMnemopiEntries(dbPath, KEY, { query: "   " });
+		expect(whitespace.total).toBe(4);
+		expect(sqlSpies.prepared.some(sql => /\bLIKE\b/i.test(sql))).toBe(false);
+
+		sqlSpies.prepared.length = 0;
+		const scopes = await mnemopiScopes({ dbPath, bank: null, knownCwds: [], active: true });
+		expect(scopes).toHaveLength(1);
+		expect(scopes[0]?.entryCount).toBe(4);
+		expect(sqlSpies.prepared.some(sql => /\bLIKE\b/i.test(sql))).toBe(false);
 	});
 
-	it("filters case-insensitively across stores and paginates", () => {
-		const filtered = listMnemopiEntries(dbPath, KEY, { query: "VITEST" });
+	it("filters case-insensitively across stores and paginates", async () => {
+		sqlSpies.prepared.length = 0;
+		const filtered = await listMnemopiEntries(dbPath, KEY, { query: "VITEST" });
 		expect(filtered.total).toBe(3);
-		const page = listMnemopiEntries(dbPath, KEY, { query: "vitest", limit: 1, offset: 1 });
+		expect(sqlSpies.prepared.some(sql => /\bLIKE\s+\?/i.test(sql))).toBe(true);
+		const page = await listMnemopiEntries(dbPath, KEY, { query: "vitest", limit: 1, offset: 1 });
 		expect(page.entries).toHaveLength(1);
 		expect(page.entries[0]?.kind).toBe("fact");
-		expect(listMnemopiEntries(dbPath, KEY, { query: "100%_" }).total).toBe(0);
+		expect((await listMnemopiEntries(dbPath, KEY, { query: "100%_" })).total).toBe(0);
 	});
 });
 
 describe("readMnemopiEntry", () => {
-	it("returns the full row with parsed metadata_json", () => {
-		const entry = readMnemopiEntry(dbPath, ref("working", TRANSCRIPT_ID));
+	it("returns the full row with parsed metadata_json", async () => {
+		const entry = await readMnemopiEntry(dbPath, ref("working", TRANSCRIPT_ID));
 		expect(entry.text).toContain("[user] Please always run vitest on parser files.");
 		expect(entry.metadata).toMatchObject({
 			importance: 0.65,
@@ -72,20 +150,20 @@ describe("readMnemopiEntry", () => {
 		});
 	});
 
-	it("renders facts as their triple", () => {
-		const fact = readMnemopiEntry(dbPath, ref("fact", "fact_0001"));
+	it("renders facts as their triple", async () => {
+		const fact = await readMnemopiEntry(dbPath, ref("fact", "fact_0001"));
 		expect(fact.text).toBe("user prefers vitest for parser changes");
 		expect(fact.metadata.source_memory_id).toBe(TRANSCRIPT_ID);
 	});
 
-	it("rejects missing rows", () => {
-		expect(() => readMnemopiEntry(dbPath, ref("episodic", "nope"))).toThrow("Memory not found");
+	it("rejects missing rows", async () => {
+		await expect(readMnemopiEntry(dbPath, ref("episodic", "nope"))).rejects.toThrow("Memory not found");
 	});
 });
 
 describe("deleteMnemopiEntry", () => {
-	it("forgets a working row with every derived artifact, like memory_edit forget", () => {
-		deleteMnemopiEntry(dbPath, ref("working", TRANSCRIPT_ID));
+	it("forgets a working row with every derived artifact, like memory_edit forget", async () => {
+		await deleteMnemopiEntry(dbPath, ref("working", TRANSCRIPT_ID));
 		expect(count("working_memory", `id = '${TRANSCRIPT_ID}'`)).toBe(0);
 		expect(count("fts_working", `id = '${TRANSCRIPT_ID}'`)).toBe(0);
 		expect(count("facts")).toBe(0);
@@ -98,11 +176,41 @@ describe("deleteMnemopiEntry", () => {
 		expect(count("episodic_memory")).toBe(1);
 	});
 
-	it("refuses read-only stores and missing rows without changing anything", () => {
-		expect(() => deleteMnemopiEntry(dbPath, ref("episodic", "ep7a1c0ffee00001"))).toThrow();
-		expect(() => deleteMnemopiEntry(dbPath, ref("fact", "fact_0001"))).toThrow();
-		expect(() => deleteMnemopiEntry(dbPath, ref("working", "missing"))).toThrow("Memory not found");
+	it("refuses read-only stores and missing rows without changing anything", async () => {
+		await expect(deleteMnemopiEntry(dbPath, ref("episodic", "ep7a1c0ffee00001"))).rejects.toThrow();
+		await expect(deleteMnemopiEntry(dbPath, ref("fact", "fact_0001"))).rejects.toThrow();
+		await expect(deleteMnemopiEntry(dbPath, ref("working", "missing"))).rejects.toThrow("Memory not found");
 		expect(count("working_memory")).toBe(2);
 		expect(count("facts")).toBe(1);
+	});
+});
+
+describe("async SQLite busy retry (A-11)", () => {
+	it("retries asynchronously across a held exclusive lock without stalling the event loop", async () => {
+		await withExternalLock(dbPath, "DELETE", "BEGIN EXCLUSIVE", 240, async () => {
+			let ticks = 0;
+			let maxGapMs = 0;
+			let last = performance.now();
+			const timer = setInterval(() => {
+				const now = performance.now();
+				maxGapMs = Math.max(maxGapMs, now - last);
+				last = now;
+				ticks++;
+			}, 20);
+			try {
+				const result = await listMnemopiEntries(dbPath, KEY, {});
+				expect(result.total).toBe(4);
+			} finally {
+				clearInterval(timer);
+			}
+			expect(ticks).toBeGreaterThanOrEqual(4);
+			expect(maxGapMs).toBeLessThan(120);
+		});
+	});
+
+	it("fails cleanly once the bounded retry budget expires under a sustained lock", async () => {
+		await withExternalLock(dbPath, "DELETE", "BEGIN EXCLUSIVE", 800, async () => {
+			await expect(listMnemopiEntries(dbPath, KEY, {}, 90)).rejects.toThrow(/locked/i);
+		});
 	});
 });

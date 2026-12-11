@@ -35,7 +35,7 @@ vi.mock("./features/config", () => ({ ensureNewUserApproval: vi.fn() }));
 vi.mock("./features/window-health", () => ({ attachWindowHealth: vi.fn() }));
 vi.mock("./ipc", () => ({ broadcast: fake.broadcast }));
 vi.mock("./menu", () => ({ buildMenu: vi.fn() }));
-vi.mock("./omp/host", () => ({ listHosts: () => [], stopAllHosts: fake.stopHosts }));
+vi.mock("./omp/host", () => ({ listHosts: () => [], setHostsVisible: vi.fn(), stopAllHosts: fake.stopHosts }));
 vi.mock("./omp/follow", () => ({ followSessions: vi.fn() }));
 vi.mock("./omp/sessions", () => ({ stopWatchingSessions: vi.fn(), watchSessions: vi.fn() }));
 vi.mock("./prefs", () => ({ getPrefs: () => ({}) }));

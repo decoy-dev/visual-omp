@@ -1,0 +1,226 @@
+import type * as FsPromisesModule from "node:fs/promises";
+import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RelayEvents } from "./relay";
+import type { SessionsChangedInfo } from "./sessions";
+
+const spies = vi.hoisted(() => ({
+	root: "",
+	statPaths: [] as string[],
+	onSessionsChangedCb: null as ((info: SessionsChangedInfo) => void) | null,
+	data: null as ((data: string | Buffer) => void) | null,
+	exit: null as ((event: { exitCode: number }) => void) | null,
+	events: {} as RelayEvents,
+	rooms: new Set<string>(),
+	location: undefined as { cwd: string; sessionFile: string | null; sessionId: string } | undefined,
+	historyDbPath: undefined as string | undefined,
+	writes: vi.fn(),
+	kill: vi.fn(),
+	resize: vi.fn(),
+	requestShutdown: vi.fn(),
+}));
+
+vi.mock("node:fs/promises", async importOriginal => {
+	const actual = await importOriginal<typeof FsPromisesModule>();
+	return {
+		...actual,
+		stat: (async (target: Parameters<typeof actual.stat>[0], ...rest: unknown[]) => {
+			spies.statPaths.push(String(target));
+			return (actual.stat as (...args: unknown[]) => Promise<unknown>)(target, ...rest);
+		}) as typeof actual.stat,
+	};
+});
+
+vi.mock("node-pty", () => ({
+	spawn: vi.fn(() => ({
+		pid: 456,
+		onData: (fn: typeof spies.data) => (spies.data = fn),
+		onExit: (fn: typeof spies.exit) => (spies.exit = fn),
+		write: spies.writes,
+		kill: spies.kill,
+		resize: spies.resize,
+	})),
+}));
+vi.mock("./windows-pty-cleanup", () => ({ releaseWindowsConpty: vi.fn(async () => {}) }));
+vi.mock("../env", () => ({ userEnv: async () => ({}), ptyEnv: (env: unknown) => env }));
+vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
+vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], classicPresentation: false }) }));
+vi.mock("../services/diagnostics/events", () => ({ writeDiagnostic: vi.fn() }));
+vi.mock("./cli", () => ({
+	runOmpJson: async (args: string[]) => {
+		if (args[1] === "list") {
+			return { hosts: [{ instanceId: "host", generation: 1, pid: 456, startedAt: Date.now(), sessionId: "s-live", cwd: spies.root }] };
+		}
+		return { url: "ws://localhost:9999/r/room.key", generation: 1 };
+	},
+}));
+vi.mock("./locate", () => ({ ompPath: async () => "/omp" }));
+vi.mock("./refused", () => ({ ompStartError: (error: unknown) => error }));
+vi.mock("./paths", () => ({ sessionsDir: () => spies.root, agentDir: () => spies.root }));
+vi.mock("./sessions", () => ({
+	findSessionFile: async () => null,
+	onSessionsChanged: (cb: (info: SessionsChangedInfo) => void) => {
+		spies.onSessionsChangedCb = cb;
+		return () => { spies.onSessionsChangedCb = null; };
+	},
+}));
+vi.mock("./relay", () => ({
+	LoopbackRelay: class {
+		url = "ws://localhost:9999";
+		set events(events: RelayEvents) {
+			spies.events = {
+				...events,
+				onHostOpen: room => { spies.rooms.add(room); events.onHostOpen?.(room); },
+				onHostClose: room => { spies.rooms.delete(room); events.onHostClose?.(room); },
+			};
+		}
+		start = async () => {};
+		hasRoom(room: string) { return spies.rooms.has(room); }
+		stop() { spies.rooms.clear(); }
+	},
+}));
+vi.mock("./tui-debug", () => ({ TuiDebugClient: class { info = async () => null; screen = async () => []; values = async () => ({}); keys = async () => {}; close() {} } }));
+vi.mock("electron", () => ({
+	app: { getPath: () => "/nonexistent/visual-omp-host-polling-test-profile" },
+	BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
+	dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
+	nativeTheme: { on: vi.fn(), removeListener: vi.fn(), shouldUseDarkColors: false },
+	systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: false }) },
+}));
+vi.mock("./native-bridge", () => ({
+	createNativeBridge: async () => ({
+		extensionPath: "/native.mjs",
+		url: "http://127.0.0.1/native",
+		requestShutdown: spies.requestShutdown,
+		editorDraft: vi.fn(async () => ({ text: "", cleared: true, imageChips: 0, imageSymbol: "IMAGE" })),
+		watchPrompt: vi.fn(async () => ({ emptyResume: false })),
+		forgetPrompt: vi.fn(),
+		onPromptInput: null,
+		onSnapshot: null,
+		snapshot: {
+			get location() { return spies.location; },
+			get historyDbPath() { return spies.historyDbPath; },
+			get shutdown() { return undefined; },
+		},
+		beginGeneration: vi.fn(),
+		close: async () => {},
+	}),
+}));
+
+import { clearSessionRecapsCache } from "./host-observations";
+import { getHost, setHostsVisible, startHost, stopAllHosts } from "./host";
+
+beforeEach(async () => {
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+	vi.stubEnv("VOMP_TSP", "0");
+	clearSessionRecapsCache();
+	setHostsVisible(true);
+	spies.root = await mkdtemp(join(tmpdir(), "vomp-host-poll-"));
+	spies.statPaths.length = 0;
+	spies.location = undefined;
+	spies.historyDbPath = undefined;
+	spies.rooms.clear();
+	spies.writes.mockReset();
+	spies.kill.mockReset();
+	spies.requestShutdown.mockReset();
+});
+
+afterEach(async () => {
+	vi.useRealTimers();
+	setHostsVisible(true);
+	spies.exit?.({ exitCode: 0 });
+	await stopAllHosts();
+	await rm(spies.root, { recursive: true, force: true });
+});
+
+describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () => {
+	it("never caches ENOENT, caches verified positive paths, and invalidates on path/session/delete changes", async () => {
+		const started = await startHost({ cwd: spies.root });
+		const host = getHost(started.hostId);
+		const planned = join(spies.root, "deferred.jsonl");
+		spies.location = { cwd: spies.root, sessionId: "s-1", sessionFile: planned };
+
+		// Unwritten file: ENOENT must NOT be cached across ticks.
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(1));
+		expect(host.state.sessionFile).toBeNull();
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(2));
+		expect(host.state.sessionFile).toBeNull();
+
+		// Materialize the exact same path -> transitions null -> planned and caches positive result.
+		await writeFile(planned, `${JSON.stringify({ type: "session", id: "s-1", cwd: spies.root })}\n`, "utf8");
+		spies.statPaths.length = 0;
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(host.state.sessionFile).toBe(planned));
+		expect(spies.statPaths.filter(p => p === planned)).toHaveLength(1);
+
+		// Subsequent idle ticks with unchanged path must perform 0 stat calls.
+		spies.statPaths.length = 0;
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(spies.statPaths.filter(p => p === planned)).toHaveLength(0);
+
+		// Switching session (/new) to an unwritten path invalidates the cache and reports null.
+		const nextUnwritten = join(spies.root, "new-chat.jsonl");
+		spies.location = { cwd: spies.root, sessionId: "s-2", sessionFile: nextUnwritten };
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(host.state.sessionId).toBe("s-2"));
+		expect(host.state.sessionFile).toBeNull();
+		expect(spies.statPaths.filter(p => p === nextUnwritten)).toHaveLength(1);
+
+		// Materialize new-chat.jsonl, verify cached, then delete it and trigger watcher rename invalidation.
+		await writeFile(nextUnwritten, `${JSON.stringify({ type: "session", id: "s-2", cwd: spies.root })}\n`, "utf8");
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(host.state.sessionFile).toBe(nextUnwritten));
+
+		await unlink(nextUnwritten);
+		spies.onSessionsChangedCb?.({ hasRename: true });
+		spies.statPaths.length = 0;
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(host.state.sessionFile).toBeNull());
+		expect(spies.statPaths.filter(p => p === nextUnwritten)).toHaveLength(1);
+	});
+
+	it("backs off #pollFocus while hidden, flushes immediately on show, and cancels cleanly on stop", async () => {
+		const started = await startHost({ cwd: spies.root });
+		const host = getHost(started.hostId);
+		const dbFile = join(spies.root, "history.db");
+		const db = new DatabaseSync(dbFile);
+		db.exec("CREATE TABLE session_recaps(id INTEGER PRIMARY KEY, session_id TEXT, recap TEXT, created_at INTEGER)");
+		db.prepare("INSERT INTO session_recaps VALUES(?,?,?,?)").run(1, "s-vis", "Recap 1", 10);
+		db.close();
+
+		spies.historyDbPath = dbFile;
+		spies.location = { cwd: spies.root, sessionId: "s-vis", sessionFile: null };
+
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 1"));
+
+		// Hide window -> 500ms polling backs off to 10s, so 3s of hidden time sees 0 ticks.
+		setHostsVisible(false);
+		const updateDb = new DatabaseSync(dbFile);
+		updateDb.prepare("INSERT INTO session_recaps VALUES(?,?,?,?)").run(2, "s-vis", "Recap 2 while hidden", 20);
+		updateDb.close();
+
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(host.state.notices?.[0]?.text).toBe("Recap 1");
+
+		// Showing the window flushes #pollFocus immediately without waiting for the next interval.
+		setHostsVisible(true);
+		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 2 while hidden"));
+
+		// Hiding again and stopping must flush pending state once and cancel periodic polling.
+		setHostsVisible(false);
+		const finalDb = new DatabaseSync(dbFile);
+		finalDb.prepare("INSERT INTO session_recaps VALUES(?,?,?,?)").run(3, "s-vis", "Recap 3 at shutdown", 30);
+		finalDb.close();
+
+		const stopping = host.stop();
+		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 3 at shutdown"));
+		spies.exit?.({ exitCode: 0 });
+		await stopping;
+	});
+});

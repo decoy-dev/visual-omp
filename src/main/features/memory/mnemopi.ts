@@ -30,8 +30,51 @@ const MEMORIA_SOURCE_TABLES = [
 	"memoria_preferences",
 	"memoria_timelines",
 ];
-/** Busy timeout matching omp's own connections, so a delete waits out an in-flight omp write. */
-const BUSY_TIMEOUT_MS = 5000;
+/** Short per-attempt busy wait so a concurrent omp write lock never stalls Electron's main loop for seconds. */
+const BUSY_TIMEOUT_MS = 10;
+/** Total async retry budget matching omp's 5-second lock patience while yielding between attempts. */
+export const MAX_BUSY_WAIT_MS = 5000;
+const BUSY_RETRY_DELAYS_MS = [15, 20, 30, 40, 50] as const;
+
+function delay(ms: number): Promise<void> {
+	return new Promise(resolveTimer => {
+		const timer = setTimeout(resolveTimer, ms);
+		timer.unref();
+	});
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+	if (!error || typeof error !== "object") return false;
+	const err = error as { errcode?: unknown; code?: unknown; errstr?: unknown; message?: unknown };
+	if (typeof err.errcode === "number") {
+		const primary = err.errcode & 0xff;
+		if (primary === 5 || primary === 6) return true;
+	}
+	const text = `${typeof err.code === "string" ? err.code : ""} ${typeof err.errstr === "string" ? err.errstr : ""} ${typeof err.message === "string" ? err.message : ""}`.toLowerCase();
+	return (
+		text.includes("database is locked") ||
+		text.includes("database table is locked") ||
+		text.includes("sqlite_busy") ||
+		text.includes("sqlite_locked")
+	);
+}
+
+async function withBusyRetry<T>(fn: () => T, maxWaitMs = MAX_BUSY_WAIT_MS): Promise<T> {
+	const deadline = Date.now() + Math.max(0, maxWaitMs);
+	let attempt = 0;
+	for (;;) {
+		try {
+			return fn();
+		} catch (error) {
+			if (!isSqliteBusyError(error)) throw error;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) throw error;
+			const backoff = BUSY_RETRY_DELAYS_MS[Math.min(attempt, BUSY_RETRY_DELAYS_MS.length - 1)]!;
+			attempt++;
+			await delay(Math.min(backoff, remaining));
+		}
+	}
+}
 
 /** Database file of a bank scope key. */
 export function mnemopiBankPath(dbPath: string, key: string): string {
@@ -59,9 +102,10 @@ function tableNames(db: DatabaseSync): Set<string> {
 
 const LIKE_ESCAPE = "\\";
 
-/** Per-store SELECT producing the common list projection, filtered by `content LIKE ?`. */
-function storeSelects(tables: Set<string>): string[] {
+/** Per-store SELECT producing the common list projection, optionally filtered by `LIKE ?`. */
+function storeSelects(tables: Set<string>, filtered: boolean): string[] {
 	const selects: string[] = [];
+	const contentFilter = filtered ? ` WHERE content LIKE ? ESCAPE '${LIKE_ESCAPE}'` : "";
 	for (const [store, table] of [
 		["working", "working_memory"],
 		["episodic", "episodic_memory"],
@@ -69,13 +113,14 @@ function storeSelects(tables: Set<string>): string[] {
 		if (!tables.has(table)) continue;
 		selects.push(`SELECT '${store}' AS store, id, substr(content, 1, 600) AS head, length(content) AS len,
 			COALESCE(timestamp, created_at) AS ts, memory_type, source, temporal_tags
-			FROM ${table} WHERE content LIKE ? ESCAPE '${LIKE_ESCAPE}'`);
+			FROM ${table}${contentFilter}`);
 	}
 	if (tables.has("facts")) {
 		const triple = "subject || ' ' || predicate || ' ' || object";
+		const factFilter = filtered ? ` WHERE ${triple} LIKE ? ESCAPE '${LIKE_ESCAPE}'` : "";
 		selects.push(`SELECT 'fact' AS store, fact_id AS id, substr(${triple}, 1, 600) AS head, length(${triple}) AS len,
 			COALESCE(timestamp, created_at) AS ts, 'fact' AS memory_type, 'facts' AS source, NULL AS temporal_tags
-			FROM facts WHERE ${triple} LIKE ? ESCAPE '${LIKE_ESCAPE}'`);
+			FROM facts${factFilter}`);
 	}
 	return selects;
 }
@@ -105,9 +150,9 @@ function parseJsonColumn<T>(text: string | null | undefined, schema: z.ZodType<T
 	}
 }
 
-function likePattern(query: string | undefined): string {
+function likePattern(query: string | undefined): string | null {
 	const trimmed = query?.trim();
-	return trimmed ? `%${trimmed.replace(/[\\%_]/g, char => `${LIKE_ESCAPE}${char}`)}%` : "%";
+	return trimmed ? `%${trimmed.replace(/[\\%_]/g, char => `${LIKE_ESCAPE}${char}`)}%` : null;
 }
 
 function annotationTags(db: DatabaseSync, tables: Set<string>, ids: string[]): Map<string, string[]> {
@@ -154,38 +199,59 @@ function title(store: MnemopiStore, memoryType: string | null | undefined): stri
 }
 
 /** One page of a bank's working, episodic and fact rows, newest first. */
-export function listMnemopiEntries(path: string, key: string, options: MemoryListOptions): MemoryListResult {
-	return withDb(openReadOnly(path), db => {
-		const tables = tableNames(db);
-		const selects = storeSelects(tables);
-		if (selects.length === 0) return { entries: [], total: 0 };
-		const pattern = likePattern(options.query);
-		const params = selects.map(() => pattern);
-		const union = selects.join(" UNION ALL ");
-		const { total } = CountRow.parse(db.prepare(`SELECT COUNT(*) AS total FROM (${union})`).get(...params));
-		const limit = Math.max(0, options.limit ?? DEFAULT_LIST_LIMIT);
-		const offset = Math.max(0, options.offset ?? 0);
-		const rows = z
-			.array(ListRow)
-			.parse(
-				db
-					.prepare(`SELECT * FROM (${union}) ORDER BY julianday(ts) DESC NULLS LAST, id LIMIT ? OFFSET ?`)
-					.all(...params, limit, offset),
-			);
-		const annotations = annotationTags(db, tables, rows.map(row => row.id));
-		const entries = rows.map(
-			(row): MemoryEntrySummary => ({
-				...summaryFields(key, path, row.store, row.id),
-				title: title(row.store, row.memory_type),
-				preview: preview(row.head),
-				length: row.len,
-				createdAt: parseTimestamp(row.ts),
-				updatedAt: null,
-				tags: [...baseTags(row), ...(annotations.get(row.id) ?? [])],
+export function listMnemopiEntries(
+	path: string,
+	key: string,
+	options: MemoryListOptions,
+	maxWaitMs = MAX_BUSY_WAIT_MS,
+): Promise<MemoryListResult> {
+	return withBusyRetry(
+		() =>
+			withDb(openReadOnly(path), db => {
+				const tables = tableNames(db);
+				const pattern = likePattern(options.query);
+				const filtered = pattern !== null;
+				const selects = storeSelects(tables, filtered);
+				if (selects.length === 0) return { entries: [], total: 0 };
+				const params = filtered ? selects.map(() => pattern) : [];
+				const union = selects.join(" UNION ALL ");
+				const { total } = filtered
+					? CountRow.parse(db.prepare(`SELECT COUNT(*) AS total FROM (${union})`).get(...params))
+					: CountRow.parse(
+							db
+								.prepare(
+									`SELECT ${(["working_memory", "episodic_memory", "facts"] as const)
+										.filter(table => tables.has(table))
+										.map(table => `(SELECT COUNT(*) FROM ${table})`)
+										.join(" + ")} AS total`,
+								)
+								.get(),
+						);
+				const limit = Math.max(0, options.limit ?? DEFAULT_LIST_LIMIT);
+				const offset = Math.max(0, options.offset ?? 0);
+				const rows = z
+					.array(ListRow)
+					.parse(
+						db
+							.prepare(`SELECT * FROM (${union}) ORDER BY julianday(ts) DESC NULLS LAST, id LIMIT ? OFFSET ?`)
+							.all(...params, limit, offset),
+					);
+				const annotations = annotationTags(db, tables, rows.map(row => row.id));
+				const entries = rows.map(
+					(row): MemoryEntrySummary => ({
+						...summaryFields(key, path, row.store, row.id),
+						title: title(row.store, row.memory_type),
+						preview: preview(row.head),
+						length: row.len,
+						createdAt: parseTimestamp(row.ts),
+						updatedAt: null,
+						tags: [...baseTags(row), ...(annotations.get(row.id) ?? [])],
+					}),
+				);
+				return { entries, total };
 			}),
-		);
-		return { entries, total };
-	});
+		maxWaitMs,
+	);
 }
 
 /** SQLite TIMESTAMP columns hold text in practice but have NUMERIC affinity. */
@@ -257,99 +323,111 @@ function readRow(db: DatabaseSync, store: MnemopiStore, id: string): unknown {
 }
 
 /** Full row of one working/episodic memory or fact. */
-export function readMnemopiEntry(path: string, ref: EntryRef): MemoryEntry {
+export function readMnemopiEntry(path: string, ref: EntryRef, maxWaitMs = MAX_BUSY_WAIT_MS): Promise<MemoryEntry> {
 	const store = z.enum(["working", "episodic", "fact"]).parse(ref.kind);
-	return withDb(openReadOnly(path), db => {
-		const raw = readRow(db, store, ref.item);
-		if (raw === undefined) throw new Error("Memory not found");
-		const tables = tableNames(db);
-		const annotations = annotationTags(db, tables, [ref.item]).get(ref.item) ?? [];
-		const fields = summaryFields(ref.key, path, store, ref.item);
-		if (store === "fact") {
-			const row = FactRow.parse(raw);
-			const text = [row.subject, row.predicate, row.object].filter(Boolean).join(" ");
-			const metadata: Record<string, JsonValue> = { subject: row.subject, predicate: row.predicate, object: row.object };
-			if (row.confidence != null) metadata.confidence = row.confidence;
-			if (row.session_id) metadata.session_id = row.session_id;
-			if (row.source_msg_id) metadata.source_memory_id = row.source_msg_id;
-			if (row.scope) metadata.scope = row.scope;
-			return {
-				...fields,
-				title: "Fact",
-				text,
-				preview: preview(text),
-				length: text.length,
-				createdAt: parseTimestamp(row.timestamp ?? row.created_at),
-				updatedAt: null,
-				tags: ["fact", ...annotations],
-				metadata,
-			};
-		}
-		const row = MemoryRow.parse(raw);
-		const metadata: Record<string, JsonValue> = {};
-		for (const column of MEMORY_METADATA_COLUMNS) {
-			const value = row[column];
-			if (value !== null && value !== undefined) metadata[column] = value;
-		}
-		const parsedMetadata = parseJsonColumn(row.metadata_json, z.json());
-		if (parsedMetadata !== undefined) metadata.metadata = parsedMetadata;
-		return {
-			...fields,
-			title: title(store, row.memory_type),
-			text: row.content,
-			preview: preview(row.content),
-			length: row.content.length,
-			createdAt: parseTimestamp(row.timestamp ?? row.created_at),
-			updatedAt: null,
-			tags: [...baseTags(row), ...annotations],
-			metadata,
-		};
-	});
+	return withBusyRetry(
+		() =>
+			withDb(openReadOnly(path), db => {
+				const raw = readRow(db, store, ref.item);
+				if (raw === undefined) throw new Error("Memory not found");
+				const tables = tableNames(db);
+				const annotations = annotationTags(db, tables, [ref.item]).get(ref.item) ?? [];
+				const fields = summaryFields(ref.key, path, store, ref.item);
+				if (store === "fact") {
+					const row = FactRow.parse(raw);
+					const text = [row.subject, row.predicate, row.object].filter(Boolean).join(" ");
+					const metadata: Record<string, JsonValue> = { subject: row.subject, predicate: row.predicate, object: row.object };
+					if (row.confidence != null) metadata.confidence = row.confidence;
+					if (row.session_id) metadata.session_id = row.session_id;
+					if (row.source_msg_id) metadata.source_memory_id = row.source_msg_id;
+					if (row.scope) metadata.scope = row.scope;
+					return {
+						...fields,
+						title: "Fact",
+						text,
+						preview: preview(text),
+						length: text.length,
+						createdAt: parseTimestamp(row.timestamp ?? row.created_at),
+						updatedAt: null,
+						tags: ["fact", ...annotations],
+						metadata,
+					};
+				}
+				const row = MemoryRow.parse(raw);
+				const metadata: Record<string, JsonValue> = {};
+				for (const column of MEMORY_METADATA_COLUMNS) {
+					const value = row[column];
+					if (value !== null && value !== undefined) metadata[column] = value;
+				}
+				const parsedMetadata = parseJsonColumn(row.metadata_json, z.json());
+				if (parsedMetadata !== undefined) metadata.metadata = parsedMetadata;
+				return {
+					...fields,
+					title: title(store, row.memory_type),
+					text: row.content,
+					preview: preview(row.content),
+					length: row.content.length,
+					createdAt: parseTimestamp(row.timestamp ?? row.created_at),
+					updatedAt: null,
+					tags: [...baseTags(row), ...annotations],
+					metadata,
+				};
+			}),
+		maxWaitMs,
+	);
 }
 
 /**
- * Forget one working-memory row and its derived artifacts in one transaction — facts extracted from
- * it, annotations, embeddings, memoria projections, episodic gists and graph edges — mirroring
+ * Forget one working-memory row and its derived artifacts in one transaction (facts extracted from
+ * it, annotations, embeddings, memoria projections, episodic gists and graph edges), mirroring
  * mnemopi's `forgetWorking` + `purgeWorkingMemoryArtifacts`. FTS rows go through the table's triggers.
  */
-export function deleteMnemopiEntry(path: string, ref: EntryRef): void {
+export async function deleteMnemopiEntry(path: string, ref: EntryRef, maxWaitMs = MAX_BUSY_WAIT_MS): Promise<void> {
 	if (ref.kind !== "working") {
 		throw new Error(`mnemopi ${ref.kind} rows have no forget path in omp and are read-only`);
 	}
 	const id = ref.item;
-	withDb(new DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS }), db => {
-		db.exec("BEGIN IMMEDIATE");
-		try {
-			const { changes } = db.prepare("DELETE FROM working_memory WHERE id = ?").run(id);
-			if (Number(changes) === 0) throw new Error("Memory not found");
-			const tables = tableNames(db);
-			const graphRefs = [id, `gist_${id}`];
-			if (tables.has("facts")) {
-				const factIds = z.array(z.object({ fact_id: z.string() })).parse(
-					db.prepare("SELECT fact_id FROM facts WHERE source_msg_id = ?").all(id),
-				);
-				graphRefs.push(...factIds.map(row => row.fact_id));
-				db.prepare("DELETE FROM facts WHERE source_msg_id = ?").run(id);
-			}
-			if (tables.has("annotations")) db.prepare("DELETE FROM annotations WHERE memory_id = ?").run(id);
-			if (tables.has("memory_embeddings")) db.prepare("DELETE FROM memory_embeddings WHERE memory_id = ?").run(id);
-			for (const table of MEMORIA_SOURCE_TABLES) {
-				if (tables.has(table)) db.prepare(`DELETE FROM ${table} WHERE source_memory_id = ?`).run(id);
-			}
-			if (tables.has("gists")) db.prepare("DELETE FROM gists WHERE memory_id = ?").run(id);
-			if (tables.has("graph_edges")) {
-				const placeholders = graphRefs.map(() => "?").join(", ");
-				db.prepare(`DELETE FROM graph_edges WHERE source IN (${placeholders}) OR target IN (${placeholders})`).run(
-					...graphRefs,
-					...graphRefs,
-				);
-			}
-			db.exec("COMMIT");
-		} catch (error) {
-			db.exec("ROLLBACK");
-			throw error;
-		}
-	});
+	await withBusyRetry(
+		() =>
+			withDb(new DatabaseSync(path, { timeout: BUSY_TIMEOUT_MS }), db => {
+				db.exec("BEGIN IMMEDIATE");
+				try {
+					const { changes } = db.prepare("DELETE FROM working_memory WHERE id = ?").run(id);
+					if (Number(changes) === 0) throw new Error("Memory not found");
+					const tables = tableNames(db);
+					const graphRefs = [id, `gist_${id}`];
+					if (tables.has("facts")) {
+						const factIds = z.array(z.object({ fact_id: z.string() })).parse(
+							db.prepare("SELECT fact_id FROM facts WHERE source_msg_id = ?").all(id),
+						);
+						graphRefs.push(...factIds.map(row => row.fact_id));
+						db.prepare("DELETE FROM facts WHERE source_msg_id = ?").run(id);
+					}
+					if (tables.has("annotations")) db.prepare("DELETE FROM annotations WHERE memory_id = ?").run(id);
+					if (tables.has("memory_embeddings")) db.prepare("DELETE FROM memory_embeddings WHERE memory_id = ?").run(id);
+					for (const table of MEMORIA_SOURCE_TABLES) {
+						if (tables.has(table)) db.prepare(`DELETE FROM ${table} WHERE source_memory_id = ?`).run(id);
+					}
+					if (tables.has("gists")) db.prepare("DELETE FROM gists WHERE memory_id = ?").run(id);
+					if (tables.has("graph_edges")) {
+						const placeholders = graphRefs.map(() => "?").join(", ");
+						db.prepare(`DELETE FROM graph_edges WHERE source IN (${placeholders}) OR target IN (${placeholders})`).run(
+							...graphRefs,
+							...graphRefs,
+						);
+					}
+					db.exec("COMMIT");
+				} catch (error) {
+					try {
+						db.exec("ROLLBACK");
+					} catch {
+						// Ignore rollback errors if SQLite already ended the transaction.
+					}
+					throw error;
+				}
+			}),
+		maxWaitMs,
+	);
 }
 
 interface BankSummary {
@@ -364,33 +442,35 @@ const CwdRow = z.object({ cwd: z.string().nullable() });
 const BankStatsRow = z.object({ total: z.number(), latest: z.number().nullable() });
 const JULIAN_UNIX_EPOCH = 2440587.5;
 
-function summarizeBank(path: string): BankSummary {
-	return withDb(openReadOnly(path), db => {
-		const tables = tableNames(db);
-		const selects = storeSelects(tables);
-		if (selects.length === 0) return { entryCount: 0, updatedAt: null, cwds: [] };
-		const union = selects.join(" UNION ALL ");
-		const stats = BankStatsRow.parse(
-			db
-				.prepare(`SELECT COUNT(*) AS total, MAX(julianday(ts)) AS latest FROM (${union})`)
-				.get(...selects.map(() => "%")),
-		);
-		const cwdSelects = ["working_memory", "episodic_memory"]
-			.filter(table => tables.has(table))
-			.map(table => `SELECT json_extract(metadata_json, '$.cwd') AS cwd FROM ${table}`);
-		const cwds =
-			cwdSelects.length === 0
-				? []
-				: z
-						.array(CwdRow)
-						.parse(db.prepare(`SELECT DISTINCT cwd FROM (${cwdSelects.join(" UNION ALL ")})`).all())
-						.map(row => row.cwd);
-		return {
-			entryCount: stats.total,
-			updatedAt: stats.latest === null ? null : Math.round((stats.latest - JULIAN_UNIX_EPOCH) * 86_400_000),
-			cwds: cwds.includes(null) ? [] : cwds.filter(cwd => cwd !== null),
-		};
-	});
+function summarizeBank(path: string): Promise<BankSummary> {
+	return withBusyRetry(() =>
+		withDb(openReadOnly(path), db => {
+			const tables = tableNames(db);
+			const tsSelects = (["working_memory", "episodic_memory", "facts"] as const)
+				.filter(table => tables.has(table))
+				.map(table => `SELECT COALESCE(timestamp, created_at) AS ts FROM ${table}`);
+			if (tsSelects.length === 0) return { entryCount: 0, updatedAt: null, cwds: [] };
+			const union = tsSelects.join(" UNION ALL ");
+			const stats = BankStatsRow.parse(
+				db.prepare(`SELECT COUNT(*) AS total, MAX(julianday(ts)) AS latest FROM (${union})`).get(),
+			);
+			const cwdSelects = ["working_memory", "episodic_memory"]
+				.filter(table => tables.has(table))
+				.map(table => `SELECT json_extract(metadata_json, '$.cwd') AS cwd FROM ${table}`);
+			const cwds =
+				cwdSelects.length === 0
+					? []
+					: z
+							.array(CwdRow)
+							.parse(db.prepare(`SELECT DISTINCT cwd FROM (${cwdSelects.join(" UNION ALL ")})`).all())
+							.map(row => row.cwd);
+			return {
+				entryCount: stats.total,
+				updatedAt: stats.latest === null ? null : Math.round((stats.latest - JULIAN_UNIX_EPOCH) * 86_400_000),
+				cwds: cwds.includes(null) ? [] : cwds.filter(cwd => cwd !== null),
+			};
+		}),
+	);
 }
 
 export interface MnemopiScopeOptions {
@@ -417,7 +497,7 @@ export async function mnemopiScopes(options: MnemopiScopeOptions): Promise<Memor
 	const scopes: MemoryScope[] = [];
 	for (const key of keys) {
 		const path = mnemopiBankPath(dbPath, key);
-		const summary = summarizeBank(path);
+		const summary = await summarizeBank(path);
 		const global = key === MNEMOPI_SHARED_KEY;
 		// A bank belongs to a project when its name is that project's derived bank, or when every row
 		// was retained from the same cwd (banks from older, differently derived bank names).

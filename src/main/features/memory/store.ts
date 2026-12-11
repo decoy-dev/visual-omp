@@ -136,5 +136,5 @@ export async function deleteEntry(ctx: MemoryContext, id: string): Promise<void>
 	if (ref.backend === "sharpshooter") return deleteSharpshooterEntry(sharpshooterRoot(ctx), ref);
 	const path = scopePath(ctx, ref);
 	if (!(await pathExists(path))) throw new Error("Memory bank not found");
-	deleteMnemopiEntry(path, ref);
+	await deleteMnemopiEntry(path, ref);
 }

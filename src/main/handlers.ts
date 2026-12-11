@@ -10,7 +10,7 @@ import fileLabels from "../shared/i18n/en/fileActions.json";
 import { registerAttention } from "./attention";
 import { listDir, pathExists, projectFiles, usableDirectory } from "./files";
 import { handle, handleWithEvent } from "./ipc";
-import { getHost, listHosts, startHost, stopHost } from "./omp/host";
+import { getHost, listHosts, setHostsVisible, startHost, stopHost } from "./omp/host";
 import { ompStatus } from "./omp/locate";
 import { findSessionFile, listProjects, listSessions, readPlanFile, readSessionFile, recentSessions, sessionsSnapshot } from "./omp/sessions";
 import { sessionOwnership } from "./omp/elsewhere";
@@ -72,11 +72,26 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 		const error = await shell.openPath(folder);
 		if (error) throw new Error("The logs folder could not be opened.");
 	});
-	const visibility = new WeakMap<Electron.WebContents, "hidden" | "visible">();
+	const visibility = new Map<Electron.WebContents, "hidden" | "visible">();
+	const syncHostsVisibility = () => {
+		if (visibility.size === 0) {
+			const anyOpenVisible = BrowserWindow.getAllWindows().some(win => !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+			setHostsVisible(anyOpenVisible);
+			return;
+		}
+		setHostsVisible([...visibility.values()].some(value => value === "visible"));
+	};
 	handleWithEvent("app:visibility", (event, state) => {
 		if (state !== "hidden" && state !== "visible") return;
 		if (visibility.get(event.sender) === state) return;
+		if (!visibility.has(event.sender)) {
+			event.sender.once("destroyed", () => {
+				visibility.delete(event.sender);
+				syncHostsVisibility();
+			});
+		}
 		visibility.set(event.sender, state);
+		syncHostsVisibility();
 		const window = BrowserWindow.fromWebContents(event.sender);
 		if (window) writeDiagnostic({ event: "renderer-visibility", windowId: window.id, state });
 	});

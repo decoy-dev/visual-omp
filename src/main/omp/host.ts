@@ -18,7 +18,7 @@ import { Terminal } from "@xterm/headless";
 import { type IPty, spawn } from "node-pty";
 import { stringify } from "yaml";
 import { z } from "zod";
-import type { HostStartOptions, HostState, HostStopMode, PromptSubmissionFailure, TuiFocus } from "@shared/ipc";
+import type { HostNotice, HostStartOptions, HostState, HostStopMode, PromptSubmissionFailure, TuiFocus } from "@shared/ipc";
 import { TSP_CLASSIC_ACTION_UNAVAILABLE, type TspEditorRestore, type TspHostSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { composer, openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
@@ -78,6 +78,7 @@ const LINK_RETRY_LIMIT = 40;
 const LINK_RETRY_SLOW_MS = 2_000;
 const LINK_RETRY_MAX_MS = 30_000;
 const FOCUS_POLL_MS = 500;
+const FOCUS_POLL_HIDDEN_MS = 10_000;
 const TSP_NEGOTIATION_MS = 10_000;
 /** One screen refresh: frame publishes within this window reach the renderer as one patch. */
 const TSP_PUBLISH_MS = 16;
@@ -142,6 +143,9 @@ export class SessionHost {
 	#spawnedAt = 0;
 	#runStartedAt = 0;
 	#focusTimer: NodeJS.Timeout | null = null;
+	#visible = true;
+	/** Positive-only cache of the exact `location.sessionFile` confirmed to exist; never caches ENOENT. */
+	#verifiedSessionFile: string | null = null;
 	#exited: Promise<void>;
 	#markExited: () => void;
 	#lastExitReason: string | null = null;
@@ -389,8 +393,8 @@ export class SessionHost {
 			this.#pty.onExit(({ exitCode, signal }) => void this.#onExit(exitCode, signal));
 			if (this.#tsp) this.#armTspHandshake(TSP_NEGOTIATION_MS, false);
 			this.#update({ phase: "connecting", pid: this.#pty.pid });
-			this.#focusTimer = setInterval(() => void this.#pollFocus(), FOCUS_POLL_MS);
-			this.#focusTimer.unref();
+			this.#visible = hostsVisible;
+			this.#armFocusTimer();
 		} catch (error) {
 			this.#update({ phase: "exited", error: error instanceof Error ? error.message : String(error) });
 			await this.#cleanup();
@@ -1435,9 +1439,38 @@ export class SessionHost {
 		return this.#serializer.serialize();
 	}
 
+	/** Drop the positive-only `stat(sessionFile)` cache after a deletion or rename event. */
+	invalidateVerifiedSessionFile(): void {
+		this.#verifiedSessionFile = null;
+	}
+
+	/** Adjust focus-poll cadence for window visibility, flushing immediately on show/focus. */
+	setVisible(visible: boolean): void {
+		if (this.#visible === visible) return;
+		this.#visible = visible;
+		if (this.#ended || this.#closing || !this.#pty || this.state.phase === "exited") return;
+		this.#armFocusTimer();
+		if (visible) void this.#pollFocus();
+	}
+
+	#armFocusTimer(): void {
+		clearInterval(this.#focusTimer ?? undefined);
+		this.#focusTimer = null;
+		if (this.#ended || this.#closing || !this.#pty || this.state.phase === "exited") return;
+		const intervalMs = this.#visible ? FOCUS_POLL_MS : FOCUS_POLL_HIDDEN_MS;
+		this.#focusTimer = setInterval(() => void this.#pollFocus(), intervalMs);
+		this.#focusTimer.unref();
+	}
+
 	/** Closing cancels application input immediately. Only an explicit native decision can force-stop omp. */
 	stop(mode: HostStopMode = "normal"): Promise<void> {
+		const wasHidden = !this.#visible;
 		this.#closing = true;
+		clearInterval(this.#focusTimer ?? undefined);
+		this.#focusTimer = null;
+		if (wasHidden && !this.#ended && this.#pty && this.state.phase !== "exited") {
+			void this.#pollFocus();
+		}
 		this.#stopWithoutEditor ||= mode === "editor-recovery";
 		if (this.#tsp) {
 			this.#tspShutdownScope ??= { generation: this.state.generation, epoch: this.#tsp.snapshot().epoch };
@@ -1703,6 +1736,7 @@ export class SessionHost {
 		this.#tspRoomRecovery = identity?.sessionId && identity.sessionId === this.state.sessionId && semantic?.lifecycle === "live"
 			? { ...identity, sessionId: identity.sessionId, epoch: semantic.epoch } : null;
 		this.#roomId = null;
+		this.#verifiedSessionFile = null;
 		this.#linkRetryAbort?.abort();
 		writeDiagnostic({ event: "collab-room", chatId: this.id, state: "closed", attempts: this.#linkAttempts });
 		this.#captureStartupNotices = true;
@@ -1733,8 +1767,25 @@ export class SessionHost {
 			const location = this.#nativeBridge?.snapshot.location;
 			if (location) {
 				// omp allocates a path before its first durable write. Empty launches must not become
-				// restorable tabs merely because the extension knows that future filename.
-				const sessionFile = location.sessionFile && await stat(location.sessionFile).then(info => info.isFile(), () => false) ? location.sessionFile : null;
+				// restorable tabs merely because the extension knows that future filename. Cache only
+				// positive exists checks per exact path so unwritten paths always re-stat until written.
+				if (location.sessionId !== this.state.sessionId) this.#verifiedSessionFile = null;
+				let sessionFile: string | null = null;
+				if (location.sessionFile) {
+					if (this.#verifiedSessionFile === location.sessionFile) {
+						sessionFile = location.sessionFile;
+					} else {
+						this.#verifiedSessionFile = null;
+						const exists = await stat(location.sessionFile).then(info => info.isFile(), () => false);
+						if (this.#ended || this.state.generation !== generation) return;
+						if (exists) {
+							this.#verifiedSessionFile = location.sessionFile;
+							sessionFile = location.sessionFile;
+						}
+					}
+				} else {
+					this.#verifiedSessionFile = null;
+				}
 				if (this.#ended || this.state.generation !== generation) return;
 				const latestLocation = this.#nativeBridge?.snapshot.location;
 				const locationUnchanged = latestLocation?.cwd === location.cwd
@@ -1775,7 +1826,7 @@ export class SessionHost {
 				// A locked or temporarily unreadable store leaves the last successful journal visible.
 				if (recaps !== null) {
 					const notices = [...startup, ...recaps];
-					if (JSON.stringify(notices) !== JSON.stringify(this.state.notices)) this.#update({ notices });
+					if (!noticesEqual(this.state.notices, notices)) this.#update({ notices });
 				}
 			}
 		} catch (error) {
@@ -1901,6 +1952,7 @@ export class SessionHost {
 		this.#tspPublishTimer = null;
 		clearInterval(this.#focusTimer ?? undefined);
 		this.#focusTimer = null;
+		this.#verifiedSessionFile = null;
 		this.#btwHistory?.close();
 		if (this.#tsp) nativeTheme.removeListener("updated", this.#tspAppearanceChanged);
 		this.#debug?.close();
@@ -1925,12 +1977,15 @@ export class SessionHost {
 		}
 		if (patch.phase === "exited" || patch.phase === "restarting" || patch.generation !== undefined && patch.generation !== previousGeneration
 			|| patch.sessionId !== undefined && patch.sessionId !== this.state.sessionId) {
+			this.#verifiedSessionFile = null;
 			for (const id of this.#promptSubmissions.keys()) this.#nativeBridge?.forgetPrompt(id);
 			this.#promptSubmissions.clear();
 			this.#classicStagedDraft = null;
 			this.#classicStagedImages = 0;
 			this.#classicImageSymbol = undefined;
 			patch.promptFailures = [];
+		} else if (patch.sessionFile !== undefined && patch.sessionFile !== this.#verifiedSessionFile) {
+			this.#verifiedSessionFile = null;
 		}
 		if (this.#tsp && patch.phase === "restarting") this.#tspSurfaceGenerations.clear();
 		if (this.#tsp && patch.generation !== undefined && patch.generation !== previousGeneration) {
@@ -1945,6 +2000,16 @@ export class SessionHost {
 	}
 }
 
+function noticesEqual(a: readonly HostNotice[] | undefined, b: readonly HostNotice[]): boolean {
+	if (!a || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const left = a[i]!;
+		const right = b[i]!;
+		if (left.id !== right.id || left.kind !== right.kind || left.text !== right.text || left.timestamp !== right.timestamp) return false;
+	}
+	return true;
+}
+
 let compactionStore: ChatCompactionStore | null = null;
 /** Per-chat compaction points in the app's profile, shared by every chat. */
 function chatCompactionStore(): ChatCompactionStore {
@@ -1955,6 +2020,14 @@ function chatCompactionStore(): ChatCompactionStore {
 const hosts = new Map<string, SessionHost>();
 const hostStateListeners = new Set<(state: HostState) => void>();
 const resyncListeners = new Set<(hostId: string) => void>();
+let hostsVisible = true;
+
+/** Adjust focus polling across all running hosts when the app window hides or becomes visible. */
+export function setHostsVisible(visible: boolean): void {
+	if (hostsVisible === visible) return;
+	hostsVisible = visible;
+	for (const host of hosts.values()) host.setVisible(visible);
+}
 
 /** Hears each chat whose window connection was dropped for falling behind and has to resync. */
 export function onCollabResync(listener: (hostId: string) => void): () => void {
@@ -1979,8 +2052,12 @@ export function onHostState(listener: (state: HostState) => void): () => void {
 }
 
 // A new chat's session file appears after omp writes its first entry; keep host state current.
-onSessionsChanged(() => {
-	for (const host of hosts.values()) void host.refreshSessionFile();
+// Directory rename/delete events also invalidate the positive-only stat(sessionFile) cache.
+onSessionsChanged(info => {
+	for (const host of hosts.values()) {
+		if (info?.hasRename) host.invalidateVerifiedSessionFile();
+		void host.refreshSessionFile();
+	}
 });
 
 export async function startHost(options: HostStartOptions): Promise<HostState> {

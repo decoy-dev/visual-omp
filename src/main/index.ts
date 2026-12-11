@@ -11,7 +11,7 @@ import { stopShellVisualizations } from "./features/shell-visualization";
 import { attachWindowHealth } from "./features/window-health";
 import { broadcast } from "./ipc";
 import { buildMenu } from "./menu";
-import { listHosts, stopAllHosts } from "./omp/host";
+import { listHosts, setHostsVisible, stopAllHosts } from "./omp/host";
 import { followSessions } from "./omp/follow";
 import { stopWatchingSessions, watchSessions } from "./omp/sessions";
 import { stopSavedSessionHandoffs } from "./omp/session-handoff";
@@ -139,6 +139,11 @@ function createWindow(): void {
 		askOnLoad = false;
 		broadcast("app:quitRequested", { reason: "quit" });
 	});
+	mainWindow.on("show", () => setHostsVisible(true));
+	mainWindow.on("focus", () => setHostsVisible(true));
+	mainWindow.on("restore", () => setHostsVisible(true));
+	mainWindow.on("hide", () => setHostsVisible(false));
+	mainWindow.on("minimize", () => setHostsVisible(false));
 	mainWindow.on("close", event => {
 		if (quitApproved || process.platform === "darwin") return;
 		event.preventDefault();
@@ -146,6 +151,7 @@ function createWindow(): void {
 	});
 	mainWindow.on("closed", () => {
 		mainWindow = null;
+		setHostsVisible(false);
 		// A window reopened to ask that closes before it loaded asks nothing; the next quit reopens it again.
 		askOnLoad = false;
 		followSessions([]);

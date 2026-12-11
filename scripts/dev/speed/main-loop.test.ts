@@ -101,18 +101,20 @@ describe('main-loop-probes.ts', () => {
 
       const recaps = report.probes.recaps!;
       expect(recaps.coldPoll.validNoticeCount).toBe(recaps.fixture.activeTabCount);
+      expect(recaps.singleTickActiveTabs.sqliteOpens).toBe(0);
       expect(recaps.steadyBurstPoll.calls).toBe(15);
-      expect(recaps.steadyBurstPoll.sqliteOpens).toBe(15);
+      expect(recaps.steadyBurstPoll.sqliteOpens).toBe(0);
       expect(recaps.walAppendRefresh.observedUpdatedRecap).toBe(true);
 
       const mnemopi = report.probes.mnemopi!;
       expect(mnemopi.emptyQuery.totalRows).toBe(250);
-      expect(mnemopi.emptyQuery.usesLikeWildcard).toBe(true);
+      expect(mnemopi.emptyQuery.usesLikeWildcard).toBe(false);
       expect(mnemopi.filteredQuery.totalRows).toBe(mnemopi.fixture.needleRows);
       expect(mnemopi.scopesScan.bankCount).toBe(2);
+      expect(mnemopi.scopesScan.usesLikeWildcard).toBe(false);
       expect(mnemopi.lockContention.skipped).toBe(false);
-      expect(mnemopi.lockContention.readUnderExclusiveLock?.blockedMainLoop).toBe(true);
-      expect(mnemopi.lockContention.writeUnderImmediateLock?.blockedMainLoop).toBe(true);
+      expect(mnemopi.lockContention.readUnderExclusiveLock?.blockedMainLoop).toBe(false);
+      expect(mnemopi.lockContention.writeUnderImmediateLock?.blockedMainLoop).toBe(false);
 
       const coldStart = report.probes.coldStart!;
       if (process.platform === 'win32') {
@@ -161,7 +163,7 @@ describe('main-loop-probes.ts', () => {
       expect(parsed.schemaVersion).toBe(1);
       expect(parsed.scale).toBe('quick');
       expect(parsed.errors).toEqual([]);
-      expect(parsed.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(15);
+      expect(parsed.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(0);
       expect(await listMainProbeTempDirs(isolatedTmp)).toEqual([]);
     } finally {
       await rm(isolatedTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -329,9 +331,9 @@ describe('main-loop-probes.ts', () => {
 
       for (const report of [reportA, reportB]) {
         expect(report.errors).toEqual([]);
-        expect(report.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(15);
+        expect(report.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(0);
         expect(report.probes.sessions?.coldScan.fsCounts.readdir).toBe(4);
-        expect(report.probes.mnemopi?.lockContention.readUnderExclusiveLock?.blockedMainLoop).toBe(true);
+        expect(report.probes.mnemopi?.lockContention.readUnderExclusiveLock?.blockedMainLoop).toBe(false);
       }
 
       expect(await listMainProbeTempDirs(dirA)).toEqual([]);

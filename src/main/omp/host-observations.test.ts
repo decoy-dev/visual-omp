@@ -1,13 +1,43 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type * as SqliteModule from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { crashedWithoutExit, parseProgramStatus, readSessionRecaps, startupModelWarning, startupModelWarnings, worktreeConfirmation } from "./host-observations";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sqliteSpies = vi.hoisted(() => ({ opens: [] as string[] }));
+vi.mock("node:sqlite", async importOriginal => {
+	const actual = await importOriginal<typeof SqliteModule>();
+	class TrackedDatabaseSync extends actual.DatabaseSync {
+		constructor(location: string, options?: SqliteModule.DatabaseSyncOptions) {
+			if (options !== undefined) super(location, options);
+			else super(location);
+			if (options?.readOnly) sqliteSpies.opens.push(String(location));
+		}
+	}
+	return { ...actual, DatabaseSync: TrackedDatabaseSync };
+});
+
+import {
+	clearSessionRecapsCache,
+	crashedWithoutExit,
+	parseProgramStatus,
+	readSessionRecaps,
+	startupModelWarning,
+	startupModelWarnings,
+	worktreeConfirmation,
+} from "./host-observations";
 
 let root: string;
-beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "vomp-host-observations-")); });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+beforeEach(async () => {
+	clearSessionRecapsCache();
+	sqliteSpies.opens.length = 0;
+	root = await mkdtemp(join(tmpdir(), "vomp-host-observations-"));
+});
+afterEach(async () => {
+	clearSessionRecapsCache();
+	await rm(root, { recursive: true, force: true });
+});
 
 describe("OSC 7501", () => {
 	it("reads root blocked and error messages as UTF-8", () => {
@@ -57,6 +87,58 @@ it("reads only this session's latest recap without modifying its database", () =
 	db.close();
 	expect(readSessionRecaps(file, "s")).toEqual([{ id: "recap:s:2", kind: "recap", text: "Continue with the next change.", timestamp: 20000 }]);
 	expect(readSessionRecaps(join(root, "missing"), "s")).toBeNull();
+});
+
+describe("readSessionRecaps signature cache (A-11)", () => {
+	it("skips SQLite opens on missing files and repeated idle polls, and refreshes immediately on WAL appends", () => {
+		const missing = join(root, "missing-history.db");
+		sqliteSpies.opens.length = 0;
+		expect(readSessionRecaps(missing, "s1")).toBeNull();
+		expect(readSessionRecaps(missing, "s1")).toBeNull();
+		expect(sqliteSpies.opens).toHaveLength(0);
+
+		const file = join(root, "history.db");
+		const seed = new DatabaseSync(file);
+		seed.exec(`
+			PRAGMA journal_mode = WAL;
+			CREATE TABLE session_recaps(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, recap TEXT, created_at INTEGER);
+			INSERT INTO session_recaps (session_id, recap, created_at) VALUES ('s1', 'Recap v1', 100);
+			INSERT INTO session_recaps (session_id, recap, created_at) VALUES ('s2', 'Other v1', 101);
+		`);
+		seed.close();
+
+		sqliteSpies.opens.length = 0;
+		expect(readSessionRecaps(file, "s1")).toEqual([{ id: "recap:s1:1", kind: "recap", text: "Recap v1", timestamp: 100_000 }]);
+		expect(readSessionRecaps(file, "s2")).toEqual([{ id: "recap:s2:2", kind: "recap", text: "Other v1", timestamp: 101_000 }]);
+		expect(sqliteSpies.opens).toHaveLength(2);
+
+		// Steady-state polling across both sessions must perform 0 SQLite opens.
+		sqliteSpies.opens.length = 0;
+		for (let i = 0; i < 10; i++) {
+			expect(readSessionRecaps(file, "s1")?.[0]?.text).toBe("Recap v1");
+			expect(readSessionRecaps(file, "s2")?.[0]?.text).toBe("Other v1");
+		}
+		expect(sqliteSpies.opens).toHaveLength(0);
+
+		// Uncheckpointed WAL write while writer keeps the handle open must invalidate immediately.
+		const writer = new DatabaseSync(file);
+		try {
+			writer.exec("PRAGMA wal_autocheckpoint = 0;");
+			writer.prepare("INSERT INTO session_recaps (session_id, recap, created_at) VALUES (?, ?, ?)").run("s1", "Recap WAL v2", 200);
+			sqliteSpies.opens.length = 0;
+			expect(readSessionRecaps(file, "s1")).toEqual([{ id: "recap:s1:3", kind: "recap", text: "Recap WAL v2", timestamp: 200_000 }]);
+			expect(sqliteSpies.opens).toHaveLength(1);
+
+			// Subsequent idle polls while WAL stays open and unchanged must again do 0 SQLite opens.
+			sqliteSpies.opens.length = 0;
+			for (let i = 0; i < 5; i++) {
+				expect(readSessionRecaps(file, "s1")?.[0]?.text).toBe("Recap WAL v2");
+			}
+			expect(sqliteSpies.opens).toHaveLength(0);
+		} finally {
+			writer.close();
+		}
+	});
 });
 
 it("captures startup substitutions, excluding arbitrary text and drafts", () => {

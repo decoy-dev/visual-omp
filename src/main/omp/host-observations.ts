@@ -1,7 +1,110 @@
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { HostNotice, ProgramStatus } from "@shared/ipc";
+
+const MAX_RECAP_CACHE_DBS = 32;
+const MAX_RECAP_CACHE_SESSIONS = 256;
+
+interface RecapDbCache {
+	signature: string;
+	bySession: Map<string, readonly HostNotice[]>;
+}
+
+const recapCache = new Map<string, RecapDbCache>();
+
+/** Clear the shared recap cache across all history.db paths. */
+export function clearSessionRecapsCache(): void {
+	recapCache.clear();
+}
+
+function statSignature(path: string): { key: string; exists: boolean; failed: boolean } {
+	try {
+		const info = statSync(path);
+		return { key: `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`, exists: true, failed: false };
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			return { key: "missing", exists: false, failed: false };
+		}
+		return { key: "err", exists: false, failed: true };
+	}
+}
+
+/**
+ * Read a short fixed header slice plus live `fstatSync` size. On Windows NTFS, `statSync` metadata
+ * on an open `history.db-wal` handle can lag behind writes; reading `fstatSync` size and the live
+ * WAL/SHM headers observes committed WAL frames immediately.
+ */
+function readHeaderStamp(path: string, offset: number, length: number): { size: number; hex: string } | "missing" | null {
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, "r");
+		const size = fstatSync(fd).size;
+		const buffer = Buffer.alloc(length);
+		const bytesRead = readSync(fd, buffer, 0, length, offset);
+		return { size, hex: buffer.subarray(0, bytesRead).toString("hex") };
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+		return null;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Ignore close failure after read.
+			}
+		}
+	}
+}
+
+/** Combined change signature for `history.db`, `history.db-wal`, and `history.db-shm`. */
+function recapDbSignature(file: string): { kind: "missing" } | { kind: "bypass" } | { kind: "ready"; signature: string } {
+	const dbStat = statSignature(file);
+	if (dbStat.failed) return { kind: "bypass" };
+	if (!dbStat.exists) return { kind: "missing" };
+
+	const walPath = `${file}-wal`;
+	const walStat = statSignature(walPath);
+	if (walStat.failed) return { kind: "bypass" };
+
+	// SQLite file change counter (bytes 24..27) and page count / header metadata (bytes 28..39).
+	const dbHeader = readHeaderStamp(file, 24, 16);
+	if (dbHeader === null || dbHeader === "missing") return { kind: "bypass" };
+	const dbStamp = `${dbHeader.size}:${dbHeader.hex}`;
+
+	if (walStat.exists) {
+		const walHeader = readHeaderStamp(walPath, 0, 32);
+		const shmHeader = readHeaderStamp(`${file}-shm`, 0, 48);
+		if (walHeader === null || shmHeader === null) return { kind: "bypass" };
+		const shmHasFrames = shmHeader !== "missing" && shmHeader.hex.length >= 40 && shmHeader.hex.slice(32, 40) !== "00000000";
+		// Opening a WAL-mode DB read-only creates an empty 0-byte -wal file with zero frames; match the absent-WAL key.
+		if ((walHeader === "missing" || walHeader.size === 0) && !shmHasFrames) {
+			return { kind: "ready", signature: `${dbStat.key}|${dbStamp}|empty` };
+		}
+		const walStamp = walHeader === "missing" ? "missing" : `${walHeader.size}:${walHeader.hex}`;
+		const shmStamp = shmHeader === "missing" ? "missing" : `${shmHeader.size}:${shmHeader.hex}`;
+		return { kind: "ready", signature: `${dbStat.key}|${dbStamp}|${walStat.key}|${walStamp}|${shmStamp}` };
+	}
+
+	return { kind: "ready", signature: `${dbStat.key}|${dbStamp}|empty` };
+}
+
+function storeCachedRecaps(file: string, signature: string, sessionId: string, notices: readonly HostNotice[]): void {
+	let entry = recapCache.get(file);
+	if (!entry || entry.signature !== signature) {
+		if (!entry && recapCache.size >= MAX_RECAP_CACHE_DBS) {
+			const oldestDb = recapCache.keys().next().value;
+			if (oldestDb !== undefined) recapCache.delete(oldestDb);
+		}
+		entry = { signature, bySession: new Map() };
+		recapCache.set(file, entry);
+	}
+	if (entry.bySession.size >= MAX_RECAP_CACHE_SESSIONS && !entry.bySession.has(sessionId)) {
+		const oldestSession = entry.bySession.keys().next().value;
+		if (oldestSession !== undefined) entry.bySession.delete(oldestSession);
+	}
+	entry.bySession.set(sessionId, notices);
+}
 
 /** OSC 7501 replaces the root record. Ignore child records and foreign applications. */
 export function parseProgramStatus(body: string): ProgramStatus | null | undefined {
@@ -56,18 +159,40 @@ export async function crashedWithoutExit(file: string | null, spawnedAt: number)
 
 /**
  * The chat's latest recap. omp journals every idle recap outside JSONL; visual-omp shows only the newest one, so
- * older journal rows stay in the journal. Opens omp's store read-only, without migrations.
+ * older journal rows stay in the journal. Opens omp's store read-only, without migrations, gated on a shared
+ * change signature covering both `history.db` and `history.db-wal`.
  */
 export function readSessionRecaps(file: string, sessionId: string): HostNotice[] | null {
+	const probe = recapDbSignature(file);
+	if (probe.kind === "missing") {
+		recapCache.delete(file);
+		return null;
+	}
+	if (probe.kind === "ready") {
+		const cached = recapCache.get(file);
+		if (cached && cached.signature === probe.signature) {
+			const hit = cached.bySession.get(sessionId);
+			if (hit !== undefined) return hit.map(notice => ({ ...notice }));
+		} else if (cached) {
+			cached.signature = probe.signature;
+			cached.bySession.clear();
+		}
+	}
+
 	let db: DatabaseSync | undefined;
 	try {
 		db = new DatabaseSync(file, { readOnly: true, allowExtension: false });
+		let notices: HostNotice[] = [];
 		// Newest first, stopping at the first row that is non-blank by JavaScript's trim, without loading the journal.
 		for (const row of db.prepare("SELECT id, recap, created_at FROM session_recaps WHERE session_id = ? ORDER BY id DESC").iterate(sessionId)) {
 			if (typeof row.id !== "number" || typeof row.recap !== "string" || !row.recap.trim() || typeof row.created_at !== "number") continue;
-			return [{ id: `recap:${sessionId}:${row.id}`, kind: "recap" as const, text: row.recap, timestamp: row.created_at * 1000 }];
+			notices = [{ id: `recap:${sessionId}:${row.id}`, kind: "recap" as const, text: row.recap, timestamp: row.created_at * 1000 }];
+			break;
 		}
-		return [];
+		if (probe.kind === "ready") {
+			storeCachedRecaps(file, probe.signature, sessionId, notices);
+		}
+		return notices.map(notice => ({ ...notice }));
 	} catch { return null; }
 	finally { db?.close(); }
 }
