@@ -53,7 +53,7 @@ export async function rpcRequests(
 	options.signal?.throwIfAborted();
 	let child: ChildProcessWithoutNullStreams;
 	try {
-		child = spawn(bin, ["--mode", "rpc", ...options.flags], { cwd: folder, env: { ...env, NO_COLOR: "1" }, stdio: "pipe" });
+		child = spawn(bin, ["--mode", "rpc", ...options.flags], { cwd: folder, env: { ...env, NO_COLOR: "1" }, stdio: "pipe", windowsHide: true });
 	} catch (error) {
 		throw await ompStartError(error, bin);
 	}
@@ -236,7 +236,7 @@ export class PersistentRpc {
 			await writeFile(overlay, JSON.stringify(OMP_DISCOVERY_ISOLATION), { mode: 0o600 });
 			if (this.#closed) { this.#cleanup(); throw new Error("omp prediction process is closed."); }
 			// Isolation must remain the last overlay, after project and caller-supplied configuration.
-			const child = spawn(bin, ["--mode", "rpc", ...this.flags, ...DRAFT_RPC_FLAGS, "--config", overlay], { cwd: this.folder, env: draftEnvironment(env), stdio: "pipe" });
+			const child = spawn(bin, ["--mode", "rpc", ...this.flags, ...DRAFT_RPC_FLAGS, "--config", overlay], { cwd: this.folder, env: draftEnvironment(env), stdio: "pipe", windowsHide: true });
 			this.#child = child;
 			child.stderr.resume();
 			const failed = (error: Error) => {

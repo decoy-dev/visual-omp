@@ -19,7 +19,7 @@ it("executes CLI export with the located binary, inherited environment, timeout 
 	await expect(runOmp(argv, { cwd: "C:\\project folder", timeoutMs: 180_000 })).resolves.toEqual({ code: 0, stdout: "Exported to: C:\\project folder\\chat.html\r\n", stderr: "" });
 	expect(fake.locate).toHaveBeenCalledWith({ allowUnsupported: undefined });
 	expect(fake.exec).toHaveBeenCalledWith("C:\\Program Files\\Bun\\omp.exe", argv, {
-		cwd: "C:\\project folder", env: { PATH: "user path", HOME: "C:\\Users\\A User", NO_COLOR: "1" }, timeout: 180_000, maxBuffer: 64 * 1024 * 1024,
+		cwd: "C:\\project folder", env: { PATH: "user path", HOME: "C:\\Users\\A User", NO_COLOR: "1" }, timeout: 180_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
 	}, expect.any(Function));
 	expect(fake.exec.mock.calls[0]?.[2]).not.toHaveProperty("shell");
 });

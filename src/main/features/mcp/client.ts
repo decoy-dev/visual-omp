@@ -440,7 +440,7 @@ class StdioTransport implements Transport {
 		const kill = (signal: NodeJS.Signals): void => {
 			try {
 				if (process.platform === "win32") {
-					if (taskkill) execFile(taskkill, ["/pid", String(pid), "/T", "/F"], () => undefined);
+					if (taskkill) execFile(taskkill, ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => undefined);
 					else child.kill(signal);
 				} else process.kill(-pid, signal);
 			} catch {

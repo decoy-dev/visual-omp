@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { compareSemver } from "@shared/semver";
 import { describe, expect, it } from "vitest";
 import type { AppInstallMethod, ReleaseAsset } from "@shared/contracts/updates";
@@ -12,6 +13,7 @@ import {
 	fetchInstaller,
 	hasInstallerSha256,
 	installerAsset,
+	isPathWithin,
 	isScoopGlobal,
 	parseOmpUpdateCheck,
 	plistVersion,
@@ -558,6 +560,59 @@ describe("releaseSummary", () => {
 		const summary = releaseSummary(`${"word ".repeat(60)}end.`);
 		expect(summary?.length).toBeLessThanOrEqual(140);
 		expect(summary?.endsWith("word…")).toBe(true);
+	});
+});
+
+describe("isPathWithin", () => {
+	it("accepts regular files, nested files, and ..* filenames inside POSIX roots", () => {
+		expect(isPathWithin("/tmp/updates/installer.dmg", "/tmp/updates", "linux")).toBe(true);
+		expect(isPathWithin("/tmp/updates/sub/installer.dmg", "/tmp/updates", "linux")).toBe(true);
+		expect(isPathWithin("/tmp/updates/..notes.txt", "/tmp/updates", "linux")).toBe(true);
+		expect(isPathWithin("/tmp/updates/..foo/bar.dmg", "/tmp/updates", "linux")).toBe(true);
+		expect(isPathWithin("/tmp/updates/...", "/tmp/updates", "linux")).toBe(true);
+		expect(isPathWithin("/tmp/updates/sub/../..notes.txt", "/tmp/updates", "linux")).toBe(true);
+	});
+
+	it("rejects root equality, parent escapes, sibling prefix collisions, empty paths, and null bytes on POSIX", () => {
+		expect(isPathWithin("", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/installer.dmg", "", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/escape.dmg", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/..", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/../escape.dmg", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/sub/../../escape.dmg", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates-evil/installer.dmg", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/installer\0.dmg", "/tmp/updates", "linux")).toBe(false);
+		expect(isPathWithin("/tmp/updates/installer.dmg", "/tmp/updates\0", "linux")).toBe(false);
+	});
+
+	it("handles ..* names, case folding, escapes, cross-drive, and UNC paths on Windows", () => {
+		const root = "C:\\Users\\a\\updates";
+		expect(isPathWithin("C:\\Users\\a\\updates\\setup.exe", root, "win32")).toBe(true);
+		expect(isPathWithin("C:\\Users\\a\\updates\\..notes.txt", root, "win32")).toBe(true);
+		expect(isPathWithin("C:\\Users\\a\\updates\\..foo\\setup.exe", root, "win32")).toBe(true);
+		expect(isPathWithin("C:\\Users\\a\\updates\\...", root, "win32")).toBe(true);
+		expect(isPathWithin("C:\\Users\\A\\Updates\\..notes.txt", "c:\\users\\a\\updates", "win32")).toBe(true);
+
+		expect(isPathWithin(root, root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a", root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a\\escape.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a\\updates\\..\\escape.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a\\updates-evil\\setup.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("D:\\updates\\setup.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("\\\\server\\share\\setup.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a\\updates\\setup\0.exe", root, "win32")).toBe(false);
+		expect(isPathWithin("C:\\Users\\a\\updates\\setup.exe", `${root}\0`, "win32")).toBe(false);
+	});
+
+	it("uses the host platform cleanly by default", () => {
+		const root = resolve("staging", "updates");
+		expect(isPathWithin(join(root, "..notes.txt"), root)).toBe(true);
+		expect(isPathWithin(join(root, "..foo", "installer.bin"), root)).toBe(true);
+		expect(isPathWithin(root, root)).toBe(false);
+		expect(isPathWithin(resolve(root, "..", "escape.bin"), root)).toBe(false);
+		expect(isPathWithin(join(root, "installer\0.bin"), root)).toBe(false);
 	});
 });
 

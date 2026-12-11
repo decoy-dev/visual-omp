@@ -12,7 +12,7 @@ export async function runOmp(argv: string[], options: { cwd?: string; timeoutMs?
 		execFile(
 			bin,
 			argv,
-			{ cwd: options.cwd, env: { ...env, NO_COLOR: "1" }, timeout: options.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024 },
+			{ cwd: options.cwd, env: { ...env, NO_COLOR: "1" }, timeout: options.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
 			(error, stdout, stderr) => {
 				const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
 				resolve({ code, stdout, stderr });

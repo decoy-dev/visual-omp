@@ -5,7 +5,7 @@
  * Ownership here is information for the renderer, never permission: a file reported `free`
  * stays followed and read-only until the user asks to continue and the renderer re-checks it.
  */
-import { type FSWatcher, unwatchFile, watch, watchFile } from "node:fs";
+import { type FSWatcher, type StatsListener, unwatchFile, watch, watchFile } from "node:fs";
 import type { FollowState, SessionOwnership } from "@shared/ipc";
 import { broadcast } from "../ipc";
 import { sessionOwnership } from "./elsewhere";
@@ -35,7 +35,7 @@ class Follower {
 	#sent: FollowState | null = null;
 	#freeChecks = 0;
 	#watcher: FSWatcher | null = null;
-	#polling = false;
+	#pollListener: StatsListener | null = null;
 	#timer: NodeJS.Timeout | undefined;
 	#reads: Promise<void> = Promise.resolve();
 	#closed = false;
@@ -81,9 +81,13 @@ class Follower {
 	close(): void {
 		this.#closed = true;
 		clearTimeout(this.#timer);
+		this.#timer = undefined;
 		this.#watcher?.close();
 		this.#watcher = null;
-		if (this.#polling) unwatchFile(this.tail.file);
+		if (this.#pollListener) {
+			unwatchFile(this.tail.file, this.#pollListener);
+			this.#pollListener = null;
+		}
 	}
 
 	#update(patch: Partial<FollowState>): void {
@@ -96,7 +100,7 @@ class Follower {
 	}
 
 	#watch(): void {
-		if (this.#closed || this.#polling) return;
+		if (this.#closed || this.#pollListener) return;
 		try {
 			this.#watcher = watch(this.tail.file, { persistent: false }, event => {
 				// A rename means the path now points at another inode (atomic replace) or nothing: watch again.
@@ -106,8 +110,9 @@ class Follower {
 			this.#watcher.on("error", () => this.#rewatch());
 		} catch {
 			// Missing or unwatchable: poll the path, which also notices the file coming back.
-			this.#polling = true;
-			watchFile(this.tail.file, { interval: POLL_MS, persistent: false }, () => this.#schedule());
+			const listener: StatsListener = () => this.#schedule();
+			this.#pollListener = listener;
+			watchFile(this.tail.file, { interval: POLL_MS, persistent: false }, listener);
 		}
 	}
 

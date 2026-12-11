@@ -72,6 +72,7 @@ it("treats a persistent sidecar with no holder as free without running legacy pr
 	expect((await sessionOwnership([file])).get(file)).toBe("free");
 	expect(mocks.run.mock.calls.map(call => call[0])).toEqual(["/system-tools/lsof"]);
 	expect(mocks.run.mock.calls[0]?.[1]).toContain(join(leases, "source-id.lock"));
+	expect(mocks.run.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000, windowsHide: true });
 });
 
 it("finds an external lease holder even when the session itself has no writable descriptor", async () => {
@@ -164,6 +165,7 @@ it("observes the Windows global mutex without creating or waiting on it", async 
 	expect(script).toContain(`Global\\${leaseMemoryName(join(leases, "source-id.lock"))}`);
 	expect(script).toContain("OpenExisting");
 	expect(script).not.toContain("WaitOne");
+	expect(mocks.run.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000, windowsHide: true });
 });
 
 it.each([

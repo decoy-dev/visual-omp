@@ -8,6 +8,7 @@ import type { ReplyRefs } from "./fileRefs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import { AssistantBlocks, Transcript, TranscriptBody } from "./Transcript";
+import { parseSessionHistory } from "../../state/history";
 import type { SessionController, SessionView } from "../../state/session";
 import { transcriptLayout, unsavedToolsMessage } from "./turns";
 import { ThoughtChoices } from "./thoughtChoices";
@@ -526,5 +527,122 @@ describe("structured user richText (omp 19.4.2+)", () => {
 		cyclicArray.push(cyclicArray);
 		const cyclicArrayHtml = renderUser("fallback", [{ type: "paste", n: 6, content: cyclicArray }]);
 		expect(cyclicArrayHtml).toContain("Paste #6");
+	});
+
+	it("renders a transcript cleanly from mixed valid and hostile malformed JSONL via parseSessionHistory", () => {
+		const raw = [
+			"null",
+			"{invalid-json",
+			JSON.stringify({ type: "session", id: "smoke", cwd: "/repo", timestamp: "2026-01-01T00:00:00Z" }),
+			JSON.stringify({ type: "session", id: 999, cwd: null }),
+			JSON.stringify({ type: "message", id: "u1", parentId: null, message: { role: "user", content: "First valid prompt", richText: "broken" } }),
+			JSON.stringify({ type: "message", id: "b1", parentId: "u1", message: null }),
+			JSON.stringify({ type: "message", id: "b2", parentId: "u1", message: { role: "assistant", content: "NOT_AN_ARRAY" } }),
+			JSON.stringify({ type: "message", id: "b3", parentId: "u1", message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: "nope" }] } }),
+			JSON.stringify({ type: "compaction", id: "b4", parentId: "u1", summary: 12345 }),
+			JSON.stringify({ type: "message", id: "u2", parentId: "b2", message: { role: "user", content: "Second valid prompt" } }),
+			JSON.stringify({ type: "message", id: "a2", parentId: "u2", message: { role: "assistant", content: [{ type: "text", text: "Recovered cleanly" }] } }),
+		].join("\n");
+
+		const history = parseSessionHistory(raw);
+		expect(history.entries.map(entry => entry.id)).toEqual(["u1", "u2", "a2"]);
+		const html = renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "malformed-smoke", projectPath: "/repo" },
+			entries: history.entries,
+			mode: "normal",
+			ready: true,
+			identity: "malformed-smoke",
+		}));
+		expect(html).toContain("First valid prompt");
+		expect(html).toContain("Second valid prompt");
+		expect(html).toContain("Recovered cleanly");
+	});
+
+	it("settles helpers across session_exit, tolerates malformed custom data, and skips custom row wrappers", () => {
+		const raw = [
+			JSON.stringify({ type: "session", id: "custom-smoke", cwd: "/repo", timestamp: "2026-10-01T00:00:00Z" }),
+			JSON.stringify({ type: "message", id: "u1", parentId: null, message: { role: "user", content: "Run helpers", timestamp: 1000 } }),
+			JSON.stringify({
+				type: "message",
+				id: "a1",
+				parentId: "u1",
+				message: {
+					role: "assistant",
+					timestamp: 2000,
+					content: [{ type: "toolCall", id: "k1", name: "task", arguments: { tasks: [{ name: "OldHelper", agent: "astra", task: "Audit." }] } }],
+				},
+			}),
+			JSON.stringify({ type: "custom", id: "ts-valid", parentId: "a1", timestamp: "2026-10-01T00:00:02Z", customType: "tool_execution_start", data: { toolCallId: "k1", startedAt: "2026-10-01T00:00:02Z" } }),
+			JSON.stringify({ type: "custom", id: "ts-null", parentId: "ts-valid", customType: "tool_execution_start", data: null }),
+			JSON.stringify({ type: "custom", id: "ts-num", parentId: "ts-null", customType: "tool_execution_start", data: 123 }),
+			JSON.stringify({
+				type: "message",
+				id: "r1",
+				parentId: "ts-num",
+				message: {
+					role: "toolResult",
+					toolCallId: "k1",
+					toolName: "task",
+					content: [{ type: "text", text: "Started OldHelper" }],
+					details: {
+						results: [],
+						totalDurationMs: 0,
+						progress: [{ index: 0, id: "OldHelper", agent: "astra", status: "pending", task: "Audit.", recentTools: [], recentOutput: [] }],
+						async: { state: "running", jobId: "OldHelper", type: "task" },
+					},
+					timestamp: 3000,
+				},
+			}),
+			JSON.stringify({ type: "custom", id: "exit-1", parentId: "r1", timestamp: "2026-10-01T00:00:05Z", customType: "session_exit", data: { reason: "dispose" } }),
+			JSON.stringify({ type: "custom", id: "bad-num", parentId: "exit-1", customType: 123 }),
+			JSON.stringify({ type: "custom", id: "bad-empty", parentId: "exit-1", customType: "" }),
+			JSON.stringify({
+				type: "message",
+				id: "a2",
+				parentId: "exit-1",
+				message: {
+					role: "assistant",
+					timestamp: 6000,
+					content: [{ type: "toolCall", id: "k2", name: "task", arguments: { tasks: [{ name: "NewHelper", agent: "astra", task: "Verify." }] } }],
+				},
+			}),
+			JSON.stringify({
+				type: "message",
+				id: "r2",
+				parentId: "a2",
+				message: {
+					role: "toolResult",
+					toolCallId: "k2",
+					toolName: "task",
+					content: [{ type: "text", text: "Started NewHelper" }],
+					details: {
+						results: [],
+						totalDurationMs: 0,
+						progress: [{ index: 0, id: "NewHelper", agent: "astra", status: "pending", task: "Verify.", recentTools: [], recentOutput: [] }],
+						async: { state: "running", jobId: "NewHelper", type: "task" },
+					},
+					timestamp: 7000,
+				},
+			}),
+			JSON.stringify({ type: "custom", id: "sched-null", parentId: "r2", customType: "scheduled_prompts", data: null }),
+		].join("\n");
+
+		const history = parseSessionHistory(raw);
+		const html = renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "custom-smoke", projectPath: "/repo" },
+			entries: history.entries,
+			mode: "normal",
+			ready: true,
+			identity: "custom-smoke",
+			helpersMayRun: true,
+		}));
+
+		expect(html).toContain('aria-label="OldHelper, Stopped"');
+		expect(html).toContain('aria-label="NewHelper, Working"');
+		expect(html).not.toContain('data-entry-id="ts-valid"');
+		expect(html).not.toContain('data-entry-id="ts-null"');
+		expect(html).not.toContain('data-entry-id="ts-num"');
+		expect(html).not.toContain('data-entry-id="exit-1"');
+		expect(html).not.toContain('data-entry-id="sched-null"');
 	});
 });

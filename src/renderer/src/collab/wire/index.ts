@@ -175,6 +175,12 @@ export interface MessageEntry extends EntryBase {
 	message: WireMessage;
 }
 
+export interface CustomEntry extends EntryBase {
+	type: "custom";
+	customType: string;
+	data?: unknown;
+}
+
 export interface CustomMessageEntry extends EntryBase {
 	type: "custom_message";
 	customType: string;
@@ -222,6 +228,7 @@ export interface ThinkingLevelChangeEntry extends EntryBase {
 
 export type SessionEntry =
 	| MessageEntry
+	| CustomEntry
 	| CustomMessageEntry
 	| CompactionEntry
 	| BranchSummaryEntry

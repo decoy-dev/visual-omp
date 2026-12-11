@@ -17,10 +17,13 @@ import { markHtmlChange } from "./preview-html-follow";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const VIDEO_BUFFER_SIZE = 64 * 1024;
-// Four requests allow playback, metadata and overlapping seeks; sixteen bound all preview players together.
+// Four requests allow playback, metadata and overlapping seeks; sixteen bound all media players together.
 const VIDEO_REQUESTS_PER_GRANT = 4;
 const VIDEO_REQUESTS_GLOBAL = 16;
 const VIDEO_SLOT_WAIT_MS = 1000;
+// Images and PDFs use an independent bounded pool so paused media players never starve them.
+const ASSET_STREAM_REQUESTS_PER_GRANT = 4;
+const ASSET_STREAM_REQUESTS_GLOBAL = 16;
 /** Phase 1 policy, evaluated per grant so later permissions do not change unrelated subjects. */
 export function previewPolicy(_grant: PreviewPolicy): string {
 	return "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' vomp-preview:; img-src vomp-preview: data: blob:; font-src vomp-preview: data:; media-src vomp-preview:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'self'";
@@ -52,6 +55,16 @@ interface PdfRequest {
 	resolve(value: PreviewPrepared): void;
 }
 
+type StreamPoolKind = "media" | "asset";
+
+interface StreamPool {
+	readonly perGrant: number;
+	readonly global: number;
+	readonly waitMs: number | null;
+	active: number;
+	readonly waiters: Set<() => void>;
+}
+
 interface GrantState {
 	owner: number | null;
 	subject: string;
@@ -65,7 +78,7 @@ interface GrantState {
 	policy: PreviewPolicy;
 	snapshots: Map<number, DocumentSnapshot>;
 	streams: Set<ReadStream>;
-	videoRequests: number;
+	streamRequests: Record<StreamPoolKind, number>;
 	previousHtml?: string;
 	subjectType?: ResponseType;
 	pdfRevisions: Map<number, PreviewGrant>;
@@ -86,9 +99,11 @@ type DocumentRead = { ok: true; snapshot: DocumentSnapshot } | { ok: false; stat
 const grants = new Map<string, GrantState>();
 let epoch = 0;
 let registered = false;
-let videoRequests = 0;
 const revokeListeners = new Set<(token: string) => void>();
-const streamWaiters = new Set<() => void>();
+const streamPools: Record<StreamPoolKind, StreamPool> = {
+	media: { perGrant: VIDEO_REQUESTS_PER_GRANT, global: VIDEO_REQUESTS_GLOBAL, waitMs: VIDEO_SLOT_WAIT_MS, active: 0, waiters: new Set() },
+	asset: { perGrant: ASSET_STREAM_REQUESTS_PER_GRANT, global: ASSET_STREAM_REQUESTS_GLOBAL, waitMs: null, active: 0, waiters: new Set() },
+};
 
 /** Office conversion cleanup follows the same token lifecycle as protocol streams. */
 export function onPreviewRevoke(listener: (token: string) => void): () => void {
@@ -181,7 +196,7 @@ export async function grantPreview(request: PreviewGrantRequest, owner: number |
 	const token = randomBytes(24).toString("hex");
 	const url = `${PREVIEW_SCHEME}://${token}/${documentPath}`;
 	if (generation !== epoch) throw new Error("The preview window reloaded.");
-	grants.set(token, { owner, subject, base, root, files, url, revision: -1, live: null, saved: false, policy: { scripts: false, network: false }, snapshots: new Map(), streams: new Set(), videoRequests: 0, pdfRevisions: new Map() });
+	grants.set(token, { owner, subject, base, root, files, url, revision: -1, live: null, saved: false, policy: { scripts: false, network: false }, snapshots: new Map(), streams: new Set(), streamRequests: { media: 0, asset: 0 }, pdfRevisions: new Map() });
 	return { token, url, assetRoot: root !== null };
 }
 
@@ -223,7 +238,9 @@ export function revokePreview(token: string, owner: number | null = null): void 
 			if (child.token === token) parent!.pdfRevisions.delete(revision);
 		}
 	}
-	for (const wake of streamWaiters) wake();
+	for (const pool of Object.values(streamPools)) {
+		for (const wake of pool.waiters) wake();
+	}
 	for (const stream of grant.streams) stream.destroy(new Error("The preview was revoked."));
 	for (const listener of revokeListeners) listener(token);
 	if (grant.privateDirectory) void rm(grant.privateDirectory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }).catch(error => console.warn("Could not remove a PDF preview revision.", error));
@@ -332,26 +349,26 @@ function videoRange(range: string, size: number): { start: number; end: number }
 	return { start: Number(start), end: Number(end >= length ? length - 1n : end) };
 }
 
-async function streamPreviewVideo(request: Request, token: string, grant: GrantState, path: string, type: ResponseType): Promise<Response> {
+async function streamPreviewFile(request: Request, token: string, grant: GrantState, path: string, type: ResponseType, poolKind: StreamPoolKind): Promise<Response> {
 	request.signal.throwIfAborted();
+	const pool = streamPools[poolKind];
 	let deadline: number | undefined;
-	while (grant.videoRequests >= VIDEO_REQUESTS_PER_GRANT || videoRequests >= VIDEO_REQUESTS_GLOBAL) {
+	while (grant.streamRequests[poolKind] >= pool.perGrant || pool.active >= pool.global) {
 		// A seek can replace aborted streams before their descriptors close. Wait without
 		// releasing those reservations early; native players get a bounded grace period.
-		const nativePlayer = type.type.startsWith("video/") || type.type.startsWith("audio/");
-		if (nativePlayer) {
-			deadline ??= performance.now() + VIDEO_SLOT_WAIT_MS;
+		if (pool.waitMs !== null) {
+			deadline ??= performance.now() + pool.waitMs;
 			if (performance.now() >= deadline) return refused(429);
 		}
 		const { promise, resolve } = Promise.withResolvers<void>();
 		const wake = () => {
 			clearTimeout(timeout);
-			streamWaiters.delete(wake);
+			pool.waiters.delete(wake);
 			request.signal.removeEventListener("abort", wake);
 			resolve();
 		};
 		const timeout = deadline === undefined ? undefined : setTimeout(wake, Math.max(0, deadline - performance.now()));
-		streamWaiters.add(wake);
+		pool.waiters.add(wake);
 		request.signal.addEventListener("abort", wake, { once: true });
 		if (request.signal.aborted || grants.get(token) !== grant) wake();
 		await promise;
@@ -359,15 +376,15 @@ async function streamPreviewVideo(request: Request, token: string, grant: GrantS
 		if (grants.get(token) !== grant) return refused(404);
 	}
 	// Reserve before any asynchronous path validation or open, including opens still pending on revocation.
-	grant.videoRequests++;
-	videoRequests++;
+	grant.streamRequests[poolKind]++;
+	pool.active++;
 	let released = false;
 	const release = () => {
 		if (released) return;
 		released = true;
-		grant.videoRequests--;
-		videoRequests--;
-		for (const wake of streamWaiters) wake();
+		grant.streamRequests[poolKind]--;
+		pool.active--;
+		for (const wake of pool.waiters) wake();
 	};
 	let file: FileHandle | undefined;
 	let streaming = false;
@@ -450,7 +467,12 @@ export async function handlePreviewRequest(request: Request): Promise<Response> 
 	if (!path || (grant.root && !inside(grant.root, path))) return refused(403);
 	const type = path === grant.subject && grant.subjectType ? grant.subjectType : TYPES[extname(path).toLowerCase()];
 	if (!type) return refused(415);
-	if (/^(video\/|audio\/|image\/|application\/pdf$)/.test(type.type)) return streamPreviewVideo(request, address.token, grant, path, type);
+	if (type.type.startsWith("video/") || type.type.startsWith("audio/")) {
+		return streamPreviewFile(request, address.token, grant, path, type, "media");
+	}
+	if (type.type.startsWith("image/") || type.type === "application/pdf") {
+		return streamPreviewFile(request, address.token, grant, path, type, "asset");
+	}
 	if (path === grant.subject && type.type.startsWith("text/html") && address.url.searchParams.has("rev")) {
 		const revision = address.url.searchParams.get("rev")!;
 		const snapshot = /^(0|[1-9]\d*)$/.test(revision) ? grant.snapshots.get(Number(revision)) : undefined;

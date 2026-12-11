@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, type FileHandle, mkdir, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { app, shell } from "electron";
 import type { CliResult, Platform } from "@shared/ipc";
@@ -48,6 +48,7 @@ import {
 	fetchReleaseHistory,
 	hasInstallerSha256,
 	installerAsset,
+	isPathWithin,
 	isScoopGlobal,
 	parseOmpUpdateCheck,
 	plistVersion,
@@ -363,16 +364,6 @@ let downloadAbort: AbortController | null = null;
 let downloadDigest: string | null = null;
 let downloadExpectedSize = 0;
 let downloadStarting = false;
-
-function normalizePathForCompare(path: string): string {
-	const resolved = resolve(path);
-	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-function isPathWithin(target: string, root: string): boolean {
-	const rel = relative(normalizePathForCompare(root), normalizePathForCompare(target));
-	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
 
 async function hashFileSha256(path: string): Promise<{ sha256: string; size: number }> {
 	const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

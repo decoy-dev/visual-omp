@@ -72,6 +72,7 @@ describe("app-selected executable identity", () => {
 	it("resolves the file picker's git and retains the walk fallback when no safe git is available", async () => {
 		expect(await projectFiles(project)).toEqual(["a.txt"]);
 		expect(fake.execFile.mock.calls[0]?.[0]).toBe(join(trusted, nativeName("git")));
+		expect(fake.execFile.mock.calls[0]?.[2]).toMatchObject({ cwd: project, windowsHide: true });
 		fake.execFile.mockClear();
 		fake.env.PATH = ["", ".", "bin"].join(delimiter);
 		await writeFile(join(project, "walked.txt"), "file");

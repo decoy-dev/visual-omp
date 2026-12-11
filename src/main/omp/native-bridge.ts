@@ -25,6 +25,8 @@ const ComposerAssistSchema = z.object({
 	items: z.array(z.object({ value: z.string(), description: z.string() })).max(20).nullable(),
 	keywords: z.array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), description: z.string() })),
 });
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_EDITOR_BODY_BYTES = 1024 * 1024;
 const bridges = new Map<string, NativeBridge>();
 export class NativeBridge {
 	readonly #token = randomUUID();
@@ -75,8 +77,35 @@ export class NativeBridge {
 					response.end(JSON.stringify(items)); return;
 				}
 				if (request.method !== "POST") { response.writeHead(404).end(); return; }
-				let body = "";
-				for await (const chunk of request) { body += chunk; if (body.length > 65536) { response.writeHead(413).end(); return; } }
+				const maxBodyBytes = route.startsWith("/editor/") ? MAX_EDITOR_BODY_BYTES : MAX_BODY_BYTES;
+				const rawContentLength = request.headers["content-length"];
+				if (rawContentLength !== undefined) {
+					const declaredBytes = Number(rawContentLength);
+					if (Number.isFinite(declaredBytes) && declaredBytes > maxBodyBytes) {
+						response.writeHead(413, { Connection: "close" }).end();
+						request.resume();
+						return;
+					}
+				}
+				const chunks: Buffer[] = [];
+				let totalBytes = 0;
+				for await (const chunk of request) {
+					const raw: unknown = chunk;
+					const buffer = Buffer.isBuffer(raw)
+						? raw
+						: raw instanceof Uint8Array
+							? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+							: Buffer.from(String(raw), "utf8");
+					totalBytes += buffer.byteLength;
+					if (totalBytes > maxBodyBytes) {
+						chunks.length = 0;
+						response.writeHead(413, { Connection: "close" }).end();
+						request.resume();
+						return;
+					}
+					chunks.push(buffer);
+				}
+				const body = Buffer.concat(chunks, totalBytes).toString("utf8");
 				const parsed: unknown = JSON.parse(body);
 				if (route === "/snapshot") {
 					const incoming = NativeSnapshotSchema.parse(parsed);
@@ -183,7 +212,9 @@ export class NativeBridge {
 					}
 				} else { response.writeHead(404).end(); return; }
 				response.end("{}");
-			} catch { response.writeHead(400).end(); }
+			} catch {
+				if (!response.headersSent && !response.writableEnded) response.writeHead(400).end();
+			}
 		});
 	}
 	/** Called before publishing a new room, including same-session restarts. Old POSTs cannot repopulate its jobs. */

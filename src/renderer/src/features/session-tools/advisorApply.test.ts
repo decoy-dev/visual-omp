@@ -277,3 +277,128 @@ it.each(["fresh-error", "page-timeout"] as const)("keeps AdvisorSheet applicatio
 	} finally { await act(async () => root.unmount()); element.remove(); }
 	expect(replay.listeners.size).toBe(0);
 });
+
+describe("advisorTsp TOCTOU resilience", () => {
+	function stripAdvisorOverlays(snapshot: TspHostSnapshot): void {
+		const prune = (nodes: TspHostSnapshot["surfaces"][number]["document"]["c"]): TspHostSnapshot["surfaces"][number]["document"]["c"] => {
+			if (!nodes) return nodes;
+			return nodes
+				.filter(node => node.k !== "prefs" && !(node.k === "overlay" && node.p?.role === "omp.overlay.advisor"))
+				.map(node => (node.c ? { ...node, c: prune(node.c) } : node));
+		};
+		for (const surface of snapshot.surfaces) {
+			if (surface.open.mode === "screen") surface.closed = true;
+			surface.document.c = prune(surface.document.c);
+		}
+	}
+
+	it("rejects with a domain Error when the advisor overlay closes between open waitFor resolving and resumption", async () => {
+		const replay = new Replay("user");
+		let commandSent = false;
+		vi.spyOn(replay.session, "command").mockImplementation(async () => {
+			commandSent = true;
+			// Do not advance yet so applyAdvisorSemantic suspends inside the open waitFor.
+		});
+		const scope = replay.snapshot();
+		const applying = applyAdvisorConfig(replay.session, "user");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(commandSent).toBe(true);
+
+		// Publish the open advisor overlay (synchronously resolving waitFor) and immediately remove it before microtasks flush.
+		const target = composer(replay.docs.snapshot().surfaces)!;
+		replay.consume({ ev: "send", sf: target.surface.open.id, id: target.node.id, text: "/advisor configure" });
+		replay.mutate = stripAdvisorOverlays;
+		replay.publish();
+
+		const error = await applying.then(() => null, (caught: unknown) => caught);
+		expect(error).toBeInstanceOf(Error);
+		expect(error).not.toBeInstanceOf(TypeError);
+		expect((error as Error).message).toContain("closed its advisor configuration");
+		expect(bridge.invoke.mock.calls.filter(([channel]) => channel === "advisor:finishApply")).toHaveLength(1);
+		expect(presentationClaims.getSnapshot()).toEqual([]);
+		expect(screenActivity.has(scope, "drive")).toBe(false);
+		expect(bridge.listeners.size).toBe(0);
+		expect(replay.listeners.size).toBe(0);
+	});
+
+	it("rejects with a domain Error when the advisor overlay closes between scope waitFor resolving and resumption", async () => {
+		const replay = new Replay("user");
+		const originalInvoke = bridge.invoke.getMockImplementation()!;
+		let scopeSent = false;
+		let deferredScopeTarget: ReturnType<typeof advisorOverlay> = null;
+		bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			const action = args[2] as TspAdvisorAction | undefined;
+			if (channel === "host:tsp-advisor" && action?.act === "scope") {
+				scopeSent = true;
+				deferredScopeTarget = advisorOverlay(replay.snapshot().surfaces);
+				// Return without advancing so applyAdvisorSemantic suspends inside the scope-switch waitFor.
+				return null;
+			}
+			return originalInvoke(channel, ...args);
+		});
+		const scope = replay.snapshot();
+		const applying = applyAdvisorConfig(replay.session, "user");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(scopeSent).toBe(true);
+		expect(deferredScopeTarget).not.toBeNull();
+
+		// Publish the switched scope (synchronously resolving waitFor) and immediately remove the overlay before microtasks flush.
+		for (const event of advisorActionEvents(deferredScopeTarget!, { sf: deferredScopeTarget!.surface.open.id, id: deferredScopeTarget!.node.id, scope: deferredScopeTarget!.scope, act: "scope" })) {
+			replay.consume(event);
+		}
+		replay.mutate = stripAdvisorOverlays;
+		replay.publish();
+
+		const error = await applying.then(() => null, (caught: unknown) => caught);
+		expect(error).toBeInstanceOf(Error);
+		expect(error).not.toBeInstanceOf(TypeError);
+		expect((error as Error).message).toContain("before choosing the scope");
+		expect(bridge.invoke.mock.calls.filter(([channel]) => channel === "advisor:finishApply")).toHaveLength(1);
+		expect(presentationClaims.getSnapshot()).toEqual([]);
+		expect(screenActivity.has(scope, "drive")).toBe(false);
+		expect(bridge.listeners.size).toBe(0);
+		expect(replay.listeners.size).toBe(0);
+	});
+
+	it.each(["scope-wait", "confirm-wait"] as const)("rejects cleanly when watch.snapshot becomes null mid-apply via patch gap during %s", async phase => {
+		const replay = new Replay("user");
+		const originalInvoke = bridge.invoke.getMockImplementation()!;
+		let failSnapshots = false;
+		let pausedAtTarget = false;
+		bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:tsp-snapshot" && failSnapshots) {
+				throw new Error("snapshot recovery failed");
+			}
+			const action = args[2] as TspAdvisorAction | undefined;
+			if (phase === "scope-wait" && channel === "host:tsp-advisor" && action?.act === "scope") {
+				pausedAtTarget = true;
+				return null;
+			}
+			if (phase === "confirm-wait" && channel === "host:tsp-advisor" && action?.act === "apply") {
+				pausedAtTarget = true;
+				return null;
+			}
+			return originalInvoke(channel, ...args);
+		});
+
+		const scope = replay.snapshot();
+		const applying = applyAdvisorConfig(replay.session, "user");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(pausedAtTarget).toBe(true);
+
+		// Trigger a revision gap whose snapshot recovery fails so hosts.ts sets entry.failed = true and watch.snapshot = null while watch.ended stays false.
+		failSnapshots = true;
+		const gappedPatch: TspHostPatch = { ...tspHostPatch(null, replay.snapshot()), base: 9999, revision: 10000 };
+		for (const listener of bridge.listeners) listener(gappedPatch);
+
+		const error = await applying.then(() => null, (caught: unknown) => caught);
+		expect(error).toBeInstanceOf(Error);
+		expect(error).not.toBeInstanceOf(TypeError);
+		expect((error as Error).message).toBe("The chat changed before advisor configuration finished applying.");
+		expect(bridge.invoke.mock.calls.filter(([channel]) => channel === "advisor:finishApply")).toHaveLength(1);
+		expect(presentationClaims.getSnapshot()).toEqual([]);
+		expect(screenActivity.has(scope, "drive")).toBe(false);
+		expect(bridge.listeners.size).toBe(0);
+		expect(replay.listeners.size).toBe(0);
+	});
+});

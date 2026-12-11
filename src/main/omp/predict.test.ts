@@ -107,10 +107,11 @@ describe("folder word prediction", () => {
 		const request = predictWord("/one", "test", 4);
 		await vi.waitFor(() => expect(fake.children[0]?.sent).toHaveLength(1));
 		const args = fake.spawn.mock.calls[0]![1] as string[];
-		const options = fake.spawn.mock.calls[0]![2] as { env: NodeJS.ProcessEnv };
+		const options = fake.spawn.mock.calls[0]![2] as { env: NodeJS.ProcessEnv; stdio?: string; windowsHide?: boolean };
 		const overlay = args.at(-1)!;
 		expect(args.at(-2)).toBe("--config");
 		expect(JSON.parse(readFileSync(overlay, "utf8"))).toEqual(OMP_DISCOVERY_ISOLATION);
+		expect(options).toMatchObject({ stdio: "pipe", windowsHide: true });
 		expect(options.env).toMatchObject({ PATH: "/bin", HOME: "/home/user", ANTHROPIC_API_KEY: "kept-secret" });
 		for (const key of ["NODE_OPTIONS", "BUN_OPTIONS", "PI_CONFIG_FILES", "VOMP_NATIVE_BRIDGE", "OMP_TUI_DEBUG", "DYLD_INSERT_LIBRARIES", "BASH_ENV"]) expect(options.env[key]).toBeUndefined();
 		fake.children[0]!.respond(0, { suffix: null }); await request;

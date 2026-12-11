@@ -107,13 +107,10 @@ function transcriptItems(entries: readonly SessionEntry[]): TranscriptItem[] {
 	const answered = new Set<string>();
 	const items: TranscriptItem[] = [];
 	for (const entry of entries) {
-		// Saved sessions also hold omp's `custom` bookkeeping entries, which the wire types leave out.
-		const type: string = entry.type;
-		if (type === "custom") {
-			const { customType, data } = entry as unknown as { customType?: unknown; data?: unknown };
-			if (customType === "session_exit") items.push({ kind: "exit" });
-			const id = customType === "tool_execution_start" && isRecord(data) ? str(data.toolCallId) : null;
-			if (id && isRecord(data)) starts.set(id, Date.parse(str(data.startedAt) ?? entry.timestamp));
+		if (entry.type === "custom") {
+			if (entry.customType === "session_exit") items.push({ kind: "exit" });
+			const id = entry.customType === "tool_execution_start" && isRecord(entry.data) ? str(entry.data.toolCallId) : null;
+			if (id && isRecord(entry.data)) starts.set(id, Date.parse(str(entry.data.startedAt) ?? entry.timestamp));
 			continue;
 		}
 		if (entry.type === "custom_message") {

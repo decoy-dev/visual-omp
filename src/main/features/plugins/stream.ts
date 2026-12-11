@@ -84,6 +84,7 @@ export function spawnStreaming(
 			cwd: options.cwd,
 			env: { ...env, ...options.env, NO_COLOR: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
 	} catch (error) {
 		// Windows refusing to start omp throws here instead of emitting "error".

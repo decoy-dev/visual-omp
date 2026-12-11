@@ -22,7 +22,8 @@ export async function runBrowserCommand({ executable, args }: BrowserLaunch): Pr
 export async function launchBrowserCommand(launch: BrowserLaunch): Promise<void> {
 	if (launch.executable === "/usr/bin/open") { await runBrowserCommand(launch); return; }
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
-	const child = spawn(launch.executable, launch.args, { detached: true, stdio: "ignore", windowsHide: true });
+	// Keep windowsHide false for detached GUI browsers so Win32 apps do not launch with SW_HIDE.
+	const child = spawn(launch.executable, launch.args, { detached: true, stdio: "ignore", windowsHide: false });
 	child.once("error", reject);
 	child.once("spawn", () => { child.unref(); resolve(); });
 	return promise;

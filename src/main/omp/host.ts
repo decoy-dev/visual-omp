@@ -390,6 +390,7 @@ export class SessionHost {
 			if (this.#tsp) this.#armTspHandshake(TSP_NEGOTIATION_MS, false);
 			this.#update({ phase: "connecting", pid: this.#pty.pid });
 			this.#focusTimer = setInterval(() => void this.#pollFocus(), FOCUS_POLL_MS);
+			this.#focusTimer.unref();
 		} catch (error) {
 			this.#update({ phase: "exited", error: error instanceof Error ? error.message : String(error) });
 			await this.#cleanup();

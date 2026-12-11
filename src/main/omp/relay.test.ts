@@ -1,7 +1,7 @@
-import type { Socket } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { type BridgeRoom, GuestBacklog, GUEST_BACKLOG_LIMIT, GUEST_BEHIND_BYTES, GUEST_BEHIND_MS, GUEST_STALE_MS, LoopbackRelay, MAX_RELAY_PAYLOAD, RoomBridge } from "./relay";
+import { type BridgeRoom, GuestBacklog, GUEST_BACKLOG_LIMIT, GUEST_BEHIND_BYTES, GUEST_BEHIND_MS, GUEST_STALE_MS, LoopbackRelay, MAX_RELAY_PAYLOAD, RoomBridge, safeSend } from "./relay";
 import { setAppRendererUrl } from "../services/app-origin";
 
 const ROOM = "room_ABCDEFGHIJ";
@@ -272,6 +272,62 @@ describe("LoopbackRelay", () => {
 		r2.close();
 		r3.close();
 	});
+
+	it("guards non-open and throwing WebSockets in safeSend", () => {
+		for (const readyState of [WebSocket.CONNECTING, WebSocket.CLOSING, WebSocket.CLOSED]) {
+			const send = vi.fn();
+			const fake = { readyState, send } as unknown as WebSocket;
+			expect(safeSend(fake, "payload")).toBe(false);
+			expect(send).not.toHaveBeenCalled();
+		}
+
+		const throwingSend = vi.fn(() => { throw new Error("socket closed"); });
+		const brokenOpen = { readyState: WebSocket.OPEN, send: throwingSend } as unknown as WebSocket;
+		expect(safeSend(brokenOpen, Buffer.from("frame"))).toBe(false);
+		expect(throwingSend).toHaveBeenCalledTimes(1);
+
+		const okSend = vi.fn();
+		const healthyOpen = { readyState: WebSocket.OPEN, send: okSend } as unknown as WebSocket;
+		expect(safeSend(healthyOpen, "ok")).toBe(true);
+		expect(okSend).toHaveBeenCalledWith("ok", expect.any(Function));
+	});
+
+	it("keeps broadcasting after a guest socket is destroyed and closes active HTTP sockets on stop()", async () => {
+		relay = new LoopbackRelay();
+		await relay.start();
+		const host = await open(relay, "host");
+		const hostInbox = inbox(host);
+		const broken = await open(relay, "guest");
+		expect(text(await hostInbox.next())).toEqual({ t: "peer-joined", peer: 1 });
+		const healthy = await open(relay, "guest");
+		expect(text(await hostInbox.next())).toEqual({ t: "peer-joined", peer: 2 });
+
+		// Open an active HTTP connection with incomplete headers that plain server.close() would leave hanging.
+		const incompleteHttp = createConnection({ host: "127.0.0.1", port: relay.port });
+		const httpConnected = new Promise<void>((resolve, reject) => {
+			incompleteHttp.once("connect", () => resolve());
+			incompleteHttp.once("error", reject);
+		});
+		const httpClosed = new Promise<void>(resolve => incompleteHttp.once("close", () => resolve()));
+		await httpConnected;
+		incompleteHttp.write("GET /incomplete HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+
+		// Abruptly destroy guest 1's underlying socket and broadcast immediately.
+		const brokenSocket = (broken as WebSocket & { _socket: Socket })._socket;
+		brokenSocket.destroy();
+		const broadcastMsg = nextMessage(healthy);
+		host.send(frame(0, "still-alive"));
+		expect((await broadcastMsg).data.subarray(4).toString()).toBe("still-alive");
+
+		// Stopping the relay still delivers room-closed + 4001 to the healthy guest and tears down the active HTTP socket.
+		const notice = nextMessage(healthy);
+		const healthyClosed = closed(healthy);
+		relay.stop();
+		expect(text(await notice)).toEqual({ t: "room-closed" });
+		expect(await healthyClosed).toBe(4001);
+		await httpClosed;
+		host.terminate();
+	});
 });
 
 function text(message: { data: Buffer }): unknown {
@@ -506,5 +562,44 @@ describe("RoomBridge control messages", () => {
 		expect(phases).toContain("reconnecting");
 		bridge.stop("stopped");
 		expect(bridge.status).toMatchObject({ phase: "stopped", reason: "stopped" });
+	});
+
+	it("unrefs RoomBridge ping and reconnect timers so they do not keep Node alive", async () => {
+		const upstream = await scriptedUpstream();
+		const { room } = fakeRoom();
+		const bridge = new RoomBridge(ROOM, upstream.origin, room);
+		const intervals: NodeJS.Timeout[] = [];
+		const timeouts: NodeJS.Timeout[] = [];
+		const realSetInterval = globalThis.setInterval;
+		const realSetTimeout = globalThis.setTimeout;
+		const intervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+			const handle = realSetInterval(...args);
+			intervals.push(handle);
+			return handle;
+		}) as typeof setInterval);
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+			const handle = realSetTimeout(...args);
+			timeouts.push(handle);
+			return handle;
+		}) as typeof setTimeout);
+		try {
+			bridge.start();
+			const first = await upstream.connection(0);
+			await liveBridge(bridge);
+			const pingHandle = intervals.at(-1);
+			expect(pingHandle).toBeDefined();
+			expect(pingHandle?.hasRef()).toBe(false);
+
+			const beforeDrop = timeouts.length;
+			first.close(1011, "relay restart");
+			await expect.poll(() => bridge.phase).toBe("reconnecting");
+			const retryHandle = timeouts.slice(beforeDrop).find(handle => !handle.hasRef());
+			expect(retryHandle).toBeDefined();
+			expect(retryHandle?.hasRef()).toBe(false);
+		} finally {
+			bridge.stop("stopped");
+			intervalSpy.mockRestore();
+			timeoutSpy.mockRestore();
+		}
 	});
 });

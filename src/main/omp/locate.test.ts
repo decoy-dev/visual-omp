@@ -11,14 +11,16 @@ const processState = vi.hoisted(() => ({
 	envPath: "",
 	binaryVersions: {} as Record<string, string>,
 	executed: [] as string[],
+	options: [] as Array<{ cwd?: string; timeout?: number; windowsHide?: boolean }>,
 	hold: null as string | null,
 	pending: [] as (() => void)[],
 	changed: vi.fn(),
 }));
 vi.mock("node:child_process", () => ({
-	execFile: (bin: string, _args: string[], options: { cwd?: string }, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+	execFile: (bin: string, _args: string[], options: { cwd?: string; timeout?: number; windowsHide?: boolean }, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
 		const executable = resolve(options.cwd ?? process.cwd(), bin);
 		processState.executed.push(executable);
+		processState.options.push(options);
 		const version = processState.binaryVersions[executable] ?? processState.version;
 		const respond = () => callback(null, version ? `omp ${version}\n` : "No version available\n", "");
 		if (processState.hold === executable) processState.pending.push(respond);
@@ -35,6 +37,7 @@ beforeEach(() => {
 	processState.envPath = "";
 	processState.binaryVersions = {};
 	processState.executed = [];
+	processState.options = [];
 	processState.hold = null; processState.pending = []; processState.changed.mockClear();
 });
 
@@ -153,5 +156,10 @@ describe("omp executable identity", () => {
 		processState.version = "";
 		await ompStatus(true);
 		expect(processState.changed).toHaveBeenLastCalledWith(expect.objectContaining({ found: false, version: null }));
+	});
+
+	it("hides console windows when probing omp --version", async () => {
+		await ompStatus(true);
+		expect(processState.options.at(-1)).toMatchObject({ timeout: 15000, windowsHide: true });
 	});
 });

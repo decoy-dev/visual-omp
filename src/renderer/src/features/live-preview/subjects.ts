@@ -114,10 +114,10 @@ function buildCalls(input: SubjectInput): Call[] {
 		}
 	};
 	for (const entry of input.entries.slice(turn.index)) {
-		if ((entry.type as string) === "custom") {
-			const record = entry as unknown as { customType: string; data: unknown };
-			if (record.customType === "tool_execution_start" && isRecord(record.data) && typeof record.data.toolCallId === "string") {
-				starts.set(record.data.toolCallId, Date.parse(str(record.data.startedAt) ?? entry.timestamp));
+		if (entry.type === "custom") {
+			if (entry.customType === "tool_execution_start" && isRecord(entry.data) && typeof entry.data.toolCallId === "string") {
+				const started = Date.parse(str(entry.data.startedAt) ?? entry.timestamp);
+				if (Number.isFinite(started)) starts.set(entry.data.toolCallId, started);
 			}
 		} else if (entry.type === "message" && entry.message.role === "assistant") add(entry.message, false);
 	}

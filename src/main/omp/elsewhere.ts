@@ -31,7 +31,7 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv): Pro
 	const executable = await resolveExecutable(command, env);
 	if (!executable) return { stdout: "", stderr: "", code: null };
 	const { promise, resolve } = Promise.withResolvers<Run>();
-	execFile(executable, args, { env, timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+	execFile(executable, args, { env, timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
 		const code = error === null ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
 		resolve({ stdout: stdout ?? "", stderr: stderr ?? "", code });
 	});

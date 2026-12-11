@@ -104,8 +104,13 @@ describe("default HTTPS browser selection", () => {
 	it("detaches a selected browser without waiting for it to exit or killing it after a timeout", async () => {
 		const launch = { executable: "/opt/browser", args: ["/tmp/a; touch bad.html"] };
 		await launchBrowserCommand(launch);
-		expect(deps.spawn).toHaveBeenCalledWith(launch.executable, launch.args, { detached: true, stdio: "ignore", windowsHide: true });
+		expect(deps.spawn).toHaveBeenCalledWith(launch.executable, launch.args, { detached: true, stdio: "ignore", windowsHide: false });
 		expect(deps.unref).toHaveBeenCalledOnce();
 		expect(deps.execFile).not.toHaveBeenCalled();
+
+		deps.spawn.mockClear();
+		const winLaunch = { executable: "C:\\Program Files\\Web browser\\browser.exe", args: ["--single-argument", "C:\\reports\\page.html"] };
+		await launchBrowserCommand(winLaunch);
+		expect(deps.spawn).toHaveBeenCalledWith(winLaunch.executable, winLaunch.args, { detached: true, stdio: "ignore", windowsHide: false });
 	});
 });

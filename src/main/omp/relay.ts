@@ -93,6 +93,26 @@ export function relayHosting(roomId: string): LoopbackRelay | null {
 }
 
 
+/** Send to an open socket without letting a broken peer throw into broadcast or teardown loops. */
+export function safeSend(ws: WebSocket, data: Buffer | string): boolean {
+	if (ws.readyState !== WebSocket.OPEN) return false;
+	try {
+		ws.send(data, () => {});
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function safeClose(ws: WebSocket, code?: number, reason?: string): void {
+	if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) return;
+	try {
+		ws.close(code, reason);
+	} catch {
+		// Keep teardown moving for remaining peers if one socket has already failed.
+	}
+}
+
 export class LoopbackRelay {
 	readonly #servers: Server[] = [];
 	readonly #wss = new WebSocketServer({ noServer: true, maxPayload: MAX_RELAY_PAYLOAD });
@@ -138,15 +158,18 @@ export class LoopbackRelay {
 		for (const room of this.#rooms.values()) {
 			room.bridge?.stop("room-closed");
 			for (const guest of room.guests.values()) {
-				guest.send(closure);
-				guest.close(4001, "room closed");
+				safeSend(guest, closure);
+				safeClose(guest, 4001, "room closed");
 			}
-			room.host.close(1001, "relay shutting down");
+			safeClose(room.host, 1001, "relay shutting down");
 		}
 		this.#rooms.clear();
 		this.#openedRooms.clear();
 		this.#wss.close();
-		for (const server of this.#servers) server.close();
+		for (const server of this.#servers) {
+			server.close();
+			server.closeAllConnections?.();
+		}
 	}
 
 	hasRoom(roomId: string): boolean {
@@ -181,7 +204,7 @@ export class LoopbackRelay {
 		room.bridge?.stop("stopped");
 		const bridge = new RoomBridge(roomId, upstreamOrigin, {
 			allocatePeer: () => room.nextPeerId++,
-			sendToHost: data => room.host.send(data),
+			sendToHost: data => { safeSend(room.host, data); },
 		});
 		room.bridge = bridge;
 		bridge.start();
@@ -231,7 +254,7 @@ export class LoopbackRelay {
 		}
 		this.#wss.handleUpgrade(req, socket, head, ws => {
 			// Invalid WebSocket frames already close the peer; keep protocol errors local to it.
-			ws.on("error", () => ws.close());
+			ws.on("error", () => safeClose(ws));
 			if (role === "host") this.#openHost(roomId, ws);
 			else this.#openGuest(roomId, ws);
 		});
@@ -239,11 +262,11 @@ export class LoopbackRelay {
 
 	#openHost(roomId: string, ws: WebSocket): void {
 		if (this.#openedRooms.has(roomId)) {
-			ws.close(4009, "a host is already connected for this room");
+			safeClose(ws, 4009, "a host is already connected for this room");
 			return;
 		}
 		if (this.#rooms.size >= this.#maxRooms) {
-			ws.close(4029, "relay room limit reached");
+			safeClose(ws, 4029, "relay room limit reached");
 			return;
 		}
 		while (this.#openedRooms.size >= this.#maxOpenedRoomsHistory) {
@@ -281,8 +304,8 @@ export class LoopbackRelay {
 			room.bridge = null;
 			const closure = JSON.stringify({ t: "room-closed" });
 			for (const guest of room.guests.values()) {
-				guest.send(closure);
-				guest.close(4001, "room closed");
+				safeSend(guest, closure);
+				safeClose(guest, 4001, "room closed");
 			}
 			room.guests.clear();
 			this.events.onHostClose?.(roomId);
@@ -300,33 +323,33 @@ export class LoopbackRelay {
 			this.events.onGuestDropped?.(roomId, bufferedAmount);
 			return;
 		}
-		guest.send(frame);
+		safeSend(guest, frame);
 	}
 
 	#openGuest(roomId: string, ws: WebSocket): void {
 		const room = this.#rooms.get(roomId);
 		if (!room) {
-			ws.close(4004, "no such room");
+			safeClose(ws, 4004, "no such room");
 			return;
 		}
 		if (room.guests.size >= this.#maxGuestsPerRoom) {
-			ws.close(4029, "room guest limit reached");
+			safeClose(ws, 4029, "room guest limit reached");
 			return;
 		}
 		const peerId = room.nextPeerId++;
 		room.guests.set(peerId, ws);
 		this.#guestBacklogs.set(ws, new GuestBacklog());
-		room.host.send(JSON.stringify({ t: "peer-joined", peer: peerId }));
+		safeSend(room.host, JSON.stringify({ t: "peer-joined", peer: peerId }));
 		ws.on("message", (data, isBinary) => {
 			if (!isBinary) return;
 			const frame = toBuffer(data);
 			if (frame.byteLength < ENVELOPE_HEADER_LENGTH) return;
 			frame.writeUInt32BE(peerId, 0);
-			room.host.send(frame);
+			safeSend(room.host, frame);
 		});
 		ws.on("close", () => {
 			this.#guestBacklogs.delete(ws);
-			if (room.guests.delete(peerId)) room.host.send(JSON.stringify({ t: "peer-left", peer: peerId }));
+			if (room.guests.delete(peerId)) safeSend(room.host, JSON.stringify({ t: "peer-left", peer: peerId }));
 		});
 	}
 }
@@ -433,7 +456,15 @@ export class RoomBridge {
 			if (this.#ws !== ws) return;
 			this.#attempt = 0;
 			this.#duplicateSince = null;
-			this.#pingTimer = setInterval(() => ws.ping(), PING_INTERVAL_MS);
+			this.#pingTimer = setInterval(() => {
+				if (ws.readyState !== WebSocket.OPEN) return;
+				try {
+					ws.ping();
+				} catch {
+					// Close handler manages reconnect if the upstream socket fails.
+				}
+			}, PING_INTERVAL_MS);
+			this.#pingTimer.unref();
 			this.#update({ phase: "live", error: null });
 		});
 		ws.on("message", (data, isBinary) => {
@@ -456,7 +487,7 @@ export class RoomBridge {
 		this.#clearTimers();
 		const ws = this.#ws;
 		this.#ws = null;
-		ws?.close(1000, "sharing stopped");
+		if (ws) safeClose(ws, 1000, "sharing stopped");
 		// The local room is gone already when it closed; nobody is left to notify.
 		this.#dropRemotePeers(reason === "stopped");
 		this.#update({ phase: "stopped", reason, remoteGuests: 0 });
@@ -471,13 +502,13 @@ export class RoomBridge {
 		const ws = this.#ws;
 		if (!ws || ws.readyState !== WebSocket.OPEN) return;
 		if (localPeerId === 0) {
-			ws.send(frame);
+			safeSend(ws, frame);
 			return;
 		}
 		const remote = this.#localToRemote.get(localPeerId);
 		if (remote === undefined) return;
 		frame.writeUInt32BE(remote, 0);
-		ws.send(frame);
+		safeSend(ws, frame);
 	}
 
 	#fromUpstream(frame: Buffer): void {
@@ -549,6 +580,7 @@ export class RoomBridge {
 			this.#retryTimer = null;
 			this.start();
 		}, delay);
+		this.#retryTimer.unref();
 	}
 
 	#clearTimers(): void {

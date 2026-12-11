@@ -21,7 +21,7 @@ const INSTALL_COMMAND =
 function readVersion(bin: string, env: NodeJS.ProcessEnv): Promise<string | null> {
 	const { promise, resolve, reject } = Promise.withResolvers<string | null>();
 	try {
-		execFile(bin, ["--version"], { env, timeout: 15000 }, (error, stdout) => {
+		execFile(bin, ["--version"], { env, timeout: 15000, windowsHide: true }, (error, stdout) => {
 			resolve(error ? null : (/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/.exec(stdout)?.[1] ?? null));
 		});
 	} catch (error) {

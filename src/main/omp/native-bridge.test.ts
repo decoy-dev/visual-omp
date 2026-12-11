@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNativeBridge, type NativeBridge } from "./native-bridge";
@@ -139,6 +141,124 @@ describe("hosted native mode bridge", () => {
 		const requests = await (await fetch(bridge.url + "/requests")).json() as { id: string }[];
 		await fetch(bridge.url + "/commands/" + requests[0]!.id, { method: "POST", body: JSON.stringify({ error: "Discovery failed" }) });
 		await rejected;
+	});
+
+	it("reassembles multi-byte UTF-8 split mid-codepoint across TCP chunks on /snapshot and /editor/", async () => {
+		dir = await mkdtemp(join(tmpdir(), "utf8-bridge-")); bridge = await createNativeBridge("utf8-test", dir);
+		const targetUrl = new URL(bridge.url);
+
+		const postSplitTcp = async (route: string, body: Buffer, splitAt: number[]): Promise<number> => {
+			const header = `POST ${targetUrl.pathname}${route} HTTP/1.1\r\nHost: ${targetUrl.host}\r\nContent-Type: application/json\r\nContent-Length: ${body.byteLength}\r\nConnection: close\r\n\r\n`;
+			const { promise, resolve, reject } = Promise.withResolvers<number>();
+			const socket = createConnection({ host: targetUrl.hostname, port: Number(targetUrl.port) });
+			const responseChunks: Buffer[] = [];
+			socket.on("data", chunk => responseChunks.push(chunk));
+			socket.on("error", reject);
+			socket.on("end", () => {
+				const raw = Buffer.concat(responseChunks).toString("utf8");
+				const match = /^HTTP\/1\.1 (\d{3})/.exec(raw);
+				resolve(match ? Number(match[1]) : 0);
+			});
+			socket.once("connect", async () => {
+				socket.write(header);
+				let cursor = 0;
+				for (const point of splitAt) {
+					if (point <= cursor || point >= body.byteLength) continue;
+					socket.write(body.subarray(cursor, point));
+					cursor = point;
+					await new Promise(tick => setTimeout(tick, 5));
+				}
+				socket.write(body.subarray(cursor));
+			});
+			return promise;
+		};
+
+		const asyncJobsEpoch = (await fetch(bridge.url + "/requests")).headers.get("X-Vomp-Jobs-Epoch");
+		const snapshotCaption = "Ship 🚀🎉 and 漢字 cleanly";
+		const snapshotBody = Buffer.from(JSON.stringify({
+			modes,
+			theme: null,
+			asyncJobsEpoch,
+			asyncJobs: [{ id: "bg_utf8", intent: "build", caption: snapshotCaption }],
+		}), "utf8");
+		const emojiOffset = snapshotBody.indexOf(Buffer.from("🚀", "utf8"));
+		const cjkOffset = snapshotBody.indexOf(Buffer.from("漢", "utf8"));
+		expect(emojiOffset).toBeGreaterThan(0);
+		expect(cjkOffset).toBeGreaterThan(emojiOffset);
+		expect(await postSplitTcp("/snapshot", snapshotBody, [emojiOffset + 1, emojiOffset + 3, cjkOffset + 1, cjkOffset + 2])).toBe(200);
+		expect(bridge.snapshot.asyncJobs?.[0]?.caption).toBe(snapshotCaption);
+		expect(bridge.snapshot.asyncJobs?.[0]?.caption).not.toContain("\uFFFD");
+
+		const draftPromise = bridge.editorDraft({ operation: "peek", sessionId: "utf8-session" });
+		const [editorReq] = await (await fetch(bridge.url + "/requests")).json() as { id: string }[];
+		const draftText = "Draft 🚀🎉 漢字 line";
+		const editorBody = Buffer.from(JSON.stringify({ text: draftText, cleared: false }), "utf8");
+		const draftEmojiOffset = editorBody.indexOf(Buffer.from("🚀", "utf8"));
+		const draftCjkOffset = editorBody.indexOf(Buffer.from("漢", "utf8"));
+		expect(await postSplitTcp(`/editor/${editorReq!.id}`, editorBody, [draftEmojiOffset + 2, draftCjkOffset + 1])).toBe(200);
+		const resolved = await draftPromise;
+		expect(resolved.text).toBe(draftText);
+		expect(resolved.text).not.toContain("\uFFFD");
+	});
+
+	it("enforces exact 64 KiB standard and 1 MiB /editor/ byte caps for Content-Length and chunked requests", async () => {
+		dir = await mkdtemp(join(tmpdir(), "cap-bridge-")); bridge = await createNativeBridge("cap-test", dir);
+		const targetUrl = new URL(bridge.url);
+
+		const postChunked = (route: string, body: Buffer): Promise<number> => new Promise((resolve, reject) => {
+			const req = httpRequest({
+				host: targetUrl.hostname,
+				port: Number(targetUrl.port),
+				path: `${targetUrl.pathname}${route}`,
+				method: "POST",
+				headers: { "Transfer-Encoding": "chunked", "Content-Type": "application/json" },
+			}, res => {
+				res.resume();
+				resolve(res.statusCode ?? 0);
+			});
+			req.on("error", reject);
+			const step = 16 * 1024;
+			for (let offset = 0; offset < body.byteLength; offset += step) {
+				req.write(body.subarray(offset, Math.min(offset + step, body.byteLength)));
+			}
+			req.end();
+		});
+
+		const makeSizedPayload = (prefix: string, suffix: string, exactBytes: number, padChar = "a"): string => {
+			const fill = exactBytes - Buffer.byteLength(prefix, "utf8") - Buffer.byteLength(suffix, "utf8");
+			expect(fill).toBeGreaterThanOrEqual(0);
+			const payload = `${prefix}${padChar.repeat(fill)}${suffix}`;
+			expect(Buffer.byteLength(payload, "utf8")).toBe(exactBytes);
+			return payload;
+		};
+
+		// Standard POST route (/snapshot): exact 64 KiB allowed, 64 KiB + 1 rejected (Content-Length and chunked).
+		const snapBase = JSON.stringify({ modes, theme: null });
+		const snapExact = makeSizedPayload(snapBase, "", 64 * 1024, " ");
+		const snapOver = makeSizedPayload(snapBase, "", 64 * 1024 + 1, " ");
+		expect((await fetch(bridge.url + "/snapshot", { method: "POST", body: snapExact })).status).toBe(200);
+		expect((await fetch(bridge.url + "/snapshot", { method: "POST", body: snapOver })).status).toBe(413);
+		expect(await postChunked("/snapshot", Buffer.from(snapOver, "utf8"))).toBe(413);
+
+		// /editor/ route: ~900 KiB multi-byte UTF-8 and exact 1 MiB allowed, 1 MiB + 1 rejected (Content-Length and chunked).
+		const largeDraftPromise = bridge.editorDraft({ operation: "peek", sessionId: "large-utf8" });
+		const [largeReq] = await (await fetch(bridge.url + "/requests")).json() as { id: string }[];
+		const largeText = "🚀漢字".repeat(90_000); // ~900 KiB UTF-8 (10 bytes * 90,000)
+		expect((await fetch(bridge.url + "/editor/" + largeReq!.id, { method: "POST", body: JSON.stringify({ text: largeText, cleared: false }) })).status).toBe(200);
+		expect((await largeDraftPromise).text).toBe(largeText);
+
+		const exactEditorPromise = bridge.editorDraft({ operation: "peek", sessionId: "exact-1m" });
+		const [exactReq] = await (await fetch(bridge.url + "/requests")).json() as { id: string }[];
+		const editorExact = makeSizedPayload('{"text":"', '","cleared":false}', 1024 * 1024);
+		const editorOver = makeSizedPayload('{"text":"', '","cleared":false}', 1024 * 1024 + 1);
+		expect((await fetch(bridge.url + "/editor/" + exactReq!.id, { method: "POST", body: editorExact })).status).toBe(200);
+		expect((await exactEditorPromise).text?.length).toBeGreaterThan(1_000_000);
+		expect((await fetch(bridge.url + "/editor/over-limit", { method: "POST", body: editorOver })).status).toBe(413);
+		expect(await postChunked("/editor/over-limit-chunked", Buffer.from(editorOver, "utf8"))).toBe(413);
+
+		// Subsequent valid request remains healthy after 413 responses.
+		expect((await fetch(bridge.url + "/snapshot", { method: "POST", body: JSON.stringify({ modes, theme: null, ompVersion: "19.4.11" }) })).status).toBe(200);
+		expect(bridge.snapshot.ompVersion).toBe("19.4.11");
 	});
 });
 

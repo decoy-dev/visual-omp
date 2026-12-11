@@ -140,6 +140,7 @@ async function startStatsDashboard(): Promise<string> {
 		child = spawn(bin, ["stats"], {
 			env: { ...env, NO_COLOR: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
 	} catch (error) {
 		throw await ompStartError(error, bin);
@@ -160,6 +161,8 @@ async function startStatsDashboard(): Promise<string> {
 		clearTimeout(timer);
 		child.stdout?.off("data", onStdout);
 		child.stderr?.off("data", onStderr);
+		child.stdout?.resume();
+		child.stderr?.resume();
 	};
 	const fail = (error: Error) => {
 		clearOwnedServer();

@@ -1064,6 +1064,133 @@ describe("streamed video", () => {
 		const reused = await Promise.all(Array.from({ length: 4 }, () => request(grant.url, undefined, "HEAD")));
 		expect(reused.every(response => response.status === 200)).toBe(true);
 	});
+
+	it("serves image, SVG, and PDF assets immediately when the same grant saturates its media slots", async () => {
+		const clipPath = join(folder, "clip.mp4");
+		const clipFile = await open(clipPath, "w");
+		await clipFile.truncate(40 * mib);
+		await clipFile.close();
+		const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+		const svgText = '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+		const pdfBytes = Buffer.from("%PDF-1.7\nbody\n%%EOF\n", "latin1");
+		await writeFile(join(folder, "photo.png"), pngBytes);
+		await writeFile(join(folder, "graphic.svg"), svgText);
+		await writeFile(join(folder, "doc.pdf"), pdfBytes);
+		const grant = await grantPreview({ path: clipPath, root: folder, related: [] });
+
+		const opened: FileHandle[] = [];
+		const closed: Promise<unknown>[] = [];
+		files.onOpen = file => {
+			opened.push(file);
+			const create = file.createReadStream.bind(file);
+			vi.spyOn(file, "createReadStream").mockImplementation(options => {
+				const stream = create(options);
+				const completion = Promise.withResolvers<void>();
+				closed.push(completion.promise);
+				stream.once("close", completion.resolve);
+				return stream;
+			});
+		};
+
+		const heldVideos = await Promise.all(Array.from({ length: 4 }, () => request(grant.url, "bytes=0-")));
+		try {
+			expect(heldVideos.every(response => response.status === 206)).toBe(true);
+			expect((await request(grant.url, "bytes=0-")).status).toBe(429);
+
+			const [png, svg, pdf] = await Promise.all([
+				get(new URL("photo.png", grant.url).href),
+				get(new URL("graphic.svg", grant.url).href),
+				get(new URL("doc.pdf", grant.url).href),
+			]);
+			expect(png.status).toBe(200);
+			expect(png.headers.get("content-type")).toBe("image/png");
+			expect(png.headers.get("access-control-allow-origin")).toBe("*");
+			expect(Buffer.from(await png.arrayBuffer())).toEqual(pngBytes);
+
+			expect(svg.status).toBe(200);
+			expect(svg.headers.get("content-type")).toBe("image/svg+xml");
+			expect(svg.headers.get("access-control-allow-origin")).toBe("*");
+			expect(await svg.text()).toContain("http://www.w3.org/2000/svg");
+
+			expect(pdf.status).toBe(200);
+			expect(pdf.headers.get("content-type")).toBe("application/pdf");
+			expect(pdf.headers.has("access-control-allow-origin")).toBe(false);
+			expect(Buffer.from(await pdf.arrayBuffer())).toEqual(pdfBytes);
+		} finally {
+			await Promise.all(heldVideos.map(response => response.body?.cancel().catch(() => {})));
+		}
+		await Promise.all(closed);
+		expect(opened.every(file => file.fd === -1)).toBe(true);
+	});
+
+	it("serves PNG, SVG, blob image, and PDF grants immediately when 16 global video slots are saturated", async () => {
+		const videoGrants = await Promise.all(Array.from({ length: 5 }, (_, index) => movie(`sat-${index}.mp4`, 40 * mib)));
+		const pngPath = join(folder, "global.png");
+		const svgPath = join(folder, "global.svg");
+		const pdfPath = join(folder, "global.pdf");
+		const blobsDir = join(folder, "blobs");
+		await mkdir(blobsDir, { recursive: true });
+		const blobHash = "a".repeat(64);
+		const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+		await writeFile(pngPath, pngHeader);
+		await writeFile(svgPath, "<svg><circle r=\"1\"/></svg>");
+		await writeFile(pdfPath, "%PDF-1.7\n%%EOF\n");
+		await writeFile(join(blobsDir, blobHash), pngHeader);
+
+		const pngGrant = await grantPreview({ path: pngPath, root: null, related: [], fileOnly: true });
+		const svgGrant = await grantPreview({ path: svgPath, root: null, related: [], fileOnly: true });
+		const pdfGrant = await grantPreview({ path: pdfPath, root: null, related: [], fileOnly: true });
+		const blobGrant = await grantBlobPreview(blobsDir, blobHash);
+		if (!blobGrant) throw new Error("Expected blob preview grant");
+
+		const opened: FileHandle[] = [];
+		const closed: Promise<unknown>[] = [];
+		files.onOpen = file => {
+			opened.push(file);
+			const create = file.createReadStream.bind(file);
+			vi.spyOn(file, "createReadStream").mockImplementation(options => {
+				const stream = create(options);
+				const completion = Promise.withResolvers<void>();
+				closed.push(completion.promise);
+				stream.once("close", completion.resolve);
+				return stream;
+			});
+		};
+
+		const heldVideos = await Promise.all(videoGrants.slice(0, 4).flatMap(grant => Array.from({ length: 4 }, () => request(grant.url, "bytes=0-"))));
+		try {
+			expect(heldVideos.every(response => response.status === 206)).toBe(true);
+			expect((await request(videoGrants[4]!.url, "bytes=0-")).status).toBe(429);
+
+			const assets = await Promise.all([get(pngGrant.url), get(svgGrant.url), get(blobGrant.url), get(pdfGrant.url)]);
+			expect(assets.map(response => response.status)).toEqual([200, 200, 200, 200]);
+			await Promise.all(assets.map(response => response.arrayBuffer()));
+		} finally {
+			await Promise.all(heldVideos.map(response => response.body?.cancel().catch(() => {})));
+		}
+		await Promise.all(closed);
+		expect(opened.every(file => file.fd === -1)).toBe(true);
+		expect((await request(videoGrants[4]!.url, undefined, "HEAD")).status).toBe(200);
+	});
+
+	it("serves video ranges immediately when 16 global image streams saturate the asset pool", async () => {
+		const imagePath = join(folder, "busy-grid.png");
+		const imageFile = await open(imagePath, "w");
+		await imageFile.truncate(20 * mib);
+		await imageFile.close();
+		const imageGrants = await Promise.all(Array.from({ length: 16 }, () => grantPreview({ path: imagePath, root: null, related: [], fileOnly: true })));
+		const videoGrant = await movie("unblocked.mp4");
+
+		const heldImages = await Promise.all(imageGrants.map(grant => get(grant.url)));
+		try {
+			expect(heldImages.every(response => response.status === 200)).toBe(true);
+			const videoResponse = await request(videoGrant.url, "bytes=0-4");
+			expect(videoResponse.status).toBe(206);
+			expect(await videoResponse.text()).toBe("01234");
+		} finally {
+			await Promise.all(heldImages.map(response => response.body?.cancel().catch(() => {})));
+		}
+	});
 });
 
 describe("prepared document snapshots", () => {

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type RpcRequestOptions, rpcRequest, rpcRequests } from "./rpc";
+import { PersistentRpc, type RpcRequestOptions, rpcRequest, rpcRequests } from "./rpc";
 
 /** A stand-in for the spawned omp: tests write its stdout and see what was sent on stdin. */
 class FakeOmp extends EventEmitter {
@@ -25,9 +25,9 @@ class FakeOmp extends EventEmitter {
 	}
 }
 
-const omp = vi.hoisted(() => ({ current: null as FakeOmp | null }));
+const omp = vi.hoisted(() => ({ current: null as FakeOmp | null, spawn: vi.fn() }));
 
-vi.mock("node:child_process", () => ({ spawn: () => omp.current }));
+vi.mock("node:child_process", () => ({ spawn: (...args: unknown[]) => omp.spawn(...args) }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
 vi.mock("./locate", () => ({ ompPath: async () => "/usr/local/bin/omp" }));
 vi.mock("./refused", () => ({ ompStartError: async (error: unknown) => error }));
@@ -44,6 +44,7 @@ let fake: FakeOmp;
 beforeEach(() => {
 	fake = new FakeOmp();
 	omp.current = fake;
+	omp.spawn.mockReset().mockImplementation(() => omp.current);
 });
 
 describe("rpcRequest", () => {
@@ -89,6 +90,36 @@ describe("rpcRequest", () => {
 		fake.stderr.write("No default model selected. Use /login or select a local model.\n");
 		fake.stdout.end();
 		await expect(request).rejects.toThrow("No default model selected. Use /login or select a local model.");
+	});
+
+	it("hides console windows when spawning short-lived and persistent RPC processes", async () => {
+		const oneShot = rpcRequest("/tmp", "prompt", options());
+		const sent = await sentRequest(fake);
+		expect(omp.spawn).toHaveBeenCalledWith(
+			"/usr/local/bin/omp",
+			["--mode", "rpc", "--no-session"],
+			expect.objectContaining({ cwd: "/tmp", stdio: "pipe", windowsHide: true }),
+		);
+		fake.print({ type: "response", id: sent.id, success: true, data: { ok: true } });
+		await expect(oneShot).resolves.toEqual({ ok: true });
+
+		omp.spawn.mockClear();
+		const persistentChild = new FakeOmp();
+		omp.current = persistentChild;
+		const client = new PersistentRpc("/tmp", []);
+		try {
+			const pending = client.request("predict_word", { prefix: "te" });
+			const persistentSent = await sentRequest(persistentChild);
+			expect(omp.spawn).toHaveBeenCalledWith(
+				"/usr/local/bin/omp",
+				expect.arrayContaining(["--mode", "rpc", "--no-session", "--config"]),
+				expect.objectContaining({ cwd: "/tmp", stdio: "pipe", windowsHide: true }),
+			);
+			persistentChild.print({ type: "response", id: persistentSent.id, success: true, data: { suffix: "st" } });
+			await expect(pending).resolves.toEqual({ suffix: "st" });
+		} finally {
+			client.close(true);
+		}
 	});
 });
 

@@ -3192,3 +3192,22 @@ it.each(["valid", "generation", "epoch", "queued-room-change"] as const)("guards
 	}
 	expect(pty.screenReads).not.toHaveBeenCalled();
 });
+
+it("unrefs the focus polling interval so it cannot keep Node alive on quit", async () => {
+	await exit(0);
+	const intervals: NodeJS.Timeout[] = [];
+	const realSetInterval = globalThis.setInterval;
+	const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+		const handle = realSetInterval(...args);
+		intervals.push(handle);
+		return handle;
+	}) as typeof setInterval);
+	try {
+		host = new SessionHost({ cwd: "/tmp", resumeFile: "/tmp/visual-omp-missing-session-unref-test.jsonl" });
+		await host.start();
+		expect(intervals).toHaveLength(1);
+		expect(intervals[0]?.hasRef()).toBe(false);
+	} finally {
+		spy.mockRestore();
+	}
+});

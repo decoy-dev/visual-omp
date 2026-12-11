@@ -1,4 +1,5 @@
 import type { AdvisorFile, AdvisorScope } from "@shared/contracts/advisor";
+import type { TspHostSnapshot } from "@shared/tsp-host";
 import { advisorOverlay, type AdvisorOverlay, type TspAdvisorAction } from "@shared/tsp/advisor";
 import { nodeHasLeft } from "@shared/tsp/dialogs";
 import { TSP_ADVISOR, TSP_ROLES } from "@shared/tsp/roles";
@@ -22,12 +23,25 @@ export async function applyAdvisorSemantic(session: SessionController, scope: Ad
 		const guest = session.getSnapshot().guest;
 		if (guest?.pendingUiRequests?.some(isApprovalRequest) || guest?.uiRequest && isApprovalRequest(guest.uiRequest)) throw new Error("Answer the approval before applying advisor configuration.");
 	};
+	const requireSnapshot = (): TspHostSnapshot => {
+		assertCurrent();
+		const snapshot = watch.snapshot;
+		if (!snapshot) throw new Error("The chat changed before advisor configuration finished applying.");
+		return snapshot;
+	};
+	const requireOverlay = (message: string): { snapshot: TspHostSnapshot; overlay: AdvisorOverlay } => {
+		const snapshot = requireSnapshot();
+		const overlay = advisorOverlay(snapshot.surfaces);
+		if (!overlay) throw new Error(message);
+		return { snapshot, overlay };
+	};
 	const claim = () => {
-		const target = driving && !watch.ended && !watch.snapshot?.closing && !session.getSnapshot().readOnly ? advisorOverlay(watch.snapshot?.surfaces ?? []) : null;
+		const snapshot = watch.snapshot;
+		const target = driving && !watch.ended && snapshot && !snapshot.closing && !session.getSnapshot().readOnly ? advisorOverlay(snapshot.surfaces) : null;
 		const key = target ? JSON.stringify([target.surface.open.id, target.node.id]) : null;
 		if (key === ownedKey) return;
 		release(); ownedKey = key;
-		if (target && watch.snapshot) release = presentationClaims.acquire({ hostId: watch.snapshot.hostId, epoch: watch.snapshot.epoch, surfaceId: target.surface.open.id, nodeId: target.node.id });
+		if (target && snapshot) release = presentationClaims.acquire({ hostId: snapshot.hostId, epoch: snapshot.epoch, surfaceId: target.surface.open.id, nodeId: target.node.id });
 	};
 	const waitFor = (done: () => boolean, failure: string): Promise<void> => {
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -42,8 +56,7 @@ export async function applyAdvisorSemantic(session: SessionController, scope: Ad
 		return promise;
 	};
 	const send = async (target: AdvisorOverlay, act: TspAdvisorAction["act"]) => {
-		assertCurrent();
-		const snapshot = watch.snapshot!;
+		const snapshot = requireSnapshot();
 		await window.vomp.invoke("host:tsp-advisor", snapshot.hostId, snapshot.generation, { sf: target.surface.open.id, id: target.node.id, scope: target.scope, act }, snapshot.epoch);
 	};
 	const off = watch.subscribe(() => {
@@ -54,35 +67,48 @@ export async function applyAdvisorSemantic(session: SessionController, scope: Ad
 		assertCurrent();
 		await watch.ready();
 		token = await window.vomp.invoke("advisor:beginApply", session.projectPath, scope);
-		assertCurrent();
+		const initialSnapshot = requireSnapshot();
 		if (!watch.available) throw new Error("Close the open omp menu before applying advisor configuration.");
 		driving = true;
-		releaseDrive = screenActivity.hold(watch.snapshot!, "drive");
+		releaseDrive = screenActivity.hold(initialSnapshot, "drive");
 		await session.command(TSP_ADVISOR.command);
 		await waitFor(() => !!advisorOverlay(watch.snapshot?.surfaces ?? []), "omp did not open its advisor configuration.");
 		claim();
-		let target = advisorOverlay(watch.snapshot!.surfaces)!;
+		let { overlay: target } = requireOverlay("omp closed its advisor configuration before applying.");
 		if (target.scope !== scope) {
+			const expectedSurfaceId = target.surface.open.id;
+			const expectedNodeId = target.node.id;
 			await send(target, "scope");
 			await waitFor(() => {
-				const current = advisorOverlay(watch.snapshot!.surfaces);
-				if (!current || current.node.id !== target.node.id || current.surface.open.id !== target.surface.open.id) throw new Error("omp closed its advisor configuration before choosing the scope.");
+				const currentSnapshot = watch.snapshot;
+				if (!currentSnapshot) throw new Error("The chat changed before advisor configuration finished applying.");
+				const current = advisorOverlay(currentSnapshot.surfaces);
+				if (!current || current.node.id !== expectedNodeId || current.surface.open.id !== expectedSurfaceId) {
+					throw new Error("omp closed its advisor configuration before choosing the scope.");
+				}
 				return current.scope === scope;
 			}, "omp did not open the requested advisor configuration scope.");
-			target = advisorOverlay(watch.snapshot!.surfaces)!;
+			const switched = requireOverlay("omp closed its advisor configuration before choosing the scope.");
+			if (switched.overlay.node.id !== expectedNodeId || switched.overlay.surface.open.id !== expectedSurfaceId || switched.overlay.scope !== scope) {
+				throw new Error("omp closed its advisor configuration before choosing the scope.");
+			}
+			target = switched.overlay;
 		}
-		const before = new Map(watch.snapshot!.surfaces.flatMap(surface => [...walkNodes(surface.document)].filter(node => node.k === "toast").map(node => [`${surface.open.id}:${node.id}`, node.p?.text ?? ""] as const)));
+		const beforeSnapshot = requireSnapshot();
+		const before = new Map(beforeSnapshot.surfaces.flatMap(surface => [...walkNodes(surface.document)].filter(node => node.k === "toast").map(node => [`${surface.open.id}:${node.id}`, node.p?.text ?? ""] as const)));
 		await send(target, "apply");
 		await waitFor(() => {
+			const currentSnapshot = watch.snapshot;
+			if (!currentSnapshot) throw new Error("The chat changed before advisor configuration finished applying.");
 			let saved = false;
-			for (const surface of watch.snapshot!.surfaces) for (const node of walkNodes(surface.document)) {
-				if (node.k !== "toast" || surface.closed || surface.suspended || surface.documentGeneration !== watch.snapshot!.generation) continue;
+			for (const surface of currentSnapshot.surfaces) for (const node of walkNodes(surface.document)) {
+				if (node.k !== "toast" || surface.closed || surface.suspended || surface.documentGeneration !== currentSnapshot.generation) continue;
 				const text = node.p?.text ?? "";
 				if (before.get(`${surface.open.id}:${node.id}`) === text) continue;
 				if (text.startsWith(TSP_ADVISOR.errorPrefix)) throw new Error(text);
 				if (node.p?.role === TSP_ROLES.toastStatus && text.startsWith(scope === "project" ? TSP_ADVISOR.savedProject : TSP_ADVISOR.savedUser)) saved = true;
 			}
-			return saved && nodeHasLeft(watch.snapshot!.surfaces, target.surface.open.id, target.node.id);
+			return saved && nodeHasLeft(currentSnapshot.surfaces, target.surface.open.id, target.node.id);
 		}, "omp did not confirm applying the advisor configuration.");
 		finalized = true;
 		return await window.vomp.invoke("advisor:finishApply", token);

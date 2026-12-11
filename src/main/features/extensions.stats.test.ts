@@ -70,7 +70,11 @@ describe("owned stats dashboard", () => {
 		const { child, started } = nextSpawn();
 		const result = open();
 		await started;
-		expect(fake.spawn).toHaveBeenCalledWith("/fixture/omp", ["stats"], expect.objectContaining({ env: expect.objectContaining({ NO_COLOR: "1" }) }));
+		expect(fake.spawn).toHaveBeenCalledWith(
+			"/fixture/omp",
+			["stats"],
+			expect.objectContaining({ env: expect.objectContaining({ NO_COLOR: "1" }), stdio: ["ignore", "pipe", "pipe"], windowsHide: true }),
+		);
 		let settled = false;
 		void result.then(() => { settled = true; });
 		child.stdout.write("Syncing sessions...\nDashboard available at: http://localhost:52");
@@ -234,5 +238,28 @@ describe("owned stats dashboard", () => {
 		environment.resolve({});
 		await rejected;
 		expect(fake.spawn).not.toHaveBeenCalled();
+	});
+
+	it("resumes stdout and stderr after detaching startup listeners so large post-ready output drains without deadlocking", async () => {
+		const { child, started } = nextSpawn();
+		const pending = open();
+		await started;
+		child.stdout.write("Dashboard available at: http://127.0.0.1:52001\n");
+		await expect(pending).resolves.toBe("http://127.0.0.1:52001");
+
+		expect(child.stdout.listenerCount("data")).toBe(0);
+		expect(child.stderr.listenerCount("data")).toBe(0);
+		expect(child.stdout.readableFlowing).toBe(true);
+		expect(child.stderr.readableFlowing).toBe(true);
+
+		const writeFlood = async (stream: PassThrough) => {
+			const chunk = Buffer.alloc(16 * 1024, 0x61);
+			for (let i = 0; i < 20; i++) {
+				if (!stream.write(chunk)) {
+					await new Promise<void>(resolve => stream.once("drain", resolve));
+				}
+			}
+		};
+		await Promise.all([writeFlood(child.stdout), writeFlood(child.stderr)]);
 	});
 });

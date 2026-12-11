@@ -496,3 +496,15 @@ export function parseOmpUpdateCheck(result: CliResult): OmpUpdateCheck {
 		error,
 	};
 }
+
+/** True when `target` resolves strictly inside `root` (accepting `..*` filenames while rejecting escapes and cross-drive paths). */
+export function isPathWithin(target: string, root: string, platform: NodeJS.Platform = process.platform): boolean {
+	if (!target || !root || target.includes("\0") || root.includes("\0")) return false;
+	const path = platform === "win32" ? win32 : posix;
+	const normalize = (value: string): string => {
+		const resolved = path.resolve(value);
+		return platform === "win32" ? resolved.toLowerCase() : resolved;
+	};
+	const rel = path.relative(normalize(root), normalize(target));
+	return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}

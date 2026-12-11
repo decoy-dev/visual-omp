@@ -208,7 +208,7 @@ export async function projectFiles(cwd: string): Promise<string[]> {
 	if (executable) execFile(
 		executable,
 		["ls-files", "--cached", "--others", "--exclude-standard"],
-		{ cwd, env, maxBuffer: 64 * 1024 * 1024, timeout: 15_000 },
+		{ cwd, env, maxBuffer: 64 * 1024 * 1024, timeout: 15_000, windowsHide: true },
 		(error, stdout) => resolve(error ? null : stdout.split("\n").filter(Boolean)),
 	);
 	else resolve(null);
