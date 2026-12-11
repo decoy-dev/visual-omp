@@ -59,7 +59,10 @@ export async function startWsReplayServer(data, options = {}) {
   let activeSocket = null;
   let burstTimers = [];
   let burstDoneTimer = null;
-  let clientReady = Promise.withResolvers();
+  let activeBurstFinish = null;
+  let clientConnected = false;
+  let closed = false;
+  const waitingClients = new Set();
 
   const httpServer = createServer((_req, res) => {
     res.statusCode = 404;
@@ -125,8 +128,12 @@ export async function startWsReplayServer(data, options = {}) {
     serverStats.connections++;
     activeSocket = ws;
 
+    ws.on('error', () => {
+      // Ignore client transport errors so the replay server never emits uncaught socket errors.
+    });
+
     ws.on('message', raw => {
-      const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+      const buf = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
       serverStats.framesReceived++;
       serverStats.bytesReceived += buf.byteLength;
       let decoded;
@@ -136,62 +143,74 @@ export async function startWsReplayServer(data, options = {}) {
         return;
       }
       const { frame } = decoded;
-      if (frame.t === 'hello') {
-        serverStats.hellosReceived++;
-        const agents = (data.helpers ?? []).map(helper => ({
-          id: helper.id,
-          displayName: helper.id,
-          kind: 'sub',
-          status: 'running',
-          hasSessionFile: true,
-          createdAt: Date.now(),
-          lastActivity: Date.now(),
-        }));
-        sendFrame(ws, {
-          t: 'welcome',
-          proto: 3,
-          header: data.header,
-          state: data.state,
-          agents,
-          entryCount: data.entries.length,
-        });
-        const chunkSize = 200;
-        const total = data.entries.length;
-        for (let offset = 0; offset < total; offset += chunkSize) {
-          const chunk = data.entries.slice(offset, offset + chunkSize);
-          const final = offset + chunkSize >= total;
-          sendFrame(ws, { t: 'snapshot-chunk', entries: chunk, final });
-          serverStats.snapshotChunksSent++;
-        }
-        sendHelperProgress(ws, 0);
-        clientReady.resolve();
-      } else if (frame.t === 'fetch-transcript') {
-        const text = helperTexts.get(frame.agentId);
-        if (text === undefined) {
+      if (!frame || typeof frame !== 'object') return;
+      try {
+        if (frame.t === 'hello') {
+          serverStats.hellosReceived++;
+          const agents = (data.helpers ?? []).map(helper => ({
+            id: helper.id,
+            displayName: helper.id,
+            kind: 'sub',
+            status: 'running',
+            hasSessionFile: true,
+            createdAt: Date.now(),
+            lastActivity: Date.now(),
+          }));
           sendFrame(ws, {
-            t: 'transcript',
-            reqId: frame.reqId,
-            error: `Unknown helper ${frame.agentId}`,
-            text: '',
-            newSize: 0,
+            t: 'welcome',
+            proto: 3,
+            header: data.header,
+            state: data.state,
+            agents,
+            entryCount: data.entries.length,
           });
-        } else {
-          const bytes = Buffer.from(text, 'utf8');
-          const start = Math.max(0, Math.min(Number(frame.fromByte ?? 0), bytes.length));
-          const slice = bytes.subarray(start).toString('utf8');
-          sendFrame(ws, {
-            t: 'transcript',
-            reqId: frame.reqId,
-            text: slice,
-            newSize: bytes.length,
-          });
-          serverStats.transcriptFetchesServed++;
+          const chunkSize = 200;
+          const total = data.entries.length;
+          for (let offset = 0; offset < total; offset += chunkSize) {
+            const chunk = data.entries.slice(offset, offset + chunkSize);
+            const final = offset + chunkSize >= total;
+            sendFrame(ws, { t: 'snapshot-chunk', entries: chunk, final });
+            serverStats.snapshotChunksSent++;
+          }
+          sendHelperProgress(ws, 0);
+          clientConnected = true;
+          for (const waiter of [...waitingClients]) {
+            waiter.resolve();
+          }
+        } else if (frame.t === 'fetch-transcript') {
+          const text = helperTexts.get(frame.agentId);
+          if (text === undefined) {
+            sendFrame(ws, {
+              t: 'transcript',
+              reqId: frame.reqId,
+              error: `Unknown helper ${frame.agentId}`,
+              text: '',
+              newSize: 0,
+            });
+          } else {
+            const bytes = Buffer.from(text, 'utf8');
+            const rawFrom = Number(frame.fromByte ?? 0);
+            const start = Number.isFinite(rawFrom) ? Math.max(0, Math.min(Math.trunc(rawFrom), bytes.length)) : 0;
+            const slice = bytes.subarray(start).toString('utf8');
+            sendFrame(ws, {
+              t: 'transcript',
+              reqId: frame.reqId,
+              text: slice,
+              newSize: bytes.length,
+            });
+            serverStats.transcriptFetchesServed++;
+          }
         }
+      } catch {
+        // Ignore malformed frame payloads so the message listener never throws uncaught errors.
       }
     });
 
     ws.on('close', () => {
-      if (activeSocket === ws) activeSocket = null;
+      if (activeSocket === ws) {
+        activeSocket = null;
+        stopBurst();
+      }
     });
   });
 
@@ -207,12 +226,21 @@ export async function startWsReplayServer(data, options = {}) {
   const port = typeof address === 'object' && address ? address.port : 0;
   const link = `ws://127.0.0.1:${port}/r/${roomId}.${secret}`;
 
-  const stopBurst = () => {
+  const clearBurstTimers = () => {
     for (const timer of burstTimers) clearInterval(timer);
     burstTimers = [];
     if (burstDoneTimer !== null) {
       clearTimeout(burstDoneTimer);
       burstDoneTimer = null;
+    }
+  };
+
+  const stopBurst = () => {
+    clearBurstTimers();
+    if (activeBurstFinish !== null) {
+      const finishBurst = activeBurstFinish;
+      activeBurstFinish = null;
+      finishBurst();
     }
   };
 
@@ -248,6 +276,7 @@ export async function startWsReplayServer(data, options = {}) {
     sendFrame(ws, { t: 'event', event: { type: 'agent_start' } });
 
     const { promise, resolve: finish } = Promise.withResolvers();
+    activeBurstFinish = finish;
 
     burstTimers.push(
       setInterval(() => {
@@ -353,7 +382,7 @@ export async function startWsReplayServer(data, options = {}) {
     }
 
     burstDoneTimer = setTimeout(() => {
-      stopBurst();
+      clearBurstTimers();
       if (activeToolId) {
         sendFrame(ws, {
           t: 'event',
@@ -371,14 +400,44 @@ export async function startWsReplayServer(data, options = {}) {
         t: 'event',
         event: { type: 'notice', level: 'info', message: '__speed_ws_done__' },
       });
-      finish();
+      stopBurst();
     }, seconds * 1000);
 
     return promise;
   };
 
+  const waitForClient = (timeoutMs = 15000) => {
+    if (clientConnected) return Promise.resolve();
+    if (closed) return Promise.reject(new Error('WebSocket replay server is already closed.'));
+    let timer = null;
+    return new Promise((resolveWait, rejectWait) => {
+      const waiter = {
+        resolve: () => {
+          waitingClients.delete(waiter);
+          resolveWait();
+        },
+        reject: error => {
+          waitingClients.delete(waiter);
+          rejectWait(error);
+        },
+      };
+      timer = setTimeout(() => {
+        waiter.reject(new Error('Timed out waiting for WebSocket guest hello.'));
+      }, timeoutMs);
+      timer.unref?.();
+      waitingClients.add(waiter);
+    }).finally(() => {
+      if (timer !== null) clearTimeout(timer);
+    });
+  };
+
   const close = async () => {
+    closed = true;
     stopBurst();
+    for (const waiter of [...waitingClients]) {
+      waiter.reject(new Error('WebSocket replay server closed before guest hello.'));
+    }
+    waitingClients.clear();
     for (const client of wss.clients) {
       try {
         client.terminate();
@@ -396,13 +455,7 @@ export async function startWsReplayServer(data, options = {}) {
     roomId,
     keyBuf,
     writeTokenBuf,
-    waitForClient: (timeoutMs = 15000) =>
-      Promise.race([
-        clientReady.promise,
-        new Promise((_resolve, reject) =>
-          setTimeout(() => reject(new Error('Timed out waiting for WebSocket guest hello.')), timeoutMs),
-        ),
-      ]),
+    waitForClient,
     startBurst,
     stats: () => ({ ...serverStats }),
     close,

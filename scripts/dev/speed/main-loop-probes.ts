@@ -309,6 +309,7 @@ export function collectHostMetadata(checkoutRoot: string = DEFAULT_CHECKOUT): Ho
       cwd: checkoutRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
   } catch {
     gitHead = null;
@@ -318,6 +319,7 @@ export function collectHostMetadata(checkoutRoot: string = DEFAULT_CHECKOUT): Ho
       cwd: checkoutRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     gitDirty = status.length > 0;
   } catch {
@@ -1190,6 +1192,7 @@ async function runWithSqliteLockHolder(
   `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', script, dbPath, journalMode, lockStatement, String(holdMs)], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   const exitPromise = once(child, 'exit');
   const hardTimeout = setTimeout(() => {
@@ -1260,7 +1263,7 @@ export async function runMnemopiProbe(options: ProbeOptions = {}): Promise<Mnemo
     const secondaryBankRows = scale === 'quick' ? 30 : 150;
     const needleTarget = scale === 'quick' ? 10 : 35;
     const iterations = scale === 'quick' ? 3 : 10;
-    const holdMs = scale === 'quick' ? 120 : 200;
+    const holdMs = scale === 'quick' ? 180 : 200;
 
     const fixtureSql = await readFile(
       join(checkoutRoot, 'src/main/features/memory/fixtures/mnemopi-bank.sql'),
@@ -1532,7 +1535,7 @@ function runNodeChild(
     execFile(
       process.execPath,
       args,
-      { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 },
+      { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (!error) {
           resolvePromise({ status: 'ok', stdout, stderr });
@@ -1667,9 +1670,32 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
       const wallMs = performance.now() - start;
       process.stdout.write(JSON.stringify({ wallMs, envVarCount: Object.keys(resolved).length }));
     `;
+    const isWin = process.platform === 'win32';
+    const childTempDir = join(root, 'tmp');
+    await mkdir(childTempDir, { recursive: true });
+    const winEnv: NodeJS.ProcessEnv = {};
+    if (isWin) {
+      for (const key of ['SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'SystemDrive'] as const) {
+        const value = process.env[key];
+        if (value !== undefined) winEnv[key] = value;
+      }
+      const appData = join(fakeHome, 'AppData', 'Roaming');
+      const localAppData = join(fakeHome, 'AppData', 'Local');
+      await mkdir(appData, { recursive: true });
+      await mkdir(localAppData, { recursive: true });
+      winEnv.APPDATA = appData;
+      winEnv.LOCALAPPDATA = localAppData;
+      winEnv.TEMP = childTempDir;
+      winEnv.TMP = childTempDir;
+    }
     const childBaseEnv: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '',
-      SHELL: process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'),
+      ...(isWin
+        ? winEnv
+        : {
+            SHELL: process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'),
+            TMPDIR: childTempDir,
+          }),
       HOME: fakeHome,
       USERPROFILE: fakeHome,
       XDG_CONFIG_HOME: join(fakeHome, '.config'),
@@ -1728,18 +1754,24 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
     await execApi.resolveExecutable('omp', { PATH: syntheticPathDirs.join(delimiter) });
     const pathProbeMs = roundMs(performance.now() - probeStart);
 
-    const candidates = [
-      options.ompBin ?? null,
-      process.env.VOMP_SPEED_OMP_BIN ?? null,
-      process.platform === 'linux' ? '/tmp/vomp-omp-19.4.11/omp-linux-x64' : null,
-      await execApi.resolveExecutable('omp', process.env),
-    ].filter((value): value is string => Boolean(value));
-
+    const explicitOmpBin = typeof options.ompBin === 'string' && options.ompBin.length > 0 ? options.ompBin : null;
     let candidateOmp: string | null = null;
-    for (const candidate of candidates) {
-      if (await isExecutableFile(candidate)) {
-        candidateOmp = candidate;
-        break;
+    if (explicitOmpBin !== null) {
+      if (await isExecutableFile(explicitOmpBin)) {
+        candidateOmp = explicitOmpBin;
+      }
+    } else {
+      const candidates = [
+        process.env.VOMP_SPEED_OMP_BIN ?? null,
+        process.platform === 'linux' ? '/tmp/vomp-omp-19.4.11/omp-linux-x64' : null,
+        await execApi.resolveExecutable('omp', process.env),
+      ].filter((value): value is string => Boolean(value));
+
+      for (const candidate of candidates) {
+        if (await isExecutableFile(candidate)) {
+          candidateOmp = candidate;
+          break;
+        }
       }
     }
 
@@ -1753,7 +1785,10 @@ export async function runColdStartProbe(options: ProbeOptions = {}): Promise<Col
         pathProbeDirCount: 20,
         pathProbeMs,
         wallMs: null,
-        reason: 'No omp binary available (pass --omp or set VOMP_SPEED_OMP_BIN).',
+        reason:
+          explicitOmpBin !== null
+            ? `Explicit --omp binary is missing or not executable: ${explicitOmpBin}`
+            : 'No omp binary available (pass --omp or set VOMP_SPEED_OMP_BIN).',
       };
     } else {
       const locateProfile = join(root, 'locate-profile');

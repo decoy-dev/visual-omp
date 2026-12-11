@@ -107,8 +107,15 @@ export function parseMeasureArgs(argv, options = {}) {
   const root = values.has('--root') ? resolve(values.get('--root')) : null;
   const port = values.has('--port') ? Number(values.get('--port')) : null;
   const mainPort = values.has('--main-port') ? Number(values.get('--main-port')) : null;
+  const isValidPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
 
-  if (!headless && (!root || !Number.isFinite(port) || !Number.isFinite(mainPort))) {
+  if (port !== null && !isValidPort(port)) {
+    throw new Error('--port must be an integer between 1 and 65535.');
+  }
+  if (mainPort !== null && !isValidPort(mainPort)) {
+    throw new Error('--main-port must be an integer between 1 and 65535.');
+  }
+  if (!headless && (!root || port === null || mainPort === null)) {
     throw new Error('Electron: --root <prepared root> --port <CDP> --main-port <Node inspector> required.');
   }
 

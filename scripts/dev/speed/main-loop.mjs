@@ -29,7 +29,10 @@ function parseArgs(argv) {
     } else if (arg === '--only') {
       const next = argv[++i];
       if (!next || next.startsWith('--')) throw new Error('--only requires a comma-separated list.');
-      const items = next.split(',').map(part => part.trim()).filter(Boolean);
+      const items = [...new Set(next.split(',').map(part => part.trim()).filter(Boolean))];
+      if (items.length === 0) {
+        throw new Error('--only requires at least one probe name.');
+      }
       for (const item of items) {
         if (!ALL_PROBE_NAMES.includes(item)) {
           throw new Error(`Unknown probe "${item}". Valid probes: ${ALL_PROBE_NAMES.join(', ')}.`);

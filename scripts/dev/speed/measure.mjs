@@ -1,7 +1,8 @@
 import WebSocket from 'ws';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -37,6 +38,7 @@ const modeLabel = production
     : 'Electron development renderer';
 
 const ownedTempDirs = new Set();
+const shutdownTempDirs = new Set();
 const activeResources = {
   vite: null,
   chrome: null,
@@ -46,6 +48,29 @@ const activeResources = {
 };
 let cleaningAll = null;
 let shuttingDown = false;
+
+function registerOwnedTempDir(dir) {
+  ownedTempDirs.add(dir);
+  shutdownTempDirs.add(dir);
+}
+
+function sweepShutdownTempDirsSync() {
+  for (const dir of new Set([...ownedTempDirs, ...shutdownTempDirs])) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore already-removed directory.
+    }
+  }
+  ownedTempDirs.clear();
+  shutdownTempDirs.clear();
+}
+
+function assertNotShuttingDown() {
+  if (shuttingDown) {
+    throw new Error('Measurement interrupted during shutdown.');
+  }
+}
 
 async function terminateChrome(proc) {
   if (!proc) return;
@@ -71,6 +96,9 @@ async function removeTempDir(dir) {
   if (!dir) return;
   ownedTempDirs.delete(dir);
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+  if (!shuttingDown) {
+    shutdownTempDirs.delete(dir);
+  }
 }
 
 async function cleanupScenarioResources(resources) {
@@ -162,7 +190,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on('unhandledRejection', () => {});
     process.on('uncaughtException', () => {});
     process.exitCode = signal === 'SIGINT' ? 130 : 143;
-    void cleanupAll().finally(() => process.exit(process.exitCode ?? 1));
+    void cleanupAll().finally(() => {
+      sweepShutdownTempDirsSync();
+      process.exit(process.exitCode ?? 1);
+    });
   });
 }
 
@@ -323,11 +354,17 @@ function summarize(raw, before, after) {
 
 async function startSharedServer() {
   if (!headless) return null;
+  assertNotShuttingDown();
   if (production) {
     const { productionRenderer } = await import('./production.mjs');
-    const workspace = await mkdtemp(join(tmpdir(), 'vomp-speed-production-'));
-    ownedTempDirs.add(workspace);
+    assertNotShuttingDown();
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'vomp-speed-production-')));
+    registerOwnedTempDir(workspace);
     const server = await productionRenderer({ sourceRoot, checkout, workspace });
+    if (shuttingDown) {
+      await server.close().catch(() => {});
+      throw new Error('Measurement interrupted during shutdown.');
+    }
     activeResources.vite = server;
     return { url: server.url, productionBuild: server.evidence };
   }
@@ -336,31 +373,59 @@ async function startSharedServer() {
   const { default: tailwindcss } = await import('@tailwindcss/vite');
   const { speedProbe } = await import('./plugin.ts');
   const { speedServerMiddleware } = await import('./production.mjs');
-  const viteCacheDir = await mkdtemp(join(tmpdir(), 'vomp-speed-vite-'));
-  ownedTempDirs.add(viteCacheDir);
-  const server = await createServer({
-    configFile: false,
-    root: join(checkout, 'src/renderer'),
-    cacheDir: viteCacheDir,
-    plugins: [speedProbe(), speedServerMiddleware(), react(), tailwindcss()],
-    resolve: {
-      alias: {
-        '@shared': join(checkout, 'src/shared'),
-        '@': join(checkout, 'src/renderer/src'),
-        '@oh-my-pi/pi-wire': join(checkout, 'src/renderer/src/collab/wire/index.ts'),
-        '@oh-my-pi/pi-utils/marked': 'marked',
-        '@oh-my-pi/pi-utils/math-delimiters': join(checkout, 'src/renderer/src/collab/math-delimiters.ts'),
+  assertNotShuttingDown();
+  const viteCacheDir = realpathSync(mkdtempSync(join(tmpdir(), 'vomp-speed-vite-')));
+  registerOwnedTempDir(viteCacheDir);
+  const allowedNodeModules = await realpath(join(checkout, 'node_modules'));
+  assertNotShuttingDown();
+  const beforeSigterm = new Set(process.listeners('SIGTERM'));
+  const beforeStdinEnd = new Set(process.stdin.listeners('end'));
+  const detachViteListeners = () => {
+    for (const fn of process.listeners('SIGTERM')) {
+      if (!beforeSigterm.has(fn)) process.removeListener('SIGTERM', fn);
+    }
+    for (const fn of process.stdin.listeners('end')) {
+      if (!beforeStdinEnd.has(fn)) process.stdin.removeListener('end', fn);
+    }
+  };
+  let server;
+  try {
+    server = await createServer({
+      configFile: false,
+      root: join(checkout, 'src/renderer'),
+      cacheDir: viteCacheDir,
+      plugins: [speedProbe(), speedServerMiddleware({ onConfigure: detachViteListeners }), react(), tailwindcss()],
+      resolve: {
+        alias: {
+          '@shared': join(checkout, 'src/shared'),
+          '@': join(checkout, 'src/renderer/src'),
+          '@oh-my-pi/pi-wire': join(checkout, 'src/renderer/src/collab/wire/index.ts'),
+          '@oh-my-pi/pi-utils/marked': 'marked',
+          '@oh-my-pi/pi-utils/math-delimiters': join(checkout, 'src/renderer/src/collab/math-delimiters.ts'),
+        },
       },
-    },
-    server: {
-      host: '127.0.0.1',
-      port: 0,
-      hmr: false,
-      fs: { allow: [checkout, await realpath(join(checkout, 'node_modules'))] },
-    },
-  });
-  await server.listen();
+      server: {
+        host: '127.0.0.1',
+        port: 0,
+        hmr: false,
+        fs: { allow: [checkout, allowedNodeModules] },
+      },
+    });
+  } finally {
+    detachViteListeners();
+  }
   activeResources.vite = server;
+  if (shuttingDown) {
+    await server.close().catch(() => {});
+    if (activeResources.vite === server) activeResources.vite = null;
+    throw new Error('Measurement interrupted during shutdown.');
+  }
+  await server.listen();
+  if (shuttingDown) {
+    await server.close().catch(() => {});
+    if (activeResources.vite === server) activeResources.vite = null;
+    throw new Error('Measurement interrupted during shutdown.');
+  }
   return { url: server.resolvedUrls.local[0], productionBuild: null };
 }
 
@@ -388,7 +453,7 @@ async function dispatchSpecialKey(page, params, delayMs = 18) {
   if (delayMs > 0) await sleep(delayMs);
 }
 
-async function runScenario(scenarioId, sharedServer, hostMeta) {
+async function runScenario(scenarioId, sharedServer, hostMeta, chromeBinary) {
   const startedAt = new Date().toISOString();
   const report = {
     startedAt,
@@ -486,21 +551,27 @@ async function runScenario(scenarioId, sharedServer, hostMeta) {
     let url;
 
     if (headless) {
-      data = await prepareScenario(undefined, { scenario: scenarioId });
-      resources.scenarioRoot = data.root;
-      ownedTempDirs.add(data.root);
+      assertNotShuttingDown();
+      const scenarioRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vomp-speed-')));
+      resources.scenarioRoot = scenarioRoot;
+      registerOwnedTempDir(scenarioRoot);
+      data = await prepareScenario(scenarioRoot, { scenario: scenarioId });
+      assertNotShuttingDown();
 
       if (scenarioId === 'ws-ipc') {
         resources.wsServer = await startWsReplayServer(data);
         activeResources.wsServer = resources.wsServer;
+        assertNotShuttingDown();
         data.wsLink = resources.wsServer.link;
         await writeFile(join(data.root, 'speed-scenario.json'), JSON.stringify(data));
+        assertNotShuttingDown();
       }
 
       url = sharedServer.url;
-      resources.profile = await mkdtemp(join(tmpdir(), 'vomp-speed-chrome-'));
-      ownedTempDirs.add(resources.profile);
-      const binary = resolveChromeBinary();
+      resources.profile = realpathSync(mkdtempSync(join(tmpdir(), 'vomp-speed-chrome-')));
+      registerOwnedTempDir(resources.profile);
+      assertNotShuttingDown();
+      const binary = chromeBinary ?? resolveChromeBinary();
       resources.chrome = spawn(
         binary,
         [
@@ -515,9 +586,10 @@ async function runScenario(scenarioId, sharedServer, hostMeta) {
           `--user-data-dir=${resources.profile}`,
           'about:blank',
         ],
-        { stdio: ['ignore', 'ignore', 'pipe'] },
+        { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
       );
       activeResources.chrome = resources.chrome;
+      assertNotShuttingDown();
 
       const ready = Promise.withResolvers();
       let text = '';
@@ -1187,12 +1259,13 @@ let finalOutputObject = null;
 let finalTextSummary = '';
 
 try {
+  const chromeBinary = headless ? resolveChromeBinary() : null;
   const hostMeta = collectHostMetadata(checkout);
   const sharedServer = await startSharedServer();
 
   if (!multiScenario) {
     const scenarioId = selectedScenarios[0];
-    const singleReport = await runScenario(scenarioId, sharedServer, hostMeta);
+    const singleReport = await runScenario(scenarioId, sharedServer, hostMeta, chromeBinary);
     finalOutputObject = singleReport;
     finalTextSummary = formatSingleSummary(singleReport);
     if (singleReport.failure) process.exitCode = 1;
@@ -1207,7 +1280,8 @@ try {
     let totalUnhandledChannels = 0;
 
     for (const scenarioId of selectedScenarios) {
-      const scenarioReport = await runScenario(scenarioId, sharedServer, hostMeta);
+      if (shuttingDown) break;
+      const scenarioReport = await runScenario(scenarioId, sharedServer, hostMeta, chromeBinary);
       scenariosMap[scenarioId] = scenarioReport;
       if (scenarioReport.failure) failedScenarios++;
       else passedScenarios++;
@@ -1218,7 +1292,7 @@ try {
     }
 
     let mainProcess = undefined;
-    if (includeMainLoop) {
+    if (includeMainLoop && !shuttingDown) {
       mainProcess = await runMainLoopProbes({
         checkoutRoot: checkout,
         scale: 'default',
@@ -1255,14 +1329,16 @@ try {
     }
   }
 } catch (error) {
-  process.exitCode = 1;
-  const failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
-  finalOutputObject = { startedAt: new Date().toISOString(), mode: modeLabel, seconds, failure };
-  finalTextSummary = `FAILED: ${failure}\n`;
-  console.error(failure);
+  if (!shuttingDown) {
+    process.exitCode = 1;
+    const failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    finalOutputObject = { startedAt: new Date().toISOString(), mode: modeLabel, seconds, failure };
+    finalTextSummary = `FAILED: ${failure}\n`;
+    console.error(failure);
+  }
 } finally {
   await cleanupAll();
-  if (finalOutputObject) {
+  if (finalOutputObject && !shuttingDown) {
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, JSON.stringify(finalOutputObject, null, 2) + '\n');
     await writeFile(output.replace(/\.json$/, '') + '.txt', finalTextSummary);

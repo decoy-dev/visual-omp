@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import WebSocket from 'ws';
@@ -75,6 +77,13 @@ interface WsReplayServerHandle {
   keyBuf: Buffer;
   writeTokenBuf: Buffer;
   waitForClient(timeoutMs?: number): Promise<void>;
+  startBurst(options?: {
+    seconds?: number;
+    streamMs?: number;
+    helperMs?: number;
+    appendMs?: number;
+    toolUpdateMs?: number;
+  }): Promise<void>;
   stats(): {
     connections: number;
     hellosReceived: number;
@@ -222,6 +231,31 @@ describe('cli.mjs', () => {
     expect(() => parseMeasureArgs(['--headless', '--scenario', 'does-not-exist'])).toThrow(/Unknown scenario/);
     expect(() => resolveScenarioSelection(['all', 'bad-id'])).toThrow(/Unknown scenario/);
     expect(() => parseMeasureArgs(['--root', '/tmp/x'])).toThrow(/Electron:/);
+  });
+
+  it('validates --port and --main-port as integers in 1..65535', async () => {
+    const { parseMeasureArgs } = await loadMjs<CliModule>('cli.mjs');
+    const fakeRoot = resolve('fake-electron-root');
+
+    expect(() => parseMeasureArgs(['--root', fakeRoot, '--port', '-1', '--main-port', '9229'])).toThrow(
+      /--port must be an integer between 1 and 65535/,
+    );
+    expect(() => parseMeasureArgs(['--root', fakeRoot, '--port', '0', '--main-port', '9229'])).toThrow(
+      /--port must be an integer between 1 and 65535/,
+    );
+    expect(() => parseMeasureArgs(['--root', fakeRoot, '--port', '70000', '--main-port', '9229'])).toThrow(
+      /--port must be an integer between 1 and 65535/,
+    );
+    expect(() => parseMeasureArgs(['--root', fakeRoot, '--port', '9222', '--main-port', '0'])).toThrow(
+      /--main-port must be an integer between 1 and 65535/,
+    );
+    expect(() => parseMeasureArgs(['--root', fakeRoot, '--port', '1.5', '--main-port', '9229'])).toThrow(
+      /--port must be an integer between 1 and 65535/,
+    );
+
+    const valid = parseMeasureArgs(['--root', fakeRoot, '--port', '9222', '--main-port', '9229']);
+    expect(valid.port).toBe(9222);
+    expect(valid.mainPort).toBe(9229);
   });
 });
 
@@ -586,4 +620,138 @@ describe('ws-replay-server.mjs AES-256-GCM wire parity', () => {
       await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
+
+  it('survives encrypted JSON null and primitive frames without throwing or hanging close()', async () => {
+    const { prepareScenario } = await loadMjs<ScenarioModule>('scenario.mjs');
+    const { sealEnvelope, startWsReplayServer } = await loadMjs<WsReplayServerModule>('ws-replay-server.mjs');
+    const tempDir = await mkdtemp(join(tmpdir(), 'vomp-speed-test-ws-null-'));
+    let server: WsReplayServerHandle | null = null;
+    try {
+      const data = await prepareScenario(tempDir, { scenario: 'ws-ipc' });
+      server = await startWsReplayServer(data);
+      const parsed = parseCollabLink(server.link);
+      if ('error' in parsed) throw new Error(parsed.error);
+
+      const ws = new WebSocket(`${parsed.wsUrl}?role=guest`);
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        ws.once('open', () => resolveOpen());
+        ws.once('error', rejectOpen);
+      });
+
+      ws.send(sealEnvelope(server.keyBuf, null, 0));
+      ws.send(sealEnvelope(server.keyBuf, 42, 0));
+      ws.send(sealEnvelope(server.keyBuf, 'not-an-object', 0));
+      ws.send(sealEnvelope(server.keyBuf, { t: 'hello', proto: 3, name: 'after-null' }, 0));
+      await server.waitForClient(3000);
+      expect(server.stats().hellosReceived).toBe(1);
+
+      ws.close();
+      const closeOutcome = await Promise.race([
+        server.close().then(() => 'closed'),
+        sleep(2000, 'timed-out'),
+      ]);
+      server = null;
+      expect(closeOutcome).toBe('closed');
+    } finally {
+      await server?.close();
+      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('stops burst timers and resolves startBurst() on abrupt disconnect and on server.close()', async () => {
+    const { prepareScenario } = await loadMjs<ScenarioModule>('scenario.mjs');
+    const { sealEnvelope, startWsReplayServer } = await loadMjs<WsReplayServerModule>('ws-replay-server.mjs');
+    const tempDir = await mkdtemp(join(tmpdir(), 'vomp-speed-test-ws-burst-'));
+    let server: WsReplayServerHandle | null = null;
+    try {
+      const data = await prepareScenario(tempDir, { scenario: 'ws-ipc' });
+      server = await startWsReplayServer(data);
+      const parsed = parseCollabLink(server.link);
+      if ('error' in parsed) throw new Error(parsed.error);
+
+      // Case 1: abrupt ws.terminate() mid-burst resolves startBurst() and halts interval sends.
+      const ws1 = new WebSocket(`${parsed.wsUrl}?role=guest`);
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        ws1.once('open', () => resolveOpen());
+        ws1.once('error', rejectOpen);
+      });
+      ws1.send(sealEnvelope(server.keyBuf, { t: 'hello', proto: 3, name: 'disconnect-test' }, 0));
+      await server.waitForClient(3000);
+
+      const burst1 = server.startBurst({ seconds: 10, streamMs: 15, helperMs: 40, appendMs: 200, toolUpdateMs: 20 });
+      await sleep(80);
+      ws1.terminate();
+
+      const burst1Outcome = await Promise.race([burst1.then(() => 'resolved'), sleep(1500, 'hung')]);
+      expect(burst1Outcome).toBe('resolved');
+      const sentAfterDisconnect = server.stats().framesSent;
+      await sleep(100);
+      expect(server.stats().framesSent).toBe(sentAfterDisconnect);
+
+      // Case 2: server.close() mid-burst resolves startBurst() immediately.
+      const ws2 = new WebSocket(`${parsed.wsUrl}?role=guest`);
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        ws2.once('open', () => resolveOpen());
+        ws2.once('error', rejectOpen);
+      });
+      ws2.send(sealEnvelope(server.keyBuf, { t: 'hello', proto: 3, name: 'close-test' }, 0));
+      await sleep(50);
+
+      const burst2 = server.startBurst({ seconds: 10, streamMs: 15, helperMs: 40, appendMs: 200, toolUpdateMs: 20 });
+      await sleep(80);
+      await server.close();
+      server = null;
+
+      const burst2Outcome = await Promise.race([burst2.then(() => 'resolved'), sleep(1500, 'hung')]);
+      expect(burst2Outcome).toBe('resolved');
+    } finally {
+      await server?.close();
+      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('clears waitForClient() timer on resolve so Node exits immediately after close()', async () => {
+    const wsServerUrl = pathToFileURL(join(SPEED_DIR, 'ws-replay-server.mjs')).href;
+    const childScript = `
+      import WebSocket from 'ws';
+      import { sealEnvelope, startWsReplayServer } from ${JSON.stringify(wsServerUrl)};
+      const data = {
+        header: { type: 'session', id: 's1', cwd: '.', timestamp: new Date().toISOString() },
+        state: { isStreaming: false },
+        entries: [],
+        helpers: [],
+        assistant: { role: 'assistant', content: [] },
+      };
+      const srv = await startWsReplayServer(data);
+      const waitP = srv.waitForClient(8000);
+      const ws = new WebSocket(\`ws://127.0.0.1:\${srv.port}/r/\${srv.roomId}?role=guest\`);
+      await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+      ws.send(sealEnvelope(srv.keyBuf, { t: 'hello', proto: 3, name: 'timer-test' }, 0));
+      await waitP;
+      ws.close();
+      await srv.close();
+      process.stdout.write('CLEAN_EXIT\\n');
+    `;
+
+    const started = performance.now();
+    const run = await new Promise<{ code: number; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
+      execFile(
+        process.execPath,
+        ['--input-type=module', '-e', childScript],
+        { cwd: REPO_ROOT, timeout: 4000, windowsHide: true },
+        (error, stdout, stderr) => {
+          if (error && typeof error.code !== 'number') {
+            rejectRun(error);
+            return;
+          }
+          resolveRun({ code: error ? Number(error.code) : 0, stdout, stderr });
+        },
+      );
+    });
+    const elapsedMs = performance.now() - started;
+
+    expect(run.code).toBe(0);
+    expect(run.stdout.trim()).toBe('CLEAN_EXIT');
+    expect(elapsedMs).toBeLessThan(3500);
+  }, 10_000);
 });

@@ -38,13 +38,16 @@ function attachSpeedPreviewRoutes(middlewares) {
 }
 
 /** Speed-harness-only server middleware for /favicon.ico and headless preview URLs. */
-export function speedServerMiddleware() {
+export function speedServerMiddleware(options = {}) {
+  const onConfigure = options.onConfigure;
   return {
     name: 'vomp:speed-server-middleware',
     configureServer(server) {
+      onConfigure?.(server);
       attachSpeedPreviewRoutes(server.middlewares);
     },
     configurePreviewServer(server) {
+      onConfigure?.(server);
       attachSpeedPreviewRoutes(server.middlewares);
     },
   };
@@ -99,9 +102,10 @@ export async function productionRenderer({ sourceRoot, checkout, workspace }) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk' && /__speedProfiler|__speedBody_|\.notify\(this\.#listeners\.size\)/.test(chunk.code)) this.error('Development speed transform leaked into production measurement.');
     },
   };
+  let detachPreviewListeners = null;
   const config = {
     configFile: false, root, base: '/', cacheDir: evidence.cacheDir,
-    mode: 'production', plugins: [plugin, dependencies(), speedServerMiddleware(), react(), tailwindcss()],
+    mode: 'production', plugins: [plugin, dependencies(), speedServerMiddleware({ onConfigure: () => detachPreviewListeners?.() }), react(), tailwindcss()],
     worker: { plugins: () => [dependencies()] },
     resolve: { alias: { '@shared': join(sourceRoot, 'src/shared'), '@': join(root, 'src'), '@oh-my-pi/pi-wire': join(root, 'src/collab/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(root, 'src/collab/math-delimiters.ts'), 'tailwindcss': join(checkout, 'node_modules/tailwindcss/index.css'), '@fontsource-variable/geist': join(checkout, 'node_modules/@fontsource-variable/geist/index.css'), '@fontsource-variable/geist-mono': join(checkout, 'node_modules/@fontsource-variable/geist-mono/index.css') } },
     build: { outDir: evidence.outputDir, emptyOutDir: true, minify: true, sourcemap: true },
@@ -110,6 +114,22 @@ export async function productionRenderer({ sourceRoot, checkout, workspace }) {
   await build(config);
   const evidenceFile = resolve(workspace, 'production-build.json');
   await writeFile(evidenceFile, JSON.stringify(evidence, null, 2) + '\n');
-  const server = await preview(config);
-  return { url: server.resolvedUrls.local[0], evidence: { ...evidence, evidenceFile }, close: () => new Promise((done, reject) => server.httpServer.close(error => error ? reject(error) : done())) };
+  const beforeSigterm = new Set(process.listeners('SIGTERM'));
+  const beforeStdinEnd = new Set(process.stdin.listeners('end'));
+  detachPreviewListeners = () => {
+    for (const fn of process.listeners('SIGTERM')) {
+      if (!beforeSigterm.has(fn)) process.removeListener('SIGTERM', fn);
+    }
+    for (const fn of process.stdin.listeners('end')) {
+      if (!beforeStdinEnd.has(fn)) process.stdin.removeListener('end', fn);
+    }
+  };
+  let server;
+  try {
+    server = await preview(config);
+  } finally {
+    detachPreviewListeners();
+    detachPreviewListeners = null;
+  }
+  return { url: server.resolvedUrls.local[0], evidence: { ...evidence, evidenceFile }, close: () => server.close() };
 }

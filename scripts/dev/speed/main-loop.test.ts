@@ -68,8 +68,13 @@ describe('main-loop-probes.ts', () => {
     expect(mnemopi.lockContention.writeUnderImmediateLock?.blockedMainLoop).toBe(true);
 
     const coldStart = report.probes.coldStart!;
-    expect(coldStart.prefsLoad.realpathSyncCalls).toBeGreaterThan(0);
-    expect(coldStart.prefsLoad.projectPathBatchRealpathCalls).toBeGreaterThan(0);
+    if (process.platform === 'win32') {
+      expect(coldStart.prefsLoad.realpathSyncCalls).toBe(0);
+      expect(coldStart.prefsLoad.projectPathBatchRealpathCalls).toBe(0);
+    } else {
+      expect(coldStart.prefsLoad.realpathSyncCalls).toBeGreaterThan(0);
+      expect(coldStart.prefsLoad.projectPathBatchRealpathCalls).toBeGreaterThan(0);
+    }
     expect(coldStart.userEnv.status).toBe('ok');
     expect(coldStart.locateOmp.pathProbeDirCount).toBe(20);
     expect(coldStart.locateOmp.pathProbeMs).toBeGreaterThanOrEqual(0);
@@ -84,7 +89,7 @@ describe('main-loop-probes.ts', () => {
       execFile(
         process.execPath,
         [cliPath, '--json', '--scale', 'quick', '--only', 'recaps'],
-        { cwd: REPO_ROOT, timeout: 30_000 },
+        { cwd: REPO_ROOT, timeout: 30_000, windowsHide: true },
         (error, stdout, stderr) => {
           if (error && typeof error.code !== 'number') {
             rejectRun(error);
@@ -107,4 +112,58 @@ describe('main-loop-probes.ts', () => {
     expect(parsed.errors).toEqual([]);
     expect(parsed.probes.recaps?.steadyBurstPoll.sqliteOpens).toBe(15);
   }, 35_000);
+
+  it('honors an explicit missing --omp path as skipped without falling through to ambient binaries', async () => {
+    const cliPath = join(REPO_ROOT, 'scripts/dev/speed/main-loop.mjs');
+    const missingOmp = join(tmpdir(), 'vomp-nonexistent-omp-bin-test');
+    const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
+      execFile(
+        process.execPath,
+        [cliPath, '--omp', missingOmp, '--only', 'coldStart', '--scale', 'quick', '--json'],
+        { cwd: REPO_ROOT, timeout: 35_000, windowsHide: true },
+        (error, stdout, stderr) => {
+          if (error && typeof error.code !== 'number') {
+            rejectRun(error);
+            return;
+          }
+          resolveRun({ code: error ? Number(error.code) : 0, stdout, stderr });
+        },
+      );
+    });
+
+    expect(result.code).toBe(0);
+    const parsed = JSON.parse(result.stdout) as {
+      errors: string[];
+      probes: {
+        coldStart?: {
+          locateOmp: { status: string; binaryPath: string | null; reason?: string };
+        };
+      };
+    };
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.probes.coldStart?.locateOmp.status).toBe('skipped');
+    expect(parsed.probes.coldStart?.locateOmp.binaryPath).toBeNull();
+    expect(parsed.probes.coldStart?.locateOmp.reason).toContain(missingOmp);
+  }, 40_000);
+
+  it('rejects empty --only selectors such as "," with a non-zero exit code', async () => {
+    const cliPath = join(REPO_ROOT, 'scripts/dev/speed/main-loop.mjs');
+    const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
+      execFile(
+        process.execPath,
+        [cliPath, '--only', ',', '--scale', 'quick', '--json'],
+        { cwd: REPO_ROOT, timeout: 15_000, windowsHide: true },
+        (error, stdout, stderr) => {
+          if (error && typeof error.code !== 'number') {
+            rejectRun(error);
+            return;
+          }
+          resolveRun({ code: error ? Number(error.code) : 0, stdout, stderr });
+        },
+      );
+    });
+
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toMatch(/--only requires at least one probe name/);
+  }, 20_000);
 });
