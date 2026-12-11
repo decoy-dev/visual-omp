@@ -4,11 +4,12 @@
  * Dev-server addresses printed by omp's commands are offered as one-click suggestions.
  */
 import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowSquareOut, Globe, MonitorPlay } from "@phosphor-icons/react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import type { PaneProps } from "../../registry/slots";
-import { useSessionView } from "../../shell/hooks";
-import { liveEntries } from "../../state/session";
+import { useSessionSelection } from "../../shell/hooks";
+import { liveEntries, type SessionView } from "../../state/session";
 import { OVERVIEW_DOCK } from "../../state/dockLayout";
 import { Button, cn, EmptyState, Expand, IconButton } from "../../ui";
 import { PaneToolbar } from "./common";
@@ -18,17 +19,22 @@ import { NO_HISTORY, usePreview } from "./preview-store";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 
 
-export function PreviewPane({ session, projectPath }: PaneProps) {
+function selectPreviewSources(view: SessionView | null) {
+	return {
+		entries: liveEntries(view) ?? view?.history?.entries ?? null,
+		activeTools: view?.guest?.activeTools,
+	};
+}
+
+export const PreviewPane = memo(function PreviewPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const view = useSessionView(session);
+	const { entries, activeTools } = useSessionSelection(session, selectPreviewSources, shallow);
 	const scope = session?.tabId ?? OVERVIEW_DOCK;
 	const history = usePreview(state => state.byScope[scope] ?? NO_HISTORY);
 	const current = history.entries[history.index] ?? null;
 	const [address, setAddress] = useState(current ?? "");
 	const [invalid, setInvalid] = useState(false);
 
-	const entries = liveEntries(view) ?? view?.history?.entries;
-	const activeTools = view?.guest?.activeTools;
 	const detected = useMemo(() => (entries ? devServerUrls(entries, activeTools) : []), [entries, activeTools]);
 
 	useEffect(() => {
@@ -140,4 +146,4 @@ export function PreviewPane({ session, projectPath }: PaneProps) {
 		</div>
 		</TargetContextMenu>
 	);
-}
+});

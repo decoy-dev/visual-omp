@@ -1,16 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { ArrowSquareOut, Plus, Trash } from "@phosphor-icons/react";
 import type { AdvisorDoc, AdvisorEntry, AdvisorFile, AdvisorScope } from "@shared/contracts/advisor";
 import { AGENT_BUILTIN_TOOLS } from "@shared/contracts/agents";
 import { Button, Checkbox, Dialog, DialogContent, EmptyState, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Sheet, SheetContent, Spinner, Switch, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
 import { controllerFor } from "../../state/app";
-import type { SessionController } from "../../state/session";
+import type { SessionController, SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
 import { ModelList } from "./pickers";
 import { applyAdvisorConfig } from "./advisorApply";
 import { reportFailure, runAndReport } from "./drive";
-import { useSessionView } from "./status";
 import { advisorApplication } from "./advisorState";
 
 export function AdvisorSheet({ props, close }: SheetProps<{ tabId: string }>) {
@@ -18,9 +19,16 @@ export function AdvisorSheet({ props, close }: SheetProps<{ tabId: string }>) {
 	return session ? <AdvisorEditor session={session} close={close} /> : null;
 }
 
+function selectAdvisorState(view: SessionView) {
+	return {
+		live: view.mode === "live" && !view.working && !view.readOnly,
+		readOnly: view.readOnly,
+	};
+}
+
 export function AdvisorEditor({ session, close }: { session: SessionController; close(): void }) {
 	const { t } = useTranslation("advisor");
-	const view = useSessionView(session);
+	const { live, readOnly } = useVisualSelection(session.subscribe, session.getSnapshot, selectAdvisorState, shallow);
 	const [scope, setScope] = useState<AdvisorScope>("project");
 	const [file, setFile] = useState<AdvisorFile | null>(null);
 	const [doc, setDoc] = useState<AdvisorDoc | null>(null);
@@ -34,7 +42,6 @@ export function AdvisorEditor({ session, close }: { session: SessionController; 
 	const needsApply = useSyncExternalStore(application.subscribe, application.getSnapshot).has(scope);
 	const setNeedsApply = (pending: boolean) => application.set(scope, pending);
 	const dirty = doc !== null && file !== null && JSON.stringify(doc) !== JSON.stringify(file.doc);
-	const live = view.mode === "live" && !view.working && !view.readOnly;
 
 	useEffect(() => {
 		let disposed = false;
@@ -84,7 +91,7 @@ export function AdvisorEditor({ session, close }: { session: SessionController; 
 
 	return <>
 		<Sheet open onOpenChange={open => { if (!open) requestClose(); }}>
-			<SheetContent width={600} title={t("title")} description={t("description")} bodyClassName="space-y-6" footer={<><Button variant="ghost" disabled={busy} onClick={requestClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={!doc || !dirty || view.readOnly} onClick={() => void save()}>{t(live ? "save" : "saveOnly")}</Button></>}>
+			<SheetContent width={600} title={t("title")} description={t("description")} bodyClassName="space-y-6" footer={<><Button variant="ghost" disabled={busy} onClick={requestClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={!doc || !dirty || readOnly} onClick={() => void save()}>{t(live ? "save" : "saveOnly")}</Button></>}>
 				<div className="space-y-3">
 				{selectField(t("scope"), scope, [["project", t("project")], ["user", t("user")]], value => { if (dirty) toast({ message: t("dirtyScope") }); else if (!busy) setScope(value as AdvisorScope); })}
 				<p className="text-sm text-fg-muted">{t("scopeHint")}</p>
@@ -95,9 +102,9 @@ export function AdvisorEditor({ session, close }: { session: SessionController; 
 					{needsApply && <div role="status" className="space-y-3 rounded-md bg-warn-bg p-3 text-warn"><p>{t("savedNotApplied")}</p><Button variant="secondary" disabled={!live || busy || dirty} onClick={() => void apply()}>{t("apply")}</Button></div>}
 					<div className="space-y-3 border-t border-border pt-6">
 						{doc.advisors.length > 0 && selectField(t("select"), String(selected), doc.advisors.map((entry, index) => [String(index), entry.name || t("newName", { count: index + 1 })]), value => setSelected(Number(value)))}
-						<Button variant="secondary" icon={<Plus />} disabled={busy || view.readOnly} onClick={() => { setSelected(doc.advisors.length); setDoc({ ...doc, advisors: [...doc.advisors, { name: t("newName", { count: doc.advisors.length + 1 }) }] }); }}>{t("add")}</Button>
+						<Button variant="secondary" icon={<Plus />} disabled={busy || readOnly} onClick={() => { setSelected(doc.advisors.length); setDoc({ ...doc, advisors: [...doc.advisors, { name: t("newName", { count: doc.advisors.length + 1 }) }] }); }}>{t("add")}</Button>
 					</div>
-					{advisor ? <fieldset disabled={busy || view.readOnly} className="min-w-0 space-y-6">
+					{advisor ? <fieldset disabled={busy || readOnly} className="min-w-0 space-y-6">
 						<Input label={t("name")} value={advisor.name} onChange={event => update({ name: event.currentTarget.value })} />
 						<Switch label={t("enabled")} checked={advisor.enabled !== false} onCheckedChange={enabled => update({ enabled })} />
 						<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{selectField(t("cadence"), advisor.reviewMode ?? "turn", [["turn", t("turn")], ["agent-end", t("agent-end")]], value => update({ reviewMode: value as "turn" | "agent-end" }))}<Input label={t("interval")} type="number" min={1} step={1} value={advisor.reviewInterval ?? 1} onChange={event => update({ reviewInterval: Number(event.currentTarget.value) })} /></div>
@@ -112,7 +119,7 @@ export function AdvisorEditor({ session, close }: { session: SessionController; 
 						<Textarea label={t("instructions")} description={t("instructionsHint")} rows={5} value={advisor.instructions ?? ""} onChange={event => update({ instructions: event.currentTarget.value || undefined })} />
 						<Button variant="danger-ghost" icon={<Trash />} onClick={() => { setDoc({ ...doc, advisors: doc.advisors.filter((_, index) => index !== selected) }); setSelected(Math.max(0, selected - 1)); }}>{t("remove")}</Button>
 					</fieldset> : <EmptyState title={t("empty")} body={t("emptyHint")} />}
-					<div className="space-y-4 border-t border-border pt-6"><Textarea label={t("shared")} description={t("sharedHint")} rows={4} disabled={busy || view.readOnly} value={doc.instructions ?? ""} onChange={event => setDoc({ ...doc, instructions: event.currentTarget.value || undefined })} /><Input label={t("sharedNotes")} description={t("notesHint")} type="number" min={1} step={1} disabled={busy || view.readOnly} value={doc.maxNotesPerUpdate ?? ""} onChange={event => setDoc({ ...doc, maxNotesPerUpdate: event.currentTarget.value ? Number(event.currentTarget.value) : undefined })} /></div>
+					<div className="space-y-4 border-t border-border pt-6"><Textarea label={t("shared")} description={t("sharedHint")} rows={4} disabled={busy || readOnly} value={doc.instructions ?? ""} onChange={event => setDoc({ ...doc, instructions: event.currentTarget.value || undefined })} /><Input label={t("sharedNotes")} description={t("notesHint")} type="number" min={1} step={1} disabled={busy || readOnly} value={doc.maxNotesPerUpdate ?? ""} onChange={event => setDoc({ ...doc, maxNotesPerUpdate: event.currentTarget.value ? Number(event.currentTarget.value) : undefined })} /></div>
 					<p className="text-sm text-fg-muted">{t(live ? "saveHint" : "idleHint")}</p>
 				</>}
 			</SheetContent>

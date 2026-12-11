@@ -1,13 +1,14 @@
 import { createContext, useContext, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { projectBtw, type BtwProjection } from "@shared/tsp/btw";
 import { LoadFailedNotice, type LoadFailureProps, lazyView } from "../../registry/lazy";
-import { useSessionView } from "../../shell/hooks";
+import { useSessionSelection } from "../../shell/hooks";
 import { useApp } from "../../state/app";
 import { type PresentationTarget, usePresentationClaim } from "../../state/tsp/presentation-claims";
 import { useTsp } from "../../state/tsp/useTsp";
 import { Button, Spinner } from "../../ui";
-import type { SessionController } from "../../state/session";
+import type { SessionController, SessionView } from "../../state/session";
 
 interface BtwPresentation {
 	tabId: string;
@@ -24,14 +25,25 @@ export const BtwPresentation = createContext<BtwPresentation | null>(null);
 /** Keep the document presentation eager while interactive history and composer controls load. */
 export const BtwDrawerContent = lazyView(() => import("./BtwPaneContent").then(module => module.BtwDrawerHost), BtwDrawerLoading, BtwDrawerFailed);
 
-export function useBtwPresentation(session: SessionController | null) {
-	const view = useSessionView(session);
+function selectBtwPresentation(view: SessionView | null) {
 	const host = view?.host?.transport === "tsp" ? view.host : null;
-	const { snapshot } = useTsp(host?.hostId ?? null);
-	const current = snapshot?.lifecycle === "live" && snapshot.generation === host?.generation && snapshot.epoch === host?.tspEpoch;
-	const projection = current ? projectBtw(snapshot.surfaces.filter(surface => surface.documentGeneration === host?.generation)) : null;
+	return {
+		readOnly: view?.readOnly ?? false,
+		hostId: host?.hostId ?? null,
+		generation: host?.generation ?? 0,
+		tspEpoch: host?.tspEpoch,
+		hostPhase: host?.phase ?? null,
+	};
+}
+
+export function useBtwPresentation(session: SessionController | null) {
+	const { readOnly, hostId, generation, tspEpoch, hostPhase } = useSessionSelection(session, selectBtwPresentation, shallow);
+	const host = hostId !== null ? { hostId, generation, tspEpoch, phase: hostPhase } : null;
+	const { snapshot } = useTsp(hostId);
+	const current = host !== null && snapshot?.lifecycle === "live" && snapshot.generation === generation && snapshot.epoch === tspEpoch;
+	const projection = current ? projectBtw(snapshot.surfaces.filter(surface => surface.documentGeneration === generation)) : null;
 	const target = projection && snapshot ? { hostId: snapshot.hostId, epoch: snapshot.epoch, surfaceId: projection.surfaceId, nodeId: projection.nodeId } : null;
-	return { view, host, projection, target };
+	return { readOnly, host, projection, target };
 }
 
 /** History has no live-presentation deadline and can load with the interactive BTW chunk. */
@@ -39,16 +51,16 @@ export const BtwPane = lazyView(() => import("./BtwPaneContent").then(module => 
 
 /** Exact claims stay eager while the drawer's controls and history remain in the BTW chunk. */
 export function BtwDrawer({ session }: { session: SessionController }) {
-	const { view, host, projection, target } = useBtwPresentation(session);
+	const { readOnly, host, projection, target } = useBtwPresentation(session);
 	const requested = useApp(app => !!app.btwDrawers[session.tabId]);
 	const terminalOpen = useApp(app => app.terminalTabId === session.tabId);
-	const open = !!host && !view?.readOnly && (requested || !!projection?.supported);
+	const open = !!host && !readOnly && (requested || !!projection?.supported);
 	const mounted = useRef(false);
 	mounted.current ||= open;
 	usePresentationClaim(projection?.supported ? target : null, open && !terminalOpen, open);
 	if (!host || !mounted.current) return null;
 	return <BtwPresentation.Provider value={{ tabId: session.tabId, hostId: host.hostId, generation: host.generation, epoch: host.tspEpoch,
-		readOnly: !!view?.readOnly || host.phase !== "live", projection, target, drawer: true,
+		readOnly: readOnly || host.phase !== "live", projection, target, drawer: true,
 		presentation: { active: open && !terminalOpen, available: open } }}><BtwDrawerContent /></BtwPresentation.Provider>;
 }
 

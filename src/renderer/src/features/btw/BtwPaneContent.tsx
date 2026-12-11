@@ -1,5 +1,5 @@
 import { ArrowUp, ChatCircle, Copy, Plus, Stop } from "@phosphor-icons/react";
-import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { BtwState, BtwStatus, BtwTopic, BtwTopicRef } from "@shared/contracts/btw";
 import type { HostState } from "@shared/ipc";
@@ -14,13 +14,13 @@ import { Button, EmptyState, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, M
 import { PaneToolbar, usePaneVisible } from "../panes/common";
 import { controllerFor, dockKey, useApp } from "../../state/app";
 import { BtwPaneLoading, BtwPresentation, useBtwPresentation } from "./BtwPane";
-import type { SessionController } from "../../state/session";
+import type { SessionController, SessionView } from "../../state/session";
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import { i18n } from "../../i18n";
 import { AnimatePresence } from "motion/react";
 import { duration, FadeIn, Rise, useMotionReduced } from "../../ui/motion";
 import { useTsp } from "../../state/tsp/useTsp";
-import { useSessionView } from "../../shell/hooks";
+import { useSessionSelection } from "../../shell/hooks";
 import type { PaneProps } from "../../registry/slots";
 import { flushSync } from "react-dom";
 
@@ -236,12 +236,16 @@ export function BottomDrawer({ open, children, onDismiss, label }: { open: boole
 	</div>}</AnimatePresence>;
 }
 
+function selectBtwHostScope(view: SessionView | null): string {
+	const host = view?.host;
+	return host ? JSON.stringify([host.hostId, host.generation, host.tspEpoch]) : "";
+}
+
 export function BtwDrawerHost() {
 	const { t } = useTranslation("panes");
 	const content = useContext(BtwPresentation);
 	const session = content ? controllerFor(content.tabId) : null;
-	const view = useSessionView(session);
-	const host = view?.host ?? null;
+	const scope = useSessionSelection(session, selectBtwHostScope);
 	useEffect(() => () => {
 		if (content && !controllerFor(content.tabId)) useApp.setState(state => ({
 			btwDrawers: Object.fromEntries(Object.entries(state.btwDrawers).filter(([id]) => id !== content.tabId)),
@@ -256,7 +260,6 @@ export function BtwDrawerHost() {
 	const button = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => { if (open) button.current?.focus(); }, [open, projection?.nodeId]);
 	const opening = useRef<{ scope: string; presented: boolean } | null>(null);
-	const scope = host ? JSON.stringify([host.hostId, host.generation, host.tspEpoch]) : "";
 	useLayoutEffect(() => {
 		if (!requested) { opening.current = null; return; }
 		if (content && opening.current && (opening.current.scope !== scope || opening.current.presented && !projection)) {
@@ -265,6 +268,7 @@ export function BtwDrawerHost() {
 		} else opening.current = { scope, presented: opening.current?.presented === true || !!projection };
 	}, [requested, scope, projection, content?.tabId]);
 	const dismiss = () => {
+		const host = session?.getSnapshot().host ?? null;
 		if (!session || !host) return;
 		if (projection) void finishBtwDrawer(session, host, projection, store).catch(() => {});
 		else btwOpenings.get(session)?.dismiss();
@@ -279,15 +283,15 @@ export function BtwDrawerHost() {
 	</BottomDrawer>;
 }
 
-export function BtwHistoryHost({ session }: PaneProps) {
+export const BtwHistoryHost = memo(function BtwHistoryHost({ session }: PaneProps) {
 	const { t } = useTranslation("panes");
 	const visible = usePaneVisible("btw");
-	const { view, host, projection, target } = useBtwPresentation(session);
+	const { readOnly, host, projection, target } = useBtwPresentation(session);
 	if (!session || !host) return <EmptyState icon={<ChatCircle />} title={t("btw.noChatTitle")} body={t("btw.noChat")} />;
 	return <BtwPresentation.Provider value={{ tabId: session.tabId, hostId: host.hostId, generation: host.generation, epoch: host.tspEpoch,
-		readOnly: !!view?.readOnly || host.phase !== "live", projection, target, drawer: false,
+		readOnly: readOnly || host.phase !== "live", projection, target, drawer: false,
 		presentation: { active: false, available: visible } }}><BtwPaneHost /></BtwPresentation.Provider>;
-}
+});
 
 export interface BtwPaneContentProps {
 	state: BtwState | null;

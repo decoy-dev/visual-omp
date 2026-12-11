@@ -8,12 +8,12 @@
  */
 import { ArrowLeft, ArrowSquareOut, Copy, FileCode, FileIcon, FolderSimpleDashed, Images } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { outputPathKey } from "@shared/outputPaths";
 import type { PaneProps } from "../../registry/slots";
-import { useSessionView } from "../../shell/hooks";
-import { cn, EmptyState, IconButton, PresenceSwap } from "../../ui";
+import { useSessionSelection } from "../../shell/hooks";
+import { cn, EmptyState, IconButton, PresenceSwap, useMotionReduced } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
 import { copyText, openFile, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
@@ -23,10 +23,10 @@ import { useCanonicalProjectPath } from "../projects/folders/canonical";
 import { type ChatOutput, IMAGE_EXT, isIntactBase64, OPENABLE_EXT, type OutputRelation } from "./derive";
 import { languageFor } from "./highlight";
 import { ExpandPreview, type ImageSource, loadFileImage, PdfFrame, PreviewImage, ThumbnailFrame, useNearView, type ZoomControl } from "./media";
-import { countOutputsMount, useChatOutputs } from "./outputs-store";
+import { countOutputsMount, sameChatOutputsInput, selectChatOutputs, useChatOutputs } from "./outputs-store";
 import { Stage } from "../live-preview/Stage";
 import { TrackerLoadNotice } from "../live-preview/loader";
-import { followedSubject, usePreviewChat, visibleSubjects } from "../live-preview/store";
+import { usePreviewStage } from "../live-preview/store";
 import { useApp } from "../../state/app";
 import { sourceForGrant } from "./file-source";
 
@@ -124,14 +124,14 @@ function displayPath(output: ChatOutput, name: string, projectPath: string | nul
 	return projectPath ? relativePath(projectPath, output.path, canonicalProjectPath, window.vomp?.platform) : output.path;
 }
 
-function PreviewTile({ output, mount, projectPath, onOpen }: { output: ChatOutput; mount: number; projectPath: string | null; onOpen(key: string): void }) {
+function PreviewTile({ output, mount, projectPath, onOpen, layoutKey, reduced }: { output: ChatOutput; mount: number; projectPath: string | null; onOpen(key: string): void; layoutKey: string; reduced: boolean }) {
 	const { t } = useTranslation("panes");
 	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
 	const name = useOutputName(output);
 	const when = useWhen(output);
 	const [ref, near] = useNearView<HTMLButtonElement>();
 	return (
-		<motion.li layout="position" {...listRowMotion}>
+		<motion.li layout={reduced ? false : "position"} layoutDependency={layoutKey} {...listRowMotion}>
 				<button
 					ref={ref}
 					type="button"
@@ -152,7 +152,7 @@ function PreviewTile({ output, mount, projectPath, onOpen }: { output: ChatOutpu
 	);
 }
 
-function FileRow({ output, projectPath }: { output: ChatOutput; projectPath: string | null }) {
+function FileRow({ output, projectPath, layoutKey, reduced }: { output: ChatOutput; projectPath: string | null; layoutKey: string; reduced: boolean }) {
 	const { t } = useTranslation("panes");
 	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
 	const path = output.path ?? "";
@@ -161,7 +161,7 @@ function FileRow({ output, projectPath }: { output: ChatOutput; projectPath: str
 	const when = useWhen(output);
 	const Icon = languageFor(name) ? FileCode : FileIcon;
 	return (
-		<motion.li layout="position" {...listRowMotion}>
+		<motion.li layout={reduced ? false : "position"} layoutDependency={layoutKey} {...listRowMotion}>
 				<button
 					type="button"
 					data-output={output.key}
@@ -188,11 +188,14 @@ function FileRow({ output, projectPath }: { output: ChatOutput; projectPath: str
 const VIEWED_LIMIT = 12;
 
 function PreviewGrid({ outputs, mount, projectPath, onOpen }: { outputs: ChatOutput[]; mount: number; projectPath: string | null; onOpen(key: string): void }) {
+	const reduced = useMotionReduced();
+	let layoutKey = "";
+	for (const output of outputs) layoutKey += `${output.key}\0`;
 	return (
 		<ul className="-mx-1 grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1">
 			<AnimatePresence initial={false}>
 				{outputs.map(output => (
-					<PreviewTile key={output.key} output={output} mount={mount} projectPath={projectPath} onOpen={onOpen} />
+					<PreviewTile key={output.key} output={output} mount={mount} projectPath={projectPath} onOpen={onOpen} layoutKey={layoutKey} reduced={reduced} />
 				))}
 			</AnimatePresence>
 		</ul>
@@ -200,11 +203,14 @@ function PreviewGrid({ outputs, mount, projectPath, onOpen }: { outputs: ChatOut
 }
 
 function FileList({ outputs, projectPath }: { outputs: ChatOutput[]; projectPath: string | null }) {
+	const reduced = useMotionReduced();
+	let layoutKey = "";
+	for (const output of outputs) layoutKey += `${output.key}\0`;
 	return (
 		<ul className="-mx-2 space-y-px">
 			<AnimatePresence initial={false}>
 				{outputs.map(output => (
-					<FileRow key={output.key} output={output} projectPath={projectPath} />
+					<FileRow key={output.key} output={output} projectPath={projectPath} layoutKey={layoutKey} reduced={reduced} />
 				))}
 			</AnimatePresence>
 		</ul>
@@ -348,16 +354,16 @@ function OutputViewer({ output, mount, projectPath, onBack }: { output: ChatOutp
 
 // ── pane ────────────────────────────────────────────────────────────────────────────────────────
 
-export function OutputsPane({ session, projectPath }: PaneProps) {
+export const OutputsPane = memo(function OutputsPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const view = useSessionView(session);
+	const outputsInput = useSessionSelection(session, selectChatOutputs, sameChatOutputsInput);
 	const tabId = session?.tabId ?? null;
 	// A new chat gets independent image grants even when it names the same saved files.
 	const mount = useMemo(countOutputsMount, [tabId]);
-	const outputs = useChatOutputs(session, view)?.outputs ?? null;
-	const preview = usePreviewChat(tabId);
-	const hasStage = useApp(state => state.prefs?.livePreview === true) && visibleSubjects(preview).length > 0;
-	const showStage = hasStage && followedSubject(preview) !== undefined;
+	const outputs = useChatOutputs(session, outputsInput)?.outputs ?? null;
+	const stage = usePreviewStage(tabId);
+	const hasStage = useApp(state => state.prefs?.livePreview === true) && stage.hasVisible;
+	const showStage = hasStage && stage.hasFollowed;
 	const [opened, setOpened] = useState<{ tabId: string | null; key: string } | null>(null);
 	const [restoreKey, setRestoreKey] = useState<string | null>(null);
 	// Kept here, so opening a tile past the first 12 and coming back keeps it on screen.
@@ -409,4 +415,4 @@ export function OutputsPane({ session, projectPath }: PaneProps) {
 		</div>
 		</TargetContextMenu>
 	);
-}
+});

@@ -501,11 +501,11 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 
 // ── pane ────────────────────────────────────────────────────────────────────────────────────────
 
-export function FilesPane({ session, projectPath }: PaneProps) {
+export const FilesPane = memo(function FilesPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
 	if (!projectPath) return <EmptyState icon={<Folder />} title={t("files.noProjectTitle")} body={t("files.noProject")} />;
 	return <FilesView projectPath={projectPath} tabId={session?.tabId ?? null} />;
-}
+});
 
 function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string | null }) {
 	const { t } = useTranslation("panes");

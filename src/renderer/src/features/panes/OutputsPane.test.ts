@@ -14,12 +14,15 @@ const fixture = vi.hoisted(() => {
 	vi.useFakeTimers();
 	return { outputs: [] as ChatOutput[], animate };
 });
-vi.mock("../../shell/hooks", () => ({ useSessionView: () => null }));
+vi.mock("../../shell/hooks", () => ({
+	useSessionView: () => null,
+	useSessionSelection: (_session: unknown, select: (view: unknown) => unknown) => select(null),
+}));
 vi.mock("../../state/app", () => ({ useApp: (select: (state: { prefs: { livePreview: boolean } }) => boolean) => select({ prefs: { livePreview: true } }), currentDock: () => ({ pane: "outputs" }), useDockVisible: () => true }));
-vi.mock("../live-preview/store", () => ({ usePreviewChat: () => ({}), visibleSubjects: () => [{}], followedSubject: () => ({ format: "image" }) }));
+vi.mock("../live-preview/store", () => ({ usePreviewChat: () => ({}), usePreviewStage: () => ({ hasVisible: true, hasFollowed: true }), visibleSubjects: () => [{}], followedSubject: () => ({ format: "image" }) }));
 vi.mock("../live-preview/Stage", () => ({ Stage: () => createElement("section", { "aria-label": "Live output" }) }));
 vi.mock("../live-preview/loader", () => ({ TrackerLoadNotice: () => null }));
-vi.mock("./outputs-store", () => ({ countOutputsMount: () => 1, useChatOutputs: () => ({ outputs: fixture.outputs }) }));
+vi.mock("./outputs-store", () => ({ countOutputsMount: () => 1, sameChatOutputsInput: Object.is, selectChatOutputs: () => null, useChatOutputs: () => ({ outputs: fixture.outputs }) }));
 vi.mock("../../ui/TargetContextMenu", () => ({ TargetContextMenu: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../ui/contextActions", () => ({ copyText: vi.fn(), openFile: vi.fn(), openWithDefaultApp: vi.fn(), revealLabel: () => "Reveal" }));
 vi.mock("./common", () => ({

@@ -9,17 +9,18 @@ import { Square } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import { fmtDuration } from "../../collab/lib/format";
 import type { ChatSlotProps } from "../../registry/slots";
-import { useSessionView } from "../../shell/hooks";
+import { useSessionSelection } from "../../shell/hooks";
 import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
 import { RunningTime } from "../../tool-render/tools/task";
 import { cn, Expand, IconButton, useMotionReduced, useUpdateCue } from "../../ui";
 import { listRowMotion } from "./common";
 import type { Helper } from "./derive";
-import { usePinnedHelpers } from "./pinnedHelpers";
+import { selectPinnedHelpersInput, usePinnedHelpers } from "./pinnedHelpers";
 import { openHelper } from "./helperFocus";
 import { HelperIdentity } from "./HelperIdentity";
 
@@ -73,8 +74,8 @@ export function helperCardFit(width: number, actionsWidth: number, total: number
 export function HelperStrip({ session }: ChatSlotProps): ReactNode {
 	const { t } = useTranslation("panes");
 	const reduced = useMotionReduced();
-	const view = useSessionView(session);
-	const pinned = usePinnedHelpers(view);
+	const input = useSessionSelection(session, selectPinnedHelpersInput, shallow);
+	const pinned = usePinnedHelpers(input);
 	const listRef = useRef<HTMLUListElement | null>(null);
 	const allRef = useRef<HTMLButtonElement | null>(null);
 	const moreRef = useRef<HTMLButtonElement | null>(null);

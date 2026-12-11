@@ -2,10 +2,11 @@ import { planChoice, planReview, planSavePrompt, type PlanAction, type TspPlanRe
 import { TSP_ACTIONS } from "@shared/tsp/roles";
 import type { TspNode } from "@shared/tsp";
 import type { TspHostSnapshot, TspRendererEvent } from "@shared/tsp-host";
-import type { SessionController } from "../../state/session";
-import { useSessionView } from "../../shell/hooks";
+import type { SessionController, SessionView } from "../../state/session";
+import { useSessionSelection } from "../../shell/hooks";
 import { useTsp } from "../../state/tsp/useTsp";
 import { useEffect, useRef } from "react";
+import { shallow } from "zustand/shallow";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import { openRequestedScreen } from "./drive";
 
@@ -14,19 +15,28 @@ function physicalNodePresent(node: TspNode, id: string): boolean {
 	return node.id === id || (node.c ?? []).some(child => physicalNodePresent(child, id));
 }
 
+function selectTspPlanReview(view: SessionView | null) {
+	return {
+		hostId: view?.host?.hostId ?? null,
+		generation: view?.host?.generation ?? null,
+		transport: view?.host?.transport,
+		mode: view?.mode ?? null,
+		readOnly: view?.readOnly ?? false,
+	};
+}
+
 /** A current document is the only source of plan decisions for TSP chats. */
 export function useTspPlanReview(session: SessionController | null) {
-	const view = useSessionView(session);
-	const host = view?.host;
-	const { snapshot, store } = useTsp(host?.transport === "tsp" ? host.hostId : null);
+	const { hostId, generation, transport, mode, readOnly } = useSessionSelection(session, selectTspPlanReview, shallow);
+	const { snapshot, store } = useTsp(transport === "tsp" ? hostId : null);
 	const pending = useRef(new Set<() => void>());
 	useEffect(() => () => { for (const cancel of pending.current) cancel(); pending.current.clear(); }, [store]);
-	const current = (view?.mode === "live" || view?.mode === "starting") && host?.transport === "tsp" && snapshot?.hostId === host.hostId && snapshot.generation === host.generation && snapshot.negotiated && snapshot.lifecycle === "live";
-	const surfaces = current ? snapshot.surfaces.filter(surface => surface.documentGeneration === host.generation) : [];
+	const current = (mode === "live" || mode === "starting") && transport === "tsp" && hostId !== null && generation !== null && snapshot?.hostId === hostId && snapshot.generation === generation && snapshot.negotiated && snapshot.lifecycle === "live";
+	const surfaces = current ? snapshot.surfaces.filter(surface => surface.documentGeneration === generation) : [];
 	// omp 18.22.0's Save prompt covers the review, which stays open beneath it; the card answers the prompt.
 	const savePrompt = current ? planSavePrompt(surfaces) : null;
 	const review = current ? planReview(surfaces) ?? savePrompt?.review ?? null : null;
-	const disabled = !!view?.readOnly || !!snapshot?.closing;
+	const disabled = readOnly || !!snapshot?.closing;
 	const assertCurrent = (): TspHostSnapshot => {
 		const next = store.getSnapshot();
 		const live = session?.getSnapshot();

@@ -12,7 +12,7 @@ import type { TspHostSnapshot } from "@shared/tsp-host";
 import { CacheStatusItem, ContextStatusItem, HelpersStatusItem, ModelStatusItem, QueueStatusItem, ThinkingStatusItem, WorkingStatusItem } from "./ChatStatusItems";
 
 const fake = vi.hoisted(() => ({ snapshot: null as TspHostSnapshot | null, thinking: { configured: "auto", resolved: null, provisional: false } as ThinkingState, models: [{ provider: "fixture", id: "model", name: "Catalog model" }] }));
-vi.mock("../../chat/branch", () => ({ useDisplayedEntries: () => [] }));
+vi.mock("../../chat/branch", () => ({ useDisplayedEntries: () => [], displayedEntries: () => [] }));
 vi.mock("../../features/session-tools/model", () => ({ useChatModels: () => ({ models: fake.models }) }));
 vi.mock("../../features/session-tools/pickers", () => ({ useThinking: () => fake.thinking }));
 vi.mock("../../state/tsp/useTsp", () => ({ useTsp: () => ({ snapshot: fake.snapshot }) }));

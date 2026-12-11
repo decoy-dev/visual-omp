@@ -2,10 +2,12 @@
 import { planReview } from "@shared/tsp/plan-review";
 import { createContext, type PropsWithChildren, useContext } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { LoadFailedNotice, type LoadFailureProps } from "../../registry/lazy";
 import type { ChatSlotProps } from "../../registry/slots";
-import { useSessionView } from "../../shell/hooks";
+import { useSessionSelection } from "../../shell/hooks";
 import { useApp } from "../../state/app";
+import type { SessionView } from "../../state/session";
 import { type PresentationTarget, usePresentationClaim } from "../../state/tsp/presentation-claims";
 import { useTsp } from "../../state/tsp/useTsp";
 import { Card } from "../../ui";
@@ -14,26 +16,33 @@ import { currentHook } from "./ompDialogTsp";
 interface LoadingContent { label: string; title: string; paragraphs: string[]; options: { id: string; label: string; description?: string | null }[] }
 const Content = createContext<LoadingContent | null>(null);
 
+function selectNativeCardScope(view: SessionView | null) {
+	return {
+		hostId: view?.host?.hostId ?? null,
+		generation: view?.host?.generation ?? null,
+		transport: view?.host?.transport,
+		live: view?.mode === "live" || view?.mode === "starting",
+	};
+}
+
 /** A stable slot owns the readable document before loading and throughout the card's first subscription. */
 export function NativeCardPresentation({ session, kind, children }: PropsWithChildren<ChatSlotProps & { kind: "plan" | "dialog" }>) {
 	const { t } = useTranslation("session");
-	const view = useSessionView(session);
-	const host = view?.host;
-	const { snapshot } = useTsp(host?.transport === "tsp" ? host.hostId : null);
+	const { hostId, generation, transport, live } = useSessionSelection(session, selectNativeCardScope, shallow);
+	const { snapshot } = useTsp(transport === "tsp" ? hostId : null);
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
-	const live = view?.mode === "live" || view?.mode === "starting";
 	let target: PresentationTarget | null = null;
 	let content: LoadingContent | null = null;
-	if (live && host?.transport === "tsp" && snapshot) {
+	if (live && transport === "tsp" && hostId !== null && generation !== null && snapshot) {
 		if (kind === "plan") {
-			const current = snapshot.hostId === host.hostId && snapshot.generation === host.generation && snapshot.negotiated && snapshot.lifecycle === "live";
-			const review = current ? planReview(snapshot.surfaces.filter(surface => surface.documentGeneration === host.generation)) : null;
+			const current = snapshot.hostId === hostId && snapshot.generation === generation && snapshot.negotiated && snapshot.lifecycle === "live";
+			const review = current ? planReview(snapshot.surfaces.filter(surface => surface.documentGeneration === generation)) : null;
 			if (review) {
 				target = { hostId: snapshot.hostId, epoch: snapshot.epoch, surfaceId: review.sf, nodeId: review.id };
 				content = { label: t("plan.aria"), title: review.title || t("plan.untitled"), paragraphs: [review.body], options: review.options };
 			}
 		} else {
-			const hook = currentHook(snapshot, host.hostId, host.generation);
+			const hook = currentHook(snapshot, hostId, generation);
 			const status = snapshot.questionMatches?.find(match => match.surfaceId === hook?.surface.open.id && match.nodeId === hook?.node.id)?.status ?? "unavailable";
 			if (hook && status !== "matched") {
 				target = { hostId: snapshot.hostId, epoch: snapshot.epoch, surfaceId: hook.surface.open.id, nodeId: hook.node.id };

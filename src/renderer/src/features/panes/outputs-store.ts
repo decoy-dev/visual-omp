@@ -80,19 +80,91 @@ export interface Derived {
 const branches = new WeakMap<readonly SessionEntry[], Branch>();
 const derived = new WeakMap<Branch, { source: MadeFiles; value: Derived }>();
 
+export interface ChatOutputsInput {
+	readonly kind: "chat-outputs-input";
+	live: readonly SessionEntry[] | null;
+	history: SessionView["history"];
+	displayLeaf: string | null;
+	hostId: string | null;
+	generation: number | null;
+	sessionId: string | null;
+}
+
+export function selectChatOutputs(view: SessionView | null): ChatOutputsInput | null {
+	if (!view) return null;
+	return {
+		kind: "chat-outputs-input",
+		live: liveEntries(view),
+		history: view.history,
+		displayLeaf: view.displayLeaf,
+		hostId: view.host?.hostId ?? null,
+		generation: view.host?.generation ?? null,
+		sessionId: view.host?.sessionId ?? view.guest?.header?.id ?? view.history?.header?.id ?? null,
+	};
+}
+
+const relevantOutputCache = new WeakMap<readonly SessionEntry[], readonly SessionEntry[]>();
+
+function isOutputRelevantEntry(entry: SessionEntry): boolean {
+	if (entry.type === "custom") return entry.customType === "session_exit" || entry.customType === "tool_execution_start";
+	if (entry.type === "custom_message") return entry.customType === "async-result";
+	if (entry.type !== "message") return false;
+	const { message } = entry;
+	if (message.role === "toolResult") return true;
+	if (message.role === "assistant") return message.content.some(block => block.type === "toolCall");
+	return false;
+}
+
+function relevantOutputEntries(entries: readonly SessionEntry[] | null): readonly SessionEntry[] | null {
+	if (!entries) return null;
+	const cached = relevantOutputCache.get(entries);
+	if (cached) return cached;
+	const list = entries.filter(isOutputRelevantEntry);
+	relevantOutputCache.set(entries, list);
+	return list;
+}
+
+/** Equality comparator for selectChatOutputs: ignores appended plain-text turns with no tool calls or results. */
+export function sameChatOutputsInput(a: ChatOutputsInput | null, b: ChatOutputsInput | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	if (
+		a.displayLeaf !== b.displayLeaf
+		|| a.hostId !== b.hostId
+		|| a.generation !== b.generation
+		|| a.sessionId !== b.sessionId
+		|| (a.history?.header?.cwd ?? null) !== (b.history?.header?.cwd ?? null)
+		|| (a.live !== null) !== (b.live !== null)
+		|| (a.live !== null && a.history !== b.history)
+	) return false;
+	const prevSource = a.live ?? a.history?.entries ?? null;
+	const nextSource = b.live ?? b.history?.entries ?? null;
+	if (prevSource === nextSource) return true;
+	const prevRel = relevantOutputEntries(prevSource);
+	const nextRel = relevantOutputEntries(nextSource);
+	if (!prevRel || !nextRel || prevRel.length !== nextRel.length) return false;
+	for (let i = 0; i < prevRel.length; i++) if (prevRel[i] !== nextRel[i]) return false;
+	return true;
+}
+
+function isChatOutputsInput(value: SessionView | ChatOutputsInput): value is ChatOutputsInput {
+	return "kind" in value && value.kind === "chat-outputs-input";
+}
+
 /**
  * The chat's outputs from the entries the transcript shows: the live stream's active branch, else the saved
  * history, plus the files main found that its commands made. Null until either has loaded.
  */
-export function useChatOutputs(session: SessionController | null, view: SessionView | null): Derived | null {
+export function useChatOutputs(session: SessionController | null, viewOrInput: SessionView | ChatOutputsInput | null): Derived | null {
 	const home = useHomeDir();
-	const liveSource = liveEntries(view);
+	const input = viewOrInput ? (isChatOutputsInput(viewOrInput) ? viewOrInput : selectChatOutputs(viewOrInput)) : null;
+	const liveSource = input?.live ?? null;
 	const live = liveSource !== null;
-	const source = liveSource ?? view?.history?.entries ?? null;
-	const leaf = live ? (view?.displayLeaf ?? null) : null;
-	const saved = live ? savedParents(view?.history) : undefined;
-	const cwd = view?.history?.header?.cwd ?? session?.projectPath ?? null;
-	const scope = JSON.stringify([session?.tabId ?? null, view?.host?.hostId ?? null, view?.host?.generation ?? null, view?.host?.sessionId ?? view?.guest?.header?.id ?? view?.history?.header?.id ?? session?.sessionFile ?? null]);
+	const source = liveSource ?? input?.history?.entries ?? null;
+	const leaf = live ? (input?.displayLeaf ?? null) : null;
+	const saved = live ? savedParents(input?.history) : undefined;
+	const cwd = input?.history?.header?.cwd ?? session?.projectPath ?? null;
+	const scope = JSON.stringify([session?.tabId ?? null, input?.hostId ?? null, input?.generation ?? null, input?.sessionId ?? session?.sessionFile ?? null]);
 	const branch = useMemo(() => {
 		if (!source) return null;
 		const cached = branches.get(source);

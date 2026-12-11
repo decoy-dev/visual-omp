@@ -4,9 +4,11 @@
  * (Composer.tsx renders VoiceTool beside the send button).
  */
 import { useApp } from "../../state/app";
-import { useVisualSnapshot } from "../../state/visualSnapshot";
-import { useEffect, useSyncExternalStore } from "react";
+import type { SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { prefetchCompactionSettings } from "../../features/compaction/settingsCache";
 import { canHandoffToNewChat, isLiveHandoffRunning, subscribeLiveHandoffs } from "../../features/session-tools/handoffState";
 import { isResumeDeclined } from "../../registry/guards";
@@ -29,23 +31,35 @@ const formatTokens = new Intl.NumberFormat(undefined, { notation: "compact", max
 
 function ContextTool({ session }: ChatSlotProps) {
 	const { t } = useTranslation("composer");
-	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
-	useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
-	const usage = view.guest?.state?.contextUsage;
-	const shown = !!usage && usage.percent !== null;
+	const handoffRunning = useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
+	const selectContext = useCallback((view: SessionView) => {
+		const usage = view.guest?.state?.contextUsage;
+		const handoff = canHandoffToNewChat(session, view);
+		return {
+			percent: usage?.percent ?? null,
+			tokens: usage?.tokens ?? null,
+			contextWindow: usage?.contextWindow ?? null,
+			readOnly: view.readOnly,
+			working: view.working,
+			handoffOk: handoff.ok,
+			handoffReason: handoff.reasonKey ?? null,
+		};
+	}, [session]);
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectContext, shallow);
+	const shown = state.percent !== null;
 	useEffect(() => { if (shown) prefetchCompactionSettings(session.projectPath); }, [shown, session.projectPath]);
-	if (!usage || usage.percent === null) return null;
-	const percent = Math.round(usage.percent);
-	const zone = contextZone(usage.percent);
-	const handoff = canHandoffToNewChat(session, view);
-	const handoffDisabled = !handoff.ok;
-	const handoffTip = handoff.reasonKey === "readOnly"
+	if (state.percent === null) return null;
+	const percent = Math.round(state.percent);
+	const zone = contextZone(state.percent);
+	const handoffDisabled = !state.handoffOk || handoffRunning;
+	const reason = handoffRunning ? "alreadyRunning" : state.handoffReason;
+	const handoffTip = reason === "readOnly"
 		? t("context.handoffNewReadOnly")
-		: handoff.reasonKey === "alreadyRunning"
+		: reason === "alreadyRunning"
 			? t("context.handoffNewRunning")
-			: handoff.reasonKey === "busy"
+			: reason === "busy"
 				? t("context.handoffNewBusy")
-				: handoff.reasonKey === "empty"
+				: reason === "empty"
 					? t("context.handoffNewEmpty")
 					: t("context.handoffNewTip");
 	return (
@@ -57,7 +71,7 @@ function ContextTool({ session }: ChatSlotProps) {
 						aria-label={t("context.label", { percent })}
 						className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 					>
-						<ContextRing value={usage.percent} showLabel={zone !== "normal"} />
+						<ContextRing value={state.percent} showLabel={zone !== "normal"} />
 					</button>
 				</PopoverTrigger>
 			</Tooltip>
@@ -66,15 +80,15 @@ function ContextTool({ session }: ChatSlotProps) {
 				<p className="mt-1 text-sm text-fg-muted">{t("context.body")}</p>
 				<div className="mt-3 flex items-baseline justify-between text-sm">
 					<span className="font-mono tabular-nums text-fg">
-						{usage.tokens !== null ? formatTokens.format(usage.tokens) : t("context.unknown")}
-						<span className="text-fg-faint"> / {usage.contextWindow !== null ? formatTokens.format(usage.contextWindow) : t("context.unknown")}</span>
+						{state.tokens !== null ? formatTokens.format(state.tokens) : t("context.unknown")}
+						<span className="text-fg-faint"> / {state.contextWindow !== null ? formatTokens.format(state.contextWindow) : t("context.unknown")}</span>
 					</span>
 					<span className={cn("font-mono tabular-nums", zone === "err" ? "text-err" : zone === "warn" ? "text-warn" : "text-fg-muted")}>
 						{percent}%
 					</span>
 				</div>
 				<Progress
-					value={Math.min(100, usage.percent)}
+					value={Math.min(100, state.percent)}
 					aria-label={t("context.title")}
 					tone={zone === "normal" ? "accent" : zone}
 					className="mt-2"
@@ -83,11 +97,11 @@ function ContextTool({ session }: ChatSlotProps) {
 					size="sm"
 					variant={zone === "normal" ? "secondary" : "primary"}
 					className="mt-3 w-full"
-					disabled={view.readOnly}
-					title={t(view.working ? "context.compactBusy" : "context.compactTip")}
+					disabled={state.readOnly}
+					title={t(state.working ? "context.compactBusy" : "context.compactTip")}
 					onClick={() => void session.send("/compact").catch((error: unknown) => { if (!isResumeDeclined(error)) toast({ tone: "err", message: t("context.compactFailed"), description: String(error) }); })}
 				>
-					{t(view.working ? "context.queueCompact" : "context.compact")}
+					{t(state.working ? "context.queueCompact" : "context.compact")}
 				</Button>
 				<Button
 					size="sm"
@@ -99,7 +113,7 @@ function ContextTool({ session }: ChatSlotProps) {
 				>
 					{t("context.handoffNew")}
 				</Button>
-				{view.working && <p className="mt-2 text-xs text-fg-faint">{t("context.compactBusy")}</p>}
+				{state.working && <p className="mt-2 text-xs text-fg-faint">{t("context.compactBusy")}</p>}
 				<ChatCompaction session={session} />
 			</PopoverContent>
 		</Popover>

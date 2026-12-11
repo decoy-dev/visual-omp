@@ -9,7 +9,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listRowMotion } from "../../features/panes/common";
 import { parsePhases, type TodoPhase, type TodoStatus, type TodoUpdate, todoChanges, todoCounts } from "../../features/panes/derive";
-import { cn, Expand, Progress, spring } from "../../ui";
+import { cn, Expand, Progress, spring, useMotionReduced } from "../../ui";
 import { Badges, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
@@ -64,6 +64,7 @@ function BoardHeader({ phases }: { phases: readonly TodoPhase[] }): ReactNode {
 export function TodoBoard({ phases, className }: { phases: readonly TodoPhase[]; className?: string }): ReactNode {
 	const { t } = useTranslation("panes");
 	const currentId = useId();
+	const reduced = useMotionReduced();
 	const [showDone, setShowDone] = useState(false);
 	const tasks = phases.flatMap(phase => phase.tasks);
 	const completed = tasks.filter(task => task.status === "completed").length;
@@ -89,6 +90,8 @@ export function TodoBoard({ phases, className }: { phases: readonly TodoPhase[];
 					const keys = textKeys(phase.tasks.map(task => task.content));
 					const shown = phase.tasks.map((task, taskIndex) => ({ task, key: keys[taskIndex] })).filter(({ task }) => !folded || task.status !== "completed");
 					if (shown.length === 0) return null;
+					let layoutKey = "";
+					for (const { key } of shown) layoutKey += `${key}\0`;
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: phase order is the identity
 						<li key={index} className={cn(phased && "mt-2 first:mt-0")}>
@@ -98,7 +101,8 @@ export function TodoBoard({ phases, className }: { phases: readonly TodoPhase[];
 									{shown.map(({ task, key }) => (
 										<motion.li
 											key={key}
-											layout="position"
+											layout={reduced ? false : "position"}
+											layoutDependency={layoutKey}
 											{...listRowMotion}
 											className={cn(
 												"relative -mx-1 flex min-h-7 items-start gap-2 rounded-sm px-1 py-1 text-md",

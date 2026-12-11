@@ -27,15 +27,38 @@ export function unpinnedRuns(runs: readonly Helper[], pinned: ReadonlySet<string
 
 const NONE: ReadonlySet<string> = new Set();
 
+export interface PinnedHelpersInput {
+	readonly kind: "pinned-helpers-input";
+	agents: NonNullable<SessionView["guest"]>["agents"] | undefined;
+	progress: NonNullable<SessionView["guest"]>["progress"] | undefined;
+	lifecycle: NonNullable<SessionView["guest"]>["lifecycle"] | undefined;
+	live: boolean;
+}
+
+export function selectPinnedHelpersInput(view: SessionView | null): PinnedHelpersInput {
+	return {
+		kind: "pinned-helpers-input",
+		agents: view?.guest?.agents,
+		progress: view?.guest?.progress,
+		lifecycle: view?.guest?.lifecycle,
+		live: helpersMayRun(view),
+	};
+}
+
+function isPinnedHelpersInput(value: SessionView | PinnedHelpersInput): value is PinnedHelpersInput {
+	return "kind" in value && value.kind === "pinned-helpers-input";
+}
+
 /**
  * The chat's pinned helpers from its live mirror, with `ids` kept the same object while the same helpers run, so rows
  * compare it by identity and progress reports alone re-render nothing but the strip.
  */
-export function usePinnedHelpers(view: SessionView | null | undefined): PinnedHelpers {
-	const agents = view?.guest?.agents;
-	const progress = view?.guest?.progress;
-	const lifecycle = view?.guest?.lifecycle;
-	const live = helpersMayRun(view);
+export function usePinnedHelpers(source: SessionView | PinnedHelpersInput | null | undefined): PinnedHelpers {
+	const input = source ? (isPinnedHelpersInput(source) ? source : selectPinnedHelpersInput(source)) : null;
+	const agents = input?.agents;
+	const progress = input?.progress;
+	const lifecycle = input?.lifecycle;
+	const live = input?.live ?? false;
 	const pinned = useMemo(
 		() => pinnedHelpers(helpersOf(agents && progress && lifecycle ? { agents, progress, lifecycle } : null, live)),
 		[agents, progress, lifecycle, live],

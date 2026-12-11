@@ -6,9 +6,10 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type SheetProps, sheets } from "../registry/slots";
 import { controllerFor, useApp } from "../state/app";
+import type { SessionView } from "../state/session";
 import { Button, Dialog, DialogContent, toast } from "../ui";
 import { SessionTitle } from "../ui/SessionTitle";
-import { chatTitle, useSessionView } from "./hooks";
+import { chatTitle, useSessionSelection } from "./hooks";
 
 export interface TrashTarget {
 	/** Absolute path of the session `.jsonl` file. */
@@ -66,11 +67,13 @@ export function TrashChatDialog({ open, onOpenChange, title, target }: TrashChat
 	);
 }
 
+const selectChatTitle = (view: SessionView | null) => chatTitle(view, null);
+
 /** `openSheet("chat-trash", { tabId })`: the confirmation for an open chat with a saved session file. */
 function TrashChatSheet({ props, close }: SheetProps<{ tabId: string }>): ReactNode {
 	const { t } = useTranslation("shell");
 	const controller = controllerFor(props.tabId);
-	const view = useSessionView(controller);
+	const liveTitle = useSessionSelection(controller, selectChatTitle);
 	const tabTitle = useApp(state => state.tabs.find(tab => tab.id === props.tabId)?.title ?? null);
 	const file = controller?.sessionFile ?? null;
 	if (!controller || !file) return null;
@@ -78,7 +81,7 @@ function TrashChatSheet({ props, close }: SheetProps<{ tabId: string }>): ReactN
 		<TrashChatDialog
 			open
 			onOpenChange={open => !open && close()}
-			title={chatTitle(view, tabTitle) ?? t("chat.newTitle")}
+			title={liveTitle || tabTitle || t("chat.newTitle")}
 			target={{ file, cwd: controller.projectPath, tabId: props.tabId }}
 		/>
 	);

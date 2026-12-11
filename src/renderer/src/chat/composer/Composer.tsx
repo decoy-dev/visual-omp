@@ -61,6 +61,7 @@ import {
 	spring,
 	toast,
 	Tooltip,
+	useMotionReduced,
 } from "../../ui";
 import { attachFiles, attachPaths, useThumbnail } from "./attach";
 import { useBranchEntries } from "../branch";
@@ -105,13 +106,15 @@ const textLayout =
 
 
 /** An image waiting to go with the message. Sits directly under a popLayout AnimatePresence, which measures a leaving chip through this ref. */
-export function AttachmentChip({ item, onRemove, ref }: { item: Attachment; onRemove(): void; ref?: Ref<HTMLLIElement> }) {
+export function AttachmentChip({ item, onRemove, layoutKey, ref }: { item: Attachment; onRemove(): void; layoutKey?: string; ref?: Ref<HTMLLIElement> }) {
 	const { t } = useTranslation("composer");
+	const reduced = useMotionReduced();
 	const thumb = useThumbnail(item.path);
 	return (
 		<motion.li
 			ref={ref}
-			layout="position"
+			layout={reduced ? false : "position"}
+			layoutDependency={layoutKey}
 			initial={{ opacity: 0, scale: 0.92 }}
 			animate={{ opacity: 1, scale: 1 }}
 			exit={{ opacity: 0, scale: 0.92, transition: { duration: duration.fast, ease: "easeIn" } }}
@@ -762,13 +765,18 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 								if ((useComposerDrafts.getState().attachments[tabId] ?? EMPTY).length === 0) setChipsHeld(false);
 							}}
 						>
-							{attachments.map(item => (
-								<AttachmentChip
-									key={item.path}
-									item={item}
-									onRemove={() => useComposerDrafts.getState().removeAttachment(tabId, item.path)}
-								/>
-							))}
+							{(() => {
+								let attachmentLayoutKey = "";
+								for (const item of attachments) attachmentLayoutKey += `${item.path}\0`;
+								return attachments.map(item => (
+									<AttachmentChip
+										key={item.path}
+										item={item}
+										layoutKey={attachmentLayoutKey}
+										onRemove={() => useComposerDrafts.getState().removeAttachment(tabId, item.path)}
+									/>
+								));
+							})()}
 						</AnimatePresence>
 					</ul>
 				</Expand>

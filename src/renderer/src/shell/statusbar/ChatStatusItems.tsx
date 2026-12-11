@@ -1,16 +1,17 @@
 import { Brain, Clock, Hourglass, UsersThree } from "@phosphor-icons/react";
 import type { OPTIONAL_STATUS_ITEMS } from "@shared/statusBar";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
+import { shallow } from "zustand/shallow";
 import { useDeferredTranslation } from "../../i18n";
-import { useDisplayedEntries } from "../../chat/branch";
+import { displayedEntries } from "../../chat/branch";
 import { composerModel } from "../../collab/lib/modelFallback";
 import { runningHelpers } from "../../features/panes/derive";
 import { useChatModels } from "../../features/session-tools/model";
 import { useThinking } from "../../features/session-tools/pickers";
 import { ThinkingLabel, thinkingLabel } from "../../features/session-tools/ThinkingLabel";
 import type { PaneProps } from "../../registry/slots";
-import { elapsed, useNow, useSessionView } from "../hooks";
-import type { SessionController } from "../../state/session";
+import { elapsed, useNow, useSessionSelection } from "../hooks";
+import type { SessionController, SessionView } from "../../state/session";
 import { Tooltip } from "../../ui";
 import { promptCacheFact } from "@shared/tsp/prompt-cache";
 import { useTsp } from "../../state/tsp/useTsp";
@@ -20,22 +21,26 @@ function StatusText({ label, children }: { label: string; children: ReactNode })
 	return <Tooltip content={label}><span tabIndex={0} aria-label={label} className="flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-1.5 tabular-nums">{children}</span></Tooltip>;
 }
 
+const selectContextPercent = (view: SessionView | null) => view?.guest?.state?.contextUsage?.percent ?? null;
+
 export function ContextStatusItem({ session }: PaneProps) {
 	const { t } = useDeferredTranslation("settings");
-	const view = useSessionView(session);
-	const percent = view?.guest?.state?.contextUsage?.percent;
-	if (percent === null || percent === undefined || !Number.isFinite(percent)) return null;
+	const percent = useSessionSelection(session, selectContextPercent);
+	if (percent === null || !Number.isFinite(percent)) return null;
 	const label = t("status.context", { percent: Math.round(percent) });
 	return <StatusText label={label}>{label}</StatusText>;
 }
 
+function selectServingModel(view: SessionView | null) {
+	if (!view) return null;
+	const entries = displayedEntries(view);
+	const { model } = composerModel(entries, view.guest?.state?.model, view.guest?.stream ?? null);
+	return model ? { provider: model.provider, id: model.id, name: model.name } : null;
+}
+
 function ModelStatus({ session }: { session: SessionController }) {
 	const { t } = useDeferredTranslation("settings");
-	const view = useSessionView(session)!;
-	const entries = useDisplayedEntries(view);
-	const live = view.guest?.state?.model;
-	const stream = view.guest?.stream ?? null;
-	const { model } = useMemo(() => composerModel(entries, live, stream), [entries, live, stream]);
+	const model = useSessionSelection(session, selectServingModel, shallow);
 	const { models } = useChatModels(session.projectPath);
 	if (!model) return null;
 	const name = models?.find(entry => entry.provider === model.provider && entry.id === model.id)?.name ?? model.name;
@@ -52,11 +57,13 @@ function ThinkingStatus({ session }: { session: SessionController }) {
 }
 export function ThinkingStatusItem({ session }: PaneProps) { return session ? <ThinkingStatus session={session} /> : null; }
 
+const selectQueueCount = (view: SessionView | null) => (view ? view.queue.length : null);
+
 export function QueueStatusItem({ session }: PaneProps) {
 	const { t } = useDeferredTranslation("settings");
-	const view = useSessionView(session);
-	if (!view) return null;
-	const label = t("status.queue", { count: view.queue.length });
+	const count = useSessionSelection(session, selectQueueCount);
+	if (count === null) return null;
+	const label = t("status.queue", { count });
 	return <StatusText label={label}><Hourglass aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
 }
 
@@ -66,22 +73,28 @@ function WorkingTime({ since }: { since: number | null }) {
 	const label = since === null ? t("status.workingUntimed") : t("status.working", { elapsed: elapsed(now - since) });
 	return <StatusText label={label}><Clock aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
 }
+
+const selectWorkingStatus = (view: SessionView | null) => ({ working: view?.working ?? false, since: view?.workingSince ?? null });
+
 export function WorkingStatusItem({ session }: PaneProps) {
-	const view = useSessionView(session);
-	return view?.working ? <WorkingTime since={view.workingSince} /> : null;
+	const { working, since } = useSessionSelection(session, selectWorkingStatus, shallow);
+	return working ? <WorkingTime since={since} /> : null;
 }
+
+const selectHelpersCount = (view: SessionView | null) => (view ? runningHelpers(view) : null);
 
 export function HelpersStatusItem({ session }: PaneProps) {
 	const { t } = useDeferredTranslation("settings");
-	const view = useSessionView(session);
-	if (!view) return null;
-	const label = t("status.helpers", { count: runningHelpers(view) });
+	const count = useSessionSelection(session, selectHelpersCount);
+	if (count === null) return null;
+	const label = t("status.helpers", { count });
 	return <StatusText label={label}><UsersThree aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
 }
 
+const selectCacheHost = (view: SessionView | null) => (view?.host?.transport === "tsp" && view.mode === "live" ? view.host : null);
+
 export function CacheStatusItem({ session }: PaneProps) {
-	const view = useSessionView(session);
-	const host = view?.host?.transport === "tsp" && view.mode === "live" ? view.host : null;
+	const host = useSessionSelection(session, selectCacheHost);
 	const { snapshot } = useTsp(host?.hostId ?? null);
 	return <PromptCacheStatus fact={promptCacheFact(snapshot, host)} />;
 }

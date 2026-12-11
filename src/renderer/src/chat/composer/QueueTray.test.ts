@@ -14,7 +14,7 @@ vi.mock("motion/react", async importOriginal => {
 	const actual = await importOriginal<typeof MotionModule>();
 	// The hoisted factory runs before static React imports initialize.
 	const { createElement } = await import("react");
-	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
+	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutDependency, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
 	return { ...actual, AnimatePresence: ({ children }: PropsWithChildren) => children, motion: { ...actual.motion, div: tag("div"), li: tag("li") }, useReducedMotionConfig: () => true };
 });
 vi.mock("../../ui", async importOriginal => {

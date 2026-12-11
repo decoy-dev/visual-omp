@@ -7,14 +7,15 @@
 import { CaretRight, ChatCenteredText, GearSix, ListChecks, Square } from "@phosphor-icons/react";
 import type { NativeJob, NativeSnapshot } from "@shared/contracts/native";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useDisplayedEntries } from "../../chat/branch";
+import { shallow } from "zustand/shallow";
+import { useBranchEntries } from "../../chat/branch";
 import { NoticeRow, StatusGlyph } from "../../chat/transcript/NoticeRow";
 import type { JobStatus } from "../../chat/transcript/notices";
 import { fmtDuration } from "../../collab/lib/format";
 import type { PaneProps } from "../../registry/slots";
-import { useNow, useSessionView } from "../../shell/hooks";
+import { useNow, useSessionSelection } from "../../shell/hooks";
 import { openSettings } from "../../state/navigation";
 import { liveEntries, type SessionController, type SessionView } from "../../state/session";
 import { SubagentRun } from "../../tool-render/tools/task";
@@ -129,9 +130,11 @@ function HelperList({ helpers, session }: { helpers: readonly Helper[]; session:
 function useHelperJobs(helpers: readonly Helper[], session: SessionController): ReadonlyMap<string, HelperJobsSnapshot> {
 	const [readers, setReaders] = useState<ReadonlyMap<string, HelperJobsSnapshot>>(new Map());
 	const visible = usePaneVisible("tasks");
-	const view = useSessionView(session);
-	const client = session.guestClient();
-	const live = helpersMayRun(view);
+	const selectHelperJobsScope = useCallback(
+		(view: SessionView | null) => ({ live: helpersMayRun(view), client: session.guestClient() }),
+		[session],
+	);
+	const { live, client } = useSessionSelection(session, selectHelperJobsScope, shallow);
 	// Progress reports change often; the roster, transcript availability and whether a helper is still running are
 	// what change the readers. Running helpers ("0") sort first so their reads queue ahead of finished ones ("1").
 	const keys = helpers.filter(helper => helper.hasTranscript).map(helper => `${helper.status === "running" ? "0" : "1"}${helper.id}`).sort().join("\0");
@@ -298,11 +301,14 @@ function JobList({ jobs, session }: { jobs: readonly BackgroundJob[]; session?: 
 
 const NO_NATIVE_JOBS: readonly NativeJob[] = [];
 
+interface NativeJobsScope {
+	hostId: string | undefined;
+	generation: number | undefined;
+	sessionId: string | undefined;
+}
+
 /** One initial read, then extension events only. Late reads and old sessions cannot replace current captions. */
-function useNativeJobs(view: SessionView | null): readonly NativeJob[] {
-	const hostId = view?.mode === "live" && view.host?.phase === "live" ? view.host.hostId : undefined;
-	const generation = view?.host?.generation;
-	const sessionId = view?.guest?.header?.id;
+function useNativeJobs({ hostId, generation, sessionId }: NativeJobsScope): readonly NativeJob[] {
 	const scope = `${hostId ?? ""}:${generation ?? ""}:${sessionId ?? ""}`;
 	const [snapshot, setSnapshot] = useState<{ scope: string; jobs: readonly NativeJob[] } | null>(null);
 	useEffect(() => {
@@ -326,24 +332,45 @@ function useNativeJobs(view: SessionView | null): readonly NativeJob[] {
 	return hostId && snapshot?.scope === scope ? snapshot.jobs : NO_NATIVE_JOBS;
 }
 
-export function TasksPane({ session, projectPath }: PaneProps) {
+function selectTasksPane(view: SessionView | null) {
+	return {
+		live: liveEntries(view),
+		displayLeaf: view?.displayLeaf ?? null,
+		history: view?.history ?? null,
+		activeTools: view?.guest?.activeTools,
+		backgroundTools: view?.guest?.backgroundTools,
+		agents: view?.guest?.agents,
+		progress: view?.guest?.progress,
+		lifecycle: view?.guest?.lifecycle,
+		running: ompRunning(view),
+		helpersLive: helpersMayRun(view),
+		processStartedAt: view?.host?.processStartedAt,
+		headerCwd: view?.guest?.header?.cwd ?? null,
+		canStopJobs: view?.mode === "live" && !view.readOnly,
+		nativeHostId: view?.mode === "live" && view.host?.phase === "live" ? view.host.hostId : undefined,
+		generation: view?.host?.generation,
+		sessionId: view?.guest?.header?.id,
+	};
+}
+
+export const TasksPane = memo(function TasksPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const view = useSessionView(session);
+	const state = useSessionSelection(session, selectTasksPane, shallow);
 	// The checklist follows the branch the chat shows (after a rewind, not the abandoned one); jobs are processes that
 	// keep running whatever branch is shown, so they read every entry omp sent.
-	const shown = useDisplayedEntries(view);
-	const entries = liveEntries(view) ?? view?.history?.entries;
-	const activeTools = view?.guest?.activeTools;
-	const backgroundTools = view?.guest?.backgroundTools;
+	const shown = useBranchEntries(state.live, state.displayLeaf, state.history);
+	const entries = state.live ?? state.history?.entries;
+	const activeTools = state.activeTools;
+	const backgroundTools = state.backgroundTools;
 	const phases = useMemo(() => latestTodo(shown), [shown]);
-	const running = ompRunning(view);
-	const helpersLive = helpersMayRun(view);
-	const nativeJobs = useNativeJobs(view);
-	const processStartedAt = view?.host?.processStartedAt;
-	const jobs = useMemo(() => backgroundJobs(entries ?? [], running, activeTools, backgroundTools, view?.guest?.header?.cwd ?? session?.projectPath ?? null, nativeJobs, processStartedAt), [entries, running, activeTools, backgroundTools, view?.guest?.header?.cwd, session?.projectPath, nativeJobs, processStartedAt]);
-	const agents = view?.guest?.agents;
-	const progress = view?.guest?.progress;
-	const lifecycle = view?.guest?.lifecycle;
+	const running = state.running;
+	const helpersLive = state.helpersLive;
+	const nativeJobs = useNativeJobs({ hostId: state.nativeHostId, generation: state.generation, sessionId: state.sessionId });
+	const processStartedAt = state.processStartedAt;
+	const jobs = useMemo(() => backgroundJobs(entries ?? [], running, activeTools, backgroundTools, state.headerCwd ?? session?.projectPath ?? null, nativeJobs, processStartedAt), [entries, running, activeTools, backgroundTools, state.headerCwd, session?.projectPath, nativeJobs, processStartedAt]);
+	const agents = state.agents;
+	const progress = state.progress;
+	const lifecycle = state.lifecycle;
 	const snapshots = useMemo(() => helperJobSnapshots(entries ?? [], activeTools, backgroundTools), [entries, activeTools, backgroundTools]);
 	// Keyed on agents/progress/lifecycle, not the whole snapshot, so streaming tokens don't recompute this.
 	const helpers = useMemo(
@@ -391,7 +418,7 @@ export function TasksPane({ session, projectPath }: PaneProps) {
 							title={t("tasks.background")}
 							count={runningJobs > 0 && <Badge count={runningJobs} label={t("tasks.runningCount", { count: runningJobs })} />}
 						>
-							<JobList jobs={jobs} session={view?.mode === "live" && !view.readOnly ? session : undefined} />
+							<JobList jobs={jobs} session={state.canStopJobs ? session : undefined} />
 						</Section>
 					</Expand>
 				</div>
@@ -400,5 +427,5 @@ export function TasksPane({ session, projectPath }: PaneProps) {
 			)}
 		</PresenceSwap>
 	);
-}
+});
 

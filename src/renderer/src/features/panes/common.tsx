@@ -2,7 +2,7 @@
 import { X } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, type ReactNode, useId } from "react";
-import { cn, duration, ease, spring } from "../../ui";
+import { cn, duration, ease, spring, useMotionReduced } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
 import { currentDock, useApp, useDockVisible } from "../../state/app";
 
@@ -108,6 +108,9 @@ export function TabStrip({
 	trailing?: ReactNode;
 }) {
 	const indicatorId = useId();
+	const reduced = useMotionReduced();
+	let layoutKey = "";
+	for (const tab of tabs) layoutKey += `${tab.id}\0`;
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 		const index = tabs.findIndex(tab => tab.id === active);
@@ -127,7 +130,8 @@ export function TabStrip({
 						return (
 							<motion.div
 								key={tab.id}
-								layout="position"
+								layout={reduced ? false : "position"}
+								layoutDependency={layoutKey}
 								{...listRowMotion}
 								className={cn(
 									"group relative flex min-w-[5.5rem] max-w-44 shrink items-center border-r border-border",

@@ -9,8 +9,9 @@ import { useTranslation } from "react-i18next";
 import { registerCommand } from "@/registry/commands";
 import { LoadFailed, type LoadFailureProps, lazyPage, lazyView } from "@/registry/lazy";
 import { chatSlots, pages, type PaneProps, screens, sheets, statusItems } from "@/registry/slots";
-import { useSessionView } from "@/shell/hooks";
+import { useSessionSelection } from "@/shell/hooks";
 import { useApp } from "@/state/app";
+import type { SessionView } from "@/state/session";
 import { openProjectInstructions, openProjectSettings } from "@/state/navigation";
 import { cn, PageSkeleton, Tooltip } from "@/ui";
 import { focusRing } from "@/ui/styles";
@@ -55,11 +56,12 @@ sheets.register({ id: "folder-chooser", component: lazyView(() => import("./fold
 
 chatSlots.register({ id: "projects.folder", placement: "composerTools", order: 10, component: FolderChip });
 
+const selectHostId = (view: SessionView | null) => view?.host?.hostId ?? null;
+
 /** Status-bar item while the focused chat is shared live (DESIGN §4.20); opens the Invite tab. */
 function SharedStatus({ session }: PaneProps): ReactNode {
 	const { t } = useTranslation("projects");
-	const view = useSessionView(session);
-	const hostId = view?.host?.hostId;
+	const hostId = useSessionSelection(session, selectHostId);
 	const share = useShares(state => (hostId ? state.byHost[hostId] : undefined));
 	if (!session || !share || share.phase === "stopped") return null;
 	const live = share.phase === "live";

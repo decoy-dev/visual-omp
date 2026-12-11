@@ -128,6 +128,9 @@ function ScheduledSection({
 		});
 	};
 
+	const reducedMotion = useMotionReduced();
+	let scheduledLayoutKey = "";
+	for (const item of rows) scheduledLayoutKey += `${item.id}\0`;
 	return (
 		<section aria-label={t("scheduled.label", { count: shownCount })} data-scheduled-tray className={cn("p-menu", hasBelow && "pb-0")}>
 			<p className="flex items-center gap-1.5 px-1.5 pb-1 text-xs font-medium text-fg-muted">
@@ -144,7 +147,8 @@ function ScheduledSection({
 						<motion.li
 							key={item.id}
 							data-scheduled-prompt={item.id}
-							layout="position"
+							layout={reducedMotion ? false : "position"}
+							layoutDependency={scheduledLayoutKey}
 							initial={{ opacity: 0, y: 6 }}
 							animate={{ opacity: 1, y: 0 }}
 							exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
@@ -375,15 +379,19 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 								if (sendingLength.current === 0) setSendingHeld(false);
 							}}
 						>
-							{sendingRows.map(item => (
-								<motion.li
-									key={item.id}
-									layout="position"
-									initial={{ opacity: 0, y: 6 }}
-									animate={{ opacity: 1, y: 0 }}
-									exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
-									transition={{ layout: spring.gentle, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } }}
-								>
+							{(() => {
+								let sendingLayoutKey = "";
+								for (const item of sendingRows) sendingLayoutKey += `${item.id}\0`;
+								return sendingRows.map(item => (
+									<motion.li
+										key={item.id}
+										layout={reducedMotion ? false : "position"}
+										layoutDependency={sendingLayoutKey}
+										initial={{ opacity: 0, y: 6 }}
+										animate={{ opacity: 1, y: 0 }}
+										exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
+										transition={{ layout: spring.gentle, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } }}
+									>
 									<div className="relative flex h-8 items-center gap-1 rounded-sm bg-panel pr-2 text-sm shadow-(--shadow-card)">
 										<span className="inline-flex h-8 w-6 shrink-0 items-center justify-center">
 											<PulseDot />
@@ -402,7 +410,8 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 										<span className="shrink-0 text-xs font-medium text-accent">{t("queue.sendingNowBadge")}</span>
 									</div>
 								</motion.li>
-							))}
+								));
+							})()}
 						</AnimatePresence>
 					</ol>
 					{(sendingHidden > 0 || sendingExpanded) && sendingNow.length > VISIBLE_ROWS && (
@@ -430,16 +439,20 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 								if (queueLength.current === 0) setHeld(false);
 							}}
 						>
-							{rows.map((item, index) => (
-								// Motion owns the li (enter, leave, reorder); the inner div keeps native drag and drop.
-								<motion.li
-									key={item.id}
-									layout="position"
-									initial={{ opacity: 0, y: 6 }}
-									animate={{ opacity: 1, y: 0 }}
-									exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
-									transition={{ layout: spring.gentle, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } }}
-								>
+							{(() => {
+								let queueLayoutKey = "";
+								for (const item of rows) queueLayoutKey += `${item.id}\0`;
+								return rows.map((item, index) => (
+									// Motion owns the li (enter, leave, reorder); the inner div keeps native drag and drop.
+									<motion.li
+										key={item.id}
+										layout={reducedMotion ? false : "position"}
+										layoutDependency={queueLayoutKey}
+										initial={{ opacity: 0, y: 6 }}
+										animate={{ opacity: 1, y: 0 }}
+										exit={{ opacity: 0, x: 12, transition: { duration: duration.fast, ease: "easeIn" } }}
+										transition={{ layout: spring.gentle, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } }}
+									>
 									<div
 										draggable={editing?.id !== item.id}
 										onDragStart={event => {
@@ -539,7 +552,8 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 									</div>
 									{item.error && <p role="status" className="px-2 py-1 text-xs whitespace-pre-wrap text-err [overflow-wrap:anywhere]">{item.error}</p>}
 								</motion.li>
-							))}
+								));
+							})()}
 						</AnimatePresence>
 					</ol>
 					{(hidden > 0 || expanded) && queue.length > VISIBLE_ROWS && (

@@ -1,11 +1,12 @@
 /** Session mode and action dialogs, loaded on first open or in idle time (`./modes` registers them). */
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { Button, Dialog, DialogContent, Input, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
 import { controllerFor } from "../../state/app";
-import type { SessionController } from "../../state/session";
-import { useVisualSnapshot } from "../../state/visualSnapshot";
+import type { SessionController, SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
 import { i18n } from "../../i18n";
 import { setApprovalMode, acknowledgeAuto } from "./approval";
 import { reportFailure, reportOutput, runAndReport, runCommand } from "./drive";
@@ -24,13 +25,18 @@ export function TextActionSheet({ props, close }: SheetProps<TabProps>) {
 
 function TextActionDialog({ session, kind, close }: { session: SessionController; kind: NonNullable<TabProps["kind"]>; close(): void }) {
 	const { t } = useTranslation("session");
-	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
-	useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
+	const handoffRunning = useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
+	const selectHandoff = useCallback((view: SessionView) => {
+		if (kind !== "handoff-new") return null;
+		const eligibility = canHandoffToNewChat(session, view);
+		return { ok: eligibility.ok, reasonKey: eligibility.reasonKey };
+	}, [session, kind]);
+	const selectedHandoff = useVisualSelection(session.subscribe, session.getSnapshot, selectHandoff, shallow);
+	const handoffCheck = selectedHandoff ? (handoffRunning ? { ok: false, reasonKey: "alreadyRunning" as const } : selectedHandoff) : null;
 	const [value, setValue] = useState("");
 	const [busy, setBusy] = useState(false);
 	const submittingRef = useRef(false);
 	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : "compact";
-	const handoffCheck = kind === "handoff-new" ? canHandoffToNewChat(session, view) : null;
 	const submit = async () => {
 		if (submittingRef.current || busy) return;
 		if (kind === "handoff-new") {

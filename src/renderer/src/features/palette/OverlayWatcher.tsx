@@ -3,8 +3,10 @@
  * opens a sheet. Command-opened sheets close when their native content disappears.
  */
 import { useEffect, useMemo, useRef } from "react";
-import { useSessionView } from "../../shell/hooks";
+import { shallow } from "zustand/shallow";
+import { useSessionSelection } from "../../shell/hooks";
 import { controllerFor, useApp } from "../../state/app";
+import type { SessionView } from "../../state/session";
 import { isNativeOverlay, screenName } from "./overlays";
 import { autoOpened } from "./TerminalSheet";
 import { useTsp } from "../../state/tsp/useTsp";
@@ -18,26 +20,41 @@ function closeAutomaticSheet(tabId: string): void {
 	if (useApp.getState().terminalTabId === tabId) useApp.getState().closeTerminal();
 }
 
+function selectOverlayWatch(view: SessionView | null) {
+	const live = view?.mode === "live" && !view.readOnly;
+	const tui = live ? (view?.host?.tui ?? null) : null;
+	const asking = Boolean(view?.guest?.uiRequest || view?.guest && [...view.guest.activeTools.values()].some(tool => tool.toolName === "ask"));
+	return {
+		mode: view?.mode ?? null,
+		live,
+		working: view?.working ?? false,
+		asking,
+		hostId: view?.host?.hostId ?? null,
+		generation: view?.host?.generation,
+		tsp: view?.host?.transport === "tsp",
+		hasHost: !!view?.host,
+		hasTui: tui !== null,
+		overlays: tui?.overlays ?? 0,
+		focused: tui?.focused ?? null,
+		overlayKindsKey: tui?.overlayKinds.join(",") ?? "",
+	};
+}
 
 function TabWatch({ tabId }: { tabId: string }) {
 	const controller = controllerFor(tabId);
-	const view = useSessionView(controller);
+	const { mode, live, working, asking, hostId, generation, tsp, hasHost, hasTui, overlays, focused, overlayKindsKey } = useSessionSelection(controller, selectOverlayWatch, shallow);
 	const visible = useTabPresentationVisible(tabId);
 	/** Component kind that holds focus when omp sits at its main editor (names are minified per build). */
 	const editorKind = useRef<string | null>(null);
-	const live = view?.mode === "live" && !view.readOnly;
-	const tui = live ? (view?.host?.tui ?? null) : null;
-	const hostId = view?.host?.hostId ?? null;
-	const tsp = view?.host?.transport === "tsp";
 	const { snapshot, store } = useTsp(tsp ? hostId : null);
 	const claims = usePresentationClaims(hostId, snapshot?.epoch);
 	const available = usePresentationAvailability(hostId, snapshot?.epoch);
 	// Automatic sheet state must not feed back through a card's covered/presented flag.
 	// Availability survives that cover; hidden layout ancestors and unmount still release it.
 	const nativeConsumers = useMemo(() => currentPresentationConsumers(hostId, snapshot?.epoch), [claims, available, hostId, snapshot?.epoch]);
-	const scope = tsp && snapshot?.lifecycle === "live" && snapshot.hostId === hostId && snapshot.generation === view?.host?.generation ? snapshot : null;
+	const scope = tsp && snapshot?.lifecycle === "live" && snapshot.hostId === hostId && snapshot.generation === generation ? snapshot : null;
 	const semanticKey = scope ? screenCandidateKey(scope, nativeConsumers) : null;
-	const activityScope = scope ?? (!tsp && view?.host ? { hostId: view.host.hostId, generation: view.host.generation, epoch: null } : null);
+	const activityScope = scope ?? (!tsp && hasHost && hostId !== null && generation !== undefined ? { hostId, generation, epoch: null } : null);
 	const driveVersion = useScreenActivity(activityScope, "drive");
 	const requestVersion = useScreenActivity(activityScope, "request");
 	const currentKey = useRef<() => string | null>(() => null);
@@ -50,16 +67,13 @@ function TabWatch({ tabId }: { tabId: string }) {
 			|| app.view !== "chat" || app.activeTabId !== tabId && app.splitTabId !== tabId || !currentTabPresentationVisible(tabId)) return null;
 		return screenCandidateKey(latest, currentPresentationConsumers(scope.hostId, scope.epoch));
 	};
-	const asking = Boolean(view?.guest?.uiRequest || view?.guest && [...view.guest.activeTools.values()].some(tool => tool.toolName === "ask"));
-	const overlays = tui?.overlays ?? 0;
-	const focused = tui?.focused ?? null;
 
-	if (tui && overlays === 0 && !asking && !view?.working && focused && editorKind.current === null) {
+	if (hasTui && overlays === 0 && !asking && !working && focused && editorKind.current === null) {
 		editorKind.current = focused;
 	}
 	const replaced = overlays === 0 && !asking && focused !== null && editorKind.current !== null && focused !== editorKind.current;
 	const needsSheet = hostId !== null && !asking && (overlays > 0 || replaced);
-	const screenKey = `${overlays}|${focused ?? ""}|${tui?.overlayKinds.join(",") ?? ""}`;
+	const screenKey = `${overlays}|${focused ?? ""}|${overlayKindsKey}`;
 
 	useEffect(() => {
 		if (!tsp) return;
@@ -70,7 +84,7 @@ function TabWatch({ tabId }: { tabId: string }) {
 		const off = [store.subscribe(observe), ...(controller ? [controller.subscribe(observe)] : []), screenActivity.subscribe(observe), subscribePresentationConsumers(observe), useApp.subscribe(observe)];
 		observe();
 		return () => { for (const stop of off) stop(); };
-	}, [tsp, store, controller, hostId, view?.host?.generation, snapshot?.epoch, tabId]);
+	}, [tsp, store, controller, hostId, generation, snapshot?.epoch, tabId]);
 
 	useEffect(() => {
 		const onScreen = currentTabPresentationVisible(tabId);
@@ -82,7 +96,7 @@ function TabWatch({ tabId }: { tabId: string }) {
 				if (cancelled || !scope || !latest || latest.revision !== scope.revision || latest.generation !== scope.generation || latest.epoch !== scope.epoch) return;
 				const key = currentKey.current();
 				if (key === null) {
-					if ((live || view?.mode === "starting") && onScreen && currentTabPresentationVisible(tabId)) screenActivity.consumeRequests(scope, scope.revision);
+					if ((live || mode === "starting") && onScreen && currentTabPresentationVisible(tabId)) screenActivity.consumeRequests(scope, scope.revision);
 					closeAutomaticSheet(tabId); return;
 				}
 				if (key !== semanticKey || screenActivity.has(scope, "drive")) return;

@@ -1,11 +1,13 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { chatSlots } from "../registry/slots";
 import { BtwDrawer } from "../features/btw/BtwPane";
-import { chatActivityKey, chatTitle, elapsed, useNow, useSessionView } from "../shell/hooks";
+import { chatActivityKey, chatTitle, elapsed, useNow } from "../shell/hooks";
 import { useApp } from "../state/app";
 import { questionPresentation, type SessionController, type SessionView } from "../state/session";
 import { type ShownActivity, useOmpActivity } from "../state/tsp/activity";
+import { useVisualSelection } from "../state/visualSnapshot";
 import { Button, cn, Expand, WorkingIndicator } from "../ui";
 import { Composer } from "./composer/Composer";
 import { useComposerDrafts } from "./composer/drafts";
@@ -85,14 +87,38 @@ function FollowNotice({ session, follow }: { session: SessionController; follow:
 	return null;
 }
 
-export function StateBanner({ session, view }: { session: SessionController; view: SessionView }): ReactNode {
+interface StateBannerSlice {
+	readOnly: boolean;
+	follow: SessionView["follow"];
+	mode: SessionView["mode"];
+	exitCode: number | null | undefined;
+	resumeFileMissing: boolean;
+	restoreAvailable: boolean;
+	exitReason: string | null | undefined;
+	error: string | null;
+}
+
+function selectStateBanner(view: SessionView): StateBannerSlice {
+	return {
+		readOnly: view.readOnly,
+		follow: view.follow,
+		mode: view.mode,
+		exitCode: view.host?.exitCode,
+		resumeFileMissing: view.host?.resumeFileMissing === true,
+		restoreAvailable: view.host?.restoreAvailable === true,
+		exitReason: view.host?.exitReason,
+		error: view.error,
+	};
+}
+
+function StateBannerView({ session, state }: { session: SessionController; state: StateBannerSlice }): ReactNode {
 	const { t } = useTranslation("chat");
-	if (view.readOnly) return <FollowNotice session={session} follow={view.follow} />;
-	if (view.mode === "exited") {
-		const code = view.host?.exitCode;
-		const missingFile = view.host?.resumeFileMissing === true;
-		const restore = !missingFile && view.host?.restoreAvailable === true;
-		const reason = view.host?.exitReason ?? view.error;
+	if (state.readOnly) return <FollowNotice session={session} follow={state.follow} />;
+	if (state.mode === "exited") {
+		const code = state.exitCode;
+		const missingFile = state.resumeFileMissing;
+		const restore = !missingFile && state.restoreAvailable;
+		const reason = state.exitReason ?? state.error;
 		return (
 			<Banner tone="err">
 				<div className="min-w-0 flex-1">
@@ -109,20 +135,87 @@ export function StateBanner({ session, view }: { session: SessionController; vie
 			</Banner>
 		);
 	}
-	if (view.error) return <Banner tone="err">{view.error}</Banner>;
+	if (state.error) return <Banner tone="err">{state.error}</Banner>;
 	return null;
 }
 
+export function StateBanner({ session, view }: { session: SessionController; view: SessionView }): ReactNode {
+	return <StateBannerView session={session} state={selectStateBanner(view)} />;
+}
+
+function SessionStateBanner({ session }: { session: SessionController }): ReactNode {
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectStateBanner, shallow);
+	return <StateBannerView session={session} state={state} />;
+}
+
 /** Windows has no way to see a terminal omp on this chat's file; a quiet reminder until dismissed. */
-function OwnerNotice({ session, view }: { session: SessionController; view: SessionView }): ReactNode {
+function OwnerNotice({ session, ownerUnverified }: { session: SessionController; ownerUnverified: boolean }): ReactNode {
 	const { t } = useTranslation("chat");
-	if (!view.ownerUnverified) return null;
+	if (!ownerUnverified) return null;
 	return (
 		<div role="note" className="mx-auto mt-2 flex w-full max-w-(--chat-max) items-center gap-3 px-6 text-sm text-fg-muted">
 			<span className="flex-1">{t("ownerUnverified.text")}</span>
 			<Button size="sm" variant="ghost" onClick={() => session.dismissOwnerNotice()}>
 				{t("ownerUnverified.dismiss")}
 			</Button>
+		</div>
+	);
+}
+
+interface WorkingStatusSlice {
+	hostId: string | null;
+	generation: number;
+	transport: NonNullable<SessionView["host"]>["transport"] | undefined;
+	mode: SessionView["mode"];
+	readOnly: boolean;
+	working: boolean;
+	workingSince: number | null;
+	awaitingAsyncWork: boolean;
+	questionPending: boolean;
+	questionFormCallId: string | null;
+	activityKey: string;
+}
+
+function selectWorkingStatus(view: SessionView): WorkingStatusSlice {
+	const host = view.host;
+	const question = questionPresentation(view);
+	return {
+		hostId: host?.hostId ?? null,
+		generation: host?.generation ?? 0,
+		transport: host?.transport,
+		mode: view.mode,
+		readOnly: view.readOnly,
+		working: view.working,
+		workingSince: view.workingSince,
+		awaitingAsyncWork: view.guest?.awaitingAsyncWork === true,
+		questionPending: question.pending,
+		questionFormCallId: question.form?.toolCallId ?? null,
+		activityKey: chatActivityKey(view),
+	};
+}
+
+function WorkingRowView({ state, session, activity, stopFocus }: { state: WorkingStatusSlice; session: SessionController; activity: ShownActivity | null; stopFocus: RefObject<boolean> }): ReactNode {
+	const { t } = useTranslation(["chat", "tools"]);
+	const now = useNow(1000);
+	const activityName = t(state.activityKey);
+	const time = state.workingSince === null ? null : elapsed(now - state.workingSince);
+	const waiting = state.awaitingAsyncWork;
+	const own = !state.working && !waiting ? activity : null;
+	const label = own ? t("chat:ompActivity", { activity: own.label, elapsed: elapsed(now - own.since) })
+		: waiting ? t("chat:waitingJobs") : time === null ? t("chat:workingActivityUntimed", { activity: activityName }) : t("chat:workingActivity", { elapsed: time, activity: activityName });
+	return (
+		<div className="mx-auto flex min-h-9 w-full max-w-(--chat-max) items-center gap-2 px-6 pb-2">
+			<WorkingIndicator label={label} />
+			{waiting && !state.readOnly && state.mode === "live" && (
+				<Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => session.abort()}>
+					{t("chat:stopWaiting")}
+				</Button>
+			)}
+			{own && (
+				<Button data-omp-stop size="sm" variant="ghost" className="ml-auto shrink-0" onClick={own.stop} onFocus={() => { stopFocus.current = true; }} onBlur={event => { if (event.relatedTarget) stopFocus.current = false; }}>
+					{t("chat:stopOmpActivity")}
+				</Button>
+			)}
 		</div>
 	);
 }
@@ -137,43 +230,17 @@ function OwnerNotice({ session, view }: { session: SessionController; view: Sess
  * writing its document) takes the row with omp's label and a Stop button, because the composer has no turn to stop.
  */
 export function WorkingRow({ view, session, activity, stopFocus }: { view: SessionView; session: SessionController; activity: ShownActivity | null; stopFocus: RefObject<boolean> }): ReactNode {
-	const { t } = useTranslation(["chat", "tools"]);
-	const now = useNow(1000);
-	const activityName = t(chatActivityKey(view));
-	const time = view.workingSince === null ? null : elapsed(now - view.workingSince);
-	const waiting = view.guest?.awaitingAsyncWork === true;
-	const own = !view.working && !waiting ? activity : null;
-	const label = own ? t("chat:ompActivity", { activity: own.label, elapsed: elapsed(now - own.since) })
-		: waiting ? t("chat:waitingJobs") : time === null ? t("chat:workingActivityUntimed", { activity: activityName }) : t("chat:workingActivity", { elapsed: time, activity: activityName });
-	return (
-		<div className="mx-auto flex min-h-9 w-full max-w-(--chat-max) items-center gap-2 px-6 pb-2">
-			<WorkingIndicator label={label} />
-			{waiting && !view.readOnly && view.mode === "live" && (
-				<Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => session.abort()}>
-					{t("chat:stopWaiting")}
-				</Button>
-			)}
-			{own && (
-				<Button data-omp-stop size="sm" variant="ghost" className="ml-auto shrink-0" onClick={own.stop} onFocus={() => { stopFocus.current = true; }} onBlur={event => { if (event.relatedTarget) stopFocus.current = false; }}>
-					{t("chat:stopOmpActivity")}
-				</Button>
-			)}
-		</div>
-	);
+	return <WorkingRowView state={selectWorkingStatus(view)} session={session} activity={activity} stopFocus={stopFocus} />;
 }
 
-/** The footer stays absent until the completed form's native presentation departs. */
-export function WorkingStatus(props: Parameters<typeof WorkingRow>[0]): ReactNode {
-	const { view } = props;
-	const host = view.host;
-	const question = questionPresentation(view);
-	const nativeForm = usePresentedForm(view.mode === "live" && !view.readOnly && host?.transport === "tsp" ? host.hostId : null, host?.generation ?? 0);
-	const form = question.form?.toolCallId ?? nativeForm;
+function WorkingStatusView({ state, session, activity, stopFocus }: { state: WorkingStatusSlice; session: SessionController; activity: ShownActivity | null; stopFocus: RefObject<boolean> }): ReactNode {
+	const nativeForm = usePresentedForm(state.mode === "live" && !state.readOnly && state.transport === "tsp" ? state.hostId : null, state.generation);
+	const form = state.questionFormCallId ?? nativeForm;
+	const hostScope = `${state.hostId ?? undefined}:${state.hostId ? state.generation : undefined}`;
 	const previousForm = useRef(form);
-	const previousHost = useRef(`${host?.hostId}:${host?.generation}`);
-	const hostScope = `${host?.hostId}:${host?.generation}`;
+	const previousHost = useRef(hostScope);
 	const formDeparture = previousHost.current === hostScope && previousForm.current !== null && form === null;
-	const open = !question.pending && form === null && (view.working || view.guest?.awaitingAsyncWork === true || props.activity !== null);
+	const open = !state.questionPending && form === null && (state.working || state.awaitingAsyncWork || activity !== null);
 	// Keep the instant branch for this open segment, so the next streamed update cannot
 	// remount an animated disclosure and briefly collapse the newly shown row again.
 	const instantOpen = useRef(false);
@@ -184,13 +251,41 @@ export function WorkingStatus(props: Parameters<typeof WorkingRow>[0]): ReactNod
 		instantOpen.current = open && instant;
 	}, [form, hostScope, open, instant]);
 	return <Expand open={open} instant={instant}>
-		<WorkingRow {...props} />
+		<WorkingRowView state={state} session={session} activity={activity} stopFocus={stopFocus} />
 	</Expand>;
+}
+
+/** The footer stays absent until the completed form's native presentation departs. */
+export function WorkingStatus(props: Parameters<typeof WorkingRow>[0]): ReactNode {
+	return <WorkingStatusView state={selectWorkingStatus(props.view)} session={props.session} activity={props.activity} stopFocus={props.stopFocus} />;
+}
+
+function SessionWorkingStatus({ session, activity, stopFocus }: { session: SessionController; activity: ShownActivity | null; stopFocus: RefObject<boolean> }): ReactNode {
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectWorkingStatus, shallow);
+	return <WorkingStatusView state={state} session={session} activity={activity} stopFocus={stopFocus} />;
+}
+
+interface ChatViewSlice {
+	title: string | null;
+	readOnly: boolean;
+	transport: NonNullable<SessionView["host"]>["transport"] | undefined;
+	btwPaused: boolean;
+	ownerUnverified: boolean;
+}
+
+function selectChatView(view: SessionView): ChatViewSlice {
+	return {
+		title: chatTitle(view, null),
+		readOnly: view.readOnly,
+		transport: view.host?.transport,
+		btwPaused: view.host?.tspAvailability?.available === false && view.host.tspAvailability.reasonCode === "btw",
+		ownerUnverified: view.ownerUnverified,
+	};
 }
 
 export function ChatView({ session, title, focused }: { session: SessionController; title: string | null; focused: boolean }): ReactNode {
 	const { t } = useTranslation("shell");
-	const view = useSessionView(session);
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectChatView, shallow);
 	const mode = useApp(state => state.prefs?.transcriptMode ?? "normal");
 	const slots = chatSlots.use();
 	const requested = useApp(state => !!state.btwDrawers[session.tabId]);
@@ -207,36 +302,35 @@ export function ChatView({ session, title, focused }: { session: SessionControll
 		const current = document.activeElement;
 		if (current === null || current === document.body || current instanceof HTMLElement && current.dataset.ompStop !== undefined) useComposerDrafts.getState().focus(session.tabId);
 	}, [active, session]);
-	if (!view) return null;
-	const parentTitle = chatTitle(view, title) ?? t("chat.newTitle");
-	const paused = !view.readOnly && view.host?.transport === "tsp" && (requested || view.host.tspAvailability?.available === false && view.host.tspAvailability.reasonCode === "btw");
+	const parentTitle = state.title || title || t("chat.newTitle");
+	const paused = !state.readOnly && state.transport === "tsp" && (requested || state.btwPaused);
 	return (
 		<section
 			className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg", !focused && "opacity-[0.97]")}
 			aria-label={title ?? undefined}
 			onFocusCapture={() => {
-				const state = useApp.getState();
-				if (state.splitTabId === session.tabId) state.focusSplit("secondary");
-				else if (state.activeTabId === session.tabId) state.focusSplit("primary");
+				const appState = useApp.getState();
+				if (appState.splitTabId === session.tabId) appState.focusSplit("secondary");
+				else if (appState.activeTabId === session.tabId) appState.focusSplit("primary");
 			}}
 		>
 			<SessionHeader session={session} fallbackTitle={title} />
 			<div data-chat-column className="relative flex min-h-0 flex-1 flex-col">
 				<div data-chat-content inert={paused || !!helper} aria-hidden={paused || !!helper || undefined} className={cn("flex min-h-0 flex-1 flex-col", helper && "invisible")}>
-				<StateBanner session={session} view={view} />
-				<OwnerNotice session={session} view={view} />
-				<Transcript session={session} view={view} mode={mode} />
+				<SessionStateBanner session={session} />
+				<OwnerNotice session={session} ownerUnverified={state.ownerUnverified} />
+				<Transcript session={session} mode={mode} />
 				{slots
 					.filter(slot => slot.placement === "aboveComposer")
 					.map(slot => (
 						<slot.component key={slot.id} session={session} />
 					))}
-				<WorkingStatus view={view} session={session} activity={activity} stopFocus={stopFocus} />
+				<SessionWorkingStatus session={session} activity={activity} stopFocus={stopFocus} />
 				<div data-tour="composer" className="mx-auto w-full max-w-[calc(var(--chat-max)+48px)] px-6 pb-4">
 					<Composer session={session} />
 				</div>
 				</div>
-				{view.host?.transport === "tsp" && <BtwDrawer session={session} />}
+				{state.transport === "tsp" && <BtwDrawer session={session} />}
 				{helper && <>
 					<HelperConversationAnnouncement key={helper.id} helper={helper} parentTitle={parentTitle} />
 					<HelperFocusView session={session} helper={helper} parentTitle={parentTitle} />

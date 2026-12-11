@@ -16,6 +16,7 @@ import "../../i18n";
 const fake = vi.hoisted(() => ({
 	invoke: vi.fn(),
 	view: {} as GitView,
+	gitListeners: new Set<() => void>(),
 	dirty: false,
 	files: null as GitFileDiff[] | null,
 	root: "/repo",
@@ -51,7 +52,17 @@ vi.mock("./git-store", () => {
 			getState: () => requestStore.state,
 		},
 	);
-	return { useGit: () => fake.view, refreshGit: vi.fn(), useFileChangesRequest };
+	return {
+		useGit: () => useSyncExternalStore(
+			listener => {
+				fake.gitListeners.add(listener);
+				return () => fake.gitListeners.delete(listener);
+			},
+			() => fake.view,
+		),
+		refreshGit: vi.fn(),
+		useFileChangesRequest,
+	};
 });
 vi.mock("./common", () => ({
 	listRowMotion: {}, usePaneVisible: () => true,
@@ -59,7 +70,7 @@ vi.mock("./common", () => ({
 }));
 vi.mock("../../ui/TargetContextMenu", () => ({ TargetContextMenu: ({ children }: PropsWithChildren) => children }));
 vi.mock("motion/react", () => {
-	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
+	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutDependency, layoutId, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
 	return { AnimatePresence: ({ children }: PropsWithChildren) => children, MotionConfig: ({ children }: PropsWithChildren) => children, motion: { div: tag("div"), ul: tag("ul"), li: tag("li"), span: tag("span") }, useReducedMotionConfig: () => true };
 });
 vi.mock("../../ui", async () => ({
@@ -96,6 +107,9 @@ const click = async (node: HTMLButtonElement) => { await act(async () => node.cl
 const update = async (head: string, dirty = false, session: SessionController | null = null, projectPath = "/repo") => {
 	fake.dirty = dirty;
 	fake.view = { ...fake.view, version: fake.view.version + 1, status: { ...fake.view.status!, head } };
+	await act(async () => {
+		for (const listener of fake.gitListeners) listener();
+	});
 	await render(session, projectPath);
 };
 

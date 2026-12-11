@@ -10,11 +10,13 @@ import type { ProjectSummary, SessionSummary } from "@shared/ipc";
 import { Folder, FolderMinus, FolderOpen, Plus, PushPin } from "@phosphor-icons/react";
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import type { ScreenProps } from "@/registry/slots";
 import { ChatStatusMark } from "@/shell/ChatStatusMark";
-import { chatStatus, chatTitle, shortAgo, useNow, useSessionView } from "@/shell/hooks";
+import { chatStatus, chatTitle, shortAgo, useNow, useSessionSelection } from "@/shell/hooks";
 import { sortProjects } from "@/shell/sidebarRows";
 import { controllerFor, useApp } from "@/state/app";
+import type { SessionView } from "@/state/session";
 import { projectColorValue, useProjectColor } from "@/state/projectColors";
 import { Button, Card, Chip, cn, Expand, Mark } from "@/ui";
 import { SessionTitle } from "@/ui/SessionTitle";
@@ -161,13 +163,20 @@ function RecentChats({ limit }: { limit: number }): ReactNode {
 	);
 }
 
+function selectRecentRow(view: SessionView | null) {
+	return {
+		status: chatStatus(view),
+		title: chatTitle(view, null),
+		readOnly: view?.readOnly ?? false,
+	};
+}
+
 function RecentRow({ session, projectName, now }: { session: SessionSummary; projectName: string; now: number }): ReactNode {
 	const { t } = useTranslation("projects");
 	const tab = useApp(state => state.tabs.find(entry => entry.sessionFile === session.file || session.previousSessionFiles?.includes(entry.sessionFile ?? "")) ?? null);
 	const unseen = useApp(state => (tab ? state.unseenChats[tab.id] : undefined));
-	const view = useSessionView(controllerFor(tab?.id));
-	const status = chatStatus(view);
-	const title = chatTitle(view, session.title) ?? session.preview ?? t("overview.recent.untitled");
+	const { status, title: liveTitle, readOnly } = useSessionSelection(controllerFor(tab?.id), selectRecentRow, shallow);
+	const title = liveTitle || session.title || session.preview || t("overview.recent.untitled");
 	return (
 		<li>
 			<button
@@ -181,7 +190,7 @@ function RecentRow({ session, projectName, now }: { session: SessionSummary; pro
 			>
 				<ChatStatusMark status={status} label={t(`overview.recent.status.${status}`)} unseen={unseen} />
 				<SessionTitle title={title} className={cn("flex-1 text-md text-fg", unseen && "font-semibold")} />
-				{view?.readOnly && <Chip>{t("overview.recent.readOnly")}</Chip>}
+				{readOnly && <Chip>{t("overview.recent.readOnly")}</Chip>}
 				<span className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5 text-xs text-fg-faint">
 					<ProjectDot path={session.cwd} />
 					<span className="min-w-0 truncate">{projectName}</span>

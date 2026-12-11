@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { useVisualSnapshot } from "../../state/visualSnapshot";
+import { shallow } from "zustand/shallow";
+import { useVisualSelection, useVisualSnapshot } from "../../state/visualSnapshot";
 import { create } from "zustand";
 import type { LiveSubject, OfficeFrameSnapshot } from "./types";
 
@@ -127,6 +128,25 @@ export const useLivePreview = create<PreviewState>((set, get) => ({
 export function usePreviewChat(tabId: string | null): PreviewChat {
 	const snapshot = useCallback(() => tabId ? useLivePreview.getState().chats[tabId] ?? EMPTY_CHAT : EMPTY_CHAT, [tabId]);
 	return useVisualSnapshot(useLivePreview.subscribe, snapshot);
+}
+
+export interface PreviewStageState {
+	hasVisible: boolean;
+	hasFollowed: boolean;
+}
+
+const EMPTY_STAGE: PreviewStageState = { hasVisible: false, hasFollowed: false };
+
+/** Narrow two-boolean subscription for OutputsPane layout, immune to unrelated live-preview updates. */
+export function usePreviewStage(tabId: string | null): PreviewStageState {
+	const select = useCallback((state: PreviewState): PreviewStageState => {
+		if (!tabId) return EMPTY_STAGE;
+		const chat = state.chats[tabId];
+		if (!chat) return EMPTY_STAGE;
+		const hasVisible = visibleSubjects(chat).length > 0;
+		return { hasVisible, hasFollowed: hasVisible && followedSubject(chat) !== undefined };
+	}, [tabId]);
+	return useVisualSelection(useLivePreview.subscribe, useLivePreview.getState, select, shallow);
 }
 export function visibleSubjects(chat: PreviewChat): readonly LiveSubject[] {
 	return chat.subjects.filter(subject => !chat.dismissed.includes(subject.id));

@@ -1,9 +1,11 @@
 import type { TFunction } from "i18next";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import type { PaneProps } from "@/registry/slots";
-import { useNow, useSessionView } from "@/shell/hooks";
+import { useNow, useSessionSelection } from "@/shell/hooks";
 import { openUsage } from "@/state/navigation";
+import type { SessionView } from "@/state/session";
 import { cn, Tooltip } from "@/ui";
 import { focusRing } from "@/ui/styles";
 import { formatAge, formatDuration } from "../format";
@@ -140,6 +142,14 @@ function PlanTooltip({ usage, now }: { usage: ProviderUsage[]; now: number }) {
 	);
 }
 
+function selectPlanUsageSources(view: SessionView | null) {
+	return {
+		live: view?.guest?.state?.model,
+		saved: view?.history?.entries,
+		progress: view?.guest?.progress,
+	};
+}
+
 /**
  * Status bar (right): plan usage of the providers the focused chat and its running subagents use,
  * then of every other provider it showed since the window opened (a finished helper's provider stays),
@@ -148,10 +158,7 @@ function PlanTooltip({ usage, now }: { usage: ProviderUsage[]; now: number }) {
  */
 export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("extensions");
-	const view = useSessionView(session);
-	const live = view?.guest?.state?.model;
-	const saved = view?.history?.entries;
-	const progress = view?.guest?.progress;
+	const { live, saved, progress } = useSessionSelection(session, selectPlanUsageSources, shallow);
 	const inUse = useMemo(
 		() => modelsInUse(chatModel(live, saved ?? []), progress ? [...progress.values()].map(payload => payload.progress) : []),
 		[live, saved, progress],

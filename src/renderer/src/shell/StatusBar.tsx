@@ -2,14 +2,16 @@ import { ArrowCounterClockwise, Copy, DownloadSimple, TerminalWindow } from "@ph
 import { type ReactNode, useState } from "react";
 import { DEFAULT_STATUS_BAR, OPTIONAL_STATUS_ITEMS } from "@shared/statusBar";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { OMP_UPDATE_SHEET, useOmpUpdateStatus, useOmpUpdating, useUpdates } from "../features/onboarding/updates";
 import { lazyView } from "../registry/lazy";
 import { statusItems } from "../registry/slots";
 import { focusedController, focusedTabId, useApp } from "../state/app";
 import { openSettings } from "../state/navigation";
+import type { SessionView } from "../state/session";
 import { Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, StatusDot, toast } from "../ui";
 import { AppMetricsItem } from "./AppMetricsItem";
-import { useSessionView } from "./hooks";
+import { useSessionSelection } from "./hooks";
 import { statusItemLocked, visibleStatusItems } from "./statusbar/layout";
 
 const StatusBarMenu = lazyView(() => import("./statusbar/StatusBarMenu").then(m => m.StatusBarMenu));
@@ -45,6 +47,14 @@ function AppUpdateItem(): ReactNode {
 	);
 }
 
+function selectOmpItem(view: SessionView | null) {
+	return {
+		hasView: view !== null,
+		mode: view?.mode ?? null,
+		transport: view?.host?.transport,
+	};
+}
+
 /**
  * omp status for the focused chat, with a diagnostics menu. A saved chat shows a hollow mark: omp is installed but
  * not running for it. Each state has its own glyph, so it reads without color.
@@ -57,21 +67,22 @@ function OmpItem(): ReactNode {
 	const update = useOmpUpdateStatus();
 	const ompUpdating = useOmpUpdating();
 	const controller = focusedController();
-	const view = useSessionView(controller);
+	const { hasView, mode, transport } = useSessionSelection(controller, selectOmpItem, shallow);
 	const version = omp?.version ?? "";
 	const [status, label, description] =
-		view?.mode === "exited"
+		mode === "exited"
 			? (["err", t("status.ompStopped"), t("status.ompStopped")] as const)
-			: view?.mode === "reconnecting"
+			: mode === "reconnecting"
 				? (["warn", t("status.ompReconnecting"), t("status.ompReconnecting")] as const)
-				: view?.mode === "starting"
+				: mode === "starting"
 					? (["warn", t("status.ompStarting"), t("status.ompStarting")] as const)
-					: view?.mode === "live"
+					: mode === "live"
 						? (["ok", t("status.ompVersion", { version }), t("status.ompRunning", { version })] as const)
-						: (["idle", t("status.ompVersion", { version }), view ? t("status.ompNotRunning", { version }) : t("status.ompVersion", { version })] as const);
+						: (["idle", t("status.ompVersion", { version }), hasView ? t("status.ompNotRunning", { version }) : t("status.ompVersion", { version })] as const);
 	const copyDiagnostics = async () => {
 		const info = await window.vomp.invoke("app:info");
-		const text = JSON.stringify({ app: info, omp, host: view?.host ?? null, mode: view?.mode ?? null, error: view?.error ?? null }, null, 2);
+		const current = controller?.getSnapshot() ?? null;
+		const text = JSON.stringify({ app: info, omp, host: current?.host ?? null, mode: current?.mode ?? null, error: current?.error ?? null }, null, 2);
 		await navigator.clipboard.writeText(text);
 		toast({ tone: "ok", message: t("status.copied") });
 	};
@@ -98,7 +109,7 @@ function OmpItem(): ReactNode {
 			</MenuTrigger>
 			<MenuContent align="end" side="top">
 				<MenuItem icon={<TerminalWindow />} shortcut="⌘J" disabled={!tabId} onSelect={() => useApp.getState().openTerminal(tabId)}>
-					{t(view?.host?.transport === "tsp" ? "status.openScreen" : "status.openTerminal")}
+					{t(transport === "tsp" ? "status.openScreen" : "status.openTerminal")}
 				</MenuItem>
 				<MenuItem icon={<ArrowCounterClockwise />} disabled={!controller} onSelect={() => void controller?.restart()}>
 					{t("status.restart")}

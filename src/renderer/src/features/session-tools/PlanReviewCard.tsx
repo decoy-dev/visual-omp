@@ -5,17 +5,19 @@
 import { CaretDown, Check, ClipboardText } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { Button, Card, Chip, cn, Expand, FadeIn, Input, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, Rise, Segmented, toast } from "@/ui";
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import type { ChatSlotProps } from "../../registry/slots";
-import type { SessionController } from "../../state/session";
+import type { SessionController, SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
 import { Markdown } from "../../transcript/Markdown";
 import { PlanChecklist } from "../panes/PlanChecklist";
 import { acknowledgeAuto, setApprovalMode } from "./approval";
 import { press, readScreen, reportFailure, waitForScreen } from "./drive";
 import { exitPlan, loadPlan } from "./plan";
 import { isPlanReview, parsePlanReview, type PlanReviewScreen } from "./screen";
-import { screenPoller, useOmpScreen, useSessionView } from "./status";
+import { screenPoller, useOmpScreen } from "./status";
 import { useTspPlanReview } from "./planReviewTsp";
 import { usePresentationClaim } from "../../state/tsp/presentation-claims";
 import { useApp } from "../../state/app";
@@ -103,13 +105,20 @@ function SavePlanForm({ prompt, disabled, answer }: { prompt: TspPlanSave; disab
 	);
 }
 
+function selectPlanReviewCard(view: SessionView) {
+	return {
+		overlays: view.host?.tui?.overlays ?? 0,
+		semantic: view.host?.transport === "tsp",
+		working: view.working,
+		percent: view.guest?.state?.contextUsage?.percent ?? 0,
+	};
+}
+
 export function PlanReviewCard({ session }: ChatSlotProps) {
 	const { t } = useTranslation("session");
-	const view = useSessionView(session);
+	const { overlays, semantic, working, percent } = useVisualSelection(session.subscribe, session.getSnapshot, selectPlanReviewCard, shallow);
 	const { lines } = useOmpScreen(session);
-	const overlays = view.host?.tui?.overlays ?? 0;
 	const tsp = useTspPlanReview(session);
-	const semantic = view.host?.transport === "tsp";
 	const review: PlanReviewScreen | null = semantic ? tsp.review ? {
 		options: tsp.review.options,
 		slider: tsp.review.slider ? { roles: tsp.review.slider.items.map(item => item.label), selected: tsp.review.slider.selected, model: tsp.review.slider.items[tsp.review.slider.selected]?.detail ?? null } : null,
@@ -143,10 +152,10 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	// The confirmation row stays until the approved run finishes (or briefly when nothing runs).
 	useEffect(() => {
 		if (!done || open) return;
-		if (view.working) return;
+		if (working) return;
 		const timer = window.setTimeout(() => setDone(null), 8000);
 		return () => window.clearTimeout(timer);
-	}, [done, open, view.working]);
+	}, [done, open, working]);
 
 	if (!open && done) {
 		return (
@@ -167,7 +176,6 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	// omp 18.22.0 replaced Save and quit with Save, which names a file and keeps the review open (TSP chats only).
 	const saveAction: PlanAction = !listed("save") && semantic && listed("saveCopy") ? "saveCopy" : "save";
 
-	const percent = view.guest?.state?.contextUsage?.percent ?? 0;
 	const keepOffered = semantic ? tsp.review?.options.some(option => option.action === "keep") === true
 		: listed("keep") && percent <= KEEP_CONTEXT_LIMIT;
 	const title = (semantic ? tsp.review?.title : plan && /^#{1,3}\s+(.+)$/m.exec(plan)?.[1]?.trim()) || t("plan.untitled");

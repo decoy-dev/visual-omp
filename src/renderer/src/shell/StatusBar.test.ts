@@ -11,7 +11,13 @@ vi.mock("../state/app", () => ({
 	focusedTabId: () => "tab", focusedController: () => ({}),
 	useApp: Object.assign((select: (state: unknown) => unknown) => select({ omp: { version: "18.14.0" }, activeProject: "/tmp", prefs: { statusBar: fake.layout } }), { getState: () => ({ openTerminal: fake.open, openSheet: fake.openSheet }) }),
 }));
-vi.mock("./hooks", () => ({ useSessionView: () => ({ mode: "live", host: { transport: fake.transport } }) }));
+vi.mock("./hooks", () => {
+	const current = () => ({ mode: "live", host: { transport: fake.transport } });
+	return {
+		useSessionView: current,
+		useSessionSelection: (_controller: unknown, select: (view: unknown) => unknown) => select(current()),
+	};
+});
 vi.mock("../features/onboarding/updates", () => ({ OMP_UPDATE_SHEET: "update", useOmpUpdateStatus: () => null, useOmpUpdating: () => fake.ompUpdating, useUpdates: () => fake.version }));
 vi.mock("../state/navigation", () => ({ openSettings: vi.fn() }));
 vi.mock("./AppMetricsItem", () => ({ AppMetricsItem: () => null }));

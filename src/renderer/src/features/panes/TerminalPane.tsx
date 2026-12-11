@@ -3,6 +3,7 @@
  * terminal sheet. `+` opens another shell; links open in the browser; colors follow `--term-*`.
  */
 import { Plus, TerminalWindow } from "@phosphor-icons/react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { lazyView } from "../../registry/lazy";
 import type { PaneProps } from "../../registry/slots";
@@ -17,7 +18,7 @@ const XTermView = lazyView(
 	() => <div className="flex min-h-0 flex-1 flex-col bg-(--term-bg)" />,
 );
 
-export function TerminalPane({ session, projectPath }: PaneProps) {
+export const TerminalPane = memo(function TerminalPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
 	const tabs = useTerminals(state => state.tabs);
 	const active = useTerminals(state => state.active);
@@ -93,4 +94,4 @@ export function TerminalPane({ session, projectPath }: PaneProps) {
 			)}
 		</PresenceSwap>
 	);
-}
+});

@@ -1,14 +1,33 @@
 import { compactAtValue, formatCompactAt } from "@shared/compaction";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import type { ChatSlotProps } from "@/registry/slots";
-import { useVisualSnapshot } from "@/state/visualSnapshot";
+import type { SessionView } from "@/state/session";
+import { useVisualSelection } from "@/state/visualSnapshot";
 import { useApp } from "@/state/app";
 import { Button, Slider, toast } from "@/ui";
 import { ipcErrorMessage } from "../manage/shared";
 import { chatCompactionPreview, compactionTicks } from "../manage/roles/compactionModel";
 import { useChatModels } from "../session-tools/model";
 import { useCompactionSettings } from "./settingsCache";
+
+function selectChatCompaction(view: SessionView) {
+	const host = view.host;
+	const wire = view.guest?.state?.model;
+	return {
+		hostId: host?.hostId ?? null,
+		generation: host?.generation ?? null,
+		sessionId: host?.sessionId ?? null,
+		hostPhase: host?.phase ?? null,
+		ompVersion: host?.ompVersion ?? null,
+		compactAt: compactAtValue(host?.compactAt),
+		contextWindow: view.guest?.state?.contextUsage?.contextWindow ?? null,
+		wireProvider: wire?.provider ?? null,
+		wireId: wire?.id ?? null,
+		readOnly: view.readOnly,
+	};
+}
 
 /**
  * "Summarize this chat at" in the composer's context popover: a slider up to the chat's context window, with
@@ -17,18 +36,18 @@ import { useCompactionSettings } from "./settingsCache";
  */
 export function ChatCompaction({ session }: ChatSlotProps) {
 	const { t } = useTranslation("composer");
-	const view = useVisualSnapshot(session.subscribe, session.getSnapshot);
-	const host = view.host;
-	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
-	const ompVersion = host?.ompVersion ?? installedOmpVersion;
-	const contextWindow = view.guest?.state?.contextUsage?.contextWindow ?? null;
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectChatCompaction, shallow);
+	const installedOmpVersion = useApp(appState => appState.omp?.version ?? null);
+	const ompVersion = state.ompVersion ?? installedOmpVersion;
+	const contextWindow = state.contextWindow;
 	const { settings, failed, retry } = useCompactionSettings(session.projectPath);
 	const { models } = useChatModels(session.projectPath);
-	const wire = view.guest?.state?.model;
-	const model = wire ? models?.find(entry => entry.provider === wire.provider && entry.id === wire.id) : undefined;
-	const saved = compactAtValue(host?.compactAt);
+	const model = state.wireProvider !== null && state.wireId !== null
+		? models?.find(entry => entry.provider === state.wireProvider && entry.id === state.wireId)
+		: undefined;
+	const saved = state.compactAt;
 	// A draft belongs to the chat session it was made in.
-	const destination = `${host?.hostId}\0${host?.generation}\0${host?.sessionId}`;
+	const destination = `${state.hostId ?? undefined}\0${state.generation ?? undefined}\0${state.sessionId ?? undefined}`;
 	const [draft, setDraft] = useState<number | null>(null);
 	const [target, setTarget] = useState(destination);
 	const [busy, setBusy] = useState(false);
@@ -39,14 +58,14 @@ export function ChatCompaction({ session }: ChatSlotProps) {
 	const preview = model && settings ? chatCompactionPreview(model, settings, draft ?? saved, ompVersion) : null;
 	const point = draft ?? saved;
 	const position = Math.min(max, Math.max(min, point ?? inherited?.tokens ?? max));
-	const disabled = view.readOnly || !host?.sessionId || host.phase === "exited" || busy;
+	const disabled = state.readOnly || !state.sessionId || state.hostPhase === "exited" || busy;
 	const labelEvery = ticks.length > 5 ? 2 : 1;
 	const marks = ticks.map((value, index) => ({ value, label: (index + 1) % labelEvery === 0 || index === ticks.length - 1 ? formatCompactAt(value) : undefined }));
 	const save = async (tokens: number | null) => {
-		if (!host?.sessionId || disabled) return;
+		if (!state.hostId || state.generation === null || !state.sessionId || disabled) return;
 		setBusy(true);
 		try {
-			await window.vomp.invoke("host:setCompactAt", host.hostId, host.generation, host.sessionId, tokens);
+			await window.vomp.invoke("host:setCompactAt", state.hostId, state.generation, state.sessionId, tokens);
 			setDraft(null);
 		} catch (error) {
 			toast({ tone: "err", message: t("context.compactAt.failed"), description: ipcErrorMessage(error) });

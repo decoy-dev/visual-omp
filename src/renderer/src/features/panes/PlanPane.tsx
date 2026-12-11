@@ -5,12 +5,14 @@
  * offers Approve (the review's first option) or the full set of choices.
  */
 import { ClipboardText, Play, TreeView } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import type { PanePlanFile } from "@shared/contracts/panes";
 import type { PaneProps } from "../../registry/slots";
-import { useSessionView } from "../../shell/hooks";
+import { useSessionSelection } from "../../shell/hooks";
 import { useApp } from "../../state/app";
+import type { SessionView } from "../../state/session";
 import { Markdown } from "../../transcript/Markdown";
 import { Button, EmptyState, Expand, Spinner, toast } from "../../ui";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
@@ -55,11 +57,18 @@ function usePlanFile(sessionFile: string | null, visible: boolean): { plan: Pane
 	return { plan: current ? state.plan : null, loaded: current && state.loaded };
 }
 
-export function PlanPane({ session }: PaneProps) {
+export const PlanPane = memo(function PlanPane({ session }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const view = useSessionView(session);
+	const selectPlanPane = useCallback(
+		(view: SessionView | null) => ({
+			sessionFile: view ? (session?.sessionFile ?? null) : null,
+			readOnly: view?.readOnly ?? false,
+			tsp: view?.host?.transport === "tsp",
+		}),
+		[session],
+	);
+	const { sessionFile, readOnly, tsp } = useSessionSelection(session, selectPlanPane, shallow);
 	const visible = usePaneVisible("plan");
-	const sessionFile = view ? (session?.sessionFile ?? null) : null;
 	const { plan, loaded } = usePlanFile(sessionFile, visible);
 	const pending = usePlanReviewPending(session);
 	const semantic = useTspPlanReview(session);
@@ -86,7 +95,7 @@ export function PlanPane({ session }: PaneProps) {
 				title={t("plan.offTitle")}
 				body={t("plan.off")}
 				actions={
-					<Button size="sm" variant="secondary" disabled={view?.readOnly} onClick={turnOn}>
+					<Button size="sm" variant="secondary" disabled={readOnly} onClick={turnOn}>
 						{t("plan.turnOn")}
 					</Button>
 				}
@@ -112,8 +121,8 @@ export function PlanPane({ session }: PaneProps) {
 					<Button size="sm" variant="ghost" icon={<TreeView />} onClick={() => useApp.getState().openTerminal(session.tabId)} title={t("plan.optionsHint")}>
 						{t("plan.options")}
 					</Button>
-					<Button size="sm" variant="primary" icon={<Play />} disabled={view?.host?.transport === "tsp" && (approving || semantic.disabled || semantic.review?.committed || !semantic.review?.options.some(option => option.action === "execute" && !option.disabled))} onClick={() => {
-						if (view?.host?.transport !== "tsp") { void session.keys("enter"); return; }
+					<Button size="sm" variant="primary" icon={<Play />} disabled={tsp && (approving || semantic.disabled || semantic.review?.committed || !semantic.review?.options.some(option => option.action === "execute" && !option.disabled))} onClick={() => {
+						if (!tsp) { void session.keys("enter"); return; }
 						if (!semantic.review) return;
 						setApproving(true);
 						void semantic.choose(semantic.review, "execute").catch(error => toast({ tone: "err", message: t("plan.failed"), description: error instanceof Error ? error.message : String(error) })).finally(() => setApproving(false));
@@ -129,4 +138,4 @@ export function PlanPane({ session }: PaneProps) {
 		</div>
 		</TargetContextMenu>
 	);
-}
+});

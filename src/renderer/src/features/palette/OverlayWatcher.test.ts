@@ -24,7 +24,10 @@ const fake = vi.hoisted(() => {
 		otherStore: { getSnapshot: () => null, subscribe: () => () => {} },
 	});
 });
-vi.mock("../../shell/hooks", () => ({ useSessionView: (controller: typeof fake.primary) => controller.getSnapshot() }));
+vi.mock("../../shell/hooks", () => ({
+	useSessionView: (controller: typeof fake.primary) => controller.getSnapshot(),
+	useSessionSelection: (controller: typeof fake.primary | null, select: (view: unknown) => unknown) => select(controller ? controller.getSnapshot() : null),
+}));
 vi.mock("../../state/tsp/useTsp", () => ({ useTsp: (hostId: string) => ({ snapshot: hostId === "host" ? fake.snapshot : null, store: hostId === "host" ? fake.store : fake.otherStore }) }));
 vi.mock("./TerminalSheet", () => ({ autoOpened: { tabId: null } }));
 vi.mock("../../state/app", () => ({

@@ -1,18 +1,24 @@
 /** Whether omp waits for a decision on the plan. The Plan pane and its tab badge share it; the badge is always mounted. */
 import { useEffect, useState } from "react";
-import { useSessionView } from "../../shell/hooks";
-import type { SessionController } from "../../state/session";
+import { shallow } from "zustand/shallow";
+import { useSessionSelection } from "../../shell/hooks";
+import type { SessionController, SessionView } from "../../state/session";
 import { useTspPlanReview } from "../session-tools/planReviewTsp";
 
 /** Option 0 of omp's Plan Review list (interactive-mode `showPlanReview`). */
 const REVIEW_MARKER = "Approve and execute";
 
+function selectPlanReviewPending(view: SessionView | null) {
+	return {
+		overlays: view?.host?.tui?.overlays ?? 0,
+		hostId: view?.host?.hostId ?? null,
+		tsp: view?.host?.transport === "tsp",
+	};
+}
+
 /** Plan availability follows semantic documents for TSP and the existing painted marker for classic. */
 export function usePlanReviewPending(session: SessionController | null): boolean {
-	const view = useSessionView(session);
-	const overlays = view?.host?.tui?.overlays ?? 0;
-	const hostId = view?.host?.hostId ?? null;
-	const tsp = view?.host?.transport === "tsp";
+	const { overlays, hostId, tsp } = useSessionSelection(session, selectPlanReviewPending, shallow);
 	const semantic = useTspPlanReview(session);
 	const [pending, setPending] = useState(false);
 	useEffect(() => {

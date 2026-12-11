@@ -11,7 +11,10 @@ vi.mock("../state/app", () => ({
 	focusedTabId: () => null, focusedController: () => undefined,
 	useApp: Object.assign((select: (state: unknown) => unknown) => select({ omp: { version: "18.15.0" }, activeProject: null }), { getState: () => ({}) }),
 }));
-vi.mock("./hooks", () => ({ useSessionView: () => undefined }));
+vi.mock("./hooks", () => ({
+	useSessionView: () => null,
+	useSessionSelection: (_controller: unknown, select: (view: unknown) => unknown) => select(null),
+}));
 vi.mock("../features/onboarding/updates", () => ({ OMP_UPDATE_SHEET: "update", useOmpUpdateStatus: () => null, useOmpUpdating: () => false, useUpdates: () => null }));
 vi.mock("../state/navigation", () => ({ openSettings: vi.fn() }));
 vi.mock("../registry/lazy", () => ({ lazyView: () => () => null }));

@@ -2,15 +2,17 @@
 import { Info, Question } from "@phosphor-icons/react";
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { Button, Input, Rise, Textarea } from "@/ui";
 import { ChoiceGrid, cardClass, Heading } from "../../chat/transcript/QuestionChoices";
 import type { ChatSlotProps } from "../../registry/slots";
 import { useApp } from "../../state/app";
-import type { SessionController } from "../../state/session";
+import type { SessionController, SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
 import { reportFailure } from "./drive";
 import { dialogKey, type OmpDialog, type OmpSelectDialog, type OmpTextDialog, parseOmpDialog } from "./ompDialog";
 import { cancelDialog, chooseOption, submitText } from "./ompDialogActions";
-import { screenPoller, useOmpScreen, useSessionView } from "./status";
+import { screenPoller, useOmpScreen } from "./status";
 import { useTsp } from "../../state/tsp/useTsp";
 import { currentHook, dialogAnswer, nativeDialog, waitForNodeToLeave } from "./ompDialogTsp";
 import type { TspHookAnswer } from "@shared/tsp/dialogs";
@@ -192,15 +194,19 @@ function TextBody({ session, dialog }: { session: SessionController; dialog: Omp
 	);
 }
 
+function selectClassicDialog(view: SessionView) {
+	return {
+		live: view.mode === "live" && !view.readOnly && view.host?.transport !== "tsp",
+		focused: view.host?.tui?.focused ?? null,
+		asking: Boolean(view.guest?.uiRequest),
+	};
+}
+
 /** The card after the transcript while omp shows one of its in-place dialogs. */
 function ClassicDialogCard({ session }: ChatSlotProps) {
 	const { t } = useTranslation("session");
-	const view = useSessionView(session);
+	const { live, focused, asking } = useVisualSelection(session.subscribe, session.getSnapshot, selectClassicDialog, shallow);
 	const { lines } = useOmpScreen(session);
-	const live = view.mode === "live" && !view.readOnly && view.host?.transport !== "tsp";
-	const focused = view.host?.tui?.focused ?? null;
-	// Questions mirrored over collab are QuestionCard's, even while omp paints the same dialog locally.
-	const asking = Boolean(view.guest?.uiRequest);
 
 	// A dialog takes keyboard focus from omp's editor: read the screen now instead of on the next idle tick.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `focused` is the trigger, not an input.
@@ -219,13 +225,21 @@ function ClassicDialogCard({ session }: ChatSlotProps) {
 	);
 }
 
+function selectTspDialog(view: SessionView) {
+	return {
+		hostId: view.host?.hostId ?? null,
+		generation: view.host?.generation,
+		mode: view.mode,
+		readOnly: view.readOnly,
+	};
+}
+
 function TspDialogCard({ session }: ChatSlotProps) {
 	const { t } = useTranslation(["session", "palette"]);
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
-	const view = useSessionView(session);
-	const host = view.host;
-	const { snapshot, store } = useTsp(host?.hostId ?? null);
-	const target = currentHook(snapshot, host?.hostId ?? null, host?.generation);
+	const { hostId, generation, mode, readOnly } = useVisualSelection(session.subscribe, session.getSnapshot, selectTspDialog, shallow);
+	const { snapshot, store } = useTsp(hostId);
+	const target = currentHook(snapshot, hostId, generation);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [closed, setClosed] = useState(false);
@@ -238,12 +252,12 @@ function TspDialogCard({ session }: ChatSlotProps) {
 	}, [key]);
 	const status = snapshot?.questionMatches?.find(match => match.surfaceId === target?.surface.open.id && match.nodeId === target?.node.id)?.status ?? "unavailable";
 	usePresentationClaim(target && snapshot ? { hostId: snapshot.hostId, epoch: snapshot.epoch, surfaceId: target.surface.open.id, nodeId: target.node.id } : null,
-		(view.mode === "live" || view.mode === "starting") && status !== "matched" && !covered,
-		(view.mode === "live" || view.mode === "starting") && status !== "matched");
-	if (!target || !snapshot || (view.mode !== "live" && view.mode !== "starting")) return null;
+		(mode === "live" || mode === "starting") && status !== "matched" && !covered,
+		(mode === "live" || mode === "starting") && status !== "matched");
+	if (!target || !snapshot || (mode !== "live" && mode !== "starting")) return null;
 	// A matched request is already drawn by QuestionCard. Other uncertain states remain readable here.
 	if (status === "matched") return null;
-	const disabled = view.mode !== "live" || view.readOnly || snapshot.closing || status !== "unmatched" || pending
+	const disabled = mode !== "live" || readOnly || snapshot.closing || status !== "unmatched" || pending
 		|| target.dialog.body.kind !== "select" && target.dialog.body.readonly;
 	const answer = async (value: TspHookAnswer) => {
 		if (disabled || inFlight.current) return;
@@ -273,7 +287,7 @@ function TspDialogCard({ session }: ChatSlotProps) {
 		cancel: () => answer(dialogAnswer(target.surface.open.id, target.dialog, { cancel: true })),
 		optionDisabled: index => target.dialog.body.kind === "select" && !!target.dialog.body.options[index]?.disabled,
 	};
-	const label = snapshot.closing ? "hookClosing" : closed ? "hookClosed" : pending || status === "answering" ? "hookAnswering" : status === "ambiguous" ? "hookAmbiguous" : status === "settling" ? "hookSettling" : view.readOnly ? "hookViewOnly" : "hookReadOnly";
+	const label = snapshot.closing ? "hookClosing" : closed ? "hookClosed" : pending || status === "answering" ? "hookAnswering" : status === "ambiguous" ? "hookAmbiguous" : status === "settling" ? "hookSettling" : readOnly ? "hookViewOnly" : "hookReadOnly";
 	const dialog = nativeDialog(target.dialog);
 	return <Actions.Provider value={actions}>
 		<Rise as="section" key={key} className="my-3" aria-label={t("ompDialog.aria")} aria-busy={pending || status === "answering" || status === "settling"}
@@ -287,8 +301,10 @@ function TspDialogCard({ session }: ChatSlotProps) {
 	</Actions.Provider>;
 }
 
+const selectIsTsp = (view: SessionView) => view.host?.transport === "tsp";
+
 /** Public slot props and classic behavior stay unchanged. */
 export function OmpDialogCard(props: ChatSlotProps) {
-	const view = useSessionView(props.session);
-	return view.host?.transport === "tsp" ? <TspDialogCard {...props} /> : <ClassicDialogCard {...props} />;
+	const tsp = useVisualSelection(props.session.subscribe, props.session.getSnapshot, selectIsTsp);
+	return tsp ? <TspDialogCard {...props} /> : <ClassicDialogCard {...props} />;
 }

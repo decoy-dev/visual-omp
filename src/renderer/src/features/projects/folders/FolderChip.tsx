@@ -1,9 +1,10 @@
 import { CaretDown, FolderSimple } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatSlotProps } from "@/registry/slots";
-import { useSessionView } from "@/shell/hooks";
+import { useSessionSelection } from "@/shell/hooks";
 import { canRetarget } from "@/state/app";
+import type { SessionView } from "@/state/session";
 import { Tooltip } from "@/ui";
 import { chooseFolder } from "../actions";
 import { folderName } from "../format";
@@ -15,8 +16,9 @@ import { folderName } from "../format";
 export function FolderChip({ session }: ChatSlotProps): ReactNode {
 	const { t } = useTranslation("projects");
 	// Subscribes to the session so the chip hides as soon as a message goes out.
-	const view = useSessionView(session);
-	if (!view || !canRetarget(session)) return null;
+	const selectRetargetable = useCallback((view: SessionView | null) => view !== null && canRetarget(session), [session]);
+	const retargetable = useSessionSelection(session, selectRetargetable);
+	if (!retargetable) return null;
 	const name = folderName(session.projectPath);
 	return (
 		<Tooltip content={t("chip.tip", { path: session.projectPath })}>

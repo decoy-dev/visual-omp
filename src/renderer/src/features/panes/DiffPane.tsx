@@ -611,11 +611,11 @@ function CommitHistory({ state, focusOnMount, onFocusRestored, onSelect }: {
 /** A stable wrapper keeps project-specific selection and requests out of the next project. */
 // ── pane ────────────────────────────────────────────────────────────────────────────────────────
 
-export function DiffPane({ session, projectPath }: PaneProps) {
+export const DiffPane = memo(function DiffPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
 	if (!projectPath) return <EmptyState icon={<GitDiffIcon />} title={t("diff.noProjectTitle")} body={t("diff.noProject")} />;
 	return <DiffView key={projectPath} session={session} projectPath={projectPath} />;
-}
+});
 
 const selectChatHistory = (view: SessionView | null) => ({
 	entries: liveEntries(view),
@@ -917,15 +917,19 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 							className="w-[min(40%,11rem)] shrink-0 overflow-y-auto border-r border-border bg-panel py-1"
 						>
 							<AnimatePresence initial={false}>
-								{files.map(file => {
-									const kind = (!commit && statusByPath.get(file.path)?.kind) || (file.untracked ? "untracked" : file.kind);
-									const active = file.path === selectedPath;
-									return (
-										<motion.li
-											key={file.path}
-											layout="position"
-											{...listRowMotion}
-										>
+								{(() => {
+									let fileListLayoutKey = "";
+									for (const file of files) fileListLayoutKey += `${file.path}\0`;
+									return files.map(file => {
+										const kind = (!commit && statusByPath.get(file.path)?.kind) || (file.untracked ? "untracked" : file.kind);
+										const active = file.path === selectedPath;
+										return (
+											<motion.li
+												key={file.path}
+												layout={reduced ? false : "position"}
+												layoutDependency={fileListLayoutKey}
+												{...listRowMotion}
+											>
 											<button
 												type="button"
 												data-context-path={commit ? undefined : `${diff?.root ?? projectPath}/${file.path}`}
@@ -950,7 +954,8 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 											</button>
 										</motion.li>
 									);
-								})}
+									});
+								})()}
 							</AnimatePresence>
 						</motion.ul>
 					)}

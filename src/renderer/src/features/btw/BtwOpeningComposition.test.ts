@@ -32,7 +32,15 @@ vi.hoisted(() => { Object.assign(window, { vomp: { platform: "darwin", on: () =>
 vi.mock("../../registry/idle", () => ({ preloadWhenIdle: () => {} }));
 vi.mock("../../chat/ChatArea", () => ({ ChatArea: () => createElement(ChatView, { session: controller, title: "Fixture chat", focused: true }) }));
 vi.mock("../../chat/SessionHeader", () => ({ SessionHeader: () => createElement("header", null, "Chat header") }));
-vi.mock("../../chat/transcript/Transcript", () => ({ Transcript: () => createElement("button", { "data-transcript-action": true }, backgroundText) }));
+vi.mock("../../chat/transcript/Transcript", async () => {
+	const { useSyncExternalStore } = await import("react");
+	return {
+		Transcript: ({ session }: { session: SessionController }) => {
+			useSyncExternalStore(session.subscribe, session.getSnapshot);
+			return createElement("button", { "data-transcript-action": true }, backgroundText);
+		},
+	};
+});
 vi.mock("../../shell/Sidebar", () => ({ Sidebar: () => null, focusChatSearch: () => {} }));
 vi.mock("../../shell/TitleBar", () => ({ TitleBar: () => null }));
 vi.mock("../../shell/StatusBar", () => ({ StatusBar: () => null }));
@@ -45,7 +53,7 @@ vi.mock("../../registry/lazy", async importOriginal => {
 		load.toString().includes("OmpScreenSheet") ? OmpScreenSheet : original.lazyView(load, fallback) };
 });
 vi.mock("motion/react", () => {
-	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
+	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutDependency, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
 	return { AnimatePresence: ({ children }: PropsWithChildren) => children, MotionConfig: ({ children }: PropsWithChildren) => children, motion: { div: tag("div"), section: tag("section"), span: tag("span"), ul: tag("ul"), li: tag("li") }, useReducedMotionConfig: () => true };
 });
 

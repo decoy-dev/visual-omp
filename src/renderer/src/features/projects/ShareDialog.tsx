@@ -6,11 +6,13 @@ import type { Participant } from "@oh-my-pi/pi-wire";
 import { Broadcast, Check, Copy, Desktop, FileArrowDown, FileArrowUp, LinkSimple, Users, WarningCircle } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
+import { shallow } from "zustand/shallow";
 import { useDeferredTranslation } from "@/i18n";
 import { APP_GUEST_NAME } from "../../collab/lib/client";
 import type { SheetProps } from "@/registry/slots";
-import { useSessionView } from "@/shell/hooks";
+import { useSessionSelection } from "@/shell/hooks";
 import { controllerFor, focusedTabId, useApp } from "@/state/app";
+import type { SessionView } from "@/state/session";
 import { Button, Chip, Dialog, DialogContent, IconButton, Input, PresenceSwap, Segmented, StatusDot, Switch, spring, toast } from "@/ui";
 import { errorText } from "@shared/errors";
 import { type ShareFileAction, useShares } from "./share-store";
@@ -25,11 +27,20 @@ export interface ShareProps {
 
 const SHARE_TABS: readonly ShareTab[] = ["link", "file", "move", "invite"];
 
+const NO_PARTICIPANTS: readonly Participant[] = [];
+
+function selectShareInvite(view: SessionView | null) {
+	return {
+		hostId: view?.host?.hostId ?? null,
+		participants: view?.guest?.state?.participants ?? NO_PARTICIPANTS,
+	};
+}
+
 export function ShareDialog({ props, close }: SheetProps<ShareProps | undefined>): ReactNode {
 	const { t } = useDeferredTranslation("projectDetails");
 	const tabId = useApp(state => props?.tabId ?? focusedTabId(state));
 	const controller = controllerFor(tabId);
-	const view = useSessionView(controller);
+	const { hostId, participants } = useSessionSelection(controller, selectShareInvite, shallow);
 	const [tab, setTab] = useState<ShareTab>(props?.tab ?? "link");
 	const sessionFile = controller?.sessionFile ?? null;
 	// Panels slide toward the tab that was picked, in the order the tabs are shown.
@@ -62,7 +73,7 @@ export function ShareDialog({ props, close }: SheetProps<ShareProps | undefined>
 					) : tab === "file" ? (
 						<FilePanel sessionFile={sessionFile} />
 					) : (
-						<InvitePanel hostId={view?.host?.hostId ?? null} participants={view?.guest?.state?.participants ?? []} />
+						<InvitePanel hostId={hostId} participants={participants} />
 					)}
 				</PresenceSwap>
 			</DialogContent>
