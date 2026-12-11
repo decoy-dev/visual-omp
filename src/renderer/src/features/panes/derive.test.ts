@@ -1948,3 +1948,111 @@ describe("omp 19.1 tool commands, bash image dedup, and intent labels", () => {
 		expect(activityOf({ lastIntent: "Inspecting src/a.ts:12" })).toBe("Inspecting src/a.ts:12");
 	});
 });
+
+describe("WeakMap derivation caches and startedAt fallback", () => {
+	const countIndexZeroReads = (entries: SessionEntry[]) => {
+		let reads = 0;
+		const proxy = new Proxy(entries, {
+			get(target, prop, receiver) {
+				if (prop === "0") reads++;
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+		return { proxy, reads: () => reads };
+	};
+
+	it("scans committed entries once in transcriptItems across all entry consumers and rescans on a new array", () => {
+		const ctx = { cwd: "/proj", home: "/home/me", platform: "linux" };
+		const entries: SessionEntry[] = [
+			call("t1", "todo", { op: "init" }, 10),
+			result("t1", "todo", "", { phases: [{ name: "P1", tasks: [{ content: "step", status: "in_progress" }] }] }, false, 15),
+			call("w1", "write", { path: "src/app.ts", content: "export {};" }, 20),
+			result("w1", "write", "ok", { resolvedPath: "/proj/src/app.ts" }, false, 25),
+			call("b1", "bash", { command: "python make.py out.png", async: true }, 30),
+			result("b1", "bash", "started", { async: { jobId: "j1", state: "running" } }, false, 35),
+			call("j1", "job", {}, 40),
+			result("j1", "job", "", { jobs: [{ id: "j1", type: "task", status: "running", stage: "scan" }] }, false, 45),
+			call("h1", "task", {}, 50),
+			result("h1", "task", "", { results: [{ id: "Atlas", exitCode: 0 }] }, false, 55),
+		];
+		const tracked = countIndexZeroReads(entries);
+		expect(todoUpdates(tracked.proxy)).toHaveLength(1);
+		expect(latestTodo(tracked.proxy)).toHaveLength(1);
+		expect(fileEdits(tracked.proxy, ctx).get("w1")).toHaveLength(1);
+		expect(backgroundJobs(tracked.proxy, true)).toHaveLength(1);
+		expect(helperJobSnapshots(tracked.proxy).get("j1")?.stage).toBe("scan");
+		expect(chatOutputs(tracked.proxy, ctx)).toHaveLength(1);
+		expect(madeCandidates(tracked.proxy, ctx)).toHaveLength(1);
+		expect(transcriptHelperStates(tracked.proxy).get("Atlas")).toBe("done");
+		expect(tracked.reads()).toBe(1);
+
+		const appended = countIndexZeroReads([
+			...entries,
+			call("w2", "write", { path: "src/next.ts", content: "export const n = 1;" }, 60),
+			result("w2", "write", "ok", { resolvedPath: "/proj/src/next.ts" }, false, 65),
+		]);
+		expect(fileEdits(appended.proxy, ctx).size).toBe(2);
+		expect(todoUpdates(appended.proxy)).toHaveLength(1);
+		expect(appended.reads()).toBe(1);
+	});
+
+	it("caches todoUpdates, fileEdits, and backgroundJobs and invalidates on secondary argument changes", () => {
+		const entries: SessionEntry[] = [
+			call("t1", "todo", { op: "init" }, 10),
+			result("t1", "todo", "", { phases: [{ name: "P1", tasks: [{ content: "a", status: "pending" }] }] }, false, 15),
+			call("w1", "write", { path: "rel.ts", content: "x" }, 20),
+			result("w1", "write", "ok", {}, false, 25),
+			call("b1", "bash", { command: "npm run dev", async: true }, 100),
+			result("b1", "bash", "running", { async: { jobId: "bg_1", state: "running" } }, false, 110),
+		];
+
+		expect(todoUpdates(entries)).toBe(todoUpdates(entries));
+
+		const editsA1 = fileEdits(entries, { cwd: "/proj-a", home: "/home/me" });
+		const editsA2 = fileEdits(entries, { cwd: "/proj-a", home: "/home/me" });
+		const editsB = fileEdits(entries, { cwd: "/proj-b", home: "/home/me" });
+		expect(editsA2).toBe(editsA1);
+		expect(editsB).not.toBe(editsA1);
+		expect(editsA1.get("w1")?.[0]?.path).toBe("/proj-a/rel.ts");
+		expect(editsB.get("w1")?.[0]?.path).toBe("/proj-b/rel.ts");
+
+		const active1 = new Map<string, ActiveTool>();
+		const bg1 = new Map<string, ActiveTool>();
+		const jobs1 = backgroundJobs(entries, true, active1, bg1, "/proj-a", undefined, 50);
+		const jobs2 = backgroundJobs(entries, true, active1, bg1, "/proj-a", undefined, 50);
+		expect(jobs2).toBe(jobs1);
+		expect(jobs1[0]?.state).toBe("running");
+
+		expect(backgroundJobs(entries, false, active1, bg1, "/proj-a", undefined, 50)[0]?.state).toBe("cancelled");
+		expect(backgroundJobs(entries, true, active1, bg1, "/proj-a", undefined, 200)[0]?.state).toBe("cancelled");
+		const withNative = backgroundJobs(entries, true, active1, bg1, "/proj-a", [{ id: "bg_1", intent: "Dev server", caption: "Listening" }], 50);
+		expect(withNative[0]?.caption).toBe("Listening");
+		const active2 = new Map<string, ActiveTool>([
+			["b1", { toolCallId: "b1", toolName: "bash", args: { command: "npm run dev", async: true }, startedAt: 100, partialResult: { details: { async: { jobId: "bg_1", state: "completed" }, output: "done" } } }],
+		]);
+		expect(backgroundJobs(entries, true, active2, bg1, "/proj-a", undefined, 50)[0]?.state).toBe("completed");
+	});
+
+	it("falls back to entry.timestamp when tool_execution_start startedAt is empty or unparseable", () => {
+		const fallbackTime = Date.parse("2026-06-01T12:00:00Z");
+		const validStartTime = Date.parse("2026-06-01T11:59:50Z");
+		const resultTime = Date.parse("2026-06-01T12:00:10Z");
+		const ctx = { cwd: "/proj", home: "/home/me" };
+		const entries: SessionEntry[] = [
+			call("c-empty", "bash", { command: "touch out/out1.txt" }, resultTime + 5000),
+			{ id: "s1", parentId: null, type: "custom", customType: "tool_execution_start", timestamp: "2026-06-01T12:00:00Z", data: { toolCallId: "c-empty", startedAt: "" } },
+			result("c-empty", "bash", "ok", {}, false, resultTime),
+			call("c-invalid", "bash", { command: "touch out/out2.txt" }, resultTime + 5000),
+			{ id: "s2", parentId: null, type: "custom", customType: "tool_execution_start", timestamp: "2026-06-01T12:00:00Z", data: { toolCallId: "c-invalid", startedAt: "not-a-date" } },
+			result("c-invalid", "bash", "ok", {}, false, resultTime),
+			call("c-valid", "bash", { command: "touch out/out3.txt" }, resultTime + 5000),
+			{ id: "s3", parentId: null, type: "custom", customType: "tool_execution_start", timestamp: "2026-06-01T12:00:00Z", data: { toolCallId: "c-valid", startedAt: "2026-06-01T11:59:50Z" } },
+			result("c-valid", "bash", "ok", {}, false, resultTime),
+		];
+		const candidates = madeCandidates(entries, ctx);
+		expect(candidates.find(item => item.id === "c-empty")?.start).toBe(fallbackTime);
+		expect(candidates.find(item => item.id === "c-invalid")?.start).toBe(fallbackTime);
+		expect(candidates.find(item => item.id === "c-valid")?.start).toBe(validStartTime);
+	});
+});
+

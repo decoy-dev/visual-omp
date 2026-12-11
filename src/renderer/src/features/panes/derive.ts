@@ -96,6 +96,16 @@ function callIntent(call: { intent?: string; arguments?: unknown }): string | nu
 	return raw ? toolIntentLabel(raw) : null;
 }
 
+const transcriptItemsCache = new WeakMap<readonly SessionEntry[], readonly TranscriptItem[]>();
+
+function getTranscriptItems(entries: readonly SessionEntry[]): readonly TranscriptItem[] {
+	const cached = transcriptItemsCache.get(entries);
+	if (cached) return cached;
+	const items = transcriptItems(entries);
+	transcriptItemsCache.set(entries, items);
+	return items;
+}
+
 /**
  * Tool results paired with their calls (normalized like the transcript: `write` → `xd://<tool>`
  * device calls become the device tool, with the device's own details) and custom messages, in order.
@@ -109,8 +119,13 @@ function transcriptItems(entries: readonly SessionEntry[]): TranscriptItem[] {
 	for (const entry of entries) {
 		if (entry.type === "custom") {
 			if (entry.customType === "session_exit") items.push({ kind: "exit" });
-			const id = entry.customType === "tool_execution_start" && isRecord(entry.data) ? str(entry.data.toolCallId) : null;
-			if (id && isRecord(entry.data)) starts.set(id, Date.parse(str(entry.data.startedAt) ?? entry.timestamp));
+			if (entry.customType === "tool_execution_start" && isRecord(entry.data)) {
+				const id = str(entry.data.toolCallId);
+				const rawStart = typeof entry.data.startedAt === "string" && entry.data.startedAt.trim().length > 0 ? entry.data.startedAt : null;
+				const parsedStart = rawStart !== null ? Date.parse(rawStart) : Number.NaN;
+				const ms = Number.isFinite(parsedStart) ? parsedStart : Date.parse(entry.timestamp);
+				if (id && Number.isFinite(ms)) starts.set(id, ms);
+			}
 			continue;
 		}
 		if (entry.type === "custom_message") {
@@ -211,13 +226,18 @@ export interface TodoUpdate {
 	previous: TodoPhase[] | null;
 }
 
+const todoUpdatesCache = new WeakMap<readonly SessionEntry[], TodoUpdate[]>();
+
 /** Every successful `todo` result that carries a board, oldest first, each with the board it replaced. */
 export function todoUpdates(entries: readonly SessionEntry[]): TodoUpdate[] {
+	const cached = todoUpdatesCache.get(entries);
+	if (cached) return cached;
 	const updates: TodoUpdate[] = [];
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind !== "result" || item.name !== "todo" || item.message.isError || !Array.isArray(item.details?.phases)) continue;
 		updates.push({ callId: item.message.toolCallId, phases: parsePhases(item.details.phases), previous: updates.at(-1)?.phases ?? null });
 	}
+	todoUpdatesCache.set(entries, updates);
 	return updates;
 }
 
@@ -352,6 +372,19 @@ function exitCodeOf(output: string): number | null {
 	return code === undefined ? null : Number(code);
 }
 
+interface BackgroundJobsCacheSlot {
+	ompLive: boolean;
+	activeTools: ReadonlyMap<string, ActiveTool> | undefined;
+	backgroundTools: ReadonlyMap<string, ActiveTool> | undefined;
+	cwd: string | null;
+	nativeJobs: readonly NativeJob[] | undefined;
+	processStartedAt: number | null | undefined;
+	value: BackgroundJob[];
+}
+
+const backgroundJobsCache = new WeakMap<readonly SessionEntry[], BackgroundJobsCacheSlot[]>();
+const MAX_BACKGROUND_JOB_SLOTS = 4;
+
 /**
  * Background shell jobs: `bash` calls that went async (details.async), updated by `job` and `wait` results and closed
  * by omp's `async-result` deliveries. A job omp never reported finished before its process ended (a `session_exit`
@@ -359,6 +392,21 @@ function exitCodeOf(output: string): number | null {
  * Running jobs come first, then the rest; newest first within each, as omp's `/jobs` lists them.
  */
 export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolean, activeTools?: ReadonlyMap<string, ActiveTool>, backgroundTools?: ReadonlyMap<string, ActiveTool>, cwd: string | null = null, nativeJobs?: readonly NativeJob[], processStartedAt?: number | null): BackgroundJob[] {
+	const slots = backgroundJobsCache.get(entries);
+	if (slots) {
+		for (const slot of slots) {
+			if (
+				Object.is(slot.ompLive, ompLive)
+				&& Object.is(slot.activeTools, activeTools)
+				&& Object.is(slot.backgroundTools, backgroundTools)
+				&& Object.is(slot.cwd, cwd)
+				&& Object.is(slot.nativeJobs, nativeJobs)
+				&& Object.is(slot.processStartedAt, processStartedAt)
+			) {
+				return slot.value;
+			}
+		}
+	}
 	const jobs = new Map<string, BackgroundJob>();
 	const upsert = (jobId: string, patch: Partial<BackgroundJob>) => {
 		const existing: BackgroundJob = jobs.get(jobId) ?? {
@@ -427,7 +475,7 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 			if (job.state === "running") upsert(job.jobId, { state: "cancelled" });
 		}
 	};
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind === "exit") {
 			stopRunning(true);
 			continue;
@@ -743,7 +791,12 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 		}
 	}
 	const newestFirst = [...exitedRows, ...currentRows.values(), ...currentFrames].reverse().map(job => !ompLive && job.state === "running" ? { ...job, state: "cancelled" as const } : job);
-	return [...newestFirst.filter(job => job.state === "running"), ...newestFirst.filter(job => job.state !== "running")];
+	const result = [...newestFirst.filter(job => job.state === "running"), ...newestFirst.filter(job => job.state !== "running")];
+	const nextSlots = slots ?? [];
+	if (nextSlots.length >= MAX_BACKGROUND_JOB_SLOTS) nextSlots.shift();
+	nextSlots.push({ ompLive, activeTools, backgroundTools, cwd, nativeJobs, processStartedAt, value: result });
+	if (!slots) backgroundJobsCache.set(entries, nextSlots);
+	return result;
 }
 
 export interface HelperJobSnapshot {
@@ -764,7 +817,7 @@ export function helperJobSnapshots(entries: readonly SessionEntry[], activeTools
 			snapshots.set(id, { stage: str(raw.stage), completionPercent: completionPercentOf(raw.completionPercent), widget: jobWidgetOf(raw.widget) });
 		}
 	};
-	for (const item of transcriptItems(entries)) if (item.kind === "result" && (item.name === "job" || item.name === "wait")) read(item.details);
+	for (const item of getTranscriptItems(entries)) if (item.kind === "result" && (item.name === "job" || item.name === "wait")) read(item.details);
 	for (const tool of [...(activeTools?.values() ?? []), ...(backgroundTools?.values() ?? [])]) if (isRecord(tool.partialResult)) read(tool.partialResult.details);
 	return snapshots;
 }
@@ -1160,7 +1213,7 @@ export interface MadeCandidate extends PaneMadeQuery {
 export function madeCandidates(entries: readonly SessionEntry[], context: OutputContext): MadeCandidate[] {
 	const candidates: MadeCandidate[] = [];
 	const byJob = new Map<string, MadeCandidate>();
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind === "custom") {
 			if (item.customType !== "async-result" || !isRecord(item.details) || !Number.isFinite(item.time)) continue;
 			const jobs = Array.isArray(item.details.jobs) ? item.details.jobs : [item.details];
@@ -1221,7 +1274,7 @@ export function chatOutputs(entries: readonly SessionEntry[], context: OutputCon
 		if (path) add({ key: path, kind: kindOf(path), path, tool, action, time, inline: null });
 	};
 	let staged: { paths: string[]; base: OutputContext } | null = null;
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind !== "result") continue;
 		const { name, args, details, message } = item;
 		const time = message.timestamp;
@@ -1319,6 +1372,14 @@ function diffLineCounts(diff: string | null): { added: number | null; removed: n
 	return { added, removed };
 }
 
+interface FileEditsCacheSlot {
+	key: string;
+	value: Map<string, FileEdit[]>;
+}
+
+const fileEditsCache = new WeakMap<readonly SessionEntry[], FileEditsCacheSlot[]>();
+const MAX_FILE_EDITS_SLOTS = 4;
+
 /**
  * Files each successful `edit`, local-file `write` and `ast_edit` call changed, by tool call id. Failed calls and failed
  * files are left out; handler writes count only when they report a resolved local path, and file-free writes are
@@ -1326,10 +1387,17 @@ function diffLineCounts(diff: string | null): { added: number | null; removed: n
  * no diff (it may have replaced a file), and `ast_edit` none that can be counted, so their line counts stay unknown.
  */
 export function fileEdits(entries: readonly SessionEntry[], context: OutputContext): Map<string, FileEdit[]> {
+	const key = `${context.cwd ?? ""}\0${context.home ?? ""}\0${context.platform ?? ""}`;
+	const slots = fileEditsCache.get(entries);
+	if (slots) {
+		for (const slot of slots) {
+			if (slot.key === key) return slot.value;
+		}
+	}
 	const edits = new Map<string, FileEdit[]>();
 	const resolve = (raw: string, base: OutputContext) => resolveOutputPath(raw, base) ?? raw;
 	let staged: { paths: string[]; base: OutputContext } | null = null;
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind !== "result" || item.message.isError) continue;
 		const { name, args, details } = item;
 		if (isReplyWrite(name, args)) continue;
@@ -1367,6 +1435,10 @@ export function fileEdits(entries: readonly SessionEntry[], context: OutputConte
 			edits.set(id, prior ? [...prior, ...files] : files);
 		}
 	}
+	const nextSlots = slots ?? [];
+	if (nextSlots.length >= MAX_FILE_EDITS_SLOTS) nextSlots.shift();
+	nextSlots.push({ key, value: edits });
+	if (!slots) fileEditsCache.set(entries, nextSlots);
 	return edits;
 }
 
@@ -1544,7 +1616,7 @@ export function helpersMayRun(view: Pick<SessionView, "mode" | "readOnly" | "fol
  */
 export function transcriptHelperStates(entries: readonly SessionEntry[]): ReadonlyMap<string, HelperStatus> {
 	const states = new Map<string, HelperStatus>();
-	for (const item of transcriptItems(entries)) {
+	for (const item of getTranscriptItems(entries)) {
 		if (item.kind === "exit") {
 			for (const [id, status] of states) if (status === "running") states.set(id, "stopped");
 			continue;

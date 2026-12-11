@@ -131,3 +131,98 @@ it("keeps deferred candidates selectable, skips them automatically, and invalida
 	state.checkOffice("chat", c, null);
 	expect(useLivePreview.getState().chats.chat!.officeChecks.c).toBeUndefined();
 });
+
+describe("structural equality bailout", () => {
+	const fullSubject = (overrides: Partial<LiveSubject> = {}): LiveSubject => ({
+		id: "call:draw",
+		kind: "render",
+		format: "video",
+		toolCallId: "draw",
+		toolName: "bash",
+		path: "/project/movie.mp4",
+		text: null,
+		revision: 1,
+		state: "running",
+		elided: false,
+		intent: "Render preview",
+		request: { prompt: "a boat", model: "img-1", size: "1024x1024", aspectRatio: "1:1", count: 1 },
+		images: [{ mimeType: "image/png", data: "AAAA" }],
+		progress: { tool: "ffmpeg", done: 30, total: 180, unit: "frame", percent: 16.67 },
+		sequence: { pattern: { folder: "/project/frames", prefix: "frame", digits: 4, suffix: ".png" }, count: 3 },
+		videoFrame: { path: "/project/frames/frame0003.png", mtimeMs: 500 },
+		size: 4096,
+		startedAt: 100,
+		updatedAt: 200,
+		...overrides,
+	});
+
+	it("avoids creating chat state or notifying subscribers on empty updates for absent chats", () => {
+		let notifications = 0;
+		const off = useLivePreview.subscribe(() => { notifications++; });
+		try {
+			const before = useLivePreview.getState();
+			before.update("absent", [], []);
+			expect(useLivePreview.getState()).toBe(before);
+			expect(useLivePreview.getState().chats.absent).toBeUndefined();
+			expect(notifications).toBe(0);
+		} finally {
+			off();
+		}
+	});
+
+	it("skips store updates when subjects, related paths, and retained office maps are structurally identical", () => {
+		const doc = subject("office", "/project/office.docx", "docx", 3);
+		const movie = fullSubject();
+		useLivePreview.getState().update("chat", [movie, doc], ["/project/a.png"]);
+		useLivePreview.getState().retainOffice("chat", "office", snapshot());
+		useLivePreview.getState().checkOffice("chat", doc, true);
+
+		const before = useLivePreview.getState();
+		const beforeChat = before.chats.chat!;
+		let notifications = 0;
+		const off = useLivePreview.subscribe(() => { notifications++; });
+		try {
+			useLivePreview.getState().update("chat", [fullSubject(), { ...doc }], ["/project/a.png"]);
+			expect(useLivePreview.getState()).toBe(before);
+			expect(useLivePreview.getState().chats.chat!.officeFrames).toBe(beforeChat.officeFrames);
+			expect(useLivePreview.getState().chats.chat!.officeHeads).toBe(beforeChat.officeHeads);
+			expect(useLivePreview.getState().chats.chat!.officeChecks).toBe(beforeChat.officeChecks);
+			expect(notifications).toBe(0);
+
+			// Selecting an already-selected subject also bails out.
+			useLivePreview.getState().select("chat", "office");
+			expect(notifications).toBe(1);
+			useLivePreview.getState().select("chat", "office");
+			expect(notifications).toBe(1);
+		} finally {
+			off();
+		}
+	});
+
+	it("notifies subscribers when any nested LiveSubject field or related path changes even without a revision bump", () => {
+		useLivePreview.getState().update("chat", [fullSubject()], ["/project/a.png"]);
+		const changes: Array<[string, () => void]> = [
+			["progress.done", () => useLivePreview.getState().update("chat", [fullSubject({ progress: { tool: "ffmpeg", done: 120, total: 180, unit: "frame", percent: 66.67 } })], ["/project/a.png"])],
+			["sequence.count", () => useLivePreview.getState().update("chat", [fullSubject({ sequence: { pattern: { folder: "/project/frames", prefix: "frame", digits: 4, suffix: ".png" }, count: 4 } })], ["/project/a.png"])],
+			["videoFrame.mtimeMs", () => useLivePreview.getState().update("chat", [fullSubject({ videoFrame: { path: "/project/frames/frame0003.png", mtimeMs: 900 } })], ["/project/a.png"])],
+			["images[0].data", () => useLivePreview.getState().update("chat", [fullSubject({ images: [{ mimeType: "image/png", data: "BBBB" }] })], ["/project/a.png"])],
+			["request.prompt", () => useLivePreview.getState().update("chat", [fullSubject({ request: { prompt: "a ship", model: "img-1", size: "1024x1024", aspectRatio: "1:1", count: 1 } })], ["/project/a.png"])],
+			["state", () => useLivePreview.getState().update("chat", [fullSubject({ state: "saved" })], ["/project/a.png"])],
+			["revision", () => useLivePreview.getState().update("chat", [fullSubject({ revision: 2 })], ["/project/a.png"])],
+			["text", () => useLivePreview.getState().update("chat", [fullSubject({ text: "<svg/>" })], ["/project/a.png"])],
+			["related", () => useLivePreview.getState().update("chat", [fullSubject()], ["/project/a.png", "/project/b.png"])],
+		];
+		for (const [_label, apply] of changes) {
+			useLivePreview.getState().update("chat", [fullSubject()], ["/project/a.png"]);
+			let notified = 0;
+			const off = useLivePreview.subscribe(() => { notified++; });
+			try {
+				apply();
+				expect(notified).toBe(1);
+			} finally {
+				off();
+			}
+		}
+	});
+});
+

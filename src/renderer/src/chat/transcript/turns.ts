@@ -124,25 +124,112 @@ function isUserTurnStart(entry: SessionEntry): boolean {
 	return (entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt");
 }
 
+interface CachedTurnSlice {
+	readonly start: number;
+	readonly end: number;
+	readonly paths: string;
+	readonly assistantTimestamps: readonly number[];
+}
+
+interface TurnFilesCacheEntry {
+	readonly entries: readonly SessionEntry[];
+	readonly contextKey: string;
+	readonly made: MadeFiles;
+	readonly turns: readonly CachedTurnSlice[];
+	readonly files: ReadonlyMap<number, string>;
+	readonly latest: string;
+}
+
+const EMPTY_MADE: MadeFiles = Object.freeze({});
+const EMPTY_TURN_FILES: ReadonlyMap<number, string> = new Map();
+const turnFilesByEntries = new WeakMap<readonly SessionEntry[], TurnFilesCacheEntry>();
+const turnFilesByRoot = new WeakMap<SessionEntry, TurnFilesCacheEntry>();
+
+function normalizeMade(made: MadeFiles | undefined): MadeFiles {
+	if (!made || made === EMPTY_MADE) return EMPTY_MADE;
+	for (const _key in made) return made;
+	return EMPTY_MADE;
+}
+
+function sameTurnRange(entries: readonly SessionEntry[], prior: readonly SessionEntry[], start: number, end: number): boolean {
+	for (let index = start; index < end; index++) {
+		if (entries[index] !== prior[index]) return false;
+	}
+	return true;
+}
+
 /** Known Outputs per reply's own turn. Later turns cannot replace an earlier reply's file candidates. */
 export function turnFiles(entries: readonly SessionEntry[], context: OutputContext, made: MadeFiles = {}, stream: Pick<AssistantMessage, "timestamp"> | null = null): ReadonlyMap<number, string> {
-	const files = new Map<number, string>();
-	let start = 0;
-	let latest = "";
-	const finish = (end: number) => {
-		const turn = entries.slice(start, end);
-		const paths: string[] = [];
-		for (const output of chatOutputs(turn, context, made)) {
-			if (output.path) paths.push(output.path);
-			if (paths.length === MAX_FILES) break;
+	const contextKey = `${context.cwd ?? ""}\0${context.home ?? ""}\0${context.platform ?? ""}`;
+	const normalizedMade = normalizeMade(made);
+	let base = turnFilesByEntries.get(entries);
+	if (!base || base.contextKey !== contextKey || base.made !== normalizedMade) {
+		if (entries.length === 0) {
+			base = { entries, contextKey, made: normalizedMade, turns: [], files: EMPTY_TURN_FILES, latest: "" };
+		} else {
+			const files = new Map<number, string>();
+			const turns: CachedTurnSlice[] = [];
+			let start = 0;
+			let latest = "";
+			const prior = turnFilesByRoot.get(entries[0]!);
+			if (prior && prior.contextKey === contextKey && prior.made === normalizedMade) {
+				for (const cached of prior.turns) {
+					if (
+						cached.start !== start
+						|| cached.end > entries.length
+						|| (cached.end < entries.length && !isUserTurnStart(entries[cached.end]!))
+						|| !sameTurnRange(entries, prior.entries, cached.start, cached.end)
+					) {
+						break;
+					}
+					turns.push(cached);
+					latest = cached.paths;
+					for (const timestamp of cached.assistantTimestamps) files.set(timestamp, latest);
+					start = cached.end;
+				}
+			}
+			const finish = (end: number) => {
+				const assistantTimestamps: number[] = [];
+				let hasToolResult = false;
+				for (let index = start; index < end; index++) {
+					const entry = entries[index]!;
+					if (entry.type !== "message") continue;
+					if (entry.message.role === "assistant") assistantTimestamps.push(entry.message.timestamp);
+					else if (entry.message.role === "toolResult") hasToolResult = true;
+				}
+				let paths = "";
+				if (hasToolResult) {
+					const turn = entries.slice(start, end);
+					const list: string[] = [];
+					for (const output of chatOutputs(turn, context, normalizedMade)) {
+						if (output.path) list.push(output.path);
+						if (list.length === MAX_FILES) break;
+					}
+					paths = list.join("\0");
+				}
+				latest = paths;
+				for (const timestamp of assistantTimestamps) files.set(timestamp, latest);
+				turns.push({ start, end, paths, assistantTimestamps });
+			};
+			if (start < entries.length) {
+				for (let index = Math.max(1, start + 1); index < entries.length; index++) {
+					if (isUserTurnStart(entries[index]!)) {
+						finish(index);
+						start = index;
+					}
+				}
+				finish(entries.length);
+			}
+			base = { entries, contextKey, made: normalizedMade, turns, files, latest };
+			turnFilesByRoot.set(entries[0]!, base);
 		}
-		latest = paths.join("\0");
-		for (const entry of turn) if (entry.type === "message" && entry.message.role === "assistant") files.set(entry.message.timestamp, latest);
-	};
-	for (let index = 1; index < entries.length; index++) if (isUserTurnStart(entries[index]!)) { finish(index); start = index; }
-	finish(entries.length);
-	if (stream) files.set(stream.timestamp, latest);
-	return files;
+		turnFilesByEntries.set(entries, base);
+	}
+	if (!stream) return base.files;
+	if (base.files.has(stream.timestamp) && base.files.get(stream.timestamp) === base.latest) return base.files;
+	const withStream = new Map(base.files);
+	withStream.set(stream.timestamp, base.latest);
+	return withStream;
 }
 
 /** Layout ids of the reply streaming in and of tools omp started before their call was saved (`liveLayoutEntries`). */
@@ -172,6 +259,8 @@ export function unsavedToolsMessage(active: Iterable<ActiveTool>, committed: Rea
  * running it, and keeps its group's key once saved. A reply without calls cannot change a group, so without calls or
  * unsaved tools the saved entries come back as they are (and the layout is not redone for each burst of text).
  */
+const layoutBaseEntries = new WeakMap<readonly SessionEntry[], readonly SessionEntry[]>();
+
 export function liveLayoutEntries(
 	entries: readonly SessionEntry[],
 	stream: AssistantMessage | null,
@@ -182,7 +271,9 @@ export function liveLayoutEntries(
 	const extra: SessionEntry[] = [];
 	if (stream) extra.push({ type: "message", id: STREAM_ENTRY, parentId: null, timestamp: "", message: stream });
 	if (unsaved) extra.push({ type: "message", id: TAIL_ENTRY, parentId: null, timestamp: "", message: unsaved });
-	return [...entries, ...extra];
+	const laidOut = [...entries, ...extra];
+	layoutBaseEntries.set(laidOut, entries);
+	return laidOut;
 }
 
 export function transcriptLayout(entries: readonly SessionEntry[], options: LayoutOptions): TranscriptLayout {
@@ -225,9 +316,10 @@ export function transcriptLayout(entries: readonly SessionEntry[], options: Layo
 		}
 	}
 
+	const committed = layoutBaseEntries.get(entries) ?? entries;
 	const updates = new Map<string, TodoUpdate>();
-	for (const update of todoUpdates(entries)) updates.set(update.callId, update);
-	const edits = fileEdits(entries, options.context);
+	for (const update of todoUpdates(committed)) updates.set(update.callId, update);
+	const edits = fileEdits(committed, options.context);
 	const nameOf = (block: Extract<ContentBlock, { type: "toolCall" }>) => {
 		const result = results.get(block.id);
 		return resolveToolCall({

@@ -491,3 +491,101 @@ it("starts each unsaved tool group at its own active call time", () => {
 	expect(groups.get(0)).toMatchObject({ key: "first", startedAt: 1000 });
 	expect(groups.get(2)).toMatchObject({ key: "later", startedAt: 9000 });
 });
+
+describe("A-08 caching in liveLayoutEntries and turnFiles", () => {
+	it("reuses committed prefix caches for todoUpdates and fileEdits across streaming tool-call ticks", () => {
+		const committed: SessionEntry[] = [
+			user("start"),
+			assistant([tool("todo-1", "todo", { op: "init" }), tool("write-1", "write", { path: "a.ts", content: "one" })], 1000, "a1"),
+			result("todo-1", "todo", board("in_progress"), false, 1100),
+			result("write-1", "write", { resolvedPath: "/repo/a.ts" }, false, 1200),
+			user("next"),
+		];
+		let zeroReads = 0;
+		const proxy = new Proxy(committed, {
+			get(target, prop, receiver) {
+				if (prop === "0") zeroReads++;
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+		const stream1: AssistantMessage = {
+			role: "assistant",
+			content: [tool("s1", "write", { path: "b.ts", content: "part" })],
+			model: "m",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
+			stopReason: "toolUse",
+			timestamp: 2000,
+		};
+		const stream2: AssistantMessage = {
+			...stream1,
+			content: [tool("s1", "write", { path: "b.ts", content: "part two" })],
+		};
+
+		const laidOut1 = liveLayoutEntries(proxy, stream1, null, true);
+		expect(zeroReads).toBe(1);
+		const layout1 = transcriptLayout(laidOut1, { live: true, group: true, context });
+		// First call reads proxy[0] once in transcriptItems (shared by todoUpdates and fileEdits).
+		expect(zeroReads).toBe(2);
+		expect(layout1.todos.get("todo-1")?.role).toBe("board");
+		expect(layout1.summaries.get("a1")?.files).toEqual([{ path: "/repo/a.ts", action: "written", added: null, removed: null }]);
+
+		const laidOut2 = liveLayoutEntries(proxy, stream2, null, true);
+		// Spreading proxy into laidOut2 reads proxy[0] once; transcriptLayout adds 0 reads because todoUpdates/fileEdits hit cache.
+		expect(zeroReads).toBe(3);
+		const layout2 = transcriptLayout(laidOut2, { live: true, group: true, context });
+		expect(zeroReads).toBe(3);
+		expect(layout2.todos.get("todo-1")?.role).toBe("board");
+		expect(layout2.summaries.get("a1")?.files).toEqual([{ path: "/repo/a.ts", action: "written", added: null, removed: null }]);
+	});
+
+	it("incrementally caches closed turns in turnFiles, normalizes empty made, handles empty entries, and never mutates cached maps", () => {
+		expect([...turnFiles([], context)]).toEqual([]);
+		expect([...turnFiles([], context, undefined, { timestamp: 99 })]).toEqual([[99, ""]]);
+
+		const turn1 = [
+			user("first"),
+			assistant([tool("w1", "write", { path: "one.ts" })], 10),
+			result("w1", "write", { resolvedPath: "/repo/one.ts" }, false, 11),
+		];
+		const turn2Plain = [user("plain"), assistant([text("no tools here")], 20)];
+		const initial = [...turn1, ...turn2Plain];
+
+		const baseUndefined = turnFiles(initial, context, undefined);
+		const baseEmptyObj = turnFiles(initial, context, {});
+		expect(baseEmptyObj).toBe(baseUndefined);
+		expect(baseUndefined.get(10)).toBe("/repo/one.ts");
+		expect(baseUndefined.get(20)).toBe("");
+
+		const withStreamA = turnFiles(initial, context, {}, { timestamp: 30 });
+		const withStreamB = turnFiles(initial, context, {}, { timestamp: 31 });
+		expect(baseUndefined.has(30)).toBe(false);
+		expect(withStreamA.get(30)).toBe("");
+		expect(withStreamB.get(31)).toBe("");
+		expect(withStreamB.has(30)).toBe(false);
+
+		// Growing the active final turn with a write + toolResult preserves turn 1 and updates turn 2.
+		const grown = [
+			...initial,
+			assistant([tool("w2", "write", { path: "two.ts" })], 25),
+			result("w2", "write", { resolvedPath: "/repo/two.ts" }, false, 26),
+		];
+		const afterGrow = turnFiles(grown, context);
+		expect(afterGrow.get(10)).toBe("/repo/one.ts");
+		expect(afterGrow.get(20)).toBe("/repo/two.ts");
+		expect(afterGrow.get(25)).toBe("/repo/two.ts");
+
+		// Appending a third turn preserves turns 1 and 2 cleanly.
+		const withTurn3 = [
+			...grown,
+			user("third"),
+			assistant([tool("w3", "write", { path: "three.ts" })], 40),
+			result("w3", "write", { resolvedPath: "/repo/three.ts" }, false, 41),
+		];
+		const afterTurn3 = turnFiles(withTurn3, context, undefined, { timestamp: 45 });
+		expect(afterTurn3.get(10)).toBe("/repo/one.ts");
+		expect(afterTurn3.get(25)).toBe("/repo/two.ts");
+		expect(afterTurn3.get(40)).toBe("/repo/three.ts");
+		expect(afterTurn3.get(45)).toBe("/repo/three.ts");
+	});
+});
+

@@ -417,3 +417,21 @@ describe("omp 19.1 bash generate_image and inline bash images", () => {
 		expect(finished[0]).toMatchObject({ kind: "images", format: "result-images", toolName: "generate_image", images: [{ mimeType: "image/png", data: "AAAA" }] });
 	});
 });
+
+describe("tool_execution_start startedAt fallback", () => {
+	it.each(["", "   ", "not-a-date"])("falls back to entry.timestamp when startedAt is %j", badStart => {
+		const fallbackMs = Date.parse("2026-11-23T00:00:00.250Z");
+		const resultMs = Date.parse("2026-11-23T00:00:01.000Z");
+		const entries: SessionEntry[] = [
+			user(Date.parse("2026-11-23T00:00:00.000Z")),
+			entry(assistant("run", "bash", { command: "python draw.py" }, resultMs + 5000), "a1"),
+			{ id: "s1", parentId: "a1", type: "custom", customType: "tool_execution_start", timestamp: "2026-11-23T00:00:00.250Z", data: { toolCallId: "run", startedAt: badStart } },
+			entry({ role: "toolResult", toolCallId: "run", toolName: "bash", isError: false, content: [], timestamp: resultMs }, "r1"),
+		];
+		const change = { watchId: "w", path: "/project/work/chart.png", size: 120, mtimeMs: fallbackMs + 100 };
+		const subjects = deriveSubjects(input({ stream: null, entries, changes: [change], now: resultMs + 100 }), []);
+		expect(subjects).toHaveLength(1);
+		expect(subjects[0]).toMatchObject({ path: "/project/work/chart.png", toolCallId: "run", toolName: "bash" });
+	});
+});
+

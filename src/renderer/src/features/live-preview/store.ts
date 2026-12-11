@@ -36,31 +36,137 @@ export function officeSnapshotBytes(snapshot: OfficeFrameSnapshot): number {
 	return 256 + snapshot.path.length * 2 + snapshot.sheets.reduce((total, sheet) => total + 128 + sheet.name.length * 2, 0)
 		+ snapshot.window.cells.reduce((total, row) => total + 32 + row.reduce((sum, text) => sum + 32 + text.length * 2, 0), 0);
 }
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+
+function sameRequest(a: LiveSubject["request"] | undefined, b: LiveSubject["request"] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.prompt === b.prompt
+		&& a.model === b.model
+		&& a.size === b.size
+		&& a.aspectRatio === b.aspectRatio
+		&& Object.is(a.count, b.count);
+}
+
+function sameImages(a: LiveSubject["images"] | undefined, b: LiveSubject["images"] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]?.mimeType !== b[i]?.mimeType || a[i]?.data !== b[i]?.data) return false;
+	}
+	return true;
+}
+
+function sameProgress(a: LiveSubject["progress"] | undefined, b: LiveSubject["progress"] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.tool === b.tool
+		&& Object.is(a.done, b.done)
+		&& Object.is(a.total, b.total)
+		&& a.unit === b.unit
+		&& Object.is(a.percent, b.percent);
+}
+
+function sameSequence(a: LiveSubject["sequence"] | undefined, b: LiveSubject["sequence"] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return Object.is(a.count, b.count)
+		&& a.pattern.folder === b.pattern.folder
+		&& a.pattern.prefix === b.pattern.prefix
+		&& Object.is(a.pattern.digits, b.pattern.digits)
+		&& a.pattern.suffix === b.pattern.suffix;
+}
+
+function sameVideoFrame(a: LiveSubject["videoFrame"], b: LiveSubject["videoFrame"]): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.path === b.path && Object.is(a.mtimeMs, b.mtimeMs);
+}
+
+function sameSubject(a: LiveSubject, b: LiveSubject): boolean {
+	if (a === b) return true;
+	return a.id === b.id
+		&& a.kind === b.kind
+		&& a.format === b.format
+		&& a.toolCallId === b.toolCallId
+		&& a.toolName === b.toolName
+		&& a.path === b.path
+		&& a.text === b.text
+		&& Object.is(a.revision, b.revision)
+		&& a.state === b.state
+		&& a.elided === b.elided
+		&& a.intent === b.intent
+		&& Object.is(a.size, b.size)
+		&& Object.is(a.startedAt, b.startedAt)
+		&& Object.is(a.updatedAt, b.updatedAt)
+		&& sameRequest(a.request, b.request)
+		&& sameImages(a.images, b.images)
+		&& sameProgress(a.progress, b.progress)
+		&& sameSequence(a.sequence, b.sequence)
+		&& sameVideoFrame(a.videoFrame, b.videoFrame);
+}
+
+function sameSubjects(a: readonly LiveSubject[], b: readonly LiveSubject[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (!sameSubject(a[i]!, b[i]!)) return false;
+	return true;
+}
+
+function retainRecord<T>(record: Record<string, T>, keep: (id: string, value: T) => boolean): Record<string, T> {
+	const entries = Object.entries(record);
+	if (entries.length === 0) return record;
+	const kept = entries.filter(([id, value]) => keep(id, value));
+	return kept.length === entries.length ? record : Object.fromEntries(kept);
+}
+
 export const useLivePreview = create<PreviewState>((set, get) => ({
 	chats: {},
 	update(tabId, subjects, related) {
 		set(state => {
-			const before = state.chats[tabId] ?? EMPTY_CHAT;
+			const existing = state.chats[tabId];
+			if (!existing && subjects.length === 0 && related.length === 0) return state;
+			const before = existing ?? EMPTY_CHAT;
 			const selected = before.selected && before.subjects.find(subject => subject.id === before.selected);
 			const retained = selected && !subjects.some(subject => subject.id === selected.id) ? [...subjects, selected] : subjects;
 			// A quiet snapshot after a turn keeps the final frame until another output starts.
 			const next = retained.length ? retained : before.subjects;
-			const stableRelated = related.length === before.related.length && related.every((path, index) => path === before.related[index]) ? before.related : related;
-			const officeFrames = Object.fromEntries(Object.entries(before.officeFrames).filter(([id, snapshot]) => next.some(subject => subject.id === id
-				&& subject.path === snapshot.path && subject.format === snapshot.format && snapshot.revision <= subject.revision)));
-			const officeHeads = Object.fromEntries(Object.entries(before.officeHeads).filter(([id, head]) => next.some(subject => subject.id === id
-				&& subject.path === head.path && subject.format === head.format && head.revision <= subject.revision)));
-			const officeChecks = Object.fromEntries(Object.entries(before.officeChecks).filter(([id, check]) => next.some(subject => subject.id === id
-				&& subject.path === check.path && subject.format === check.format && subject.revision === check.revision)));
-			return { chats: { ...state.chats, [tabId]: { ...before, subjects: next, related: stableRelated, officeFrames, officeHeads, officeChecks } } };
+			const stableSubjects = sameSubjects(before.subjects, next) ? before.subjects : next;
+			const stableRelated = sameStrings(before.related, related) ? before.related : related;
+			const officeFrames = retainRecord(before.officeFrames, (id, snapshot) => stableSubjects.some(subject => subject.id === id
+				&& subject.path === snapshot.path && subject.format === snapshot.format && snapshot.revision <= subject.revision));
+			const officeHeads = retainRecord(before.officeHeads, (id, head) => stableSubjects.some(subject => subject.id === id
+				&& subject.path === head.path && subject.format === head.format && head.revision <= subject.revision));
+			const officeChecks = retainRecord(before.officeChecks, (id, check) => stableSubjects.some(subject => subject.id === id
+				&& subject.path === check.path && subject.format === check.format && subject.revision === check.revision));
+			if (
+				existing
+				&& stableSubjects === before.subjects
+				&& stableRelated === before.related
+				&& officeFrames === before.officeFrames
+				&& officeHeads === before.officeHeads
+				&& officeChecks === before.officeChecks
+			) {
+				return state;
+			}
+			return { chats: { ...state.chats, [tabId]: { ...before, subjects: stableSubjects, related: stableRelated, officeFrames, officeHeads, officeChecks } } };
 		});
 	},
 	select(tabId, id) {
 		set(state => {
-			const chat = state.chats[tabId] ?? EMPTY_CHAT;
+			const existing = state.chats[tabId];
+			const chat = existing ?? EMPTY_CHAT;
 			const newest = chat.subjects[0];
 			const following = newest?.id === id && (!isOfficeSubject(newest) || chat.officeChecks[id]?.safe === true);
-			return { chats: { ...state.chats, [tabId]: { ...chat, selected: following ? null : id, dismissed: chat.dismissed.filter(value => value !== id) } } };
+			const nextSelected = following ? null : id;
+			const nextDismissed = chat.dismissed.includes(id) ? chat.dismissed.filter(value => value !== id) : chat.dismissed;
+			if (existing && nextSelected === chat.selected && nextDismissed === chat.dismissed) return state;
+			return { chats: { ...state.chats, [tabId]: { ...chat, selected: nextSelected, dismissed: nextDismissed } } };
 		});
 	},
 	close(tabId) {
@@ -70,7 +176,11 @@ export const useLivePreview = create<PreviewState>((set, get) => ({
 		});
 	},
 	forget(tabId) {
-		set(state => { const { [tabId]: _chat, ...chats } = state.chats; return { chats }; });
+		set(state => {
+			if (!Object.hasOwn(state.chats, tabId)) return state;
+			const { [tabId]: _chat, ...chats } = state.chats;
+			return { chats };
+		});
 	},
 	retainOffice(tabId, subjectId, snapshot) {
 		set(state => {

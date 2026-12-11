@@ -125,16 +125,17 @@ function WorkChip({ session }: { session: SessionController }): ReactNode {
 	const shown = useBranchEntries(view.live, view.leaf, view.history);
 	const entries = view.live ?? view.history?.entries;
 	const { activeTools, backgroundTools, agents, progress, lifecycle, ompLive, helpersLive, processStartedAt } = view;
-	// Keyed on the transcript and helper maps, not the whole view, so streamed text doesn't recompute it.
-	const summary = useMemo(
-		() =>
-			workSummary(
-				latestTodo(shown),
-				helpersOf(agents && progress && lifecycle ? { agents, progress, lifecycle } : null, helpersLive),
-				entries ? backgroundJobs(entries, ompLive, activeTools, backgroundTools, null, undefined, processStartedAt) : [],
-			),
-		[shown, entries, activeTools, backgroundTools, agents, progress, lifecycle, ompLive, helpersLive, processStartedAt],
+	// Keep each source memo independent so tool ticks do not recompute todos or helpers, and helper ticks do not recompute jobs.
+	const todo = useMemo(() => latestTodo(shown), [shown]);
+	const helpers = useMemo(
+		() => helpersOf(agents && progress && lifecycle ? { agents, progress, lifecycle } : null, helpersLive),
+		[agents, progress, lifecycle, helpersLive],
 	);
+	const jobs = useMemo(
+		() => (entries ? backgroundJobs(entries, ompLive, activeTools, backgroundTools, null, undefined, processStartedAt) : []),
+		[entries, ompLive, activeTools, backgroundTools, processStartedAt],
+	);
+	const summary = useMemo(() => workSummary(todo, helpers, jobs), [todo, helpers, jobs]);
 	// While this chat's Tasks pane is on screen, the chip reads as pressed and closes it.
 	const dockVisible = useDockVisible();
 	const showing = useApp(state => dockKey(state) === tabId && currentDock(state).pane === "tasks") && dockVisible;

@@ -116,7 +116,9 @@ function buildCalls(input: SubjectInput): Call[] {
 	for (const entry of input.entries.slice(turn.index)) {
 		if (entry.type === "custom") {
 			if (entry.customType === "tool_execution_start" && isRecord(entry.data) && typeof entry.data.toolCallId === "string") {
-				const started = Date.parse(str(entry.data.startedAt) ?? entry.timestamp);
+				const rawStart = typeof entry.data.startedAt === "string" && entry.data.startedAt.trim().length > 0 ? entry.data.startedAt : null;
+				const parsedStart = rawStart !== null ? Date.parse(rawStart) : Number.NaN;
+				const started = Number.isFinite(parsedStart) ? parsedStart : Date.parse(entry.timestamp);
 				if (Number.isFinite(started)) starts.set(entry.data.toolCallId, started);
 			}
 		} else if (entry.type === "message" && entry.message.role === "assistant") add(entry.message, false);

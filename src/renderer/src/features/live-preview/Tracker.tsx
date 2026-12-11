@@ -1,14 +1,60 @@
+import type { AssistantMessage } from "@oh-my-pi/pi-wire";
 import type { PreviewChange } from "@shared/contracts/preview";
 import { useEffect } from "react";
+import type { ActiveTool } from "../../collab/lib/client";
 import { controllerFor, useApp } from "../../state/app";
-import { liveGuest, type SessionController } from "../../state/session";
+import { liveGuest, type SessionController, type SessionView } from "../../state/session";
 import { backgroundJobs, ompRunning } from "../panes/derive";
 import { activeVideoPaths, deriveSubjects, namedPaths, relatedPaths, sequencePatterns, type SubjectInput } from "./subjects";
 import { EMPTY_CHAT, useLivePreview } from "./store";
 import { cancelPreviewRedirect } from "./redirect";
 
-const EMPTY_TOOLS = new Map();
+const EMPTY_TOOLS: ReadonlyMap<string, ActiveTool> = new Map();
 const EMPTY_ENTRIES: SubjectInput["entries"] = [];
+
+interface TrackerTrigger {
+	readonly entries: SubjectInput["entries"];
+	readonly activeTools: ReadonlyMap<string, ActiveTool>;
+	readonly backgroundTools: ReadonlyMap<string, ActiveTool>;
+	readonly working: boolean;
+	readonly ompLive: boolean;
+	readonly processStartedAt: number | null | undefined;
+	readonly folder: string;
+	readonly stream: AssistantMessage | null;
+	readonly streamDone: boolean;
+}
+
+function streamWithToolCalls(stream: AssistantMessage | null): AssistantMessage | null {
+	return stream !== null && stream.content.some(block => block.type === "toolCall") ? stream : null;
+}
+
+function selectTrackerTrigger(view: SessionView, folder: string): TrackerTrigger {
+	const guest = liveGuest(view);
+	const stream = streamWithToolCalls(guest?.stream ?? null);
+	return {
+		entries: guest?.entries ?? EMPTY_ENTRIES,
+		activeTools: guest?.activeTools ?? EMPTY_TOOLS,
+		backgroundTools: guest?.backgroundTools ?? EMPTY_TOOLS,
+		working: view.working,
+		ompLive: ompRunning(view),
+		processStartedAt: view.host?.processStartedAt,
+		folder,
+		stream,
+		streamDone: stream !== null ? (guest?.streamDone ?? true) : true,
+	};
+}
+
+function sameTrackerTrigger(a: TrackerTrigger, b: TrackerTrigger): boolean {
+	return a.entries === b.entries
+		&& a.activeTools === b.activeTools
+		&& a.backgroundTools === b.backgroundTools
+		&& a.working === b.working
+		&& a.ompLive === b.ompLive
+		&& a.processStartedAt === b.processStartedAt
+		&& a.folder === b.folder
+		&& a.stream === b.stream
+		&& a.streamDone === b.streamDone;
+}
 
 /** Snapshot callbacks only schedule work; one derivation per 100 ms covers a chat's latest snapshot. */
 export function trackSession(session: SessionController, autoOpen: () => boolean): () => void {
@@ -21,6 +67,7 @@ export function trackSession(session: SessionController, autoOpen: () => boolean
 	let namedKey = "";
 	let opened = false;
 	let wasWorking = false;
+	let lastTrigger: TrackerTrigger | null = null;
 	let changes: PreviewChange[] = [];
 	const stopWatch = () => {
 		if (!watchId) return;
@@ -33,15 +80,14 @@ export function trackSession(session: SessionController, autoOpen: () => boolean
 		timer = undefined;
 		if (!alive) return;
 		const view = session.getSnapshot();
-		const guest = liveGuest(view);
-		if (view.working && !wasWorking) { opened = false; changes = []; cancelPreviewRedirect(session.tabId); }
-		wasWorking = view.working;
-		const entries = guest?.entries ?? EMPTY_ENTRIES;
-		const activeTools = guest?.activeTools ?? EMPTY_TOOLS, backgroundTools = guest?.backgroundTools ?? EMPTY_TOOLS;
-		const jobs = backgroundJobs(entries, ompRunning(view), activeTools, backgroundTools, session.projectPath, undefined, view.host?.processStartedAt);
+		const trigger = selectTrackerTrigger(view, session.projectPath);
+		lastTrigger = trigger;
+		if (trigger.working && !wasWorking) { opened = false; changes = []; cancelPreviewRedirect(session.tabId); }
+		wasWorking = trigger.working;
+		const jobs = backgroundJobs(trigger.entries, trigger.ompLive, trigger.activeTools, trigger.backgroundTools, trigger.folder, undefined, trigger.processStartedAt);
 		const input: SubjectInput = {
-			stream: guest?.stream ?? null, streamDone: guest?.streamDone ?? true, activeTools, backgroundTools,
-			entries, changes, working: view.working, folder: session.projectPath, platform: window.vomp.platform, now: Date.now(), jobs,
+			stream: trigger.stream, streamDone: trigger.streamDone, activeTools: trigger.activeTools, backgroundTools: trigger.backgroundTools,
+			entries: trigger.entries, changes, working: trigger.working, folder: trigger.folder, platform: window.vomp.platform, now: Date.now(), jobs,
 		};
 		const before = useLivePreview.getState().chats[session.tabId] ?? EMPTY_CHAT;
 		const subjects = deriveSubjects(input, before.subjects);
@@ -50,7 +96,7 @@ export function trackSession(session: SessionController, autoOpen: () => boolean
 			opened = true;
 			if (autoOpen()) useApp.getState().showPane("outputs", session.tabId);
 		}
-		watching = view.working || jobs.some(job => job.state === "running");
+		watching = trigger.working || jobs.some(job => job.state === "running");
 		const named = namedPaths(input);
 		const sequences = sequencePatterns(input);
 		const rendering = activeVideoPaths(input);
@@ -58,7 +104,7 @@ export function trackSession(session: SessionController, autoOpen: () => boolean
 		if (watching && !watchId && !starting) {
 			starting = true;
 			namedKey = key;
-			void window.vomp.invoke("preview:watch", { folder: session.projectPath, named, sequences, rendering }).then(id => {
+			void window.vomp.invoke("preview:watch", { folder: trigger.folder, named, sequences, rendering }).then(id => {
 				if (!alive || !watching) { void window.vomp.invoke("preview:unwatch", id).catch(() => {}); return; }
 				watchId = id;
 				schedule();
@@ -69,7 +115,12 @@ export function trackSession(session: SessionController, autoOpen: () => boolean
 		} else if (!watching) stopWatch();
 	};
 	const schedule = () => { timer ??= setTimeout(run, 100); };
-	const offSnapshot = session.subscribe(schedule);
+	const offSnapshot = session.subscribe(() => {
+		if (timer !== undefined) return;
+		const next = selectTrackerTrigger(session.getSnapshot(), session.projectPath);
+		if (lastTrigger !== null && sameTrackerTrigger(lastTrigger, next)) return;
+		schedule();
+	});
 	const offChange = window.vomp.on("preview:changed", change => {
 		if (change.watchId !== watchId && !retiring.has(change.watchId)) return;
 		const pattern = change.sequence ? JSON.stringify(change.sequence.pattern) : null;
