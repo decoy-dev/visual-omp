@@ -9,7 +9,7 @@ vi.hoisted(() => {
 	});
 });
 
-import { composerText, type ComposerMode, useComposerDrafts } from "./drafts";
+import { composerText, type ComposerMode, flushComposerDrafts, useComposerDrafts } from "./drafts";
 import { type HistoryDirection, promptHistory, PromptHistoryCursor } from "./history";
 import { applyMode } from "./send";
 
@@ -23,6 +23,7 @@ beforeEach(() => {
 	useComposerDrafts.setState({ drafts: {}, previews: {}, attachments: {}, pendingFocus: {}, modes: {}, homeFolder: null });
 	useComposerDrafts.getState().setDraft(CHAT, ORIGINAL);
 	useComposerDrafts.getState().addAttachments(CHAT, [image]);
+	flushComposerDrafts();
 });
 
 function browse(cursor: PromptHistoryCursor, direction: HistoryDirection, items: string[], mode: ComposerMode | null = null) {
@@ -66,6 +67,7 @@ describe("transient composer history previews", () => {
 		expect(saved).not.toContain("sensitive recalled command");
 		// A new renderer starts with no ephemeral previews, then hydrates only persisted fields.
 		useComposerDrafts.setState({ drafts: {}, previews: {}, attachments: {}, modes: {} });
+		flushComposerDrafts();
 		localStorage.setItem("vomp.composer.drafts", saved);
 		await useComposerDrafts.persist.rehydrate();
 		expect(shown()).toBe(ORIGINAL);
@@ -89,6 +91,7 @@ describe("transient composer history previews", () => {
 		useComposerDrafts.getState().setDraft(CHAT, "recalled and edited");
 		expect(shown()).toBe("recalled and edited");
 		expect(useComposerDrafts.getState().previews[CHAT]).toBeUndefined();
+		flushComposerDrafts();
 		expect(stored()).toContain("recalled and edited");
 		useComposerDrafts.getState().setPreview(CHAT, "another recall");
 		useComposerDrafts.getState().insert(CHAT, "@file.ts");

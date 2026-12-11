@@ -54,6 +54,92 @@ describe("fuzzyFiles", () => {
 		expect(fuzzyFiles(files, "zzz")).toEqual([]);
 		expect(fuzzyFiles(files, "yml").map(match => match.path)).toEqual(["compose.yml"]);
 	});
+
+	it("matches reference full-sort ranking, scores, positions, and tie-breaks across 2,000+ paths", () => {
+		const BOUNDARY = /[/_\-. ]/;
+		const referenceFuzzy = (list: readonly string[], query: string, limit = 50) => {
+			if (limit <= 0) return [];
+			const needle = query.trim().toLowerCase();
+			if (!needle) {
+				return [...list]
+					.sort((a, b) => a.length - b.length || a.localeCompare(b))
+					.slice(0, limit)
+					.map(path => ({ path, score: 0, positions: [] }));
+			}
+			const matches: Array<{ path: string; score: number; positions: number[] }> = [];
+			for (const path of list) {
+				const lower = path.toLowerCase();
+				const nameStart = lower.lastIndexOf("/") + 1;
+				const positions: number[] = [];
+				let score = 0;
+				let from = 0;
+				let previous = -2;
+				let ok = true;
+				for (const char of needle) {
+					const index = lower.indexOf(char, from);
+					if (index < 0) {
+						ok = false;
+						break;
+					}
+					positions.push(index);
+					if (index === previous + 1) score += 6;
+					if (index === 0 || BOUNDARY.test(lower[index - 1] ?? "")) score += 8;
+					if (index >= nameStart) score += 4;
+					score -= Math.min(index - from, 10) * 0.2;
+					previous = index;
+					from = index + 1;
+				}
+				if (!ok) continue;
+				if (lower.slice(nameStart).includes(needle)) score += 20;
+				score -= path.length * 0.05;
+				matches.push({ path, score, positions });
+			}
+			matches.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+			return matches.slice(0, limit);
+		};
+
+		const corpus: string[] = [
+			"a.ts",
+			"b.ts",
+			"c.ts",
+			"src/ui/motion.tsx",
+			"src/renderer/src/ui/motion.tsx",
+			"src/renderer/src/chat/composer/Composer.tsx",
+			"src/renderer/src/chat/composer/ComposerTags.tsx",
+			"src/renderer/src/chat/composer/fuzzy.ts",
+		];
+		const dirs = ["src/renderer/src/features", "src/main/omp", "src/shared/contracts", "docs/architecture", "scripts/dev"];
+		const stems = ["motion", "composer", "session", "preview", "helper", "drafts", "layout", "render", "widget", "router"];
+		const exts = [".ts", ".tsx", ".md", ".json", ".css"];
+		for (let i = 0; i < 2200; i++) {
+			const dir = dirs[i % dirs.length]!;
+			const sub = `mod_${(i % 37).toString().padStart(2, "0")}`;
+			const stem = stems[(i * 7) % stems.length]!;
+			const ext = exts[(i * 3) % exts.length]!;
+			const suffix = i % 5 === 0 ? "-v2" : i % 3 === 0 ? `_alt${i % 19}` : `_${i}`;
+			corpus.push(`${dir}/${sub}/${stem}${suffix}${ext}`);
+		}
+
+		expect(fuzzyFiles(corpus, "motion", 0)).toEqual([]);
+		expect(fuzzyFiles([], "motion", 40)).toEqual([]);
+
+		for (const query of ["", "   ", "motion", "comp", "s/r/c", "ts", "mod_05", "alt1", "zzz_nope"]) {
+			expect(fuzzyFiles(corpus, query, 40)).toEqual(referenceFuzzy(corpus, query, 40));
+		}
+
+		// Calling fuzzyFiles repeatedly on the same array reuses its WeakMap lowercased index without re-reading array elements.
+		let zeroReads = 0;
+		const tracked = new Proxy(corpus, {
+			get(target, prop, receiver) {
+				if (prop === "0") zeroReads++;
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+		expect(fuzzyFiles(tracked, "motion", 20)).toEqual(referenceFuzzy(corpus, "motion", 20));
+		expect(zeroReads).toBe(1);
+		expect(fuzzyFiles(tracked, "comp", 20)).toEqual(referenceFuzzy(corpus, "comp", 20));
+		expect(zeroReads).toBe(1);
+	});
 });
 
 describe("applyMode", () => {

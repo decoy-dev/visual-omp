@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 vi.hoisted(() => {
 	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
 });
-import { ComposerMirror, modelTagAtCaret, useCompactModes, useComposerAssist } from "./ComposerTags";
+import { ComposerMirror, keywordAtPoint, modelTagAtCaret, useCompactModes, useComposerAssist } from "./ComposerTags";
 import { slashAtCaret, slashOptions } from "./SlashMenu";
 import type { ComposerAssist, ComposerAssistRequest, ComposerModelItem, SlashCommandInfo } from "@shared/contracts/composer";
 
@@ -27,6 +27,14 @@ it("paints only reported prose ranges while preserving all text and @ mentions",
 	expect(mirror.querySelectorAll("[data-composer-keyword]")).toHaveLength(1);
 	expect(mirror.querySelector("[data-composer-keyword]")?.textContent).toBe("ultrathink");
 	expect(mirror.querySelector(".bg-accent-muted")?.textContent).toBe("@file.ts");
+});
+
+it("short-circuits keywordAtPoint without querying the DOM when keywords is empty", () => {
+	const mirror = document.createElement("div");
+	const querySpy = vi.spyOn(mirror, "querySelectorAll");
+	expect(keywordAtPoint(mirror, [], 10, 10)).toBeNull();
+	expect(querySpy).not.toHaveBeenCalled();
+	expect(keywordAtPoint(null, [{ start: 0, end: 5, description: "tip" }], 10, 10)).toBeNull();
 });
 
 afterEach(() => vi.useRealTimers());

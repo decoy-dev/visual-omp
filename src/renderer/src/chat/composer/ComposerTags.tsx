@@ -119,7 +119,8 @@ export function ComposerMirror({ text, keywords }: { text: string; keywords: Com
 
 /** Read mirror glyph rectangles rather than adding pointer targets above the editable text. */
 export function keywordAtPoint(mirror: HTMLElement | null, keywords: ComposerKeyword[], x: number, y: number): ComposerKeyword | null {
-	for (const node of mirror?.querySelectorAll<HTMLElement>("[data-composer-keyword]") ?? []) {
+	if (!mirror || keywords.length === 0) return null;
+	for (const node of mirror.querySelectorAll<HTMLElement>("[data-composer-keyword]")) {
 		const range = document.createRange();
 		range.selectNodeContents(node);
 		if ([...range.getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) {

@@ -9,7 +9,7 @@ vi.hoisted(() => {
 	});
 });
 
-import { HOME_DRAFT, useComposerDrafts } from "./drafts";
+import { flushComposerDrafts, HOME_DRAFT, useComposerDrafts } from "./drafts";
 
 const image = { path: "/images/mock.png", name: "mock.png" };
 const snapshot = () => {
@@ -19,6 +19,7 @@ const snapshot = () => {
 
 beforeEach(() => {
 	useComposerDrafts.setState({ homeFolder: null, drafts: {}, attachments: {}, pendingFocus: {}, modes: {} });
+	flushComposerDrafts();
 });
 
 describe("Home draft destination", () => {
@@ -47,9 +48,11 @@ describe("Home draft destination", () => {
 		state.setHomeFolder("/chosen");
 		state.setDraft(HOME_DRAFT, "Unfinished task");
 		state.addAttachments(HOME_DRAFT, [image]);
+		flushComposerDrafts();
 		const stored = localStorage.getItem("vomp.composer.drafts");
 		expect(stored).not.toBeNull();
 		useComposerDrafts.setState({ homeFolder: null, drafts: {}, attachments: {} });
+		flushComposerDrafts();
 		localStorage.setItem("vomp.composer.drafts", stored!);
 		await useComposerDrafts.persist.rehydrate();
 		useComposerDrafts.getState().visitHome();

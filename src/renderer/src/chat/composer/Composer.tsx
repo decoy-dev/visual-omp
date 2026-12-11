@@ -24,6 +24,7 @@ import {
 	type Ref,
 	memo,
 	useCallback,
+	useDeferredValue,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -100,9 +101,34 @@ const actionMotion = {
 	className: "inline-flex",
 } as const;
 
-/** Textarea and its highlight mirror must lay text out identically. */
-const textLayout =
-	"col-start-1 row-start-1 w-full whitespace-pre-wrap break-words px-0 py-0.5 text-base leading-(--text-base--line-height) [scrollbar-gutter:stable] [overflow-wrap:anywhere]";
+/** Shared text metrics for the textarea, highlight mirror, and hidden auto-grow sizer. */
+const boxTextLayout =
+	"w-full whitespace-pre-wrap break-words px-0 py-0.5 text-base leading-(--text-base--line-height) [scrollbar-gutter:stable] [overflow-wrap:anywhere]";
+/** Textarea and its highlight mirror must lay text out identically in the same grid cell. */
+const textLayout = `col-start-1 row-start-1 ${boxTextLayout}`;
+
+function sameMention(
+	a: { start: number; query: string } | null,
+	b: { start: number; query: string } | null,
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.start === b.start && a.query === b.query;
+}
+
+function sameSlash(a: SlashContext | null, b: SlashContext | null): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.kind !== b.kind || a.from !== b.from || a.to !== b.to) return false;
+	return a.kind === "name"
+		? b.kind === "name" && a.query === b.query
+		: b.kind === "args" && a.name === b.name && a.token === b.token;
+}
+
+function sameKeyword(a: ComposerKeyword | null, b: ComposerKeyword | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.start === b.start && a.end === b.end && a.description === b.description;
+}
 
 
 /** An image waiting to go with the message. Sits directly under a popLayout AnimatePresence, which measures a leaving chip through this ref. */
@@ -191,9 +217,21 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const projectPath = session.projectPath;
 	const view = useVisualSelection(session.subscribe, session.getSnapshot, composerSelection, shallow);
 	const draft = useComposerDrafts(state => composerText(state, tabId));
+	const draftRevision = useComposerDrafts(state => state.draftRevisions[tabId] ?? 0);
+	const draftEditKey = `${tabId}:${draftRevision}:${draft}`;
 	const attachments = useComposerDrafts(state => state.attachments[tabId] ?? EMPTY);
 	const mode = useComposerDrafts(state => state.modes[tabId] ?? null);
 	const sendBlocked = useComposerDrafts(state => !!state.sendBlocks[tabId]);
+	const pointerMoveRaf = useRef<number | null>(null);
+	const pointerCoords = useRef<{ x: number; y: number } | null>(null);
+	const cancelPointerMove = useCallback(() => {
+		if (pointerMoveRaf.current !== null) {
+			cancelAnimationFrame(pointerMoveRaf.current);
+			pointerMoveRaf.current = null;
+		}
+		pointerCoords.current = null;
+	}, []);
+	useEffect(() => cancelPointerMove, [cancelPointerMove]);
 	const entries = useBranchEntries(view.entries, view.displayLeaf, view.history);
 	const scheduled = useMemo(() => {
 		if (view.readOnly) {
@@ -229,6 +267,9 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	}, [sessionId, tabId]);
 	useEffect(() => {
 		const unsubscribe = useComposerDrafts.subscribe((state, previous) => {
+			if (state.draftRevisions[tabId] !== previous.draftRevisions[tabId] || composerText(state, tabId) !== composerText(previous, tabId)) {
+				cancelPointerMove();
+			}
 			if (state.previews[tabId] === undefined && previous.previews[tabId] !== undefined) historyCursor.current.reset();
 			else historyCursor.current.sync(composerText(state, tabId), state.modes[tabId] ?? null);
 		});
@@ -236,7 +277,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			unsubscribe();
 			useComposerDrafts.getState().setPreview(tabId, null);
 		};
-	}, [tabId]);
+	}, [tabId, cancelPointerMove]);
 	const tools = chatSlots.use().filter(slot => slot.placement === "composerTools");
 	// The chip row stays open while the last chips leave, then collapses (see AnimatePresence onExitComplete below).
 	const [chipsHeld, setChipsHeld] = useState(attachments.length > 0);
@@ -245,48 +286,99 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const mirror = useRef<HTMLDivElement>(null);
+	const sizer = useRef<HTMLDivElement>(null);
+	const lastHeight = useRef<number | null>(null);
 	const [focused, setFocused] = useState(false);
 	const [caret, setCaret] = useState(0);
+	const caretRef = useRef(caret);
+	caretRef.current = caret;
+	const updateCaret = useCallback((next: number) => {
+		if (caretRef.current === next) return;
+		caretRef.current = next;
+		setCaret(next);
+	}, []);
 	const acceptingGhost = useRef(false);
-	const [tagClosed, setTagClosed] = useState(false);
-	const [tagActive, setTagActive] = useState(0);
+	const [tagClosedAt, setTagClosedAt] = useState<string | null>(null);
+	const tagClosed = tagClosedAt === draftEditKey;
 	const tagId = useId();
 	const tag = focused && !mode && !tagClosed ? modelTagAtCaret(draft, caret) : null;
+	const tagKey = tag ? `${draftEditKey}:${tag.start}:${tag.query}` : null;
+	const [tagSelection, setTagSelection] = useState<{ key: string; index: number } | null>(null);
+	const tagActive = tagKey !== null && tagSelection?.key === tagKey ? tagSelection.index : 0;
+	const setTagActive = useCallback((index: number) => {
+		if (tagKey === null) return;
+		setTagSelection(current => (current?.key === tagKey && current.index === index ? current : { key: tagKey, index }));
+	}, [tagKey]);
 	const assist = useComposerAssist(view.hostId ?? null, view.generation ?? 0, draft, caret, tag !== null, !mode && !view.readOnly && view.mode === "live");
 	const tagOpen = tag !== null && view.hostId !== null && !view.readOnly && view.mode === "live" && (assist.pending || assist.items !== null);
-	const [hoverKeyword, setHoverKeyword] = useState<ComposerKeyword | null>(null);
-	const [keywordTip, setKeywordTip] = useState(false);
+	const [hoverKeywordState, setHoverKeywordState] = useState<{ key: string; keyword: ComposerKeyword } | null>(null);
+	const hoverKeyword = hoverKeywordState?.key === draftEditKey ? hoverKeywordState.keyword : null;
+	const hoverKeywordRef = useRef<ComposerKeyword | null>(null);
+	hoverKeywordRef.current = hoverKeyword;
+	const draftEditKeyRef = useRef(draftEditKey);
+	draftEditKeyRef.current = draftEditKey;
+	const assistKeywordsRef = useRef<ComposerKeyword[]>(assist.keywords);
+	assistKeywordsRef.current = assist.keywords;
+	const clearHoverKeyword = useCallback(() => {
+		cancelPointerMove();
+		if (hoverKeywordRef.current !== null) {
+			hoverKeywordRef.current = null;
+			setHoverKeywordState(null);
+		}
+	}, [cancelPointerMove]);
+	const [keywordTipFor, setKeywordTipFor] = useState<ComposerKeyword | null>(null);
+	const keywordTip = hoverKeyword !== null && keywordTipFor === hoverKeyword;
 	useEffect(() => {
-		setKeywordTip(false);
 		if (!hoverKeyword) return;
-		const timer = setTimeout(() => setKeywordTip(true), 400);
+		const target = hoverKeyword;
+		const timer = setTimeout(() => setKeywordTipFor(target), 400);
 		return () => clearTimeout(timer);
 	}, [hoverKeyword]);
-	useEffect(() => { setHoverKeyword(null); }, [draft]);
-	useEffect(() => { setTagActive(0); }, [tag?.start, tag?.query]);
 	const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
-	const [activeMatch, setActiveMatch] = useState(0);
+	const mentionRef = useRef(mention);
+	mentionRef.current = mention;
+	const updateMention = useCallback((next: { start: number; query: string } | null) => {
+		if (sameMention(mentionRef.current, next)) return;
+		mentionRef.current = next;
+		setMention(next);
+	}, []);
+	const mentionKey = mention ? `${mention.start}:${mention.query}` : null;
+	const [mentionSelection, setMentionSelection] = useState<{ key: string; index: number } | null>(null);
+	const activeMatch = mentionKey !== null && mentionSelection?.key === mentionKey ? mentionSelection.index : 0;
+	const setActiveMatch = useCallback((index: number) => {
+		if (mentionKey === null) return;
+		setMentionSelection(current => (current?.key === mentionKey && current.index === index ? current : { key: mentionKey, index }));
+	}, [mentionKey]);
 	const [library, setLibrary] = useState<LibraryTab | null>(null);
 	const pickerId = useId();
 	const [slash, setSlash] = useState<SlashContext | null>(null);
-	const [slashActive, setSlashActive] = useState(0);
+	const slashRef = useRef(slash);
+	slashRef.current = slash;
+	const updateSlash = useCallback((next: SlashContext | null) => {
+		if (sameSlash(slashRef.current, next)) return;
+		slashRef.current = next;
+		setSlash(next);
+	}, []);
+	const slashKey = slash
+		? slash.kind === "name"
+			? `n:${slash.from}:${slash.to}:${slash.query}`
+			: `a:${slash.from}:${slash.to}:${slash.name}:${slash.token}`
+		: null;
+	const [slashSelection, setSlashSelection] = useState<{ key: string; index: number; moved: boolean } | null>(null);
+	const slashActive = slashKey !== null && slashSelection?.key === slashKey ? slashSelection.index : 0;
 	// Whether the arrows moved the slash selection since the menu last changed (see Enter below).
-	const [slashMoved, setSlashMoved] = useState(false);
+	const slashMoved = slashKey !== null && slashSelection?.key === slashKey ? slashSelection.moved : false;
+	const setSlashActive = useCallback((index: number, moved?: boolean) => {
+		if (slashKey === null) return;
+		setSlashSelection(current => {
+			const nextMoved = moved ?? (current?.key === slashKey ? current.moved : false);
+			if (current?.key === slashKey && current.index === index && current.moved === nextMoved) return current;
+			return { key: slashKey, index, moved: nextMoved };
+		});
+	}, [slashKey]);
 	// Esc closes the slash menu until the text changes again (DESIGN §3.6), by typing or otherwise.
-	const [slashClosed, setSlashClosed] = useState(false);
-	const [draftSeen, setDraftSeen] = useState(draft);
-	if (draftSeen !== draft) {
-		setDraftSeen(draft);
-		setSlashClosed(false);
-		setTagClosed(false);
-		setTagActive(0);
-	}
-	const [slashSeen, setSlashSeen] = useState<SlashContext | null>(null);
-	if (slashSeen !== slash) {
-		setSlashSeen(slash);
-		setSlashActive(0);
-		setSlashMoved(false);
-	}
+	const [slashClosedAt, setSlashClosedAt] = useState<string | null>(null);
+	const slashClosed = slashClosedAt === draftEditKey;
 	const slashId = useId();
 
 	const readOnly = view.readOnly;
@@ -298,8 +390,14 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 		: tspComposerReason(view, t("question.answerBeforeSending"), askWaiting ? view.uiRequest?.reqId : undefined);
 	const btwDraft = !mode && session.btwLine(draft, attachments) !== null;
 	const voiceOn = useApp(state => state.prefs?.voiceInput ?? false);
-	const files = useProjectFiles(projectPath, mention !== null);
-	const matches = useMemo(() => (mention && files ? fuzzyFiles(files, mention.query, 40) : null), [mention, files]);
+	const mentionOpen = mention !== null;
+	const files = useProjectFiles(projectPath, mentionOpen);
+	const deferredMentionQuery = useDeferredValue(mention?.query ?? "");
+	const deferredFiles = useDeferredValue(files);
+	const matches = useMemo(
+		() => (mentionOpen && deferredFiles ? fuzzyFiles(deferredFiles, deferredMentionQuery, 40) : null),
+		[mentionOpen, deferredFiles, deferredMentionQuery],
+	);
 	const slashList = useSlashCommands(projectPath, slash !== null && !mode);
 	const compactActive = slash?.kind === "args" && slash.name === "compact" && !mode && !mention && !slashClosed && !view.readOnly && view.mode === "live";
 	const compactLookup = useCompactModes(
@@ -327,17 +425,15 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	});
 
 	const setDraft = useCallback((text: string) => {
+		cancelPointerMove();
 		historyCursor.current.reset();
 		useComposerDrafts.getState().setDraft(tabId, text);
-	}, [tabId]);
+	}, [tabId, cancelPointerMove]);
 
-	const refreshMention = useCallback((text: string, caret: number) => {
-		const next = mentionAtCaret(text, caret);
-		setMention(current => (current?.start === next?.start && current?.query === next?.query ? current : next));
-		setActiveMatch(0);
-		const nextSlash = slashAtCaret(text, caret);
-		setSlash(current => (JSON.stringify(current) === JSON.stringify(nextSlash) ? current : nextSlash));
-	}, []);
+	const refreshMention = useCallback((text: string, nextCaret: number) => {
+		updateMention(mentionAtCaret(text, nextCaret));
+		updateSlash(slashAtCaret(text, nextCaret));
+	}, [updateMention, updateSlash]);
 
 	/** Replace `[from, to)` of the draft and place the caret after the inserted text. */
 	const replaceRange = useCallback(
@@ -345,17 +441,17 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			const current = composerText(useComposerDrafts.getState(), tabId);
 			const next = current.slice(0, from) + text + current.slice(to);
 			setDraft(next);
-			const caret = from + text.length;
-			setCaret(caret);
+			const nextCaret = from + text.length;
+			updateCaret(nextCaret);
 			requestAnimationFrame(() => {
 				const el = textarea.current;
 				if (!el) return;
 				el.focus();
-				el.setSelectionRange(caret, caret);
-				refreshMention(next, caret);
+				el.setSelectionRange(nextCaret, nextCaret);
+				refreshMention(next, nextCaret);
 			});
 		},
-		[tabId, setDraft, refreshMention],
+		[tabId, setDraft, updateCaret, refreshMention],
 	);
 
 	// Register with the DOM commit so layout navigation cannot focus an exiting copy of this composer.
@@ -384,37 +480,40 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 		if (takePendingFocus(tabId)) textarea.current?.focus();
 	}, [tabId]);
 
-	// Auto-grow 24 → 200px.
+	// Auto-grow 24 -> 200px via an unclipped draft-only sizer (no height="0px" reflow).
 	const fitHeight = useCallback(() => {
 		const el = textarea.current;
-		if (!el) return;
-		el.style.height = "0px";
-		const height = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, el.scrollHeight));
-		el.style.height = `${height}px`;
+		const measure = sizer.current;
+		if (!el || !measure) return;
+		const measured = Math.ceil(measure.getBoundingClientRect().height);
+		const height = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, measured));
+		if (lastHeight.current !== height) {
+			lastHeight.current = height;
+			el.style.height = `${height}px`;
+			if (mirror.current) mirror.current.style.height = `${height}px`;
+		}
 		if (mirror.current) {
-			mirror.current.style.height = `${height}px`;
-			mirror.current.scrollTop = el.scrollTop;
+			const targetScrollTop = height >= MAX_HEIGHT ? el.scrollTop : 0;
+			if (mirror.current.scrollTop !== targetScrollTop) mirror.current.scrollTop = targetScrollTop;
 		}
 	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is the trigger; the height is read from the element.
-	useLayoutEffect(fitHeight, [draft, fitHeight]);
-	// The same text wraps to a different height when the card's width changes (window, side panel, split view,
-	// the mode chip coming or going) or once the text font has loaded, so refit then too.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `draft` and `mode` trigger re-measuring the sizer height.
+	useLayoutEffect(fitHeight, [draft, mode, fitHeight]);
+	// The same text wraps to a different height when the card's width, text scale, or loaded font changes, so refit then too.
 	useEffect(() => {
 		const el = textarea.current;
-		if (!el) return;
-		let width = el.clientWidth;
+		const measure = sizer.current;
+		if (!el || !measure) return;
 		const observer = new ResizeObserver(() => {
-			if (el.clientWidth === width) return;
-			width = el.clientWidth;
 			fitHeight();
 		});
 		observer.observe(el);
+		observer.observe(measure);
 		// Geist and Geist Mono load on first use, after the first fit with a fallback font.
-		document.fonts.addEventListener("loadingdone", fitHeight);
+		document.fonts?.addEventListener("loadingdone", fitHeight);
 		return () => {
 			observer.disconnect();
-			document.fonts.removeEventListener("loadingdone", fitHeight);
+			document.fonts?.removeEventListener("loadingdone", fitHeight);
 		};
 	}, [fitHeight]);
 
@@ -441,9 +540,10 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 		store.setDraft(tabId, "");
 		store.clearAttachments(tabId);
 		store.setMode(tabId, null);
-		setMention(null);
-		setSlash(null);
-		setTagClosed(true);
+		updateMention(null);
+		updateSlash(null);
+		const afterSubmit = useComposerDrafts.getState();
+		setTagClosedAt(`${tabId}:${afterSubmit.draftRevisions[tabId] ?? 0}:${composerText(afterSubmit, tabId)}`);
 		// A slash command without attachments opens the app's own UI when there is one, else omp runs it.
 		const sending =
 			!mode && images.length === 0 && line.startsWith("/")
@@ -471,11 +571,11 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const pickMention = (path: string) => {
 		if (!mention) return;
 		const el = textarea.current;
-		const caret = el ? el.selectionStart : mention.start + mention.query.length + 1;
-		setMention(null);
+		const nextCaret = el ? el.selectionStart : mention.start + mention.query.length + 1;
+		updateMention(null);
 		const isDirectory = /[\\/]$/.test(path);
 		const isQuotedPrefix = /["']/.test(draft[mention.start + 1] ?? "");
-		replaceRange(mention.start, caret, formatFileMention(path, { isDirectory, isQuotedPrefix }) + (isDirectory ? "" : " "));
+		replaceRange(mention.start, nextCaret, formatFileMention(path, { isDirectory, isQuotedPrefix }) + (isDirectory ? "" : " "));
 	};
 
 	const pickTag = (item: ComposerModelItem) => {
@@ -488,8 +588,8 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 
 	const recall = (next: HistoryDraft) => {
 		useComposerDrafts.getState().setPreview(tabId, historyCursor.current.browsing ? next.text : null);
-		setMention(null);
-		setSlash(null);
+		updateMention(null);
+		updateSlash(null);
 		requestAnimationFrame(() => {
 			textarea.current?.setSelectionRange(next.start, next.end);
 		});
@@ -507,7 +607,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				const delta = event.key === "ArrowDown" ? 1 : -1;
-				setTagActive(index => (index + delta + tagItems.length) % tagItems.length);
+				setTagActive((tagActive + delta + tagItems.length) % tagItems.length);
 				return;
 			}
 			const item = tagItems[tagActive];
@@ -517,15 +617,20 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				return;
 			}
 		}
-		if (mention && matches && matches.length > 0) {
+		if (mention) {
+			const matchesStale = files !== null && (mention.query !== deferredMentionQuery || files !== deferredFiles);
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-				event.preventDefault();
-				const delta = event.key === "ArrowDown" ? 1 : -1;
-				setActiveMatch(index => (index + delta + matches.length) % matches.length);
-				return;
+				const list = matchesStale ? fuzzyFiles(files, mention.query, 40) : matches;
+				if (list && list.length > 0) {
+					event.preventDefault();
+					const delta = event.key === "ArrowDown" ? 1 : -1;
+					setActiveMatch((activeMatch + delta + list.length) % list.length);
+					return;
+				}
 			}
 			if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-				const match = matches[activeMatch];
+				const list = matchesStale ? fuzzyFiles(files, mention.query, 40) : matches;
+				const match = list && list.length > 0 ? list[matchesStale ? 0 : Math.min(activeMatch, list.length - 1)] : undefined;
 				if (match) {
 					event.preventDefault();
 					pickMention(match.path);
@@ -538,8 +643,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				const delta = event.key === "ArrowDown" ? 1 : -1;
-				setSlashActive(index => (index + delta + slashItems.length) % slashItems.length);
-				setSlashMoved(true);
+				setSlashActive((slashActive + delta + slashItems.length) % slashItems.length, true);
 				return;
 			}
 			const item = slashItems[slashActive];
@@ -566,7 +670,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				})) return;
 				const text = accepted.text;
 				setDraft(text);
-				setCaret(text.length);
+				updateCaret(text.length);
 				requestAnimationFrame(() => textarea.current?.setSelectionRange(text.length, text.length));
 				if (accepted.capture) await acknowledgePrediction(accepted.capture.id);
 			}).catch((error: unknown) => toast({ tone: "err", message: t("prediction.failed"), description: String(error) }))
@@ -591,19 +695,19 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			if (tagOpen) {
 				event.preventDefault();
 				event.stopPropagation();
-				setTagClosed(true);
+				setTagClosedAt(draftEditKey);
 			} else if (keywordTip) {
 				event.preventDefault();
 				event.stopPropagation();
-				setHoverKeyword(null);
+				clearHoverKeyword();
 			} else if (mention) {
 				event.preventDefault();
 				event.stopPropagation();
-				setMention(null);
+				updateMention(null);
 			} else if (slashOpen || compactLookup.pending) {
 				event.preventDefault();
 				event.stopPropagation();
-				setSlashClosed(true);
+				setSlashClosedAt(draftEditKey);
 			} else if (historyCursor.current.browsing) {
 				event.preventDefault();
 				event.stopPropagation();
@@ -789,9 +893,9 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 					{tagOpen ? (
 						<ModelTagMenu id={tagId} items={assist.items} active={tagActive} onActive={setTagActive} onPick={pickTag} />
 					) : mention ? (
-						<MentionPicker id={pickerId} matches={matches} active={activeMatch} onActive={setActiveMatch} onPick={pickMention} />
+						<MentionPicker id={pickerId} matches={matches} active={matches && matches.length > 0 ? Math.min(activeMatch, matches.length - 1) : 0} onActive={setActiveMatch} onPick={pickMention} />
 					) : (
-						slashOpen && <SlashMenu id={slashId} options={slashMenu} active={slashActive} onActive={setSlashActive} onPick={pickSlash} />
+						slashOpen && <SlashMenu id={slashId} options={slashMenu} active={slashActive} onActive={index => setSlashActive(index)} onPick={pickSlash} />
 					)}
 					<div className="flex min-w-0 items-start gap-2 px-1 pt-1">
 						<AnimatePresence initial={false}>
@@ -820,7 +924,16 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 								</motion.span>
 							)}
 						</AnimatePresence>
-						<div className="grid min-w-0 flex-1">
+						<div className="relative grid min-w-0 flex-1">
+							<div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+								<div
+									ref={sizer}
+									data-composer-sizer
+									className={cn(boxTextLayout, "h-auto overflow-y-auto", mode && "font-mono text-code")}
+								>
+									{draft ? (draft.endsWith("\n") ? `${draft}\u200b` : draft) : "\u200b"}
+								</div>
+							</div>
 							<div
 								ref={mirror}
 								aria-hidden
@@ -852,34 +965,52 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 									tagOpen && assist.items?.length
 										? `${tagId}-${tagActive}`
 										: mention && matches?.length
-										? `${pickerId}-${activeMatch}`
-										: slashOpen && slashMenu?.items.length
-											? `${slashId}-${slashActive}`
-											: undefined
+											? `${pickerId}-${Math.min(activeMatch, matches.length - 1)}`
+											: slashOpen && slashMenu?.items.length
+												? `${slashId}-${slashActive}`
+												: undefined
 								}
 								onChange={event => {
 									setDraft(event.target.value);
-									setCaret(event.target.selectionStart === event.target.selectionEnd ? event.target.selectionStart : -1);
+									updateCaret(event.target.selectionStart === event.target.selectionEnd ? event.target.selectionStart : -1);
 									refreshMention(event.target.value, event.target.selectionStart);
 								}}
 								onSelect={event => {
-									setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
+									updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
 									if (!historyCursor.current.browsing) refreshMention(event.currentTarget.value, event.currentTarget.selectionStart);
 								}}
 								onFocus={event => {
 									setFocused(true);
-									setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
+									updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
 								}}
 								onBlur={() => {
 									setFocused(false);
-									setMention(null);
-									setSlash(null);
-									setHoverKeyword(null);
+									updateMention(null);
+									updateSlash(null);
+									clearHoverKeyword();
 								}}
-								onPointerMove={event => setHoverKeyword(keywordAtPoint(mirror.current, assist.keywords, event.clientX, event.clientY))}
-								onPointerLeave={() => setHoverKeyword(null)}
+								onPointerMove={event => {
+									if (assistKeywordsRef.current.length === 0) {
+										clearHoverKeyword();
+										return;
+									}
+									pointerCoords.current = { x: event.clientX, y: event.clientY };
+									if (pointerMoveRaf.current !== null) return;
+									pointerMoveRaf.current = requestAnimationFrame(() => {
+										pointerMoveRaf.current = null;
+										const coords = pointerCoords.current;
+										pointerCoords.current = null;
+										if (!coords) return;
+										const keywords = assistKeywordsRef.current;
+										const hit = keywords.length > 0 ? keywordAtPoint(mirror.current, keywords, coords.x, coords.y) : null;
+										if (sameKeyword(hoverKeywordRef.current, hit)) return;
+										hoverKeywordRef.current = hit;
+										setHoverKeywordState(hit ? { key: draftEditKeyRef.current, keyword: hit } : null);
+									});
+								}}
+								onPointerLeave={clearHoverKeyword}
 								onScroll={event => {
-									setHoverKeyword(null);
+									clearHoverKeyword();
 									if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
 								}}
 								onKeyDown={onKeyDown}
