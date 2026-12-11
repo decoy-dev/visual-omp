@@ -39,18 +39,55 @@ export function liveOnlyEntries(view: SessionView): readonly SessionEntry[] | nu
 	return guest?.phase === "live" ? guest.entries : null;
 }
 
-export function canHandoffToNewChat(session: SessionController, view = session.getSnapshot()): HandoffEligibility {
-	if (view.readOnly) return { ok: false, reasonKey: "readOnly" };
-	if (activeLiveHandoffs.has(session.tabId)) return { ok: false, reasonKey: "alreadyRunning" };
-	if (view.working || view.mode === "starting" || view.host?.phase === "restarting") return { ok: false, reasonKey: "busy" };
-	const file = view.host?.sessionFile ?? session.sessionFile;
-	const isLiveHost = Boolean(view.host && view.host.phase !== "exited" && view.mode === "live");
-	if (isLiveHost) {
-		const live = liveOnlyEntries(view);
-		if (!live) return { ok: false, reasonKey: "busy" };
-		if (!file || live.length === 0) return { ok: false, reasonKey: "empty" };
+export interface HandoffViewInputs {
+	readOnly: boolean;
+	busy: boolean;
+	hasSessionFile: boolean;
+	isLiveHost: boolean;
+	liveReady: boolean;
+	hasLiveEntries: boolean;
+	hasChatEntries: boolean;
+}
+
+export function handoffViewInputs(session: SessionController, view: SessionView): HandoffViewInputs {
+	const readOnly = view.readOnly;
+	const busy = view.working || view.mode === "starting" || view.host?.phase === "restarting";
+	if (readOnly || busy) {
+		return {
+			readOnly,
+			busy,
+			hasSessionFile: false,
+			isLiveHost: false,
+			liveReady: false,
+			hasLiveEntries: false,
+			hasChatEntries: false,
+		};
+	}
+	const live = liveOnlyEntries(view);
+	return {
+		readOnly,
+		busy,
+		hasSessionFile: Boolean(view.host?.sessionFile ?? session.sessionFile),
+		isLiveHost: Boolean(view.host && view.host.phase !== "exited" && view.mode === "live"),
+		liveReady: live !== null,
+		hasLiveEntries: (live?.length ?? 0) > 0,
+		hasChatEntries: chatEntries(view).length > 0,
+	};
+}
+
+export function evaluateHandoffEligibility(inputs: HandoffViewInputs, running: boolean): HandoffEligibility {
+	if (inputs.readOnly) return { ok: false, reasonKey: "readOnly" };
+	if (running) return { ok: false, reasonKey: "alreadyRunning" };
+	if (inputs.busy) return { ok: false, reasonKey: "busy" };
+	if (inputs.isLiveHost) {
+		if (!inputs.liveReady) return { ok: false, reasonKey: "busy" };
+		if (!inputs.hasSessionFile || !inputs.hasLiveEntries) return { ok: false, reasonKey: "empty" };
 		return { ok: true };
 	}
-	if (!file || chatEntries(view).length === 0) return { ok: false, reasonKey: "empty" };
+	if (!inputs.hasSessionFile || !inputs.hasChatEntries) return { ok: false, reasonKey: "empty" };
 	return { ok: true };
+}
+
+export function canHandoffToNewChat(session: SessionController, view = session.getSnapshot()): HandoffEligibility {
+	return evaluateHandoffEligibility(handoffViewInputs(session, view), activeLiveHandoffs.has(session.tabId));
 }

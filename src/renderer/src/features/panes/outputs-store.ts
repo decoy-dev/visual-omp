@@ -103,7 +103,25 @@ export function selectChatOutputs(view: SessionView | null): ChatOutputsInput | 
 	};
 }
 
+interface ProjectedBranch {
+	leaf: string | null;
+	saved: SavedParents | undefined;
+	entries: readonly SessionEntry[];
+}
+
+const projectedBranches = new WeakMap<readonly SessionEntry[], ProjectedBranch>();
 const relevantOutputCache = new WeakMap<readonly SessionEntry[], readonly SessionEntry[]>();
+
+function projectedEntries(input: ChatOutputsInput): readonly SessionEntry[] | null {
+	if (!input.live) return input.history?.entries ?? null;
+	const leaf = input.displayLeaf;
+	const saved = savedParents(input.history);
+	const cached = projectedBranches.get(input.live);
+	if (cached && cached.leaf === leaf && cached.saved === saved) return cached.entries;
+	const entries = activeBranch(input.live, leaf, saved);
+	projectedBranches.set(input.live, { leaf, saved, entries });
+	return entries;
+}
 
 function isOutputRelevantEntry(entry: SessionEntry): boolean {
 	if (entry.type === "custom") return entry.customType === "session_exit" || entry.customType === "tool_execution_start";
@@ -140,8 +158,8 @@ export function sameChatOutputsInput(a: ChatOutputsInput | null, b: ChatOutputsI
 	const prevSource = a.live ?? a.history?.entries ?? null;
 	const nextSource = b.live ?? b.history?.entries ?? null;
 	if (prevSource === nextSource) return true;
-	const prevRel = relevantOutputEntries(prevSource);
-	const nextRel = relevantOutputEntries(nextSource);
+	const prevRel = relevantOutputEntries(projectedEntries(a));
+	const nextRel = relevantOutputEntries(projectedEntries(b));
 	if (!prevRel || !nextRel || prevRel.length !== nextRel.length) return false;
 	for (let i = 0; i < prevRel.length; i++) if (prevRel[i] !== nextRel[i]) return false;
 	return true;
@@ -166,14 +184,14 @@ export function useChatOutputs(session: SessionController | null, viewOrInput: S
 	const cwd = input?.history?.header?.cwd ?? session?.projectPath ?? null;
 	const scope = JSON.stringify([session?.tabId ?? null, input?.hostId ?? null, input?.generation ?? null, input?.sessionId ?? session?.sessionFile ?? null]);
 	const branch = useMemo(() => {
-		if (!source) return null;
+		if (!source || !input) return null;
 		const cached = branches.get(source);
 		if (cached && cached.scope === scope && cached.leaf === leaf && cached.saved === saved && cached.cwd === cwd && cached.home === home) return cached;
-		const entries = live ? activeBranch(source, leaf, saved) : source;
+		const entries = projectedEntries(input) ?? [];
 		const next: Branch = { scope, leaf, saved, cwd, home, entries, candidates: madeCandidates(entries, { cwd, home, platform: window.vomp.platform }) };
 		branches.set(source, next);
 		return next;
-	}, [source, live, leaf, saved, cwd, home, scope]);
+	}, [input, source, leaf, saved, cwd, home, scope]);
 	const made = useMade();
 	// Read during render: the pane counts its mount before this hook runs, so its first scan already uses it.
 	const generation = paneMounts;

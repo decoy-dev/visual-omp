@@ -2,7 +2,7 @@ import type { TspHostSnapshot } from "@shared/tsp-host";
 import { type ActivityHost, type ActivityRun, activityRun, type OmpActivity, ompActivity } from "@shared/tsp/activity";
 import { useCallback, useMemo } from "react";
 import { useSessionSelection } from "../../shell/hooks";
-import type { SessionController } from "../session";
+import type { SessionController, SessionView } from "../session";
 import { useVisualSelection } from "../visualSnapshot";
 import { tspHost } from "./hosts";
 
@@ -25,6 +25,12 @@ function hostScope(session: SessionController): ActivityHost | null {
 	return host?.transport === "tsp" ? { hostId: host.hostId, generation: host.generation, tspEpoch: host.tspEpoch } : null;
 }
 
+function selectActivityScope(view: SessionView | null): string | null {
+	return view?.mode === "live" && !view.readOnly && view.host?.transport === "tsp"
+		? JSON.stringify([view.host.hostId, view.host.generation, view.host.tspEpoch ?? null])
+		: null;
+}
+
 /**
  * omp's progress for its own work outside a model turn, such as /handoff writing its document or /compact
  * summarizing, read from the current TSP documents of this host process and protocol epoch
@@ -32,8 +38,7 @@ function hostScope(session: SessionController): ActivityHost | null {
  * chats show it in omp's terminal screen instead, and a model turn uses the collab working state.
  */
 export function useOmpActivity(session: SessionController): ShownActivity | null {
-	const scope = useSessionSelection(session, view => view?.mode === "live" && !view.readOnly && view.host?.transport === "tsp"
-		? JSON.stringify([view.host.hostId, view.host.generation, view.host.tspEpoch ?? null]) : null);
+	const scope = useSessionSelection(session, selectActivityScope);
 	const host = useMemo((): ActivityHost | null => {
 		if (!scope) return null;
 		const [hostId, generation, tspEpoch] = JSON.parse(scope) as [string, number, number | null];

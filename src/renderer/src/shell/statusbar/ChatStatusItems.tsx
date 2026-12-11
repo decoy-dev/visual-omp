@@ -21,13 +21,16 @@ function StatusText({ label, children }: { label: string; children: ReactNode })
 	return <Tooltip content={label}><span tabIndex={0} aria-label={label} className="flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-1.5 tabular-nums">{children}</span></Tooltip>;
 }
 
-const selectContextPercent = (view: SessionView | null) => view?.guest?.state?.contextUsage?.percent ?? null;
+function selectContextPercent(view: SessionView | null): number | null {
+	const percent = view?.guest?.state?.contextUsage?.percent;
+	return percent !== null && percent !== undefined && Number.isFinite(percent) ? Math.round(percent) : null;
+}
 
 export function ContextStatusItem({ session }: PaneProps) {
 	const { t } = useDeferredTranslation("settings");
 	const percent = useSessionSelection(session, selectContextPercent);
-	if (percent === null || !Number.isFinite(percent)) return null;
-	const label = t("status.context", { percent: Math.round(percent) });
+	if (percent === null) return null;
+	const label = t("status.context", { percent });
 	return <StatusText label={label}>{label}</StatusText>;
 }
 
@@ -91,10 +94,14 @@ export function HelpersStatusItem({ session }: PaneProps) {
 	return <StatusText label={label}><UsersThree aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
 }
 
-const selectCacheHost = (view: SessionView | null) => (view?.host?.transport === "tsp" && view.mode === "live" ? view.host : null);
+function selectCacheHost(view: SessionView | null) {
+	return view?.host?.transport === "tsp" && view.mode === "live"
+		? { hostId: view.host.hostId, generation: view.host.generation, tspEpoch: view.host.tspEpoch }
+		: null;
+}
 
 export function CacheStatusItem({ session }: PaneProps) {
-	const host = useSessionSelection(session, selectCacheHost);
+	const host = useSessionSelection(session, selectCacheHost, shallow);
 	const { snapshot } = useTsp(host?.hostId ?? null);
 	return <PromptCacheStatus fact={promptCacheFact(snapshot, host)} />;
 }

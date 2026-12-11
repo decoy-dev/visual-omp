@@ -441,7 +441,7 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 						>
 							{(() => {
 								let queueLayoutKey = "";
-								for (const item of rows) queueLayoutKey += `${item.id}\0`;
+								for (const item of rows) queueLayoutKey += `${item.id}\0${item.error ? "1" : "0"}\0${editing?.id === item.id ? "1" : "0"}\0`;
 								return rows.map((item, index) => (
 									// Motion owns the li (enter, leave, reorder); the inner div keeps native drag and drop.
 									<motion.li

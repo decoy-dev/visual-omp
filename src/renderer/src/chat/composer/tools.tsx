@@ -10,7 +10,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { prefetchCompactionSettings } from "../../features/compaction/settingsCache";
-import { canHandoffToNewChat, isLiveHandoffRunning, subscribeLiveHandoffs } from "../../features/session-tools/handoffState";
+import { evaluateHandoffEligibility, handoffViewInputs, isLiveHandoffRunning, subscribeLiveHandoffs } from "../../features/session-tools/handoffState";
 import { isResumeDeclined } from "../../registry/guards";
 import { lazyView } from "../../registry/lazy";
 import { type ChatSlotProps, chatSlots } from "../../registry/slots";
@@ -34,15 +34,12 @@ function ContextTool({ session }: ChatSlotProps) {
 	const handoffRunning = useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
 	const selectContext = useCallback((view: SessionView) => {
 		const usage = view.guest?.state?.contextUsage;
-		const handoff = canHandoffToNewChat(session, view);
 		return {
 			percent: usage?.percent ?? null,
 			tokens: usage?.tokens ?? null,
 			contextWindow: usage?.contextWindow ?? null,
-			readOnly: view.readOnly,
 			working: view.working,
-			handoffOk: handoff.ok,
-			handoffReason: handoff.reasonKey ?? null,
+			...handoffViewInputs(session, view),
 		};
 	}, [session]);
 	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectContext, shallow);
@@ -51,8 +48,9 @@ function ContextTool({ session }: ChatSlotProps) {
 	if (state.percent === null) return null;
 	const percent = Math.round(state.percent);
 	const zone = contextZone(state.percent);
-	const handoffDisabled = !state.handoffOk || handoffRunning;
-	const reason = handoffRunning ? "alreadyRunning" : state.handoffReason;
+	const handoff = evaluateHandoffEligibility(state, handoffRunning);
+	const handoffDisabled = !handoff.ok;
+	const reason = handoff.reasonKey ?? null;
 	const handoffTip = reason === "readOnly"
 		? t("context.handoffNewReadOnly")
 		: reason === "alreadyRunning"

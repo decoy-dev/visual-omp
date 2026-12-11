@@ -2,8 +2,9 @@
  * Deleting a saved chat: the confirmation the sidebar's "Delete chat" and a typed `/delete` share. The
  * chat's tab closes first (its omp stops), then main moves the session file to the system trash.
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { shallow } from "zustand/shallow";
 import { type SheetProps, sheets } from "../registry/slots";
 import { controllerFor, useApp } from "../state/app";
 import type { SessionView } from "../state/session";
@@ -67,21 +68,22 @@ export function TrashChatDialog({ open, onOpenChange, title, target }: TrashChat
 	);
 }
 
-const selectChatTitle = (view: SessionView | null) => chatTitle(view, null);
-
 /** `openSheet("chat-trash", { tabId })`: the confirmation for an open chat with a saved session file. */
 function TrashChatSheet({ props, close }: SheetProps<{ tabId: string }>): ReactNode {
 	const { t } = useTranslation("shell");
 	const controller = controllerFor(props.tabId);
-	const liveTitle = useSessionSelection(controller, selectChatTitle);
 	const tabTitle = useApp(state => state.tabs.find(tab => tab.id === props.tabId)?.title ?? null);
-	const file = controller?.sessionFile ?? null;
+	const selectTrashTarget = useCallback((view: SessionView | null) => ({
+		title: chatTitle(view, tabTitle),
+		sessionFile: view ? (controller?.sessionFile ?? null) : null,
+	}), [controller, tabTitle]);
+	const { title, sessionFile: file } = useSessionSelection(controller, selectTrashTarget, shallow);
 	if (!controller || !file) return null;
 	return (
 		<TrashChatDialog
 			open
 			onOpenChange={open => !open && close()}
-			title={liveTitle || tabTitle || t("chat.newTitle")}
+			title={title || t("chat.newTitle")}
 			target={{ file, cwd: controller.projectPath, tabId: props.tabId }}
 		/>
 	);

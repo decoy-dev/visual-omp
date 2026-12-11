@@ -111,3 +111,101 @@ it("disables Continue in new chat while the live guest is still syncing", async 
 		await act(async () => root.unmount()); container.remove();
 	}
 });
+
+it("re-enables Continue in new chat immediately after handoff ends even when a SessionView update arrived mid-handoff", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const listeners = new Set<() => void>();
+	let currentView = {
+		working: false,
+		readOnly: false,
+		mode: "live",
+		host: { phase: "live", sessionFile: "/sessions/chat.jsonl" },
+		guest: {
+			phase: "live",
+			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hi", timestamp: 1 } }],
+			state: { contextUsage: { percent: 75, tokens: 7500, contextWindow: 10000 } },
+		},
+	} as unknown as SessionView;
+	const emit = (next: SessionView) => {
+		currentView = next;
+		for (const listener of [...listeners]) listener();
+	};
+	const session = {
+		tabId: "tab-mid-handoff",
+		projectPath: "/project",
+		sessionFile: "/sessions/chat.jsonl",
+		subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		getSnapshot: () => currentView,
+		send: vi.fn(),
+		command: vi.fn(),
+	} as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")!.component;
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 75%"]')!;
+		await act(async () => trigger.click());
+		const findHandoffButton = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
+		expect(findHandoffButton()?.disabled).toBe(false);
+
+		await act(async () => setLiveHandoffActive("tab-mid-handoff", true));
+		expect(findHandoffButton()?.disabled).toBe(true);
+		expect(findHandoffButton()?.title).toContain("already in progress");
+
+		// Emit a fresh SessionView while handoff is active (simulating a state frame or stream tick).
+		await act(async () => emit({ ...currentView, guest: { ...currentView.guest!, state: { contextUsage: { percent: 76, tokens: 7600, contextWindow: 10000 } } } } as unknown as SessionView));
+		expect(findHandoffButton()?.disabled).toBe(true);
+
+		// End the live handoff without emitting any further SessionView snapshot.
+		await act(async () => setLiveHandoffActive("tab-mid-handoff", false));
+		expect(findHandoffButton()?.disabled).toBe(false);
+		expect(findHandoffButton()?.title).not.toContain("already in progress");
+	} finally {
+		setLiveHandoffActive("tab-mid-handoff", false);
+		await act(async () => root.unmount()); container.remove();
+	}
+});
+
+it("preserves readOnly precedence over alreadyRunning in ContextTool", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const view = {
+		working: false,
+		readOnly: true,
+		mode: "live",
+		host: { phase: "live", sessionFile: "/sessions/chat.jsonl" },
+		guest: {
+			phase: "live",
+			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Hi", timestamp: 1 } }],
+			state: { contextUsage: { percent: 60, tokens: 6000, contextWindow: 10000 } },
+		},
+	} as unknown as SessionView;
+	const session = {
+		tabId: "tab-readonly-handoff",
+		projectPath: "/project",
+		sessionFile: "/sessions/chat.jsonl",
+		subscribe: () => () => {},
+		getSnapshot: () => view,
+		send: vi.fn(),
+		command: vi.fn(),
+	} as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")!.component;
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 60%"]')!;
+		await act(async () => trigger.click());
+		const findHandoffButton = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Continue in new chat");
+		expect(findHandoffButton()?.disabled).toBe(true);
+		const readOnlyTitle = findHandoffButton()?.title;
+		expect(readOnlyTitle).toContain("read-only");
+
+		await act(async () => setLiveHandoffActive("tab-readonly-handoff", true));
+		expect(findHandoffButton()?.disabled).toBe(true);
+		expect(findHandoffButton()?.title).toBe(readOnlyTitle);
+	} finally {
+		await act(async () => root.unmount()); container.remove();
+		setLiveHandoffActive("tab-readonly-handoff", false);
+	}
+});

@@ -1,7 +1,6 @@
 import type { TFunction } from "i18next";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { shallow } from "zustand/shallow";
 import type { PaneProps } from "@/registry/slots";
 import { useNow, useSessionSelection } from "@/shell/hooks";
 import { openUsage } from "@/state/navigation";
@@ -10,7 +9,7 @@ import { cn, Tooltip } from "@/ui";
 import { focusRing } from "@/ui/styles";
 import { formatAge, formatDuration } from "../format";
 import { refreshUsageLimits, useUsageLimits } from "./limitsStore";
-import { chatModel, modelsInUse, planUsage, type ProviderUsage, providerName, rememberModels, type SeenModels, type WindowUsage, withSeenProviders } from "./planUsage";
+import { chatModel, type ModelRef, modelsInUse, planUsage, type ProviderUsage, providerName, rememberModels, type SeenModels, type WindowUsage, withSeenProviders } from "./planUsage";
 
 /**
  * Every model the status bar has shown since this renderer loaded, across all chats. It lives only in
@@ -142,12 +141,25 @@ function PlanTooltip({ usage, now }: { usage: ProviderUsage[]; now: number }) {
 	);
 }
 
-function selectPlanUsageSources(view: SessionView | null) {
-	return {
-		live: view?.guest?.state?.model,
-		saved: view?.history?.entries,
-		progress: view?.guest?.progress,
-	};
+const NO_MODELS: readonly ModelRef[] = [];
+const NO_SUBAGENTS: readonly { status: string; resolvedModel?: string }[] = [];
+
+function selectModelsInUse(view: SessionView | null): readonly ModelRef[] {
+	if (!view) return NO_MODELS;
+	const live = view.guest?.state?.model;
+	const main = chatModel(live, live ? [] : (view.history?.entries ?? []));
+	const progress = view.guest?.progress;
+	const models = modelsInUse(main, progress && progress.size > 0 ? [...progress.values()].map(payload => payload.progress) : NO_SUBAGENTS);
+	return models.length > 0 ? models : NO_MODELS;
+}
+
+function sameModels(a: readonly ModelRef[], b: readonly ModelRef[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.provider !== b[i]!.provider || a[i]!.modelId !== b[i]!.modelId) return false;
+	}
+	return true;
 }
 
 /**
@@ -158,11 +170,7 @@ function selectPlanUsageSources(view: SessionView | null) {
  */
 export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("extensions");
-	const { live, saved, progress } = useSessionSelection(session, selectPlanUsageSources, shallow);
-	const inUse = useMemo(
-		() => modelsInUse(chatModel(live, saved ?? []), progress ? [...progress.values()].map(payload => payload.progress) : []),
-		[live, saved, progress],
-	);
+	const inUse = useSessionSelection(session, selectModelsInUse, sameModels);
 	useEffect(() => {
 		const next = rememberModels(seenModels, inUse);
 		if (next === seenModels) return;

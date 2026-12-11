@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import type { PaneMadeFile } from "@shared/contracts/panes";
 import type { SessionController, SessionView } from "../../state/session";
-import { useChatOutputs, type Derived } from "./outputs-store";
+import { sameChatOutputsInput, selectChatOutputs, useChatOutputs, type Derived } from "./outputs-store";
 
 vi.mock("../projects/folders/homeDir", () => ({ useHomeDir: () => "/home/me" }));
 const requests: { queries: unknown; resolve: (value: PaneMadeFile[][]) => void }[] = [];
@@ -60,4 +60,111 @@ it.each(["generation", "candidate"])("ignores a late scan after its %s identity 
 	expect(requests).toHaveLength(2);
 	requests[1]!.resolve([[file("/new/current.mp4")]]); await flush();
 	expect(snapshots.get(id)?.made["same-id"]?.[0]?.path).toBe("/new/current.mp4");
+});
+
+function liveView(entries: readonly SessionEntry[], displayLeaf: string | null = null): SessionView {
+	return {
+		mode: "live",
+		displayLeaf,
+		guest: { phase: "live", entries },
+		carryover: null,
+		host: { hostId: "host-branch", generation: 1, sessionId: "room-branch" },
+		history: null,
+	} as unknown as SessionView;
+}
+
+function makeBranchFixture(): { u1: SessionEntry; writeCall: SessionEntry; writeResult: SessionEntry } {
+	const u1: SessionEntry = {
+		id: "u1",
+		parentId: null,
+		timestamp: "2026-12-01T10:00:00Z",
+		type: "message",
+		message: { role: "user", content: "Create demo", timestamp: 1000 },
+	};
+	const writeCall: SessionEntry = {
+		id: "a1",
+		parentId: "u1",
+		timestamp: "2026-12-01T10:00:01Z",
+		type: "message",
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "write-1", name: "write", arguments: { path: "/repo/demo.html", content: "<p>hi</p>" } }],
+			model: "fixture",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
+			stopReason: "toolUse",
+			timestamp: 1001,
+		},
+	};
+	const writeResult: SessionEntry = {
+		id: "tr1",
+		parentId: "a1",
+		timestamp: "2026-12-01T10:00:02Z",
+		type: "message",
+		message: {
+			role: "toolResult",
+			toolCallId: "write-1",
+			toolName: "write",
+			content: [{ type: "text", text: "Wrote /repo/demo.html" }],
+			isError: false,
+			timestamp: 1002,
+		},
+	};
+	return { u1, writeCall, writeResult };
+}
+
+it("invalidates sameChatOutputsInput and clears abandoned outputs when branching to a plain-text entry with displayLeaf === null", async () => {
+	const { u1, writeCall, writeResult } = makeBranchFixture();
+	const beforeEntries: SessionEntry[] = [u1, writeCall, writeResult];
+	const branchedPlainText: SessionEntry = {
+		id: "u2-branch",
+		parentId: "u1",
+		timestamp: "2026-12-01T10:00:03Z",
+		type: "message",
+		message: { role: "user", content: "Different branch, plain text", timestamp: 1003 },
+	};
+	const afterEntries: SessionEntry[] = [...beforeEntries, branchedPlainText];
+
+	const beforeInput = selectChatOutputs(liveView(beforeEntries, null));
+	const afterInput = selectChatOutputs(liveView(afterEntries, null));
+	expect(sameChatOutputsInput(beforeInput, afterInput)).toBe(false);
+
+	const session = { tabId: `branch-${sequence}`, projectPath: "/repo", sessionFile: "/repo/chat.jsonl" } as SessionController;
+	await act(async () => root.render(createElement(Probe, { session, view: liveView(beforeEntries, null) })));
+	await flush();
+	expect(snapshots.get(session.tabId)?.outputs.map(output => output.path)).toEqual(["/repo/demo.html"]);
+
+	await act(async () => root.render(createElement(Probe, { session, view: liveView(afterEntries, null) })));
+	await flush();
+	expect(snapshots.get(session.tabId)?.outputs).toEqual([]);
+});
+
+it("invalidates sameChatOutputsInput when an off-branch entry carries activeLeafId with displayLeaf === null", () => {
+	const { u1, writeCall, writeResult } = makeBranchFixture();
+	const beforeEntries: SessionEntry[] = [u1, writeCall, writeResult];
+	const offBranch = {
+		id: "meta-1",
+		parentId: "tr1",
+		activeLeafId: "u1",
+		timestamp: "2026-12-01T10:00:03Z",
+		type: "custom",
+		customType: "bookmark",
+	} as unknown as SessionEntry;
+	const afterEntries: SessionEntry[] = [...beforeEntries, offBranch];
+
+	expect(sameChatOutputsInput(selectChatOutputs(liveView(beforeEntries, null)), selectChatOutputs(liveView(afterEntries, null)))).toBe(false);
+});
+
+it("keeps sameChatOutputsInput equal across same-branch plain-text appends", () => {
+	const { u1, writeCall, writeResult } = makeBranchFixture();
+	const beforeEntries: SessionEntry[] = [u1, writeCall, writeResult];
+	const sameBranchPlainText: SessionEntry = {
+		id: "u2-same",
+		parentId: "tr1",
+		timestamp: "2026-12-01T10:00:03Z",
+		type: "message",
+		message: { role: "user", content: "Follow-up question", timestamp: 1003 },
+	};
+	const afterEntries: SessionEntry[] = [...beforeEntries, sameBranchPlainText];
+
+	expect(sameChatOutputsInput(selectChatOutputs(liveView(beforeEntries, null)), selectChatOutputs(liveView(afterEntries, null)))).toBe(true);
 });

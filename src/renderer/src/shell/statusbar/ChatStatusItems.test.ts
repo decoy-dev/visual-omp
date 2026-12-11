@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ComponentType } from "react";
+import { act, createElement, Profiler, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n";
@@ -80,4 +80,53 @@ it("shows omp's cache prediction and removes it immediately when facts become un
 	await render(CacheStatusItem); expect(element.textContent).toBe("");
 	view = { ...view, host: { ...view.host!, transport: undefined } } as SessionView;
 	await render(CacheStatusItem); expect(element.textContent).toBe("");
+});
+
+it("ignores sub-percent float jitter in ContextStatusItem and unrelated HostState updates in CacheStatusItem", async () => {
+	const listeners = new Set<() => void>();
+	let currentView = {
+		...view,
+		host: { hostId: "host", generation: 1, tspEpoch: 1, transport: "tsp", notices: [] },
+		guest: { ...view.guest!, state: { ...view.guest!.state!, contextUsage: { percent: 62.6 } } },
+	} as unknown as SessionView;
+	const emit = (next: SessionView) => {
+		currentView = next;
+		for (const listener of [...listeners]) listener();
+	};
+	const reactiveSession = {
+		projectPath: "/fixture",
+		subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		getSnapshot: () => currentView,
+	} as unknown as SessionController;
+
+	let contextCommits = 0;
+	let cacheCommits = 0;
+
+	await act(async () => root.render(createElement(
+		TooltipProvider,
+		null,
+		createElement(Profiler, { id: "ContextStatusItem", onRender: () => { contextCommits++; } }, createElement(ContextStatusItem, { session: reactiveSession, projectPath: "/fixture" })),
+		createElement(Profiler, { id: "CacheStatusItem", onRender: () => { cacheCommits++; } }, createElement(CacheStatusItem, { session: reactiveSession, projectPath: "/fixture" })),
+	)));
+	const initialContext = contextCommits;
+	const initialCache = cacheCommits;
+
+	// Sub-percent float jitter (62.6 -> 62.9, both round to 63%) and unrelated host fields (notices) must cause 0 re-renders.
+	await act(async () => emit({
+		...currentView,
+		host: { ...currentView.host!, notices: [{ id: 1, level: "info", message: "ping", at: 1 }] },
+		guest: { ...currentView.guest!, state: { ...currentView.guest!.state!, contextUsage: { percent: 62.9 } } },
+	} as unknown as SessionView));
+	expect(contextCommits).toBe(initialContext);
+	expect(cacheCommits).toBe(initialCache);
+
+	// Crossing an integer percentage boundary (62.9 -> 64.1) and changing tspEpoch must re-render immediately.
+	await act(async () => emit({
+		...currentView,
+		host: { ...currentView.host!, tspEpoch: 2 },
+		guest: { ...currentView.guest!, state: { ...currentView.guest!.state!, contextUsage: { percent: 64.1 } } },
+	} as unknown as SessionView));
+	expect(contextCommits).toBe(initialContext + 1);
+	expect(cacheCommits).toBe(initialCache + 1);
+	expect(element.textContent).toContain("Context 64%");
 });

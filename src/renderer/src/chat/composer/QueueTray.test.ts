@@ -14,7 +14,7 @@ vi.mock("motion/react", async importOriginal => {
 	const actual = await importOriginal<typeof MotionModule>();
 	// The hoisted factory runs before static React imports initialize.
 	const { createElement } = await import("react");
-	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutDependency, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
+	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutDependency, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, layoutDependency === undefined ? props : { ...props, "data-layout-dep": String(layoutDependency) }, children);
 	return { ...actual, AnimatePresence: ({ children }: PropsWithChildren) => children, motion: { ...actual.motion, div: tag("div"), li: tag("li") }, useReducedMotionConfig: () => true };
 });
 vi.mock("../../ui", async importOriginal => {
@@ -166,5 +166,46 @@ it("shows three Send now messages until you ask for the rest, as the queue does"
 		await act(async () => toggle.click());
 		expect(shown()).toEqual(["Steer 1", "Steer 2", "Steer 3", "Steer 4", "Steer 5"]);
 		expect(toggle.textContent).toBe("Show fewer messages");
+	} finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+it("updates queue layoutDependency when item error or inline editing toggles without churning on typed edit text", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	const session = { editQueued: vi.fn() } as unknown as SessionController;
+	try {
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(QueueTray, {
+			session,
+			queue: [{ id: "q1", text: "First queued", images: [] }, { id: "q2", text: "Second queued", images: [] }],
+			questionId: null,
+			strandedImages: false,
+		}))));
+		const dep = () => container.querySelector("li")?.getAttribute("data-layout-dep") ?? "";
+		const initialDep = dep();
+		expect(initialDep).toContain("q1");
+
+		// Adding an error changes layoutDependency so siblings animate cleanly.
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(QueueTray, {
+			session,
+			queue: [{ id: "q1", text: "First queued", images: [], error: "Delivery failed" }, { id: "q2", text: "Second queued", images: [] }],
+			questionId: null,
+			strandedImages: false,
+		}))));
+		const errorDep = dep();
+		expect(errorDep).not.toBe(initialDep);
+
+		// Entering inline edit mode changes layoutDependency; typing inside the editor keeps it stable.
+		const editButton = container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!;
+		await act(async () => editButton.click());
+		const editDep = dep();
+		expect(editDep).not.toBe(errorDep);
+
+		const input = container.querySelector<HTMLInputElement>("input")!;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "First queued edited text");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		expect(dep()).toBe(editDep);
 	} finally { await act(async () => root.unmount()); container.remove(); }
 });

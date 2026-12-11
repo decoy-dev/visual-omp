@@ -5,8 +5,7 @@ import type { ShareLinkResult } from "@shared/contracts/share";
 import type { Participant } from "@oh-my-pi/pi-wire";
 import { Broadcast, Check, Copy, Desktop, FileArrowDown, FileArrowUp, LinkSimple, Users, WarningCircle } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useEffect, useState } from "react";
-import { shallow } from "zustand/shallow";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useDeferredTranslation } from "@/i18n";
 import { APP_GUEST_NAME } from "../../collab/lib/client";
 import type { SheetProps } from "@/registry/slots";
@@ -29,20 +28,38 @@ const SHARE_TABS: readonly ShareTab[] = ["link", "file", "move", "invite"];
 
 const NO_PARTICIPANTS: readonly Participant[] = [];
 
-function selectShareInvite(view: SessionView | null) {
-	return {
-		hostId: view?.host?.hostId ?? null,
-		participants: view?.guest?.state?.participants ?? NO_PARTICIPANTS,
-	};
+interface ShareSelection {
+	hostId: string | null;
+	sessionFile: string | null;
+	participants: readonly Participant[];
+}
+
+function sameParticipants(a: readonly Participant[], b: readonly Participant[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const left = a[i]!;
+		const right = b[i]!;
+		if (left.name !== right.name || left.role !== right.role || Boolean(left.readOnly) !== Boolean(right.readOnly)) return false;
+	}
+	return true;
+}
+
+function sameShareSelection(a: ShareSelection, b: ShareSelection): boolean {
+	return a.hostId === b.hostId && a.sessionFile === b.sessionFile && sameParticipants(a.participants, b.participants);
 }
 
 export function ShareDialog({ props, close }: SheetProps<ShareProps | undefined>): ReactNode {
 	const { t } = useDeferredTranslation("projectDetails");
 	const tabId = useApp(state => props?.tabId ?? focusedTabId(state));
 	const controller = controllerFor(tabId);
-	const { hostId, participants } = useSessionSelection(controller, selectShareInvite, shallow);
+	const selectShare = useCallback((view: SessionView | null): ShareSelection => ({
+		hostId: view?.host?.hostId ?? null,
+		sessionFile: view ? (controller?.sessionFile ?? null) : null,
+		participants: view?.guest?.state?.participants ?? NO_PARTICIPANTS,
+	}), [controller]);
+	const { hostId, sessionFile, participants } = useSessionSelection(controller, selectShare, sameShareSelection);
 	const [tab, setTab] = useState<ShareTab>(props?.tab ?? "link");
-	const sessionFile = controller?.sessionFile ?? null;
 	// Panels slide toward the tab that was picked, in the order the tabs are shown.
 	const index = SHARE_TABS.indexOf(tab);
 	const [travel, setTravel] = useState<{ index: number; direction: 1 | -1 }>({ index, direction: 1 });

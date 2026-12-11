@@ -11,7 +11,7 @@ import { i18n } from "../../i18n";
 import { setApprovalMode, acknowledgeAuto } from "./approval";
 import { reportFailure, reportOutput, runAndReport, runCommand } from "./drive";
 import { startHandoffToNewChat } from "./handoffNewChat";
-import { canHandoffToNewChat, isLiveHandoffRunning, subscribeLiveHandoffs } from "./handoffState";
+import { canHandoffToNewChat, evaluateHandoffEligibility, handoffViewInputs, isLiveHandoffRunning, subscribeLiveHandoffs } from "./handoffState";
 import type { TabProps } from "./modes";
 import { setSessionMode } from "./nativeModes";
 import { goalBudget, loopRequest } from "./modeInputs";
@@ -26,13 +26,12 @@ export function TextActionSheet({ props, close }: SheetProps<TabProps>) {
 function TextActionDialog({ session, kind, close }: { session: SessionController; kind: NonNullable<TabProps["kind"]>; close(): void }) {
 	const { t } = useTranslation("session");
 	const handoffRunning = useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
-	const selectHandoff = useCallback((view: SessionView) => {
+	const selectHandoffInputs = useCallback((view: SessionView) => {
 		if (kind !== "handoff-new") return null;
-		const eligibility = canHandoffToNewChat(session, view);
-		return { ok: eligibility.ok, reasonKey: eligibility.reasonKey };
+		return handoffViewInputs(session, view);
 	}, [session, kind]);
-	const selectedHandoff = useVisualSelection(session.subscribe, session.getSnapshot, selectHandoff, shallow);
-	const handoffCheck = selectedHandoff ? (handoffRunning ? { ok: false, reasonKey: "alreadyRunning" as const } : selectedHandoff) : null;
+	const handoffInputs = useVisualSelection(session.subscribe, session.getSnapshot, selectHandoffInputs, shallow);
+	const handoffCheck = handoffInputs ? evaluateHandoffEligibility(handoffInputs, handoffRunning) : null;
 	const [value, setValue] = useState("");
 	const [busy, setBusy] = useState(false);
 	const submittingRef = useRef(false);
