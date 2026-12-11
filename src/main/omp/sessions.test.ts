@@ -1,8 +1,18 @@
-import { appendFile, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { allSessions, findSessionFile, listProjects, resolveSessionFile, sessionSummary } from "./sessions";
+import {
+	allSessions,
+	findSessionFile,
+	listProjects,
+	MAX_PLAN_READ_BYTES,
+	MAX_SESSION_READ_BYTES,
+	readPlanFile,
+	readSessionFile,
+	resolveSessionFile,
+	sessionSummary,
+} from "./sessions";
 
 const mocks = vi.hoisted(() => ({ root: "" }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
@@ -151,3 +161,130 @@ describe("allSessions", () => {
 		expect((await allSessions()).map(session => session.id).sort()).toEqual(["obj-1", "s1"]);
 	});
 });
+
+async function tryFileSymlink(target: string, link: string): Promise<boolean> {
+	try {
+		await symlink(target, link);
+		return true;
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw error;
+	}
+}
+
+describe("readSessionFile", () => {
+	it("reads valid session and nested helper jsonl files inside sessionsDir", async () => {
+		const mainChat = join(bucket, "chat.jsonl");
+		expect(await readSessionFile(mainChat)).toContain('"id":"s1"');
+
+		const helperDir = join(bucket, "chat");
+		await mkdir(helperDir, { recursive: true });
+		const helperFile = join(helperDir, "helper-1.jsonl");
+		await writeFile(helperFile, '{"type":"session","id":"h1"}\n');
+		expect(await readSessionFile(helperFile)).toBe('{"type":"session","id":"h1"}\n');
+	});
+
+	it("rejects outside paths, traversal, symlinks, non-jsonl files, non-strings, and oversized files", async () => {
+		const outside = join(dir, "outside.jsonl");
+		await writeFile(outside, '{"secret":true}\n');
+		await writeFile(join(bucket, "notes.txt"), "not a session\n");
+		await writeFile(join(bucket, "config.json"), "{}\n");
+
+		const linkedBucket = join(mocks.root, "linked-bucket");
+		await symlink(dir, linkedBucket, "junction");
+
+		const rejected: unknown[] = [
+			null,
+			"",
+			outside,
+			`${bucket}${sep}..${sep}..${sep}outside.jsonl`,
+			`${bucket}${sep}..${sep}project${sep}chat.jsonl`,
+			join(linkedBucket, "outside.jsonl"),
+			join(bucket, "notes.txt"),
+			join(bucket, "config.json"),
+		];
+		for (const candidate of rejected) {
+			await expect(readSessionFile(candidate as string)).rejects.toThrow();
+		}
+
+		const linkedSession = join(bucket, "escape.jsonl");
+		if (await tryFileSymlink(outside, linkedSession)) {
+			await expect(readSessionFile(linkedSession)).rejects.toThrow(/Symbolic links/i);
+		}
+
+		const huge = join(bucket, "huge.jsonl");
+		await writeFile(huge, "");
+		await truncate(huge, MAX_SESSION_READ_BYTES + 1);
+		await expect(readSessionFile(huge)).rejects.toThrow(/limit/);
+	});
+});
+
+describe("readPlanFile", () => {
+	it("reads PLAN.md and custom *plan.md files under <bucket>/<session>/local without requiring a sibling jsonl", async () => {
+		const localDir = join(bucket, "standalone-chat", "local");
+		await mkdir(localDir, { recursive: true });
+		const defaultPlan = join(localDir, "PLAN.md");
+		const customPlan = join(localDir, "checkout-fix-plan.md");
+		await writeFile(defaultPlan, "# Main Plan\n");
+		await writeFile(customPlan, "# Custom Plan\n");
+
+		expect(await readPlanFile(defaultPlan)).toBe("# Main Plan\n");
+		expect(await readPlanFile(customPlan)).toBe("# Custom Plan\n");
+	});
+
+	it("rejects non-plan files, wrong depth, traversal, symlinks, non-strings, and oversized plans", async () => {
+		const localDir = join(bucket, "chat1", "local");
+		const nestedDir = join(localDir, "sub");
+		const shallowLocal = join(mocks.root, "local");
+		await mkdir(nestedDir, { recursive: true });
+		await mkdir(shallowLocal, { recursive: true });
+
+		const readme = join(localDir, "README.md");
+		const notes = join(localDir, "plan.md.txt");
+		const wrongDepth1 = join(shallowLocal, "PLAN.md");
+		const wrongDepth2 = join(bucket, "PLAN.md");
+		const wrongDepth3 = join(bucket, "chat1", "PLAN.md");
+		const wrongDepth4 = join(nestedDir, "PLAN.md");
+		const outside = join(dir, "PLAN.md");
+		await writeFile(readme, "# Readme\n");
+		await writeFile(notes, "notes\n");
+		await writeFile(wrongDepth1, "# Shallow\n");
+		await writeFile(wrongDepth2, "# Bucket\n");
+		await writeFile(wrongDepth3, "# Session root\n");
+		await writeFile(wrongDepth4, "# Too deep\n");
+		await writeFile(outside, "# Outside\n");
+
+		const linkedLocal = join(bucket, "chat2", "local");
+		await mkdir(join(bucket, "chat2"), { recursive: true });
+		await symlink(dir, linkedLocal, "junction");
+
+		const rejected: unknown[] = [
+			null,
+			"",
+			readme,
+			notes,
+			wrongDepth1,
+			wrongDepth2,
+			wrongDepth3,
+			wrongDepth4,
+			outside,
+			`${localDir}${sep}..${sep}..${sep}..${sep}..${sep}PLAN.md`,
+			`${localDir}${sep}..${sep}local${sep}PLAN.md`,
+			join(linkedLocal, "PLAN.md"),
+		];
+		for (const candidate of rejected) {
+			await expect(readPlanFile(candidate as string)).rejects.toThrow();
+		}
+
+		const linkedPlan = join(localDir, "escaped-plan.md");
+		if (await tryFileSymlink(outside, linkedPlan)) {
+			await expect(readPlanFile(linkedPlan)).rejects.toThrow(/Symbolic links/i);
+		}
+
+		const hugePlan = join(localDir, "huge-plan.md");
+		await writeFile(hugePlan, "");
+		await truncate(hugePlan, MAX_PLAN_READ_BYTES + 1);
+		await expect(readPlanFile(hugePlan)).rejects.toThrow(/limit/);
+	});
+});
+

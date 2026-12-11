@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { createReadStream, type FSWatcher, watch } from "node:fs";
-import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { ProjectSummary, SessionSummary } from "@shared/ipc";
 import { userEnv } from "../env";
+import { readBoundedContainedFile } from "../files";
 import { broadcast } from "../ipc";
 import { getPrefs } from "../prefs";
 import { agentDir, sessionsDir } from "./paths";
@@ -16,6 +17,10 @@ const HEAD_BYTES = 64 * 1024;
 const PREVIEW_SCAN_BYTES = 4 * 1024 * 1024;
 const PREVIEW_SCAN_LINES = 4096;
 const PREVIEW_LINE_BYTES = 1024 * 1024;
+/** Maximum session transcript size served over IPC (64 MiB). */
+export const MAX_SESSION_READ_BYTES = 64 * 1024 * 1024;
+/** Maximum session plan Markdown size served over IPC (2 MiB). */
+export const MAX_PLAN_READ_BYTES = 2 * 1024 * 1024;
 
 interface CacheEntry {
 	mtimeMs: number;
@@ -364,8 +369,39 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 	return projects.sort((a, b) => b.lastActivity - a.lastActivity);
 }
 
-export function readSessionFile(file: string): Promise<string> {
-	return readFile(file, "utf8");
+export async function readSessionFile(file: string): Promise<string> {
+	const root = sessionsDir(await userEnv());
+	return readBoundedContainedFile({
+		root,
+		file,
+		maxBytes: MAX_SESSION_READ_BYTES,
+		validateRelative: parts => {
+			const leaf = parts[parts.length - 1];
+			return parts.length >= 1 && leaf !== undefined && leaf.endsWith(".jsonl");
+		},
+		label: "session file",
+	});
+}
+
+export async function readPlanFile(file: string): Promise<string> {
+	const root = sessionsDir(await userEnv());
+	return readBoundedContainedFile({
+		root,
+		file,
+		maxBytes: MAX_PLAN_READ_BYTES,
+		validateRelative: parts => {
+			const folder = parts[2];
+			const leaf = parts[3];
+			return (
+				parts.length === 4 &&
+				folder !== undefined &&
+				leaf !== undefined &&
+				(process.platform === "win32" ? folder.toLowerCase() === "local" : folder === "local") &&
+				/plan\.md$/i.test(leaf)
+			);
+		},
+		label: "plan file",
+	});
 }
 
 export async function sessionFileSize(file: string): Promise<number | null> {

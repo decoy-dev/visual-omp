@@ -3,7 +3,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
 	events: new Map<string, (event: { preventDefault(): void }) => void>(),
 	windowEvents: new Map<string, (event: { preventDefault(): void }) => void>(),
+	windowOpenHandler: null as ((details: { url: string }) => { action: string }) | null,
 	approve: null as ((allow: boolean) => void) | null,
+	openExternal: vi.fn(),
 	quit: vi.fn(), stopHosts: vi.fn(), stopOffice: vi.fn(), stopHandoffs: vi.fn(), quitError: vi.fn(), flush: vi.fn(), broadcast: vi.fn(), loaded: vi.fn(),
 }));
 vi.mock("./profile", () => ({}));
@@ -17,13 +19,14 @@ vi.mock("electron", () => ({
 		return {
 			webContents: {
 				session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() },
-				setWindowOpenHandler: vi.fn(), on: vi.fn(),
+				setWindowOpenHandler: (handler: (details: { url: string }) => { action: string }) => { fake.windowOpenHandler = handler; },
+				on: vi.fn(),
 			},
 			on: (name: string, listener: (event: { preventDefault(): void }) => void) => fake.windowEvents.set(name, listener),
 			once: vi.fn(), loadFile: fake.loaded,
 		};
 	}),
-	Menu: {}, nativeTheme: { shouldUseDarkColors: false }, shell: {}, dialog: { showErrorBox: fake.quitError },
+	Menu: {}, nativeTheme: { shouldUseDarkColors: false }, shell: { openExternal: fake.openExternal }, dialog: { showErrorBox: fake.quitError },
 }));
 vi.mock("./attention", () => ({ attachAttentionWindow: vi.fn(), setAppUserModelId: vi.fn() }));
 vi.mock("./contextMenu", () => ({ buildTextContextMenu: vi.fn() }));
@@ -46,7 +49,8 @@ vi.mock("./omp/session-handoff", () => ({ stopSavedSessionHandoffs: fake.stopHan
 vi.mock("./omp/config-file", () => ({ setNeutralCwd: vi.fn() }));
 
 beforeEach(async () => {
-	vi.clearAllMocks(); vi.resetModules(); fake.events.clear(); fake.windowEvents.clear();
+	vi.clearAllMocks(); vi.resetModules(); fake.events.clear(); fake.windowEvents.clear(); fake.windowOpenHandler = null;
+	fake.openExternal.mockReset().mockResolvedValue(undefined);
 	fake.stopHosts.mockReset().mockResolvedValue(undefined);
 	fake.stopOffice.mockReset().mockResolvedValue(undefined);
 	fake.stopHandoffs.mockReset().mockResolvedValue(undefined);
@@ -137,3 +141,30 @@ it("reports failed handoff cleanup and permits a later approved Quit to retry", 
 	await vi.waitFor(() => expect(fake.quit).toHaveBeenCalledOnce());
 	expect(fake.stopHandoffs).toHaveBeenCalledTimes(2);
 });
+
+it("denies all popups and opens only valid http/https URLs via shell.openExternal", () => {
+	expect(fake.windowOpenHandler).not.toBeNull();
+	const handler = fake.windowOpenHandler!;
+
+	expect(handler({ url: "https://example.com/valid-doc" })).toEqual({ action: "deny" });
+	expect(handler({ url: "http://localhost:3000/preview" })).toEqual({ action: "deny" });
+	expect(fake.openExternal).toHaveBeenCalledTimes(2);
+	expect(fake.openExternal).toHaveBeenNthCalledWith(1, "https://example.com/valid-doc");
+	expect(fake.openExternal).toHaveBeenNthCalledWith(2, "http://localhost:3000/preview");
+
+	fake.openExternal.mockClear();
+	const blocked = [
+		"mailto:a@b.com",
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"smb://10.0.0.1/share",
+		"https://example.com/\r\nX-Inject: 1",
+		"https://example.com/\u0000foo",
+		"http://[bad",
+	];
+	for (const url of blocked) {
+		expect(handler({ url })).toEqual({ action: "deny" });
+	}
+	expect(fake.openExternal).not.toHaveBeenCalled();
+});
+

@@ -20,6 +20,7 @@ import { getPrefs } from "./prefs";
 import { quitAction } from "./quitFlow";
 import { killAllTerminals } from "./terminals";
 import { allowsAppPermission, isAppUrl, setAppRendererUrl } from "./services/app-origin";
+import { parseSafeExternalUrl } from "./services/external-url";
 import { previewDocumentUrl, previewNavigationRule, registerPreviewScheme, revokeAllPreviews } from "./services/preview-protocol";
 import { flushDiagnostics } from "./services/diagnostics/events";
 import { startPreviewIsolationInspector } from "./services/preview-isolation-test";
@@ -101,7 +102,8 @@ function createWindow(): void {
 	mainWindow.once("ready-to-show", () => mainWindow?.show());
 	// Never navigate the app window away; open web links in the user's browser instead.
 	mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-		if (/^https?:/i.test(url)) void shell.openExternal(url);
+		const parsed = parseSafeExternalUrl(url);
+		if (parsed) void Promise.resolve(shell.openExternal(parsed.href)).catch(() => {});
 		return { action: "deny" };
 	});
 	mainWindow.webContents.on("will-navigate", (event, url) => {

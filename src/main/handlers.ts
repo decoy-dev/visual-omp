@@ -8,16 +8,15 @@ import { defaultChatFolder } from "@shared/chatFolder";
 import { compactAtValue } from "@shared/compaction";
 import fileLabels from "../shared/i18n/en/fileActions.json";
 import { registerAttention } from "./attention";
-import { listDir, pathExists, projectFiles, readText, usableDirectory, writeText } from "./files";
+import { listDir, pathExists, projectFiles, usableDirectory } from "./files";
 import { handle, handleWithEvent } from "./ipc";
-import { runOmp } from "./omp/cli";
 import { getHost, listHosts, startHost, stopHost } from "./omp/host";
 import { ompStatus } from "./omp/locate";
-import { findSessionFile, listProjects, listSessions, readSessionFile, recentSessions } from "./omp/sessions";
+import { findSessionFile, listProjects, listSessions, readPlanFile, readSessionFile, recentSessions } from "./omp/sessions";
 import { sessionOwnership } from "./omp/elsewhere";
 import { followSessions } from "./omp/follow";
 import { trashSessionConversation } from "./omp/session-trash";
-import { getPrefs, setPrefs } from "./prefs";
+import { flushPrefs, getPrefs, setRendererPrefs } from "./prefs";
 import { gateHostStart } from "./services/approval-default";
 import { ensureNewUserApproval } from "./features/config";
 import { visualProofsReady } from "./features/skills";
@@ -25,6 +24,7 @@ import { killTerminal, resizeTerminal, startTerminal, writeTerminal } from "./te
 import { contextImageBytes } from "./services/contextImages";
 import { openFile, showItem } from "./fileActions";
 import { detectEditors, openInEditor } from "./services/editors";
+import { parseSafeExternalUrl } from "./services/external-url";
 import { fetchRemoteImage } from "./services/remote-image";
 import { writeDiagnostic } from "./services/diagnostics/events";
 import { runDiagnosticTest } from "./services/diagnostics/testing";
@@ -32,11 +32,6 @@ import { readReleaseTour } from "./services/release-tour";
 
 const BtwScope = z.object({ generation: z.number().int(), epoch: z.number().int() }).strict();
 const BtwTopic = z.object({ id: z.string().min(1), scope: z.string().min(1).optional() }).strict();
-
-/** Only web links leave the app; everything else would let content launch local programs. */
-function isSafeExternalUrl(url: string): boolean {
-	return /^(https?|mailto):/i.test(url);
-}
 
 interface FeatureModule {
 	register(): void;
@@ -57,13 +52,14 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	}));
 	handle("app:prefs:get", () => getPrefs());
 	handle("app:prefs:set", async patch => {
-		const previousPath = getPrefs().ompPath;
-		const prefs = setPrefs(patch);
-		if (prefs.ompPath !== previousPath) await ompStatus(true);
+		const prefs = setRendererPrefs(patch);
+		await flushPrefs();
 		return prefs;
 	});
 	handle("app:openExternal", async url => {
-		if (isSafeExternalUrl(url)) await shell.openExternal(url);
+		if (typeof url !== "string") throw new Error("A URL string is required.");
+		const parsed = parseSafeExternalUrl(url, { allowMailto: true });
+		if (parsed) await shell.openExternal(parsed.href);
 	});
 	handle("app:showItem", showItem);
 	handle("app:openFile", openFile);
@@ -118,7 +114,6 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("app:confirmQuit", allow => onQuitDecision(allow));
 
 	handle("omp:status", refresh => ompStatus(refresh));
-	handle("omp:cli", (argv, cwd) => runOmp(argv, { cwd }));
 
 	handle("sessions:projects", () => listProjects());
 	handle("sessions:list", cwd => listSessions(cwd));
@@ -181,8 +176,7 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("term:kill", termId => killTerminal(termId));
 
 	handle("fs:list", dir => listDir(dir));
-	handle("fs:read", file => readText(file));
-	handle("fs:write", (file, content) => writeText(file, content));
+	handle("plan:read", file => readPlanFile(file));
 	handle("fs:exists", path => pathExists(path));
 	handle("fs:usableDirectory", path => usableDirectory(path));
 	handle("fs:files", cwd => projectFiles(cwd));

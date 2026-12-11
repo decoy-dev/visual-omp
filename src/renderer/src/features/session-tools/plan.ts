@@ -12,7 +12,7 @@ export async function loadPlan(sessionFile: string | null): Promise<string | nul
 	const dir = `${sessionFile.replace(/\.jsonl$/, "")}/local`;
 	const files = await window.vomp.invoke("fs:list", dir).catch(() => []);
 	const plan = files.find(file => file.name === "PLAN.md") ?? files.find(file => file.kind === "file" && /plan\.md$/i.test(file.name));
-	return plan ? window.vomp.invoke("fs:read", plan.path).catch(() => null) : null;
+	return plan ? window.vomp.invoke("plan:read", plan.path).catch(() => null) : null;
 }
 
 /** Leave plan mode without approving or deleting its draft. */

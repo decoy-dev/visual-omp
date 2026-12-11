@@ -334,7 +334,6 @@ export interface IpcInvokeMap {
 	"app:confirmQuit": { args: [allow: boolean]; result: void };
 
 	"omp:status": { args: [refresh?: boolean]; result: OmpStatus };
-	"omp:cli": { args: [argv: string[], cwd?: string]; result: CliResult };
 
 	"sessions:projects": { args: []; result: ProjectSummary[] };
 	"sessions:list": { args: [cwd: string]; result: SessionSummary[] };
@@ -423,8 +422,8 @@ export interface IpcInvokeMap {
 	"term:kill": { args: [termId: string]; result: void };
 
 	"fs:list": { args: [dir: string]; result: DirEntry[] };
-	"fs:read": { args: [file: string]; result: string };
-	"fs:write": { args: [file: string, content: string]; result: void };
+	/** Bounded read of a session plan Markdown file under `<sessionsDir>/<bucket>/<session>/local/*plan.md`. */
+	"plan:read": { args: [file: string]; result: string };
 	"fs:exists": { args: [path: string]; result: boolean };
 	/** A directory the app can list and enter, such as a folder a chat can start in. */
 	"fs:usableDirectory": { args: [path: string]; result: boolean };

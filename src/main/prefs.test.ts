@@ -328,3 +328,288 @@ describe("preferred code editor preference", () => {
 		expect((await import("./prefs")).getPrefs().preferredEditor).toBeNull();
 	});
 });
+
+describe("field-tolerant preference loading", () => {
+	it.each(["null", "[]", "42", '"string"', "true"])("falls back to defaults for non-object JSON root %s", async raw => {
+		fake.contents = raw;
+		const { getPrefs } = await import("./prefs");
+		const prefs = getPrefs();
+		expect(prefs.theme).toBe("light");
+		expect(prefs.textScale).toBe(100);
+		expect(prefs.setupCompleted).toBe(true);
+		expect(Object.hasOwn(prefs, "0")).toBe(false);
+	});
+
+	it("normalizes corrupt individual fields without wiping valid preferences or future keys", async () => {
+		fake.contents = JSON.stringify({
+			theme: "dark",
+			colorTheme: "ocean",
+			appUpdateSkipThrough: "0.7.1",
+			futureSetting: { keep: true },
+			textScale: null,
+			extraProjects: "not-an-array",
+			pinnedProjects: 42,
+			projectColors: null,
+			archivedSessions: 99,
+			reducedMotion: "turbo",
+			transcriptMode: 7,
+			liveThinking: "yes",
+			livePreview: 1,
+			ompPath: 123,
+			newUserApproval: "bogus",
+			pinnedSessions: 42,
+			ompUpdateNotice: { observedVersion: 5, pendingVersion: null, acknowledgedVersion: null },
+		});
+		const { getPrefs } = await import("./prefs");
+		const prefs = getPrefs();
+		expect(prefs).toMatchObject({
+			theme: "dark",
+			colorTheme: "ocean",
+			appUpdateSkipThrough: "0.7.1",
+			futureSetting: { keep: true },
+			textScale: 100,
+			extraProjects: [],
+			pinnedProjects: [],
+			projectColors: {},
+			archivedSessions: [],
+			reducedMotion: "system",
+			transcriptMode: "normal",
+			liveThinking: true,
+			livePreview: true,
+			ompPath: null,
+		});
+		expect(prefs.newUserApproval).toBeUndefined();
+		expect(prefs.pinnedSessions).toBeUndefined();
+		expect(prefs.ompUpdateNotice).toBeUndefined();
+	});
+
+	it("clamps out-of-range textScale and strips invalid entries from arrays and maps on load", async () => {
+		fake.contents = JSON.stringify({
+			theme: "neon",
+			textScale: 500,
+			extraProjects: ["/valid/a", null, 42, "", "/valid/a"],
+			pinnedProjects: [false, "/valid/pin", ""],
+			archivedSessions: ["s1", null, 123, "s1"],
+			projectColors: { "/valid/a": "blue", "/bad": "neon", "": "red" },
+		});
+		const { getPrefs } = await import("./prefs");
+		const prefs = getPrefs();
+		expect(prefs.theme).toBe("light");
+		expect(prefs.textScale).toBe(130);
+		expect(prefs.extraProjects).toEqual(["/valid/a"]);
+		expect(prefs.pinnedProjects).toEqual(["/valid/pin"]);
+		expect(prefs.archivedSessions).toEqual(["s1"]);
+		expect(prefs.projectColors).toEqual({ "/valid/a": "blue" });
+
+		fake.contents = JSON.stringify({ textScale: 10 });
+		vi.resetModules();
+		expect((await import("./prefs")).getPrefs().textScale).toBe(90);
+
+		fake.contents = JSON.stringify({ textScale: "100" });
+		vi.resetModules();
+		expect((await import("./prefs")).getPrefs().textScale).toBe(100);
+	});
+
+	it("blocks prototype pollution payloads on load without discarding valid settings", async () => {
+		fake.contents = '{"__proto__":{"polluted":true},"constructor":{"prototype":{"pwned":true}},"prototype":{"x":1},"theme":"dark","projectColors":{"__proto__":"red","/ok":"green"}}';
+		const { getPrefs, setPrefs, flushPrefs } = await import("./prefs");
+		const prefs = getPrefs();
+		expect(prefs.theme).toBe("dark");
+		expect(prefs.projectColors).toEqual({ "/ok": "green" });
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(({} as Record<string, unknown>).pwned).toBeUndefined();
+		expect(Object.hasOwn(prefs, "__proto__")).toBe(false);
+		expect(Object.hasOwn(prefs, "constructor")).toBe(false);
+		expect(Object.hasOwn(prefs, "prototype")).toBe(false);
+
+		setPrefs({ textScale: 110 });
+		await flushPrefs();
+		const disk = JSON.parse(fake.contents!);
+		expect(Object.hasOwn(disk, "__proto__")).toBe(false);
+		expect(Object.hasOwn(disk, "constructor")).toBe(false);
+		expect(Object.hasOwn(disk, "prototype")).toBe(false);
+	});
+});
+
+describe("hardened setPrefs and renderer IPC boundary", () => {
+	it("rejects NaN, Infinity, null, and non-numeric textScale without writing null to disk", async () => {
+		fake.contents = JSON.stringify({ textScale: 115, theme: "dark" });
+		const { getPrefs, setPrefs, flushPrefs } = await import("./prefs");
+
+		for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, null, "not-a-number"]) {
+			setPrefs({ textScale: bad as never });
+			expect(getPrefs().textScale).toBe(115);
+		}
+		await flushPrefs();
+		expect(JSON.parse(fake.contents!).textScale).toBe(115);
+
+		setPrefs({ textScale: 500 });
+		expect(getPrefs().textScale).toBe(130);
+		setPrefs({ textScale: 10 });
+		expect(getPrefs().textScale).toBe(90);
+	});
+
+	it("survives malformed project arrays/maps in setPrefs and preserves finishSessionPinMigration", async () => {
+		fake.contents = JSON.stringify({
+			extraProjects: ["/a"],
+			pinnedProjects: ["/b"],
+			projectColors: { "/a": "blue" },
+			pinnedSessions: ["legacy-1"],
+		});
+		const { finishSessionPinMigration, getPrefs, setPrefs, flushPrefs } = await import("./prefs");
+		setPrefs({ extraProjects: "bad" as never, pinnedProjects: null as never, projectColors: null as never });
+		expect(getPrefs().extraProjects).toEqual(["/a"]);
+		expect(getPrefs().pinnedProjects).toEqual(["/b"]);
+		expect(getPrefs().projectColors).toEqual({ "/a": "blue" });
+
+		finishSessionPinMigration();
+		await flushPrefs();
+		expect(getPrefs().pinnedSessions).toBeUndefined();
+		expect(Object.hasOwn(JSON.parse(fake.contents!), "pinnedSessions")).toBe(false);
+	});
+
+	it("throws on non-plain-object renderer preference patches", async () => {
+		const { sanitizeRendererPrefsPatch, setRendererPrefs } = await import("./prefs");
+		for (const bad of [null, undefined, 42, "dark", true, []]) {
+			expect(() => sanitizeRendererPrefsPatch(bad)).toThrow(/object/i);
+			expect(() => setRendererPrefs(bad)).toThrow(/object/i);
+		}
+	});
+
+	it("strips main-only, internal, unknown, and prototype-pollution keys at the renderer boundary", async () => {
+		fake.contents = JSON.stringify({
+			theme: "light",
+			textScale: 110,
+			ompPath: "/trusted/omp",
+			visualProofs: true,
+			newUserApproval: "done",
+			appUpdateSkipThrough: "0.8.0",
+			lastAppVersion: "0.8.15",
+			pinnedSessions: ["keep-me"],
+			ompUpdateNotice: { observedVersion: "19.4.11", pendingVersion: null, acknowledgedVersion: null },
+		});
+		const { getPrefs, setRendererPrefs, flushPrefs } = await import("./prefs");
+
+		const payload = Object.assign(JSON.parse('{"__proto__":{"polluted":true}}'), {
+			theme: "dark",
+			textScale: Number.NaN,
+			ompPath: "/attacker/evil-omp",
+			visualProofs: false,
+			newUserApproval: "pending",
+			appUpdateSkipThrough: "99.0.0",
+			lastAppVersion: "0.0.1",
+			pinnedSessions: [],
+			ompUpdateNotice: { observedVersion: "0.0.0", pendingVersion: "9.9.9", acknowledgedVersion: null },
+			unknownInjectedKey: "evil",
+			constructor: { prototype: { hacked: true } },
+		});
+
+		const updated = setRendererPrefs(payload);
+		await flushPrefs();
+		expect(updated).toMatchObject({
+			theme: "dark",
+			textScale: 110,
+			ompPath: "/trusted/omp",
+			visualProofs: true,
+			newUserApproval: "done",
+			appUpdateSkipThrough: "0.8.0",
+			lastAppVersion: "0.8.15",
+			pinnedSessions: ["keep-me"],
+			ompUpdateNotice: { observedVersion: "19.4.11", pendingVersion: null, acknowledgedVersion: null },
+		});
+		expect(Object.hasOwn(getPrefs(), "unknownInjectedKey")).toBe(false);
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(({} as Record<string, unknown>).hacked).toBeUndefined();
+
+		const disk = JSON.parse(fake.contents!);
+		expect(disk.theme).toBe("dark");
+		expect(disk.textScale).toBe(110);
+		expect(disk.ompPath).toBe("/trusted/omp");
+		expect(disk.newUserApproval).toBe("done");
+		expect(disk.appUpdateSkipThrough).toBe("0.8.0");
+		expect(disk.lastAppVersion).toBe("0.8.15");
+		expect(Object.hasOwn(disk, "unknownInjectedKey")).toBe(false);
+	});
+
+	it("persists sanitized finite textScale after loading a seeded null textScale when renderer sends NaN", async () => {
+		fake.contents = JSON.stringify({ textScale: null, newUserApproval: "done" });
+		const { getPrefs, setRendererPrefs, flushPrefs } = await import("./prefs");
+		expect(getPrefs().textScale).toBe(100);
+
+		setRendererPrefs({ textScale: Number.NaN, newUserApproval: "pwned", appUpdateSkipThrough: "99.0.0" });
+		await flushPrefs();
+		const disk = JSON.parse(fake.contents!);
+		expect(disk.textScale).toBe(100);
+		expect(disk.newUserApproval).toBe("done");
+		expect(disk.appUpdateSkipThrough).toBeNull();
+	});
+
+	it("accepts all 24 allowlisted renderer keys, nullable clears, and avoids realpathSync on non-project updates", async () => {
+		fake.contents = JSON.stringify({
+			extraProjects: ["/saved/proj"],
+			newChatFolder: "/saved/folder",
+			preferredEditor: "cursor",
+			projectColors: { "/saved/proj": "blue" },
+		});
+		const { getPrefs, RENDERER_PREF_KEYS, setRendererPrefs, flushPrefs } = await import("./prefs");
+		expect(RENDERER_PREF_KEYS).toHaveLength(24);
+		fake.realpathSync.mockClear();
+
+		setRendererPrefs({
+			theme: "dark",
+			colorTheme: "ocean",
+			customThemes: [],
+			textScale: 125,
+			reducedMotion: "on",
+			transcriptMode: "verbose",
+			liveThinking: false,
+			livePreview: false,
+			livePreviewOpenOutputs: true,
+			setupCompleted: true,
+			tourCompleted: true,
+			sidebarSort: { by: "name", groupByProject: false },
+			statusBar: { hidden: ["app.cpu"], order: ["git.branch"], seen: STATUS_BAR_KNOWN_ITEMS },
+			archivedSessions: ["s1"],
+			notifications: false,
+			voiceInput: true,
+			classicPresentation: true,
+			sendCrashReports: false,
+			expiredSignInsShown: ["anthropic:1:"],
+			preferredEditor: null,
+		});
+		expect(fake.realpathSync).not.toHaveBeenCalled();
+
+		setRendererPrefs({
+			extraProjects: ["/new/proj"],
+			pinnedProjects: ["/new/pin"],
+			projectColors: {},
+			newChatFolder: null,
+		});
+		await flushPrefs();
+		expect(getPrefs()).toMatchObject({
+			theme: "dark",
+			colorTheme: "ocean",
+			textScale: 125,
+			reducedMotion: "on",
+			transcriptMode: "verbose",
+			liveThinking: false,
+			livePreview: false,
+			livePreviewOpenOutputs: true,
+			setupCompleted: true,
+			tourCompleted: true,
+			sidebarSort: { by: "name", groupByProject: false },
+			archivedSessions: ["s1"],
+			extraProjects: ["/new/proj"],
+			pinnedProjects: ["/new/pin"],
+			projectColors: {},
+			notifications: false,
+			voiceInput: true,
+			classicPresentation: true,
+			sendCrashReports: false,
+			expiredSignInsShown: ["anthropic:1:"],
+			newChatFolder: null,
+			preferredEditor: null,
+		});
+	});
+});
+
