@@ -848,7 +848,10 @@ async function runScenario(scenarioId, sharedServer, hostMeta) {
             resources.wsServer.startBurst({ seconds }),
             resources.page.evaluate(`window.__vompSpeedReplay.runIpcTraffic(${seconds})`),
           ]);
-          await resources.page.until('window.__vompSpeedReplay.state().hasWsDoneNotice', 15000);
+          await resources.page.until(
+            'window.__vompSpeedReplay.state().hasWsDoneNotice',
+            Math.max(45000, seconds * 10000),
+          );
           report.ipcTrafficStats = ipcStats;
         },
         200,
