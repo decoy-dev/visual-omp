@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FileRefContext, type FileRefScope } from "../chat/transcript/fileRefScope";
 import { invalidateFigurePalette } from "../ui/diagram-source";
+import { loadMath } from "./math";
 // Preload chart module so cold loading does not exceed vi.waitFor's timeout.
 import "../ui/charts/table-chart";
 
@@ -24,6 +25,10 @@ const WEBP_DATA_URL = "data:image/webp;base64,UklGRoIAAABXRUJQVlA4IHYAAABQDACdAS
 
 const roots: Root[] = [];
 const restores: (() => void)[] = [];
+
+beforeAll(async () => {
+	await loadMath();
+});
 
 afterEach(() => {
 	for (const root of roots.splice(0)) act(() => root.unmount());

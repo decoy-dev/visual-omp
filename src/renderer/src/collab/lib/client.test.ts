@@ -852,3 +852,66 @@ describe("paced publishing", () => {
 		expect(client.getSnapshot().agents[0]?.lastActivity).toBe(3);
 	});
 });
+
+describe("stream timestamp stability", () => {
+	const assistantMessage = (text: string, timestamp: number) => ({
+		role: "assistant" as const,
+		content: [{ type: "text" as const, text }],
+		model: "claude-sonnet-4-6",
+		provider: "anthropic",
+		usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: 0 } },
+		stopReason: "stop" as const,
+		timestamp,
+	});
+
+	it("preserves the message_start timestamp across message_update, message_end, and committed assistant entry", () => {
+		feed({ t: "event", event: { type: "message_start", message: assistantMessage("", 1000) } });
+		expect(client.getSnapshot().stream?.timestamp).toBe(1000);
+
+		feed({ t: "event", event: { type: "message_update", message: assistantMessage("Hello", 1025) } });
+		client.setForeground(true);
+		expect(client.getSnapshot().stream?.timestamp).toBe(1000);
+
+		feed({ t: "event", event: { type: "message_update", message: assistantMessage("Hello world", 1050) } });
+		feed({ t: "event", event: { type: "message_end", message: assistantMessage("Hello world", 1100) } });
+		expect(client.getSnapshot().stream?.timestamp).toBe(1000);
+		expect(client.getSnapshot().streamDone).toBe(true);
+
+		feed({
+			t: "entry",
+			entry: {
+				type: "message",
+				id: "e-asst-1",
+				parentId: null,
+				timestamp: "2026-12-01T10:00:01Z",
+				message: assistantMessage("Hello world", 1100),
+			},
+		});
+		expect(client.getSnapshot().stream).toBeNull();
+		expect(client.getSnapshot().streamDone).toBe(false);
+		const committed = client.getSnapshot().entries.at(-1);
+		expect(committed?.type === "message" && committed.message.role === "assistant" ? committed.message.timestamp : null).toBe(1000);
+	});
+
+	it("assigns a fresh timestamp when a second assistant message starts immediately after the first commits", () => {
+		feed({ t: "event", event: { type: "message_start", message: assistantMessage("First", 1000) } });
+		feed({ t: "event", event: { type: "message_end", message: assistantMessage("First", 1050) } });
+		feed({
+			t: "entry",
+			entry: {
+				type: "message",
+				id: "e-1",
+				parentId: null,
+				timestamp: "2026-12-01T10:00:01Z",
+				message: assistantMessage("First", 1050),
+			},
+		});
+		feed({ t: "event", event: { type: "message_start", message: assistantMessage("Second", 2000) } });
+		feed({ t: "event", event: { type: "message_update", message: assistantMessage("Second reply", 2040) } });
+
+		const snap = client.getSnapshot();
+		const first = snap.entries.at(-1);
+		expect(first?.type === "message" && first.message.role === "assistant" ? first.message.timestamp : null).toBe(1000);
+		expect(snap.stream?.timestamp).toBe(2000);
+	});
+});

@@ -592,22 +592,28 @@ export class GuestClient {
 				this.#scheduleIdle();
 				break;
 			}
-			case "entry":
-				if (frame.entry.type === "message" && frame.entry.message.role === "toolResult") this.#finishTool(frame.entry.message.toolCallId);
+			case "entry": {
+				let entry = frame.entry;
+				if (entry.type === "message" && entry.message.role === "toolResult") this.#finishTool(entry.message.toolCallId);
 				// The committed row supersedes the finished stream ghost, even when
 				// the row is buffered behind an in-flight snapshot.
-				if (this.#streamDone && frame.entry.type === "message" && frame.entry.message.role === "assistant") {
+				if (this.#streamDone && entry.type === "message" && entry.message.role === "assistant") {
+					const started = this.#stream?.timestamp;
+					if (typeof started === "number" && entry.message.timestamp !== started) {
+						entry = { ...entry, message: { ...entry.message, timestamp: started } };
+					}
 					this.#stream = null;
 					this.#streamDone = false;
 				}
 				if (this.#pendingSnapshot !== null) {
-					this.#pendingSnapshot.live.push(frame.entry);
+					this.#pendingSnapshot.live.push(entry);
 					break;
 				}
-				this.#entries.push(frame.entry);
+				this.#entries.push(entry);
 				this.#publishedEntries = [...this.#entries];
 				this.#seedResumedTools();
 				break;
+			}
 			case "event":
 				this.#applyEvent(frame.event);
 				break;
@@ -729,20 +735,31 @@ export class GuestClient {
 		this.#scheduledPublish = null;
 	}
 
+	#withStreamTimestamp(message: AssistantMessage): AssistantMessage {
+		const started = this.#stream && !this.#streamDone ? this.#stream.timestamp : undefined;
+		return typeof started === "number" && message.timestamp !== started ? { ...message, timestamp: started } : message;
+	}
+
 	#applyEvent(event: Extract<HostFrame, { t: "event" }>["event"]): void {
 		switch (event.type) {
 			case "message_start":
-			case "message_update":
 				if (event.message.role === "assistant") {
 					this.#markWorking();
 					this.#stream = event.message;
 					this.#streamDone = false;
 				}
 				break;
+			case "message_update":
+				if (event.message.role === "assistant") {
+					this.#markWorking();
+					this.#stream = this.#withStreamTimestamp(event.message);
+					this.#streamDone = false;
+				}
+				break;
 			case "message_end":
 				if (event.message.role === "assistant") {
 					this.#markWorking();
-					this.#stream = event.message;
+					this.#stream = this.#withStreamTimestamp(event.message);
 					this.#streamDone = true;
 				}
 				break;

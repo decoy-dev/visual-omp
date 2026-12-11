@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { figurePalette, invalidateFigurePalette, sanitizeSvg, subscribeFigureTheme } from "./diagram-source";
+import { FIGURE_TOKENS, figurePalette, invalidateFigurePalette, sanitizeSvg, subscribeFigureTheme } from "./diagram-source";
 
 const palette = { fg: "rgb(10, 20, 30)", accent: "rgb(20, 100, 90)", c1: "rgb(20, 100, 90)" };
 
@@ -58,6 +58,9 @@ describe("figurePalette caching and shared theme observer", () => {
 	});
 
 	it("caches the document palette across elements under an unchanged theme", () => {
+		for (const token of Object.values(FIGURE_TOKENS)) {
+			document.documentElement.style.setProperty(token, "rgb(10, 20, 30)");
+		}
 		const getImageData = vi.fn(() => ({ data: new Uint8ClampedArray([10, 20, 30, 255]) }));
 		const context = { clearRect: vi.fn(), fillRect: vi.fn(), getImageData, fillStyle: "" };
 		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -67,6 +70,7 @@ describe("figurePalette caching and shared theme observer", () => {
 		const second = document.createElement("div");
 		const ancestor = document.createElement("div");
 		ancestor.style.opacity = "1";
+		ancestor.style.transform = "none";
 		ancestor.append(second);
 		document.body.append(first, ancestor);
 
@@ -168,5 +172,81 @@ describe("figurePalette caching and shared theme observer", () => {
 		unsubSecond();
 		expect(instances[0]!.disconnect).toHaveBeenCalledTimes(1);
 		vi.unstubAllGlobals();
+	});
+
+	it("bypasses the global cache when an ancestor sets an inline CSS custom property while preserving Framer Motion style cache hits", () => {
+		document.documentElement.style.setProperty("--fg", "rgb(10, 20, 30)");
+		const originalGetComputedStyle = window.getComputedStyle.bind(window);
+		const computedSpy = vi.spyOn(window, "getComputedStyle").mockImplementation(target => {
+			const style = originalGetComputedStyle(target);
+			if (target === varChild) {
+				return {
+					color: style.color,
+					getPropertyValue: (prop: string) => (prop === "--fg" ? "rgb(99, 88, 77)" : style.getPropertyValue(prop)),
+				} as CSSStyleDeclaration;
+			}
+			return style;
+		});
+
+		const motionWrapper = document.createElement("div");
+		motionWrapper.setAttribute("style", "opacity: 1; transform: none;");
+		const motionChild = document.createElement("div");
+		motionWrapper.append(motionChild);
+
+		const varAncestor = document.createElement("div");
+		varAncestor.style.setProperty("--fg", "rgb(99, 88, 77)");
+		const varChild = document.createElement("div");
+		varAncestor.append(varChild);
+
+		document.body.append(motionWrapper, varAncestor);
+
+		const docPalette = figurePalette(document.documentElement);
+		expect(computedSpy).toHaveBeenCalledTimes(1);
+
+		// Framer Motion transform/opacity wrapper still hits the document cache.
+		expect(figurePalette(motionChild)).toBe(docPalette);
+		expect(computedSpy).toHaveBeenCalledTimes(1);
+
+		// Ancestor with inline --fg custom property bypasses the document cache and reads from varChild.
+		const overridePalette = figurePalette(varChild);
+		expect(overridePalette).not.toBe(docPalette);
+		expect(overridePalette.fg).toBe("rgb(99, 88, 77)");
+		expect(computedSpy).toHaveBeenCalledTimes(2);
+		expect(computedSpy).toHaveBeenLastCalledWith(varChild);
+	});
+
+	it("prevents prior canvas fillStyle from bleeding into empty, currentColor, or invalid tokens", () => {
+		const validColors: Record<string, [number, number, number, number]> = {
+			"rgba(0, 0, 0, 0)": [0, 0, 0, 0],
+			"#010203": [1, 2, 3, 255],
+			"rgb(10, 20, 30)": [10, 20, 30, 255],
+			"rgb(40, 50, 60)": [40, 50, 60, 255],
+		};
+		let activeFill = "#000000";
+		let painted: [number, number, number, number] = [0, 0, 0, 0];
+		const context = {
+			get fillStyle() { return activeFill; },
+			set fillStyle(value: string) {
+				if (value in validColors) activeFill = value;
+			},
+			clearRect() { painted = [0, 0, 0, 0]; },
+			fillRect() { painted = validColors[activeFill] ?? [0, 0, 0, 0]; },
+			getImageData() { return { data: new Uint8ClampedArray(painted) }; },
+		};
+		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+
+		const el = document.createElement("div");
+		el.style.color = "rgb(40, 50, 60)";
+		el.style.setProperty("--fg", "rgb(10, 20, 30)");
+		// --fg-muted intentionally left empty
+		el.style.setProperty("--border", "currentColor");
+		el.style.setProperty("--selected", "not-a-color");
+		document.body.append(el);
+
+		const resolved = figurePalette(el);
+		expect(resolved.fg).toBe("rgba(10, 20, 30, 1)");
+		expect(resolved.muted).toBe("");
+		expect(resolved.border).toBe("rgba(40, 50, 60, 1)");
+		expect(resolved.surface).toBe("not-a-color");
 	});
 });

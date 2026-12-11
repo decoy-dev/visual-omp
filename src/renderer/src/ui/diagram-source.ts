@@ -28,9 +28,7 @@ function usesDocumentTheme(element: Element): boolean {
 	if (typeof document === "undefined") return false;
 	if (element === document.documentElement) return true;
 	if (!element.isConnected) return false;
-	const inlineStyle = element.getAttribute("style");
-	if (inlineStyle && inlineStyle.includes("--")) return false;
-	const scoped = element.closest('[data-theme], [data-theme-preview], [data-region="chrome"]');
+	const scoped = element.closest('[style*="--"], [data-theme], [data-theme-preview], [data-region="chrome"]');
 	return scoped === null || scoped === document.documentElement;
 }
 
@@ -42,9 +40,17 @@ function computeFigurePalette(element: Element): Record<string, string> {
 	return Object.fromEntries(Object.entries(FIGURE_TOKENS).map(([name, token]) => {
 		const color = style.getPropertyValue(token).trim();
 		// Mermaid's color parser does not accept OKLCH. Canvas resolves the app's tokens to sRGB.
-		if (!context) return [name, color];
+		if (!context || !color) return [name, color];
+		const resolved = color.toLowerCase() === "currentcolor" ? style.color.trim() : color;
+		if (!resolved) return [name, color];
 		context.clearRect(0, 0, 1, 1);
-		context.fillStyle = color;
+		context.fillStyle = "rgba(0, 0, 0, 0)";
+		context.fillStyle = resolved;
+		if (context.fillStyle === "rgba(0, 0, 0, 0)") {
+			context.fillStyle = "#010203";
+			context.fillStyle = resolved;
+			if (context.fillStyle === "#010203") return [name, color];
+		}
 		context.fillRect(0, 0, 1, 1);
 		const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
 		return [name, `rgba(${r}, ${g}, ${b}, ${a / 255})`];
