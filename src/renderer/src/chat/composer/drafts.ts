@@ -165,20 +165,20 @@ export function flushComposerDrafts(): void {
 	if (!pendingPersist) return;
 	const entry = pendingPersist;
 	pendingPersist = null;
-	lastPersisted = entry.value;
 	const storage = getLocalStorage();
 	if (!storage) return;
 	try {
 		storage.setItem(entry.name, JSON.stringify(entry.value));
+		lastPersisted = entry.value;
 	} catch {
 		// Ignore storage quota or security errors so typing continues uninterrupted.
 	}
 }
 
 function isStorageValue(value: unknown): value is StorageValue<PersistedDraftState> {
-	if (!value || typeof value !== "object") return false;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const record = value as { state?: unknown };
-	return record.state !== null && typeof record.state === "object";
+	return record.state !== null && typeof record.state === "object" && !Array.isArray(record.state);
 }
 
 const debouncedDraftStorage: PersistStorage<PersistedDraftState> = {

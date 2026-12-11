@@ -103,7 +103,7 @@ function scoreIndexed(file: IndexedFile, needle: string, needleChars: readonly s
 
 /** Best `limit` matches for `query` (case-insensitive). An empty query lists the shortest paths. */
 export function fuzzyFiles(files: readonly string[], query: string, limit = 50): FuzzyMatch[] {
-	if (limit <= 0 || files.length === 0) return [];
+	if (!(limit >= 1) || files.length === 0) return [];
 	const needle = query.trim().toLowerCase();
 	if (!needle) {
 		const heap: string[] = [];

@@ -319,31 +319,35 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	draftEditKeyRef.current = draftEditKey;
 	const assistKeywordsRef = useRef<ComposerKeyword[]>(assist.keywords);
 	assistKeywordsRef.current = assist.keywords;
+	const [keywordTipFor, setKeywordTipFor] = useState<{ key: string; keyword: ComposerKeyword } | null>(null);
 	const clearHoverKeyword = useCallback(() => {
 		cancelPointerMove();
 		if (hoverKeywordRef.current !== null) {
 			hoverKeywordRef.current = null;
 			setHoverKeywordState(null);
+			setKeywordTipFor(null);
 		}
 	}, [cancelPointerMove]);
-	const [keywordTipFor, setKeywordTipFor] = useState<ComposerKeyword | null>(null);
-	const keywordTip = hoverKeyword !== null && keywordTipFor === hoverKeyword;
+	const keywordTip = hoverKeyword !== null && keywordTipFor?.key === draftEditKey && keywordTipFor.keyword === hoverKeyword;
 	useEffect(() => {
 		if (!hoverKeyword) return;
+		const key = draftEditKey;
 		const target = hoverKeyword;
-		const timer = setTimeout(() => setKeywordTipFor(target), 400);
+		const timer = setTimeout(() => setKeywordTipFor({ key, keyword: target }), 400);
 		return () => clearTimeout(timer);
-	}, [hoverKeyword]);
+	}, [hoverKeyword, draftEditKey]);
 	const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+	const [mentionSelection, setMentionSelection] = useState<{ key: string; index: number } | null>(null);
 	const mentionRef = useRef(mention);
 	mentionRef.current = mention;
 	const updateMention = useCallback((next: { start: number; query: string } | null) => {
-		if (sameMention(mentionRef.current, next)) return;
+		const prev = mentionRef.current;
+		if (sameMention(prev, next)) return;
 		mentionRef.current = next;
 		setMention(next);
+		if (prev !== null) setMentionSelection(null);
 	}, []);
-	const mentionKey = mention ? `${mention.start}:${mention.query}` : null;
-	const [mentionSelection, setMentionSelection] = useState<{ key: string; index: number } | null>(null);
+	const mentionKey = mention ? `${draftEditKey}:${mention.start}:${mention.query}` : null;
 	const activeMatch = mentionKey !== null && mentionSelection?.key === mentionKey ? mentionSelection.index : 0;
 	const setActiveMatch = useCallback((index: number) => {
 		if (mentionKey === null) return;
@@ -352,19 +356,21 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const [library, setLibrary] = useState<LibraryTab | null>(null);
 	const pickerId = useId();
 	const [slash, setSlash] = useState<SlashContext | null>(null);
+	const [slashSelection, setSlashSelection] = useState<{ key: string; index: number; moved: boolean } | null>(null);
 	const slashRef = useRef(slash);
 	slashRef.current = slash;
 	const updateSlash = useCallback((next: SlashContext | null) => {
-		if (sameSlash(slashRef.current, next)) return;
+		const prev = slashRef.current;
+		if (sameSlash(prev, next)) return;
 		slashRef.current = next;
 		setSlash(next);
+		if (prev !== null) setSlashSelection(null);
 	}, []);
 	const slashKey = slash
 		? slash.kind === "name"
-			? `n:${slash.from}:${slash.to}:${slash.query}`
-			: `a:${slash.from}:${slash.to}:${slash.name}:${slash.token}`
+			? `${draftEditKey}:n:${slash.from}:${slash.to}:${slash.query}`
+			: `${draftEditKey}:a:${slash.from}:${slash.to}:${slash.name}:${slash.token}`
 		: null;
-	const [slashSelection, setSlashSelection] = useState<{ key: string; index: number; moved: boolean } | null>(null);
 	const slashActive = slashKey !== null && slashSelection?.key === slashKey ? slashSelection.index : 0;
 	// Whether the arrows moved the slash selection since the menu last changed (see Enter below).
 	const slashMoved = slashKey !== null && slashSelection?.key === slashKey ? slashSelection.moved : false;
@@ -630,7 +636,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			}
 			if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
 				const list = matchesStale ? fuzzyFiles(files, mention.query, 40) : matches;
-				const match = list && list.length > 0 ? list[matchesStale ? 0 : Math.min(activeMatch, list.length - 1)] : undefined;
+				const match = list && list.length > 0 ? list[files !== deferredFiles ? 0 : Math.min(activeMatch, list.length - 1)] : undefined;
 				if (match) {
 					event.preventDefault();
 					pickMention(match.path);
@@ -708,6 +714,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				event.preventDefault();
 				event.stopPropagation();
 				setSlashClosedAt(draftEditKey);
+				setSlashSelection(null);
 			} else if (historyCursor.current.browsing) {
 				event.preventDefault();
 				event.stopPropagation();
@@ -1006,6 +1013,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 										if (sameKeyword(hoverKeywordRef.current, hit)) return;
 										hoverKeywordRef.current = hit;
 										setHoverKeywordState(hit ? { key: draftEditKeyRef.current, keyword: hit } : null);
+										setKeywordTipFor(null);
 									});
 								}}
 								onPointerLeave={clearHoverKeyword}

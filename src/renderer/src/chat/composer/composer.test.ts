@@ -121,6 +121,10 @@ describe("fuzzyFiles", () => {
 		}
 
 		expect(fuzzyFiles(corpus, "motion", 0)).toEqual([]);
+		expect(fuzzyFiles(corpus, "a", Number.NaN)).toEqual([]);
+		expect(fuzzyFiles(corpus, "a", 0.5)).toEqual([]);
+		expect(fuzzyFiles(corpus, "", Number.NaN)).toEqual([]);
+		expect(fuzzyFiles(corpus, "", 0.5)).toEqual([]);
 		expect(fuzzyFiles([], "motion", 40)).toEqual([]);
 
 		for (const query of ["", "   ", "motion", "comp", "s/r/c", "ts", "mod_05", "alt1", "zzz_nope"]) {

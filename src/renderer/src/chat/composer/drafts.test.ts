@@ -165,17 +165,30 @@ describe("useComposerDrafts debounced persistence and draftRevisions (A-09)", ()
 		expect(useComposerDrafts.getState().drafts[HOME_DRAFT]).toBe("");
 	});
 
-	it("handles corrupt JSON on rehydrate and QuotaExceededError on flush without throwing", async () => {
-		localStorage.setItem(STORAGE_KEY, "{not-valid-json");
-		await expect(useComposerDrafts.persist.rehydrate()).resolves.toBeUndefined();
+	it("rejects corrupt JSON and JSON arrays on rehydrate and retries after QuotaExceededError without advancing lastPersisted", async () => {
+		const storage = useComposerDrafts.persist.getOptions().storage!;
+		for (const bad of ["{not-valid-json", "[]", '{"state":[]}']) {
+			localStorage.setItem(STORAGE_KEY, bad);
+			expect(storage.getItem(STORAGE_KEY)).toBeNull();
+			await expect(useComposerDrafts.persist.rehydrate()).resolves.toBeUndefined();
+		}
+		localStorage.clear();
 
-		vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+		const setItem = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
 			throw new DOMException("QuotaExceededError", "QuotaExceededError");
 		});
 		expect(() => {
 			useComposerDrafts.getState().setDraft("tab-q", "still typing safely");
 			flushComposerDrafts();
 		}).not.toThrow();
+		expect(setItem).toHaveBeenCalledTimes(1);
 		expect(useComposerDrafts.getState().drafts["tab-q"]).toBe("still typing safely");
+		expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+		// Once quota clears, the unwritten snapshot is still eligible to persist without another draft edit.
+		useComposerDrafts.getState().setMode("tab-q", "shell");
+		flushComposerDrafts();
+		expect(setItem).toHaveBeenCalledTimes(2);
+		expect(localStorage.getItem(STORAGE_KEY)).toContain("still typing safely");
 	});
 });

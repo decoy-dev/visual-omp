@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement, Profiler } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposerAssist, ComposerAssistRequest, ComposerKeyword, SlashCommandInfo } from "@shared/contracts/composer";
@@ -8,12 +9,15 @@ import type { SessionController, SessionView } from "../../state/session";
 import { TooltipProvider } from "../../ui/Tooltip";
 import { Composer } from "./Composer";
 import { flushComposerDrafts, useComposerDrafts } from "./drafts";
+import { fuzzyFiles } from "./fuzzy";
 import "../../i18n";
 
 const env = vi.hoisted(() => ({
 	ghostSuffix: "",
 	assistKeywords: [] as ComposerKeyword[],
 	assistItems: null as Array<{ value: string; description: string }> | null,
+	routeSlash: vi.fn(async () => false),
+	sendSlashCommand: vi.fn(async () => {}),
 	projectFiles: [
 		"src/renderer/src/ui/motion.tsx",
 		"src/renderer/src/chat/composer/Composer.tsx",
@@ -25,6 +29,19 @@ const env = vi.hoisted(() => ({
 const slashCatalog: SlashCommandInfo[] = [
 	{ name: "help", aliases: [], description: "Show help", hint: null, subcommands: [], source: "builtin" },
 	{ name: "hello", aliases: [], description: "Say hello", hint: null, subcommands: [], source: "builtin" },
+	{
+		name: "compact",
+		aliases: [],
+		description: "Compact context",
+		hint: "[full|fast|shake] [focus]",
+		subcommands: [
+			{ name: "full", description: "Full compact", usage: "[focus]" },
+			{ name: "fast", description: "Fast compact", usage: "[focus]" },
+			{ name: "shake", description: "Shake context", usage: null },
+		],
+		source: "builtin",
+	},
+	{ name: "copy", aliases: [], description: "Copy last reply", hint: null, subcommands: [], source: "builtin" },
 ];
 
 vi.hoisted(() => {
@@ -37,10 +54,12 @@ vi.mock("../../state/app", () => ({
 		select({ prefs: { voiceInput: false }, btwDrawers: {} }),
 }));
 vi.mock("../../features/session-tools/slash", () => ({
-	routeSlash: vi.fn(),
+	routeSlash: (...args: unknown[]) => env.routeSlash(...(args as [])),
 	slashCommands: async () => ({ commands: slashCatalog, complete: true }),
 }));
-vi.mock("../../features/session-tools/typed", () => ({ sendSlashCommand: vi.fn() }));
+vi.mock("../../features/session-tools/typed", () => ({
+	sendSlashCommand: (...args: unknown[]) => env.sendSlashCommand(...(args as [])),
+}));
 vi.mock("../../registry/slots", () => ({ chatSlots: { use: () => [] } }));
 vi.mock("../branch", () => ({ useBranchEntries: () => [] }));
 vi.mock("./attach", () => ({ attachFiles: vi.fn(), attachPaths: vi.fn(), useThumbnail: () => null }));
@@ -70,7 +89,13 @@ function makeSession(tabId: string): SessionController {
 		queue: [],
 		sendingNow: [],
 		strandedImages: false,
-		host: { hostId: "host", generation: 1, sessionId: "perf-session", transport: "tsp" } as HostState,
+		host: {
+			hostId: "host",
+			generation: 1,
+			sessionId: "perf-session",
+			transport: "tsp",
+			tspAvailability: { available: true, reason: null },
+		} as HostState,
 		error: null,
 	};
 	return {
@@ -80,6 +105,7 @@ function makeSession(tabId: string): SessionController {
 		getSnapshot: () => view,
 		send: vi.fn(),
 		steer: vi.fn(),
+		recordInput: vi.fn(),
 		preserveFailedMessage: vi.fn(),
 		btwLine: () => null,
 	} as unknown as SessionController;
@@ -90,6 +116,11 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string, caret = 
 	setValue?.call(textarea, value);
 	textarea.setSelectionRange(caret, caret);
 	textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function moveCaret(textarea: HTMLTextAreaElement, caret: number): void {
+	textarea.setSelectionRange(caret, caret);
+	document.dispatchEvent(new Event("selectionchange"));
 }
 
 describe("Composer performance hot path (A-09)", () => {
@@ -104,6 +135,8 @@ describe("Composer performance hot path (A-09)", () => {
 		env.ghostSuffix = "";
 		env.assistKeywords = [];
 		env.assistItems = null;
+		env.routeSlash.mockReset().mockResolvedValue(false);
+		env.sendSlashCommand.mockReset().mockResolvedValue(undefined);
 		fontsDescriptor = Object.getOwnPropertyDescriptor(document, "fonts");
 		Object.defineProperty(document, "fonts", { configurable: true, value: new EventTarget() });
 		Object.assign(window, {
@@ -174,11 +207,38 @@ describe("Composer performance hot path (A-09)", () => {
 		for (let i = 1; i <= phrase.length; i++) {
 			await act(async () => {
 				setTextareaValue(textarea, phrase.slice(0, i));
-				textarea.dispatchEvent(new Event("select", { bubbles: true }));
+				document.dispatchEvent(new Event("selectionchange"));
 			});
 		}
 		expect(commits).toBe(phrase.length);
 		expect(setItem).not.toHaveBeenCalled();
+
+		// Opening and closing slash and @mention menus still leaves normal typing at 1 commit per keystroke.
+		await act(async () => {
+			setTextareaValue(textarea, "/co");
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await act(async () => {
+			setTextareaValue(textarea, "plain ");
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await act(async () => {
+			setTextareaValue(textarea, "plain @src");
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await act(async () => {
+			setTextareaValue(textarea, "plain @src ");
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		commits = 0;
+		const followUp = "steady";
+		for (let i = 1; i <= followUp.length; i++) {
+			await act(async () => {
+				setTextareaValue(textarea, `plain @src ${followUp.slice(0, i)}`);
+				document.dispatchEvent(new Event("selectionchange"));
+			});
+		}
+		expect(commits).toBe(followUp.length);
 	});
 
 	it("grows and shrinks via the draft-only sizer with zero height='0px' writes, zero scrollHeight reads, and ghost exclusion", async () => {
@@ -395,5 +455,307 @@ describe("Composer performance hot path (A-09)", () => {
 			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
 		});
 		expect(useComposerDrafts.getState().drafts["perf-mention"]).toBe("check @src/renderer/src/chat/composer/drafts.ts ");
+	});
+
+	it("resets slash subcommand selection and sendsAsTyped across submits, Backspace+retype, and caret-away-and-back", async () => {
+		const { session, textarea } = await mountComposer("perf-slash-reset");
+		const selectedOption = () => element.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.textContent ?? "";
+
+		// Message 1: type `/compact `, move to subcommand index 1 (`fast`), close with Escape, and send bare `/compact `.
+		await act(async () => {
+			textarea.focus();
+			setTextareaValue(textarea, "/compact ");
+			await Promise.resolve();
+		});
+		expect(selectedOption()).toContain("full");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(selectedOption()).toContain("fast");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(1);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact", { now: false });
+		expect(useComposerDrafts.getState().drafts["perf-slash-reset"]).toBe("");
+
+		// Message 2: type `/compact ` again -> active index resets to 0 (`full`) and Enter sends bare `/compact` immediately (sendsAsTyped).
+		await act(async () => {
+			setTextareaValue(textarea, "/compact ");
+			await Promise.resolve();
+		});
+		expect(selectedOption()).toContain("full");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(2);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact", { now: false });
+		expect(useComposerDrafts.getState().drafts["perf-slash-reset"]).toBe("");
+
+		// Message 3: move to index 1 (`fast`), submit via pick + Enter, then message 4 `/compact ` still sends bare on Enter.
+		await act(async () => {
+			setTextareaValue(textarea, "/compact ");
+			await Promise.resolve();
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(selectedOption()).toContain("fast");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			vi.runAllTimers();
+		});
+		expect(useComposerDrafts.getState().drafts["perf-slash-reset"]).toBe("/compact fast ");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(3);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact fast", { now: false });
+
+		await act(async () => {
+			setTextareaValue(textarea, "/compact ");
+			await Promise.resolve();
+		});
+		expect(selectedOption()).toContain("full");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(4);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact", { now: false });
+
+		// Backspace + retype on `/compact ` resets slashActive to 0 and slashMoved to false.
+		await act(async () => {
+			setTextareaValue(textarea, "/compact ");
+			await Promise.resolve();
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(selectedOption()).toContain("fast");
+		await act(async () => {
+			setTextareaValue(textarea, "/compact");
+			setTextareaValue(textarea, "/compact ");
+		});
+		expect(selectedOption()).toContain("full");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(5);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact", { now: false });
+
+		// Caret-away-and-back without editing text resets slashActive to 0 and slashMoved to false.
+		await act(async () => {
+			setTextareaValue(textarea, "/compact ");
+			document.dispatchEvent(new Event("selectionchange"));
+			await Promise.resolve();
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(selectedOption()).toContain("fast");
+		await act(async () => {
+			moveCaret(textarea, 0);
+		});
+		expect(element.querySelector('[role="listbox"]')).toBeNull();
+		await act(async () => {
+			moveCaret(textarea, 9);
+		});
+		expect(selectedOption()).toContain("full");
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(env.sendSlashCommand).toHaveBeenCalledTimes(6);
+		expect(env.sendSlashCommand).toHaveBeenLastCalledWith(session, "/compact", { now: false });
+	});
+
+	it("resets slash name and @mention selections on Backspace+retype, caret-away, and preserves fast-typist ArrowDown+Tab", async () => {
+		const { textarea } = await mountComposer("perf-b1-retype");
+		const options = () => [...element.querySelectorAll<HTMLElement>('[role="option"]')];
+		const activeIndex = () => options().findIndex(item => item.getAttribute("aria-selected") === "true");
+
+		// Slash command name Backspace+retype resets active index to 0.
+		await act(async () => {
+			textarea.focus();
+			setTextareaValue(textarea, "/co");
+			await Promise.resolve();
+		});
+		expect(options().length).toBe(2);
+		expect(activeIndex()).toBe(0);
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(activeIndex()).toBe(1);
+		await act(async () => {
+			setTextareaValue(textarea, "/c");
+			setTextareaValue(textarea, "/co");
+		});
+		expect(activeIndex()).toBe(0);
+
+		// @mention Backspace+retype resets activeMatch to 0.
+		await act(async () => {
+			setTextareaValue(textarea, "@src");
+			await Promise.resolve();
+		});
+		expect(options().length).toBeGreaterThanOrEqual(2);
+		expect(activeIndex()).toBe(0);
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(activeIndex()).toBe(1);
+		await act(async () => {
+			setTextareaValue(textarea, "@sr");
+			setTextareaValue(textarea, "@src");
+		});
+		expect(activeIndex()).toBe(0);
+
+		// @mention caret-away-and-back without editing text resets activeMatch to 0.
+		await act(async () => {
+			setTextareaValue(textarea, "see @src");
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(activeIndex()).toBe(1);
+		await act(async () => {
+			moveCaret(textarea, 0);
+		});
+		expect(element.querySelector('[role="listbox"]')).toBeNull();
+		await act(async () => {
+			moveCaret(textarea, 8);
+		});
+		expect(activeIndex()).toBe(0);
+
+		// @mention cross-message submit resets activeMatch so the next message picks index 0 on Tab.
+		const expectedSrcMatches = fuzzyFiles(env.projectFiles, "src", 40);
+		expect(expectedSrcMatches.length).toBeGreaterThanOrEqual(2);
+		await act(async () => {
+			setTextareaValue(textarea, "@src");
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		});
+		expect(activeIndex()).toBe(1);
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(useComposerDrafts.getState().drafts["perf-b1-retype"]).toBe("");
+		await act(async () => {
+			setTextareaValue(textarea, "@src");
+		});
+		expect(activeIndex()).toBe(0);
+		await act(async () => {
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+			vi.runAllTimers();
+		});
+		expect(useComposerDrafts.getState().drafts["perf-b1-retype"]).toBe(`@${expectedSrcMatches[0]!.path} `);
+
+		// Fast-typist ArrowDown + Tab while deferredMentionQuery is stale picks the arrowed match (index 1), not index 0.
+		const expectedComposerMatches = fuzzyFiles(env.projectFiles, "composer", 40);
+		expect(expectedComposerMatches.length).toBeGreaterThanOrEqual(2);
+		await act(async () => {
+			flushSync(() => {
+				setTextareaValue(textarea, "@composer");
+			});
+			flushSync(() => {
+				textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+			});
+			flushSync(() => {
+				textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+			});
+		});
+		expect(useComposerDrafts.getState().drafts["perf-b1-retype"]).toBe(`@${expectedComposerMatches[1]!.path} `);
+	});
+
+	it("requires the full 400 ms hover-intent delay to reopen a keyword tooltip after Escape or pointerleave", async () => {
+		const rafCallbacks = new Map<number, FrameRequestCallback>();
+		let nextRaf = 1;
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => {
+			const id = nextRaf++;
+			rafCallbacks.set(id, cb);
+			return id;
+		});
+		vi.spyOn(window, "cancelAnimationFrame").mockImplementation(id => {
+			rafCallbacks.delete(id);
+		});
+		const runRaf = () => {
+			const pending = [...rafCallbacks.values()];
+			rafCallbacks.clear();
+			for (const cb of pending) cb(16);
+		};
+		const hitRect = { left: 0, right: 80, top: 0, bottom: 24, width: 80, height: 24, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		const rectSpy = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([hitRect] as unknown as DOMRectList);
+		try {
+			env.assistKeywords = [{ start: 0, end: 10, description: "Maximum thinking" }];
+			const { textarea } = await mountComposer("perf-keyword-tip");
+			await act(async () => {
+				textarea.focus();
+				setTextareaValue(textarea, "ultrathink now");
+				vi.advanceTimersByTime(120);
+				await Promise.resolve();
+			});
+
+			const hasTip = () => Boolean(document.body.querySelector('[role="tooltip"]'));
+
+			// Hover for 400 ms opens tooltip.
+			await act(async () => {
+				textarea.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 20, clientY: 10 }));
+				runRaf();
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(400);
+			});
+			expect(hasTip()).toBe(true);
+
+			// Escape closes tooltip and re-hovering the same keyword waits the full 400 ms again.
+			await act(async () => {
+				textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				textarea.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 21, clientY: 10 }));
+				runRaf();
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(399);
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(1);
+			});
+			expect(hasTip()).toBe(true);
+
+			// Pointer leave also resets the 400 ms delay on re-hover.
+			await act(async () => {
+				textarea.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				textarea.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 22, clientY: 10 }));
+				runRaf();
+			});
+			expect(hasTip()).toBe(false);
+			await act(async () => {
+				vi.advanceTimersByTime(400);
+			});
+			expect(hasTip()).toBe(true);
+		} finally {
+			rectSpy.mockRestore();
+		}
 	});
 });
