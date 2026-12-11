@@ -857,4 +857,228 @@ describe("binary-search scroll anchor without elementFromPoint", () => {
 			settle();
 		}).not.toThrow();
 	});
+
+	it("refreshes a grown container anchor on snap() after paused tab return so intra-row collapse keeps pinned true", () => {
+		let thinkingHeight = 500;
+		let extraBottom = 0;
+		let expanded = false;
+		const paraCount = 10;
+		const paraHeight = 60;
+		const localViewport = 250;
+		let scrollerEl!: HTMLElement;
+		let trMdEl!: HTMLDivElement;
+		let localPinned!: { current: boolean };
+		let localFollow!: ScrollFollow;
+
+		function totalHeight(): number {
+			return expanded ? thinkingHeight + paraCount * paraHeight + extraBottom : 300;
+		}
+
+		function TabReturnProbe({ paused }: { paused: boolean }) {
+			const ref = useRef<HTMLElement>(null);
+			const content = useRef<HTMLDivElement>(null);
+			localPinned = useRef(true);
+			localFollow = useScrollFollow(ref, localPinned, { content, paused });
+			useLayoutEffect(() => {
+				scrollerEl = ref.current!;
+				trMdEl = content.current!.firstElementChild as HTMLDivElement;
+				Object.defineProperties(scrollerEl, {
+					scrollHeight: { configurable: true, get: () => totalHeight() },
+					clientHeight: { configurable: true, get: () => localViewport },
+					clientWidth: { configurable: true, value: 400 },
+				});
+				vi.spyOn(scrollerEl, "getBoundingClientRect").mockImplementation(() => rectAt(0, localViewport, 0, 410));
+				vi.spyOn(trMdEl, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, totalHeight() - scrollerEl.scrollTop));
+			}, []);
+			return createElement(
+				"section",
+				{ ref, onScroll: localFollow.onScroll },
+				createElement("div", { ref: content }, createElement("div", { className: "tr-md" })),
+			);
+		}
+
+		// Step 1: Mount unpaused with empty <div class="tr-md"> (height 300); snap captures tr-md as anchor.
+		act(() => root.render(createElement(TabReturnProbe, { paused: false })));
+		expect(scrollerEl.scrollTop).toBe(50);
+
+		// Step 2: Pause tab (backgrounded).
+		act(() => root.render(createElement(TabReturnProbe, { paused: true })));
+
+		// Step 3: Append Thinking (500px) + 10 <p> blocks (60px each) inside tr-md.
+		expanded = true;
+		const thinking = document.createElement("div");
+		vi.spyOn(thinking, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, thinkingHeight - scrollerEl.scrollTop));
+		trMdEl.append(thinking);
+		for (let i = 0; i < paraCount; i++) {
+			const p = document.createElement("p");
+			p.textContent = `Paragraph ${i}`;
+			vi.spyOn(p, "getBoundingClientRect").mockImplementation(() => {
+				const start = thinkingHeight + i * paraHeight;
+				const end = start + paraHeight + (i === paraCount - 1 ? extraBottom : 0);
+				return rectAt(start - scrollerEl.scrollTop, end - scrollerEl.scrollTop);
+			});
+			trMdEl.append(p);
+		}
+
+		// Step 4: Return to tab (paused: false triggers api.snap() -> scrollTop 850 inside P5).
+		act(() => root.render(createElement(TabReturnProbe, { paused: false })));
+		expect(scrollerEl.scrollTop).toBe(850);
+
+		// Step 5: Collapse Thinking by 400px while appending 200px below (new bottom 650); browser shifts scrollTop 850 -> 450.
+		thinkingHeight -= 400;
+		extraBottom += 200;
+		scrollerEl.scrollTop = 450;
+		resized();
+		scrollerEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+		localFollow.follow();
+		settle();
+
+		expect(localPinned.current).toBe(true);
+		expect(Math.abs(scrollerEl.scrollTop - (totalHeight() - localViewport))).toBeLessThanOrEqual(0.5);
+	});
+
+	it("refreshes a grown container anchor on jumpToEnd() so a subsequent intra-row collapse stays pinned", () => {
+		let thinkingHeight = 500;
+		let expanded = false;
+		const paraCount = 10;
+		const paraHeight = 60;
+		const localViewport = 250;
+		let scrollerEl!: HTMLElement;
+		let trMdEl!: HTMLDivElement;
+		let localPinned!: { current: boolean };
+		let localFollow!: ScrollFollow;
+
+		function totalHeight(): number {
+			return expanded ? thinkingHeight + paraCount * paraHeight : 300;
+		}
+
+		function JumpProbe() {
+			const ref = useRef<HTMLElement>(null);
+			const content = useRef<HTMLDivElement>(null);
+			localPinned = useRef(true);
+			localFollow = useScrollFollow(ref, localPinned, { content });
+			useLayoutEffect(() => {
+				scrollerEl = ref.current!;
+				trMdEl = content.current!.firstElementChild as HTMLDivElement;
+				Object.defineProperties(scrollerEl, {
+					scrollHeight: { configurable: true, get: () => totalHeight() },
+					clientHeight: { configurable: true, get: () => localViewport },
+					clientWidth: { configurable: true, value: 400 },
+				});
+				vi.spyOn(scrollerEl, "getBoundingClientRect").mockImplementation(() => rectAt(0, localViewport, 0, 410));
+				vi.spyOn(trMdEl, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, totalHeight() - scrollerEl.scrollTop));
+			}, []);
+			return createElement(
+				"section",
+				{ ref, onScroll: localFollow.onScroll },
+				createElement("div", { ref: content }, createElement("div", { className: "tr-md" })),
+			);
+		}
+
+		act(() => root.render(createElement(JumpProbe)));
+		localFollow.snap();
+		// Unpin at top while container is empty (anchor is tr-md).
+		scrollerEl.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+		scrollerEl.scrollTop = 0;
+		scrollerEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+		expect(localPinned.current).toBe(false);
+
+		// Grow tr-md with Thinking + 10 paragraphs while unpinned.
+		expanded = true;
+		const thinking = document.createElement("div");
+		vi.spyOn(thinking, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, thinkingHeight - scrollerEl.scrollTop));
+		trMdEl.append(thinking);
+		for (let i = 0; i < paraCount; i++) {
+			const p = document.createElement("p");
+			p.textContent = `Paragraph ${i}`;
+			vi.spyOn(p, "getBoundingClientRect").mockImplementation(() => {
+				const start = thinkingHeight + i * paraHeight;
+				return rectAt(start - scrollerEl.scrollTop, start + paraHeight - scrollerEl.scrollTop);
+			});
+			trMdEl.append(p);
+		}
+
+		// jumpToEnd() jumps down past JUMP_GLIDE_PX and must refresh the anchor into the leaf paragraph.
+		localFollow.jumpToEnd();
+		settle();
+		expect(localPinned.current).toBe(true);
+		expect(scrollerEl.scrollTop).toBe(850);
+
+		// Collapse Thinking by 400px; browser shifts scrollTop 850 -> 450.
+		thinkingHeight -= 400;
+		scrollerEl.scrollTop = 450;
+		resized();
+		scrollerEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+		localFollow.follow();
+		settle();
+
+		expect(localPinned.current).toBe(true);
+		expect(scrollerEl.scrollTop).toBe(450);
+	});
+
+	it("does not select an absolute top-corner overlay inside a 3-child card as the scroll anchor", () => {
+		let scrollerEl!: HTMLElement;
+		let localPinned!: { current: boolean };
+		let localFollow!: ScrollFollow;
+		let overlayOffset = 16;
+		const localViewport = 200;
+		const total = 224;
+
+		function CardOverlayProbe() {
+			const ref = useRef<HTMLElement>(null);
+			const content = useRef<HTMLDivElement>(null);
+			localPinned = useRef(true);
+			localFollow = useScrollFollow(ref, localPinned, { content });
+			useLayoutEffect(() => {
+				scrollerEl = ref.current!;
+				const card = content.current!.firstElementChild!;
+				const cornerMenu = card.children[0]!;
+				const heading = card.children[1]!;
+				const footer = card.children[2]!;
+
+				Object.defineProperties(scrollerEl, {
+					scrollHeight: { configurable: true, value: total },
+					clientHeight: { configurable: true, value: localViewport },
+					clientWidth: { configurable: true, value: 300 },
+				});
+				vi.spyOn(scrollerEl, "getBoundingClientRect").mockImplementation(() => rectAt(0, localViewport, 0, 310));
+				vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, total - scrollerEl.scrollTop));
+				// Child 0: absolute top-right menu (16..48) overlapping Child 1 vertically.
+				vi.spyOn(cornerMenu, "getBoundingClientRect").mockImplementation(() => rectAt(overlayOffset - scrollerEl.scrollTop, overlayOffset + 32 - scrollerEl.scrollTop, 250, 290));
+				// Child 1: heading (0..150).
+				vi.spyOn(heading, "getBoundingClientRect").mockImplementation(() => rectAt(-scrollerEl.scrollTop, 150 - scrollerEl.scrollTop, 0, 300));
+				// Child 2: footer (150..224).
+				vi.spyOn(footer, "getBoundingClientRect").mockImplementation(() => rectAt(150 - scrollerEl.scrollTop, total - scrollerEl.scrollTop, 0, 300));
+			}, []);
+			return createElement(
+				"section",
+				{ ref, onScroll: localFollow.onScroll },
+				createElement(
+					"div",
+					{ ref: content },
+					createElement(
+						"div",
+						{ className: "relative" },
+						createElement("div", { className: "absolute top-4 right-3" }, "Menu"),
+						createElement("div", null, "Question heading"),
+						createElement("div", null, "Question footer"),
+					),
+				),
+			);
+		}
+
+		act(() => root.render(createElement(CardOverlayProbe)));
+		// Snap lands at scrollTop = 24, where cornerMenu (16..48) spans bounds.top (0) while overlapping heading (0..150).
+		localFollow.snap();
+		expect(scrollerEl.scrollTop).toBe(24);
+		expect(localPinned.current).toBe(true);
+
+		// Reposition ONLY the corner menu upward while the user scrolls up to 0 (card itself did not move).
+		// If the corner menu had been chosen as anchor, reconcile would attribute scrollTop 24 -> 0 to layout
+		// and falsely stay pinned. Because descent stopped on the card, the upward scroll unpins cleanly.
+		overlayOffset = -100;
+		scrollerEl.scrollTop = 0;
+		scrollerEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+		expect(localPinned.current).toBe(false);
+	});
 });

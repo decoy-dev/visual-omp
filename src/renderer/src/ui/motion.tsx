@@ -587,17 +587,28 @@ function findVerticalDescendant(children: HTMLCollection, targetY: number): Anch
 	if (!lastHit || firstIndex === lastIndex) {
 		return firstHit.rect.bottom > targetY ? firstHit : null;
 	}
+	let secondIndex = -1;
+	let secondHit: AnchorHit | null = null;
+	for (let i = firstIndex + 1; i < lastIndex; i++) {
+		const child = children[i]!;
+		const rect = child.getBoundingClientRect();
+		if (rect.bottom > rect.top) {
+			secondIndex = i;
+			secondHit = { element: child, rect };
+			break;
+		}
+	}
 	// Reject horizontal rows and overlapping positioned overlays (allow up to 4px margin overlap, e.g. -m-1).
 	if (lastHit.rect.top < firstHit.rect.bottom - 4 || lastHit.rect.bottom < firstHit.rect.bottom) return null;
+	if (secondHit && (secondHit.rect.top < firstHit.rect.bottom - 4 || secondHit.rect.bottom < firstHit.rect.bottom)) return null;
 	if (firstHit.rect.bottom > targetY) return firstHit;
+	if (secondHit && secondHit.rect.bottom > targetY) return secondHit;
 	if (lastHit.rect.bottom <= targetY) return null;
-	return findFirstVisibleChild(children, targetY, firstIndex + 1, lastIndex - 1, lastHit);
+	return findFirstVisibleChild(children, targetY, (secondHit ? secondIndex : firstIndex) + 1, lastIndex - 1, lastHit);
 }
 
-/** Locate the deepest vertical block spanning or immediately below `targetY` inside `root` without `elementFromPoint`. */
-function findScrollAnchor(root: Element, targetY: number): AnchorHit | null {
-	let hit = findFirstVisibleChild(root.children, targetY);
-	if (!hit) return null;
+function descendScrollAnchor(initial: AnchorHit, targetY: number): AnchorHit {
+	let hit = initial;
 	for (let depth = 0; depth < MAX_ANCHOR_DEPTH; depth++) {
 		if (hit.rect.top > targetY || hit.element.children.length === 0 || !VERTICAL_CONTAINER_TAGS.has(hit.element.tagName)) break;
 		const child = findVerticalDescendant(hit.element.children, targetY);
@@ -605,6 +616,12 @@ function findScrollAnchor(root: Element, targetY: number): AnchorHit | null {
 		hit = child;
 	}
 	return hit;
+}
+
+/** Locate the deepest vertical block spanning or immediately below `targetY` inside `root` without `elementFromPoint`. */
+function findScrollAnchor(root: Element, targetY: number): AnchorHit | null {
+	const hit = findFirstVisibleChild(root.children, targetY);
+	return hit ? descendScrollAnchor(hit, targetY) : null;
 }
 
 /**
@@ -639,8 +656,14 @@ export function useScrollFollow(
 			if (reuseAnchor && geometry?.anchor && geometry.anchor.isConnected && grown?.contains(geometry.anchor)) {
 				const rect = geometry.anchor.getBoundingClientRect();
 				if (rect.bottom > rect.top && rect.top <= bounds.top && rect.bottom > bounds.top) {
-					anchor = geometry.anchor;
-					anchorTop = rect.top;
+					if (VERTICAL_CONTAINER_TAGS.has(geometry.anchor.tagName) && geometry.anchor.children.length > 0) {
+						const hit = descendScrollAnchor({ element: geometry.anchor, rect }, bounds.top);
+						anchor = hit.element;
+						anchorTop = hit.rect.top;
+					} else {
+						anchor = geometry.anchor;
+						anchorTop = rect.top;
+					}
 				}
 			}
 			if (!anchor && grown) {
@@ -698,10 +721,10 @@ export function useScrollFollow(
 			frame = 0;
 			lastFrame = 0;
 		};
-		const write = (el: HTMLElement, top: number) => {
+		const write = (el: HTMLElement, top: number, reuseAnchor = true) => {
 			el.scrollTop = top;
 			ledger.wrote(el.scrollTop);
-			remember(el, true);
+			remember(el, reuseAnchor);
 		};
 		/** ResizeObserver runs before paint; instant forms must settle in this callback rather than the next frame. */
 		const settleInstant = (el: HTMLElement) => {
@@ -753,7 +776,7 @@ export function useScrollFollow(
 				const el = ref.current;
 				if (!el || !pinnedRef.current || draggingScrollbar) return;
 				stop();
-				write(el, el.scrollHeight - el.clientHeight);
+				write(el, el.scrollHeight - el.clientHeight, false);
 			},
 			jumpToEnd() {
 				const el = ref.current;
@@ -761,7 +784,7 @@ export function useScrollFollow(
 				pinnedRef.current = true;
 				stop();
 				const skipTo = jumpStart(el.scrollTop, el.scrollHeight - el.clientHeight, { instant: instant.current, glide: JUMP_GLIDE_PX });
-				if (skipTo !== null) write(el, skipTo);
+				if (skipTo !== null) write(el, skipTo, false);
 				follow();
 			},
 			shift(delta: number) {
