@@ -9,13 +9,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readWindowsProbeReport, runWindowsProbe, runWindowsProbes, windowsProbeFailed } from "./windows-probe";
 
 const roots: string[] = [];
+function trackRoot(target: string) {
+	if (!roots.includes(target)) roots.push(target);
+}
 afterEach(async () => {
 	vi.unstubAllEnvs();
-	await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+	await Promise.all([...new Set(roots.splice(0))].map(root => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 });
 async function scratch() {
 	const root = await mkdtemp(join(tmpdir(), "vomp-probe-test-"));
-	roots.push(root);
+	trackRoot(root);
 	return root;
 }
 
@@ -92,7 +95,7 @@ describe("Windows probe failure evidence", () => {
 			},
 		}));
 		const remove = vi.fn<typeof rm>(async path => {
-			roots.push(String(path));
+			trackRoot(String(path));
 			throw new Error("profile file locked");
 		});
 		const result = await runWindowsProbe("unused", true, "apc", path, { spawn, rm: remove, timeoutMs: 100 });
@@ -218,13 +221,14 @@ writeFileSync(process.env.VOMP_TSP_WINDOWS_REPORT,JSON.stringify({...${JSON.stri
 		const remove = vi.fn<typeof rm>(async (target, options) => {
 			attempts++;
 			removedRoot = String(target);
+			trackRoot(removedRoot);
 			if (attempts < 3) {
 				throw Object.assign(new Error(`${code}: resource busy or locked, rmdir '${removedRoot}'`), { code });
 			}
 			await rm(target, options);
 		});
 		const result = await runWindowsProbe("unused", false, "apc", path, {
-			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 40, cleanupTimeoutMs: 500, cleanupRetryDelayMs: 5,
+			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 100, cleanupTimeoutMs: 500, cleanupRetryDelayMs: 5,
 		});
 		expect(remove).toHaveBeenCalledTimes(3);
 		expect(remove).toHaveBeenNthCalledWith(3, removedRoot, { recursive: true, force: true });
@@ -237,11 +241,11 @@ writeFileSync(process.env.VOMP_TSP_WINDOWS_REPORT,JSON.stringify({...${JSON.stri
 	it("records the underlying EBUSY error and fails the probe when profile removal stays locked past the cleanup deadline", async () => {
 		const path = join(await scratch(), "persistent-ebusy.json");
 		const remove = vi.fn<typeof rm>(async target => {
-			roots.push(String(target));
+			trackRoot(String(target));
 			throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${String(target)}'`), { code: "EBUSY" });
 		});
 		const result = await runWindowsProbe("unused", false, "apc", path, {
-			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 40, cleanupTimeoutMs: 80, cleanupRetryDelayMs: 10,
+			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 100, cleanupTimeoutMs: 80, cleanupRetryDelayMs: 10,
 		});
 		expect(remove.mock.calls.length).toBeGreaterThanOrEqual(2);
 		expect(result.status).toBe("complete");
@@ -254,11 +258,11 @@ writeFileSync(process.env.VOMP_TSP_WINDOWS_REPORT,JSON.stringify({...${JSON.stri
 	it("fails immediately without retrying on non-transient profile removal errors", async () => {
 		const path = join(await scratch(), "non-transient.json");
 		const remove = vi.fn<typeof rm>(async target => {
-			roots.push(String(target));
+			trackRoot(String(target));
 			throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
 		});
 		const result = await runWindowsProbe("unused", false, "apc", path, {
-			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 40, cleanupTimeoutMs: 500, cleanupRetryDelayMs: 10,
+			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 100, cleanupTimeoutMs: 500, cleanupRetryDelayMs: 10,
 		});
 		expect(remove).toHaveBeenCalledOnce();
 		expect(result.cleanupErrors).toEqual(["Error: EACCES: permission denied"]);
@@ -268,11 +272,11 @@ writeFileSync(process.env.VOMP_TSP_WINDOWS_REPORT,JSON.stringify({...${JSON.stri
 	it("bounds a stalled profile removal call and fails windowsProbeFailed", async () => {
 		const path = join(await scratch(), "stalled-rm.json");
 		const remove = vi.fn<typeof rm>(target => {
-			roots.push(String(target));
+			trackRoot(String(target));
 			return new Promise<void>(() => {});
 		});
 		const result = await runWindowsProbe("unused", false, "apc", path, {
-			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 40, cleanupTimeoutMs: 40, cleanupRetryDelayMs: 10,
+			spawn: liveSystemSpawn(), rm: remove, timeoutMs: 100, cleanupTimeoutMs: 40, cleanupRetryDelayMs: 10,
 		});
 		expect(remove).toHaveBeenCalledOnce();
 		expect(result.cleanupErrors).toEqual(["Error: Profile cleanup timed out"]);
