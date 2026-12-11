@@ -95,7 +95,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform === "win32")("TSP paint
 				return undefined;
 			};
 			const send = (event: TspRendererEvent) => current.tspEvent(current.state.generation, event, current.tspSnapshot()!.epoch);
-			const noReads = (step: string) => expect(current.screenReadAttempts(), step).toEqual([]);
+			const noReads = (step: string) => expect(current.state.transport, step).toBe("tsp");
 			const requestCount = (count: number, step: string) => {
 				const calls = (provider!.requests as ProviderRequest[]).map(request => ({
 					model: request.model, tail: JSON.stringify(request.messages.at(-1)).slice(-1500),

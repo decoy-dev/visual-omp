@@ -424,7 +424,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 		!slashClosed &&
 		(slash.kind === "name" || (slashMenu !== null && (slashMenu.items.length > 0 || (slash.token === "" && slashMenu.command?.hint != null))));
 	const ghost = useGhostText({
-		folder: projectPath, tabId, hostId: view.hostId ?? null, generation: view.generation ?? 0, transport: view.transport, draft, caret,
+		folder: projectPath, tabId, hostId: view.hostId ?? null, generation: view.generation ?? 0, draft, caret,
 		composer: view.tspComposer,
 		enabled: focused && !readOnly && !mode && !mention && !tagOpen && !slashOpen && !view.uiRequest,
 		idle: view.mode === "live" && !working,
@@ -720,7 +720,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				event.stopPropagation();
 				const original = historyCursor.current.restore();
 				if (original) recall(original);
-			} else if (view.transport === "tsp" && (view.tspComposer?.queued.length ?? 0) > 0) {
+			} else if ((view.tspComposer?.queued.length ?? 0) > 0) {
 				event.preventDefault();
 				void session.keys("escape").catch((error: unknown) => toast({ tone: "err", message: String(error) }));
 			} else if (working && !draft) {
@@ -809,7 +809,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const mod = IS_MAC ? "⌘" : "Ctrl+";
 	const currentQuestionId = view.uiRequest?.reqId ?? null;
 	const questionHost = `${view.hostId}:${view.generation}`;
-	const presentedForm = usePresentedForm(view.transport === "tsp" && view.mode === "live" && !readOnly ? view.hostId : null, view.generation);
+	const presentedForm = usePresentedForm(view.mode === "live" && !readOnly ? view.hostId : null, view.generation);
 	const formKey = view.formCallId === null ? null : `${questionHost}:${view.formCallId}`;
 	const [questionDisplay, setQuestionDisplay] = useState({ host: questionHost, scope: formKey, native: presentedForm, id: currentQuestionId, sendReady: !tspReason, retired: null as string | null });
 	const sameHost = questionDisplay.host === questionHost;
@@ -822,7 +822,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const questionBlockKey = questionBlockReason ? `${view.tspAvailability?.reasonCode}:${view.tspAvailability?.questionReqId ?? ""}` : null;
 	// Main's availability can arrive after the native departure. Keep its old ask reason from
 	// adding a second status row, while leaving that reason in the submission guard.
-	const retiredForm = view.mode === "live" && !readOnly && view.transport === "tsp" && sameHost && currentQuestionId === null && displayScope === null && questionBlockKey !== null
+	const retiredForm = view.mode === "live" && !readOnly && view.hostId !== null && sameHost && currentQuestionId === null && displayScope === null && questionBlockKey !== null
 		&& (questionDisplay.retired === questionBlockKey || questionDisplay.scope !== null && (view.tspAvailability?.reasonCode === "ask-editor" || view.tspAvailability?.questionReqId === undefined || view.tspAvailability.questionReqId === questionDisplay.id)) ? questionBlockKey : null;
 	const formQuestionBlocked = questionBlockReason && (formPresented || retiredForm !== null);
 	// Retain appearance only. Submission checks the current request and native readiness again.

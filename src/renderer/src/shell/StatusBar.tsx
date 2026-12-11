@@ -51,7 +51,6 @@ function selectOmpItem(view: SessionView | null) {
 	return {
 		hasView: view !== null,
 		mode: view?.mode ?? null,
-		transport: view?.host?.transport,
 	};
 }
 
@@ -67,7 +66,7 @@ function OmpItem(): ReactNode {
 	const update = useOmpUpdateStatus();
 	const ompUpdating = useOmpUpdating();
 	const controller = focusedController();
-	const { hasView, mode, transport } = useSessionSelection(controller, selectOmpItem, shallow);
+	const { hasView, mode } = useSessionSelection(controller, selectOmpItem, shallow);
 	const version = omp?.version ?? "";
 	const [status, label, description] =
 		mode === "exited"
@@ -109,7 +108,7 @@ function OmpItem(): ReactNode {
 			</MenuTrigger>
 			<MenuContent align="end" side="top">
 				<MenuItem icon={<TerminalWindow />} shortcut="⌘J" disabled={!tabId} onSelect={() => useApp.getState().openTerminal(tabId)}>
-					{t(transport === "tsp" ? "status.openScreen" : "status.openTerminal")}
+					{t("status.openScreen")}
 				</MenuItem>
 				<MenuItem icon={<ArrowCounterClockwise />} disabled={!controller} onSelect={() => void controller?.restart()}>
 					{t("status.restart")}

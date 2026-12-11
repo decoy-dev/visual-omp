@@ -53,7 +53,6 @@ export const RENDERER_PREF_KEYS = [
 	"projectColors",
 	"notifications",
 	"voiceInput",
-	"classicPresentation",
 	"sendCrashReports",
 	"expiredSignInsShown",
 	"newChatFolder",
@@ -86,7 +85,6 @@ const DEFAULTS: AppPreferences = {
 	projectColors: {},
 	notifications: true,
 	voiceInput: false,
-	classicPresentation: false,
 	sendCrashReports: true,
 	expiredSignInsShown: [],
 	newChatFolder: null,
@@ -106,6 +104,8 @@ const KNOWN_PREF_KEYS: ReadonlySet<string> = new Set<string>([
 	...Object.keys(DEFAULTS),
 	...INTERNAL_PREF_KEYS,
 ]);
+/** Retired preference keys dropped on load instead of preserved as unknown future keys. */
+const RETIRED_PREF_KEYS: ReadonlySet<string> = new Set(["classicPresentation"]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -203,7 +203,7 @@ function normalizeOmpUpdateNotice(value: unknown): OmpUpdateNotice | undefined {
 function extractFutureKeys(source: Record<string, unknown>): Record<string, unknown> {
 	const unknownKeys: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(source)) {
-		if (FORBIDDEN_KEYS.has(key) || KNOWN_PREF_KEYS.has(key)) continue;
+		if (FORBIDDEN_KEYS.has(key) || KNOWN_PREF_KEYS.has(key) || RETIRED_PREF_KEYS.has(key)) continue;
 		unknownKeys[key] = value;
 	}
 	return unknownKeys;
@@ -299,7 +299,6 @@ function load(): StoredPreferences {
 		projectColors,
 		notifications: boolPref(parsed.notifications, DEFAULTS.notifications),
 		voiceInput: boolPref(parsed.voiceInput, DEFAULTS.voiceInput),
-		classicPresentation: boolPref(parsed.classicPresentation, DEFAULTS.classicPresentation),
 		sendCrashReports: parsed.sendCrashReports !== false,
 		expiredSignInsShown: signInKeys(parsed.expiredSignInsShown),
 		newChatFolder,
@@ -351,7 +350,6 @@ export function setPrefs(patch: Partial<StoredPreferences>): StoredPreferences {
 		archivedSessions: raw.archivedSessions === undefined ? current.archivedSessions : nonEmptyStrings(raw.archivedSessions, current.archivedSessions),
 		notifications: Object.hasOwn(raw, "notifications") ? boolPref(raw.notifications, current.notifications) : current.notifications,
 		voiceInput: Object.hasOwn(raw, "voiceInput") ? boolPref(raw.voiceInput, current.voiceInput) : current.voiceInput,
-		classicPresentation: Object.hasOwn(raw, "classicPresentation") ? boolPref(raw.classicPresentation, current.classicPresentation) : current.classicPresentation,
 		sendCrashReports: typeof raw.sendCrashReports === "boolean" ? raw.sendCrashReports : current.sendCrashReports,
 		expiredSignInsShown: raw.expiredSignInsShown === undefined ? current.expiredSignInsShown : signInKeys(raw.expiredSignInsShown),
 		preferredEditor: raw.preferredEditor === undefined ? current.preferredEditor : (isEditorId(raw.preferredEditor) ? raw.preferredEditor : null),
@@ -474,9 +472,6 @@ export function sanitizeRendererPrefsPatch(raw: unknown): RendererPreferencesPat
 	}
 	if (Object.hasOwn(raw, "notifications") && typeof raw.notifications === "boolean") patch.notifications = raw.notifications;
 	if (Object.hasOwn(raw, "voiceInput") && typeof raw.voiceInput === "boolean") patch.voiceInput = raw.voiceInput;
-	if (Object.hasOwn(raw, "classicPresentation") && typeof raw.classicPresentation === "boolean") {
-		patch.classicPresentation = raw.classicPresentation;
-	}
 	if (Object.hasOwn(raw, "sendCrashReports") && typeof raw.sendCrashReports === "boolean") {
 		patch.sendCrashReports = raw.sendCrashReports;
 	}

@@ -16,7 +16,7 @@ async function fixture(extra: Partial<SenderOptions> = {}) {
 	const log = new DiagnosticsLog(join(folder, "diagnostics.log"));
 	const sender = new SentrySender({
 		dsn, packaged: true, developmentOverride: false, enabled: true, version: "0.7.7", platform: "win32", arch: "x64",
-		transport: "tsp", classic: false, home: "C:\\Users\\person", installId: Promise.resolve("0123456789abcdef0123456789abcdef"), log, fetch, ...extra,
+		transport: "tsp", home: "C:\\Users\\person", installId: Promise.resolve("0123456789abcdef0123456789abcdef"), log, fetch, ...extra,
 	});
 	return { folder, sender, fetch, log };
 }
@@ -49,7 +49,7 @@ describe("Sentry wire format and privacy", () => {
 		expect(url).toBe("https://o123.ingest.sentry.io/api/456/envelope/");
 		expect(request.headers["X-Sentry-Auth"]).toBe("Sentry sentry_version=7, sentry_key=publickey, sentry_client=visual-omp/0.7.7");
 		const payload = JSON.parse(request.body.trimEnd().split("\n")[2]);
-		expect(payload).toMatchObject({ release: "visual-omp@0.7.7", environment: "production", user: { id: "0123456789abcdef0123456789abcdef" }, tags: { platform: "win32", arch: "x64", transport: "tsp", classic: "false" } });
+		expect(payload).toMatchObject({ release: "visual-omp@0.7.7", environment: "production", user: { id: "0123456789abcdef0123456789abcdef" }, tags: { platform: "win32", arch: "x64", transport: "tsp" } });
 		expect(payload.extra.diagnostics).toContain("renderer-visibility");
 		expect(request.body).not.toMatch(/SECRET|PRIVATE|ip_address|environmentVariables/);
 	});

@@ -1,7 +1,5 @@
 /**
- * omp screen sheet (DESIGN §4.11): classic hosts mirror the hidden TUI through xterm.js.
- * TSP hosts draw omp's semantic overlays and unclaimed output. Only the classic mirror
- * resizes the hidden terminal and restores its previous size on close.
+ * omp screen sheet (DESIGN §4.11): draws omp's semantic overlays and unclaimed output for hosted chats.
  */
 import { openOverlay, screenSurface } from "@shared/tsp/view-state";
 import { hookQuestions } from "@shared/tsp/hook-questions";
@@ -14,8 +12,7 @@ import { LoadFailed, type LoadFailureProps, lazyView } from "../../registry/lazy
 import { useSessionView } from "../../shell/hooks";
 import { controllerFor, useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
-import { Button, cn, Dialog, DialogContent, EmptyState, Expand, IconButton, Sheet, SheetContent, Spinner } from "../../ui";
-import { type ScreenKey, screenName } from "./overlays";
+import { Button, cn, EmptyState, Expand, IconButton, Sheet, SheetContent, Spinner } from "../../ui";
 import { useTsp } from "../../state/tsp/useTsp";
 import { plain } from "../../state/tsp/labels";
 import { usePresentationAvailability, usePresentationClaims } from "../../state/tsp/presentation-claims";
@@ -27,62 +24,24 @@ function insideAppPopup(target: EventTarget | null): boolean {
 /** Tab whose sheet the overlay watcher opened (so it closes again when omp's screen goes away). */
 export const autoOpened: { tabId: string | null } = { tabId: null };
 
-/** Close the open sheet the way its close button does (asks first when an omp menu is open). */
+/** Close the open sheet the way its close button does. */
 export const terminalSheet: { requestClose: (() => void) | null } = { requestClose: null };
 
-/** If xterm.js or the omp screen does not load, the sheet's body shows the failure state with Try again. */
+/** If the omp screen does not load, the sheet's body shows the failure state with Try again. */
 function TerminalLoadFailed({ retry }: LoadFailureProps) {
 	return <div className="flex h-full items-center justify-center"><LoadFailed retry={retry} /></div>;
 }
 
-/** xterm.js loads with the first sheet opened (or in idle time); the sheet's inset surface shows until then. */
-const Mirror = lazyView(
-	() => import("./TerminalMirror").then(m => m.Mirror),
-	() => <div className="h-full" />,
-	TerminalLoadFailed,
-);
 const OmpScreen = lazyView(
 	() => import("../tsp/OmpScreenSheet").then(m => m.OmpScreenSheet),
 	() => <div role="status" className="h-full" />,
 	TerminalLoadFailed,
 );
 
-/** Recognisable name of the omp screen on show, refreshed as omp repaints. */
-function useScreenName(hostId: string | null, tuiKey: string): ScreenKey | null {
-	const [name, setName] = useState<ScreenKey | null>(null);
-	useEffect(() => {
-		if (!hostId) return;
-		let live = true;
-		let timer: number | undefined;
-		const refresh = () => {
-			clearTimeout(timer);
-			timer = window.setTimeout(() => {
-				void window.vomp
-					.invoke("host:screen", hostId)
-					.then(lines => {
-						if (live) setName(screenName(lines));
-					})
-					.catch(() => undefined);
-			}, 250);
-		};
-		refresh();
-		const off = window.vomp.on("host:data", ({ hostId: id }) => {
-			if (id === hostId) refresh();
-		});
-		return () => {
-			live = false;
-			clearTimeout(timer);
-			off();
-		};
-	}, [hostId, tuiKey]);
-	return name;
-}
-
 export function TerminalSheet({ tabId, controller }: { tabId: string; controller: SessionController }) {
 	const { t } = useTranslation("palette");
 	const view = useSessionView(controller);
 	const [expanded, setExpanded] = useState(false);
-	const [confirmLeave, setConfirmLeave] = useState(false);
 	const [screenError, setScreenError] = useState<string | null>(null);
 	const [restarting, setRestarting] = useState(false);
 	const restartTsp = async () => {
@@ -94,8 +53,7 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 	};
 	const host = view?.host ?? null;
 	const hostId = host && host.phase !== "exited" ? host.hostId : null;
-	const tsp = host?.transport === "tsp";
-	const { snapshot, failed } = useTsp(tsp ? host?.hostId ?? null : null);
+	const { snapshot, failed } = useTsp(host?.hostId ?? null);
 	const tspSurfaces = snapshot?.lifecycle === "live" && snapshot.generation === host?.generation
 		? snapshot.surfaces.filter(surface => surface.documentGeneration === host.generation) : [];
 	const presentationClaims = usePresentationClaims(hostId, snapshot?.epoch);
@@ -104,10 +62,6 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 	const screenSurfaceOpen = screenSurface(tspSurfaces);
 	const overlayHead = overlay?.node.k === "overlay" ? plain(overlay.node.p?.head) : overlay?.node.p?.title;
 	const readOnly = view?.readOnly ?? false;
-	const tui = host?.tui ?? null;
-	const screen = useScreenName(tsp ? null : hostId, `${tui?.overlays ?? 0}|${tui?.focused ?? ""}|${tui?.overlayKinds.join(",") ?? ""}`);
-	/** The hidden terminal's size before the sheet resized it. */
-	const previousSize = useRef<{ hostId: string; cols: number; rows: number } | null>(null);
 	const inspectorContent = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
@@ -118,14 +72,8 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 		});
 	}, [controller, readOnly, tabId]);
 
-	if (tsp) previousSize.current = null;
-	else if (host && host.phase !== "exited" && previousSize.current?.hostId !== host.hostId) {
-		previousSize.current = { hostId: host.hostId, cols: host.cols, rows: host.rows };
-	}
 	useEffect(
 		() => () => {
-			const size = previousSize.current;
-			if (size) void window.vomp.invoke("host:resize", size.hostId, size.cols, size.rows).catch(() => undefined);
 			// Forget the auto-open only when the sheet closed: a StrictMode remount runs this cleanup with the sheet still open.
 			queueMicrotask(() => {
 				if (autoOpened.tabId === tabId && useApp.getState().terminalTabId !== tabId) autoOpened.tabId = null;
@@ -135,11 +83,7 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 	);
 
 	const close = () => useApp.getState().closeTerminal();
-	const overlaysOpen = () => (controller.getSnapshot().host?.tui?.overlays ?? 0) > 0;
-	const requestClose = () => {
-		if (!tsp && overlaysOpen() && !readOnly && view?.mode === "live") setConfirmLeave(true);
-		else close();
-	};
+	const requestClose = () => close();
 	const escapeTsp = (target: EventTarget | null) => {
 		const rawFallback = target instanceof Element && !!target.closest('[data-tsp-kind="rows"], [data-tsp-kind="ansi"]');
 		const hooks = hookQuestions(tspSurfaces, host?.generation ?? 0);
@@ -161,13 +105,8 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 		},
 		[],
 	);
-	const leave = async () => {
-		setConfirmLeave(false);
-		if (controller.getSnapshot().host?.transport !== "tsp") await controller.keys("escape");
-		close();
-	};
 
-	const title = tsp ? overlayHead ? t("tsp.titleWith", { screen: overlayHead }) : screenSurfaceOpen?.open.title ? t("tsp.titleWith", { screen: screenSurfaceOpen.open.title }) : t("tsp.title") : screen ? t("terminal.titleWith", { screen: t(`screens.${screen}`) }) : t("terminal.title");
+	const title = overlayHead ? t("tsp.titleWith", { screen: overlayHead }) : screenSurfaceOpen?.open.title ? t("tsp.titleWith", { screen: screenSurfaceOpen.open.title }) : t("tsp.title");
 	const mode = view?.mode ?? "starting";
 
 	return (
@@ -187,7 +126,7 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 						<span className="truncate text-md">{title}</span>
 					</span>
 				}
-				description={tsp ? t("tsp.hint") : readOnly ? t("terminal.readOnly") : t("terminal.hint")}
+				description={t("tsp.hint")}
 				actions={
 					<IconButton
 						label={expanded ? t("terminal.shrink") : t("terminal.expand")}
@@ -196,25 +135,21 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 					/>
 				}
 				onKeyDownCapture={event => {
-					if (!tsp || event.key !== "Escape" || event.defaultPrevented || insideAppPopup(event.target)) return;
+					if (event.key !== "Escape" || event.defaultPrevented || insideAppPopup(event.target)) return;
 					event.preventDefault();
 					event.stopPropagation();
 					escapeTsp(event.target);
 				}}
 				onEscapeKeyDown={event => {
-					// Esc inside the mirror belongs to omp (the key handler decides); elsewhere it closes.
-					if (tsp && (event.defaultPrevented || insideAppPopup(event.target))) return;
+					if (event.defaultPrevented || insideAppPopup(event.target)) return;
 					event.preventDefault();
-					if (tsp) {
-						escapeTsp(event.target);
-					} else if (!(event.target instanceof Element && event.target.closest(".xterm"))) requestClose();
+					escapeTsp(event.target);
 				}}
 				onOpenAutoFocus={event => {
 					event.preventDefault();
-					if (tsp) inspectorContent.current?.focus();
+					inspectorContent.current?.focus();
 				}}
 				onCloseAutoFocus={event => {
-					if (!tsp) return;
 					event.preventDefault();
 					useComposerDrafts.getState().focus(tabId);
 				}}
@@ -229,33 +164,25 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 				<Expand open={screenError !== null}>
 					<p role="alert" className="rounded-md bg-err-bg px-3 py-2 text-sm text-err">{screenError}</p>
 				</Expand>
-				<Expand open={tsp && snapshot?.lifecycle === "failed"}>
+				<Expand open={snapshot?.lifecycle === "failed"}>
 					<div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-err-bg px-3 py-2 text-sm text-err">
 						<Warning aria-hidden className="size-4" />
 						<span className="flex-1">{snapshot?.failure}</span>
 						<Button size="sm" variant="secondary" disabled={restarting || readOnly} onClick={() => void restartTsp()}>{t("terminal.restart")}</Button>
 					</div>
 				</Expand>
-				<Expand open={mode === "exited" && (!tsp || snapshot?.lifecycle !== "failed")}>
+				<Expand open={mode === "exited" && snapshot?.lifecycle !== "failed"}>
 					<div role="alert" className="flex h-9 shrink-0 items-center gap-2 rounded-md bg-err-bg px-3 text-sm text-err">
 						<Warning aria-hidden className="size-4" />
 						<span className="flex-1">{t("terminal.disconnected")}</span>
-						<Button size="sm" variant="secondary" icon={<ArrowCounterClockwise />} disabled={restarting || readOnly} onClick={() => tsp ? void restartTsp() : void controller.restart()}>
+						<Button size="sm" variant="secondary" icon={<ArrowCounterClockwise />} disabled={restarting || readOnly} onClick={() => void restartTsp()}>
 							{t("terminal.restart")}
 						</Button>
 					</div>
 				</Expand>
 				<div className={cn("min-h-0 flex-1 transition-opacity duration-(--dur-slow)", mode === "exited" && "opacity-60")}>
-					{tsp && host ? (
+					{host ? (
 						<OmpScreen key={`${host.hostId}:${host.generation}:${snapshot?.epoch ?? "waiting"}`} contentRef={inspectorContent} hostId={host.hostId} generation={host.generation} snapshot={snapshot} failed={failed} readOnly={readOnly} />
-					) : hostId && host ? (
-						<Mirror
-							hostId={hostId}
-							generation={host.generation}
-							readOnly={readOnly || mode !== "live"}
-							onIdleEscape={requestClose}
-							overlaysOpen={overlaysOpen}
-						/>
 					) : readOnly ? (
 						<EmptyState icon={<TerminalWindow />} title={t("terminal.readOnly")} />
 					) : mode !== "exited" ? (
@@ -266,23 +193,6 @@ export function TerminalSheet({ tabId, controller }: { tabId: string; controller
 					) : null}
 				</div>
 			</SheetContent>
-			<Dialog open={confirmLeave && !tsp} onOpenChange={setConfirmLeave}>
-				<DialogContent
-					size="sm"
-					title={t("terminal.leaveTitle")}
-					description={t("terminal.leaveBody")}
-					footer={
-						<>
-							<Button variant="secondary" onClick={() => setConfirmLeave(false)}>
-								{t("terminal.stay")}
-							</Button>
-							<Button variant="primary" onClick={() => void leave()}>
-								{t("terminal.leave")}
-							</Button>
-						</>
-					}
-				/>
-			</Dialog>
 		</Sheet>
 	);
 }

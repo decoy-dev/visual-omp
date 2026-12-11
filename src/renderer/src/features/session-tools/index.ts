@@ -2,13 +2,9 @@ import { createElement } from "react";
 import { lazyView, LoadFailedNotice } from "../../registry/lazy";
 import { setResumeGuard } from "../../registry/guards";
 import { chatSlots, globals, sheets, type ChatSlotProps } from "../../registry/slots";
-import { registerNativeOverlay } from "../palette/overlays";
 import { askLargeResume, LargeResumeHost } from "./largeResume";
-import { parseOmpDialog } from "./ompDialog";
 import { NativeCardFailed, NativeCardLoading, NativeCardPresentation } from "./NativeCardLoading";
 import { ModelButton, PermissionButton, ThinkingButton } from "./pickers";
-import { parsePlanReview } from "./screen";
-import { isAdvisorConfigure } from "./advisorApply";
 import "./modes";
 
 const PlanReviewCard = lazyView(() => import("./PlanReviewCard").then(m => m.PlanReviewCard), NativeCardLoading, NativeCardFailed);
@@ -25,12 +21,6 @@ chatSlots.register({ id: "session-plan-review", placement: "transcriptEnd", orde
 	component: (props: ChatSlotProps) => createElement(NativeCardPresentation, { ...props, kind: "plan" }, createElement(PlanReviewCard, props)) });
 chatSlots.register({ id: "session-omp-dialog", placement: "transcriptEnd", order: 20,
 	component: (props: ChatSlotProps) => createElement(NativeCardPresentation, { ...props, kind: "dialog" }, createElement(OmpDialogCard, props)) });
-
-// The cards above draw these omp screens, so the terminal sheet stays closed for them. The matchers
-// claim exactly what the cards render; anything they cannot read still opens the sheet.
-registerNativeOverlay(lines => parsePlanReview(lines) !== null);
-registerNativeOverlay(lines => parseOmpDialog(lines) !== null);
-registerNativeOverlay(isAdvisorConfigure);
 
 // The chat map and the session-file parsing behind it load from their own chunk; the sheet slides in once loaded.
 sheets.register({ id: "session-tree", component: lazyView(() => import("./TreeSheet").then(m => m.TreeSheet)) });

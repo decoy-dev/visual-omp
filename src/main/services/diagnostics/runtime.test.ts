@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Static imports cannot exercise profile/preferences initialization and native startup across reloads.
 const fake = vi.hoisted(() => ({
-	folder: "", prefs: { classicPresentation: false, sendCrashReports: true },
+	folder: "", prefs: { sendCrashReports: true },
 	start: vi.fn(), setUpload: vi.fn(), setPath: vi.fn(), exit: vi.fn(),
 	metrics: vi.fn(), events: new Map<string, (...args: unknown[]) => void>(),
-	preferences: null as null | ((prefs: { classicPresentation: boolean; sendCrashReports: boolean }) => void),
+	preferences: null as null | ((prefs: { sendCrashReports: boolean }) => void),
 	crashPreparation: null as Promise<unknown> | null,
 }));
 vi.mock("node:fs/promises", async importOriginal => {
@@ -42,9 +42,8 @@ beforeEach(async () => {
 	fake.events.clear();
 	fake.crashPreparation = null;
 	fake.folder = await mkdtemp(join(tmpdir(), "vomp-runtime-"));
-	fake.prefs = { classicPresentation: false, sendCrashReports: true };
+	fake.prefs = { sendCrashReports: true };
 	vi.stubEnv("VOMP_SENTRY_DSN", "https://publickey@sentry.example/123");
-	vi.stubEnv("VOMP_TSP", "");
 	vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
 	// Inspect observation registration without attaching handlers to Vitest's process.
 	const original = process.on.bind(process);
@@ -86,13 +85,13 @@ describe("Electron diagnostics wiring", () => {
 			globalExtra: {
 				"sentry[release]": "visual-omp@0.7.7", "sentry[environment]": "development",
 				"sentry[tags][platform]": process.platform, "sentry[tags][arch]": process.arch,
-				"sentry[tags][transport]": "tsp", "sentry[tags][classic]": "false",
+				"sentry[tags][transport]": "tsp",
 			},
 		}));
-		fake.preferences?.({ classicPresentation: true, sendCrashReports: false });
+		fake.preferences?.({ sendCrashReports: false });
 		expect(fake.setUpload).toHaveBeenLastCalledWith(false);
 		// Native global annotations are immutable; app-event tags follow current preferences.
-		fake.preferences?.({ classicPresentation: false, sendCrashReports: true });
+		fake.preferences?.({ sendCrashReports: true });
 		expect(fake.setUpload).toHaveBeenLastCalledWith(true);
 	});
 	it("abandons native startup after 1.5 seconds and cannot start it after late directory preparation", async () => {
@@ -139,7 +138,7 @@ describe("Electron diagnostics wiring", () => {
 	it("records unresponsive memory, recovery duration, child crashes and exceptions without exiting", async () => {
 		const runtime = await load();
 		fake.metrics.mockReturnValue([{ pid: 42, type: "GPU", memory: { workingSetSize: 512 } }]);
-		runtime.startDiagnostics({ classic: false, hosts: () => 2 });
+		runtime.startDiagnostics({ hosts: () => 2 });
 		const window = windowFixture();
 		runtime.attachWindowDiagnostics(window as unknown as BrowserWindow);
 		let now = 0;

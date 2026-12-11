@@ -51,7 +51,7 @@ jobs:
         env:
           VOMP_TSP_WINDOWS_EVIDENCE: ${{ runner.temp }}/windows-tsp-evidence
         run: npx vitest run src/main/omp/tsp/tsp-windows.live.test.ts
-      - name: Record TSP and classic production SessionHost cleanup
+      - name: Record TSP production SessionHost cleanup
         if: runner.os == 'Windows' && !cancelled() && steps.omp.outcome == 'success'
         timeout-minutes: 12
         env:

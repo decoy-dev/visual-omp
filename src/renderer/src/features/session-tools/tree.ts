@@ -1,10 +1,6 @@
 /**
  * The full entry tree of a saved omp session file (every branch, not just the active path), plus
- * the two projections the app needs:
- * - `selectorRows`: the classic-only row order of omp's `/tree` selector, so the classic adapter
- *   can move its cursor with Home + Down×n (DFS pre-order, current branch first, filtered flat).
- *   TSP navigation uses omp's entry keys directly and never calls this projection.
- * - `layoutTree`: a horizontal map of the conversation for the navigator sheet.
+ * `layoutTree`, a horizontal map of the conversation for the navigator sheet.
  */
 import { z } from "zod";
 import { contentText, noticeSummary, parseNotice } from "../../chat/transcript/notices";
@@ -149,32 +145,6 @@ export function pathTo(tree: SessionTree, id: string | null): TreeEntry[] {
 function orderedChildren(tree: SessionTree, parent: TreeEntry | null, activePath: ReadonlySet<string>): TreeEntry[] {
 	const list = parent ? (tree.children.get(parent.id) ?? []) : tree.roots;
 	return [...list].sort((a, b) => Number(activePath.has(b.id)) - Number(activePath.has(a.id)));
-}
-
-/** `/tree` filter modes the app drives: `user` = Alt+U (user-only), `all` = Alt+A. */
-export type SelectorMode = "user" | "all";
-
-/** omp `/tree` rows in navigation order for a filter mode (see file header). */
-export function selectorRows(tree: SessionTree, mode: SelectorMode, leafId: string | null = tree.leafId): TreeEntry[] {
-	const active = new Set(pathTo(tree, leafId).map(entry => entry.id));
-	const rows: TreeEntry[] = [];
-	const stack = orderedChildren(tree, null, active).reverse();
-	while (stack.length > 0) {
-		const entry = stack.pop();
-		if (!entry) break;
-		// Assistant turns that only called tools are hidden in every mode unless they are the leaf.
-		const hiddenAssistant = entry.role === "assistant" && entry.text === "" && !entry.failed && entry.id !== leafId;
-		if (!hiddenAssistant && (mode === "all" || entry.userTurn)) rows.push(entry);
-		stack.push(...orderedChildren(tree, entry, active).reverse());
-	}
-	return rows;
-}
-
-/** Leading text omp paints for an entry's `/tree` row, used to confirm the cursor landed on it. */
-export function rowProbe(entry: TreeEntry): string | null {
-	const firstLine = entry.text.split("\n").find(line => line.trim() !== "")?.replace(/\s+/g, " ").trim() ?? "";
-	if (!firstLine || !entry.role) return null;
-	return `${entry.role}: ${firstLine.slice(0, 24)}`;
 }
 
 // ─── Visual map ────────────────────────────────────────────────────────────

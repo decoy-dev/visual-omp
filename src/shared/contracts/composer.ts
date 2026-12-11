@@ -2,9 +2,7 @@
  * Composer helpers: files for attachments (pick, save pasted images, thumbnails) and the custom
  * slash commands omp would load for a project.
  *
- * Images reach omp the way a terminal delivers them: a bracketed paste made only of absolute image
- * paths makes omp's editor attach those files (png/jpg/gif/webp). The renderer requests
- * `composer:paste`, which uses the serialized host paste operation before submitting the message.
+ * Images reach omp through `host:submit` with escaped image paths (png/jpg/gif/webp).
  * Clipboard images are first saved to disk here.
  */
 
@@ -126,22 +124,14 @@ declare module "../ipc" {
 		 * (user) and `.claude/commands/**` (project). A project command shadows a user one of the same name.
 		 */
 		"composer:commands": { args: [cwd: string]; result: CustomCommand[] };
-		/**
-		 * Bracketed paste an image path list into the hidden omp editor, without Enter.
-		 * Paths must be absolute and omp-supported image paths; follow with host:submit.
-		 */
-		"composer:paste": { args: [hostId: string, text: string]; result: void };
 		"composer:voiceStart": { args: [cwd: string, captureId: string]; result: void };
 		"composer:voiceStop": { args: [captureId: string]; result: void };
 		/** Mounted composers share a folder's child; releasing the last owner closes it. */
 		"composer:retainPredictions": { args: [cwd: string, owner: string]; result: void };
 		"composer:releasePredictions": { args: [cwd: string, owner: string]; result: void };
-		/** Ask the hosted TUI's effective SDK discovery whether this invocation runs a side question. */
-		"composer:isSideCommand": { args: [hostId: string, name: string]; result: boolean };
 		/** Local word completion, respecting omp's spelling.autocomplete setting. No provider request. */
 		"composer:predictWord": { args: [cwd: string, text: string, cursor: number]; result: string | null };
 		"composer:predictFeedback": { args: [cwd: string, text: string, cursor: number, suggestion: string, accepted: boolean]; result: void };
-		"composer:tuiPrediction": { args: [hostId: string]; result: string | null };
 		"composer:takePrediction": { args: [request: PredictionTakeRequest]; result: PredictionCapture | null };
 		"composer:predictionCaptures": { args: []; result: PredictionCapture[] };
 		"composer:retryPrediction": { args: [id: string]; result: PredictionCapture | null };

@@ -95,7 +95,7 @@ export function HelpersStatusItem({ session }: PaneProps) {
 }
 
 function selectCacheHost(view: SessionView | null) {
-	return view?.host?.transport === "tsp" && view.mode === "live"
+	return view?.host && view.mode === "live"
 		? { hostId: view.host.hostId, generation: view.host.generation, tspEpoch: view.host.tspEpoch }
 		: null;
 }

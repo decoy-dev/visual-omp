@@ -223,20 +223,6 @@ describe("hosted extension lifecycle", () => {
 	});
 });
 
-describe("effective file-side commands", () => {
-	it("asks omp's SDK on demand and preserves bare names and namespace aliases from enabled sources", async () => {
-		const test = harness({ files: [{ name: "user-side", side: true }, { name: "nested", side: true }, { name: "folder:nested", side: true }, { name: "normal", side: false }], requests: [{ id: "commands", kind: "sideCommands" }] });
-		await test.handlers.get("session_start")!({}, test.context);
-		expect(test.discover).toHaveBeenCalledExactlyOnceWith({ cwd: "/project" });
-		expect(JSON.parse(test.requests.find(item => item.url.endsWith("/commands/commands"))!.body!)).toEqual({ commands: ["user-side", "nested", "folder:nested"] });
-	});
-	it("excludes extension, custom and skill commands that take precedence over file metadata", async () => {
-		const test = harness({ files: [{ name: "extension", side: true }, { name: "custom", side: true }, { name: "skill:example", side: true }, { name: "file", side: true }], shadowed: ["extension", "custom", "skill:example"], requests: [{ id: "commands", kind: "sideCommands" }] });
-		await test.handlers.get("session_start")!({}, test.context);
-		expect(JSON.parse(test.requests.find(item => item.url.endsWith("/commands/commands"))!.body!)).toEqual({ commands: ["file"] });
-	});
-});
-
 describe("exact native prompt observation", () => {
 	const watch = (id: string, text = "exact prompt", sessionId = "session", epoch = "current", images?: number) => ({ id, kind: "watchPrompt", prompt: { id, sessionId, text, images }, epoch });
 	const input = (text = "exact prompt", source = "interactive") => ({ text, source });
@@ -439,56 +425,6 @@ describe("exact native prompt observation", () => {
 		const test = harness({ jobsEpoch: "current", requests: [watch("shortcut", ".", "session", "current", 1)] });
 		await test.handlers.get("session_start")!({}, { ...test.context, sessionManager: { ...test.context.sessionManager, getBranch: () => [] } });
 		expect(states(test)[0].emptyResume).toBe(false);
-	});
-
-	it("checks the classic draft, arms and checks again in one job without allowing a foreign input through", async () => {
-		const job = { ...watch("classic"), prompt: { ...watch("classic").prompt, classicEditor: { expected: "" } } };
-		const test = harness({ jobsEpoch: "current", requests: [job] });
-		const read = vi.fn(() => "");
-		const context = { ...test.context, ui: { ...test.context.ui, getEditorText: read } };
-		read.mockImplementationOnce(() => "").mockImplementationOnce(() => {
-			test.handlers.get("input")!(input(), context);
-			return "";
-		});
-		await test.handlers.get("session_start")!({}, context);
-		expect(read).toHaveBeenCalledTimes(2);
-		expect(states(test).some(item => item.state === "armed")).toBe(false);
-		expect(states(test).at(-1)).toMatchObject({ id: "classic", state: "error", error: expect.stringMatching(/another input|again/i) });
-		test.handlers.get("input")!(input(), context);
-		expect(states(test).filter(item => item.state === "input")).toHaveLength(1);
-	});
-
-	it.each(["private", "unavailable", "changed"] as const)("refuses a classic %s draft without clearing it or observing a later prompt", async state => {
-		const job = { ...watch("classic"), prompt: { ...watch("classic").prompt, classicEditor: { expected: "" } } };
-		const test = harness({ jobsEpoch: "current", requests: [job] });
-		let draft = state === "private" ? "Private native draft" : "";
-		let reads = 0;
-		const read = vi.fn(() => {
-			if (state === "unavailable") throw new Error("SDK editor unavailable");
-			if (state === "changed" && ++reads === 2) draft = "New native draft";
-			return draft;
-		});
-		const clear = vi.fn();
-		const context = { ...test.context, ui: { ...test.context.ui, getEditorText: read, setEditorText: clear } };
-		await test.handlers.get("session_start")!({}, context);
-		expect(states(test)).toEqual([expect.objectContaining({ id: "classic", state: "error", error: expect.any(String) })]);
-		test.handlers.get("input")!(input(), context);
-		expect(states(test).filter(item => item.state === "input")).toEqual([]);
-		expect(clear).not.toHaveBeenCalled();
-		expect(draft).toBe(state === "private" ? "Private native draft" : state === "changed" ? "New native draft" : "");
-	});
-
-	it("accepts an empty classic editor or its exact staged draft in one observation job", async () => {
-		for (const draft of ["", "IMAGE #1 "]) {
-			const job = { ...watch("classic"), prompt: { ...watch("classic").prompt, classicEditor: { expected: "IMAGE #1 " } } };
-			const test = harness({ jobsEpoch: "current", requests: [job] });
-			const read = vi.fn(() => draft);
-			const context = { ...test.context, ui: { ...test.context.ui, getEditorText: read } };
-			await test.handlers.get("session_start")!({}, context);
-			test.handlers.get("input")!(input(), context);
-			expect(read).toHaveBeenCalledTimes(2);
-			expect(states(test).map(item => item.state)).toEqual(["armed", "input"]);
-		}
 	});
 
 	it("publishes sorted scheduled prompts from sessionManager.getEntries() and clears when emptied", async () => {

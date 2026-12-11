@@ -471,14 +471,10 @@
 		"reportIssue": "Report an issue"
 	},
 	"advanced": {
-		"description": "App compatibility options and every omp setting.",
+		"description": "App diagnostics and every omp setting.",
 		"app": {
 			"title": "visual-omp",
 			"description": "These settings apply to every project.",
-			"classic": {
-				"label": "Classic omp terminal",
-				"description": "New chats show omp's terminal screen instead of the omp screen. Turn this on only if a chat does not work with the omp screen. Chats that are already open keep their view until omp restarts in them."
-			},
 			"crashReports": {
 				"label": "Send crash reports",
 				"description": "Automatically sends crash reports and selected app failure events to Sentry. On by default. Event logs exclude chat contents. Native crash reports may contain sensitive information from process memory. Turn this off to keep diagnostics local."

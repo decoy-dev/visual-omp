@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutTree, parseSessionTree, pathTo, rowProbe, selectorRows } from "./tree";
+import { layoutTree, parseSessionTree, pathTo } from "./tree";
 
 function entry(id: string, parentId: string | null, type: string, timestamp: string, extra: Record<string, unknown> = {}) {
 	return JSON.stringify({ id, parentId, type, timestamp, ...extra });
@@ -16,21 +16,18 @@ const session = [
 ].join("\n");
 
 describe("session tree model", () => {
-	it("parses every branch and puts the current branch first for selector navigation", () => {
+	it("parses every branch and resolves the active path", () => {
 		const tree = parseSessionTree(session);
 		expect(tree.leafId).toBe("a3");
 		expect(pathTo(tree, "a3").map(item => item.id)).toEqual(["u1", "a1", "u3", "a3"]);
-		expect(selectorRows(tree, "user").map(item => item.id)).toEqual(["u1", "u3", "u2"]);
-		expect(selectorRows(tree, "all")[0]?.id).toBe("u1");
 	});
 
-	it("uses the replayed leaf for tree markers and keyboard navigation after an off-branch tail", () => {
+	it("uses the replayed leaf for tree markers after an off-branch tail", () => {
 		const late = entry("late", "a2", "message", "2026-01-01T00:00:06Z", {
 			activeLeafId: "a3", message: { role: "toolResult", content: [] },
 		});
 		const tree = parseSessionTree(`${session}\n${late}`);
 		expect(tree.leafId).toBe("a3");
-		expect(selectorRows(tree, "user").map(item => item.id)).toEqual(["u1", "u3", "u2"]);
 		expect(layoutTree(tree).nodes.find(node => node.id === "a3")?.current).toBe(true);
 		expect(parseSessionTree(`${session}\n${entry("clear", "a2", "custom", "", { activeLeafId: null })}`).leafId).toBeNull();
 		expect(parseSessionTree(`${session}\n${entry("missing", "a2", "custom", "", { activeLeafId: "removed" })}`).leafId).toBe("a3");
@@ -93,8 +90,6 @@ describe("session tree model", () => {
 		);
 		const user = tree.entries.get("u1");
 		expect(user?.text).toBe("first\nsecond");
-		// omp's `/tree` row runs the text blocks together ("user: firstsecond"); the probe is a prefix of that row.
-		expect(user && rowProbe(user)).toBe("user: first");
 		expect(tree.entries.get("c1")?.text).toBe("from\na guest");
 		// Assistant text keeps its own extraction, blocks run together.
 		expect(tree.entries.get("a1")?.text).toBe("Part one. Part two.");

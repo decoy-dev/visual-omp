@@ -38,7 +38,7 @@ export function sameModelSelection(left: ModelSelection, right: ModelSelection):
 }
 
 export function selectThinking(view: SessionView) {
-	return { entries: liveEntries(view), history: view.history, leaf: view.displayLeaf, hostId: view.host?.hostId ?? null, generation: view.host?.generation ?? 0, transport: view.host?.transport, event: view.guest?.thinkingEvent ?? null, selector: view.guest?.thinkingSelector ?? null, effective: view.guest?.state?.thinkingLevel };
+	return { entries: liveEntries(view), history: view.history, leaf: view.displayLeaf, hostId: view.host?.hostId ?? null, generation: view.host?.generation ?? 0, event: view.guest?.thinkingEvent ?? null, selector: view.guest?.thinkingSelector ?? null, effective: view.guest?.state?.thinkingLevel };
 }
 
 export interface AccountSelection {

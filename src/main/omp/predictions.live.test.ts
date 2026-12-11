@@ -15,7 +15,6 @@ vi.mock("electron", () => ({ app: { getPath: () => "/nonexistent/visual-omp-live
 
 import { SessionHost } from "./host";
 import { nativeBridge } from "./native-bridge";
-import { paintedPrediction } from "./prediction-transfer";
 import { setConfigPath } from "./config-file";
 
 // Opt-in standalone engines only. HOME and every omp config directory are disposable.
@@ -23,7 +22,7 @@ describe.skipIf(!process.env.OMP_BIN || !process.env.VOMP_PREDICTIONS_LIVE || pr
 	let root: string;
 	beforeAll(async () => { root = await mkdtemp(join(tmpdir(), "vomp-prediction-default-live-")); });
 	afterAll(async () => { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
-	it.each(["classic", "tsp"] as const)("shows an explicitly enabled offer and cancels it when disabled through omp's config (%s)", async transport => {
+	it("shows an explicitly enabled offer and cancels it when disabled through omp's config", async () => {
 		let host: SessionHost | undefined;
 		let provider: Server | undefined;
 		try {
@@ -47,16 +46,19 @@ describe.skipIf(!process.env.OMP_BIN || !process.env.VOMP_PREDICTIONS_LIVE || pr
 			if (!address || typeof address === "string") throw new Error("Missing fixture provider port");
 			await writeFile(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-fixture-only", api: "openai-completions", models: [{ id: "fixture-model", name: "Fixture model", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }] } } }));
 			await writeFile(join(agent, "config.yml"), JSON.stringify({ setupVersion: 999, composer: { predictions: true }, autocomplete: { enabled: false }, recap: { enabled: false }, memory: { enabled: false }, idle: { enabled: false }, worktree: { onExit: "keep" }, modelRoles: { default: "fixture/fixture-model" } }));
-			vi.stubEnv("VOMP_TSP", transport === "tsp" ? "1" : "0");
 			const current = host = new SessionHost({ cwd: root, extraArgs: ["--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp", "--no-title", "--model", "fixture/fixture-model", "--thinking", "off"] });
+			const offer = () => {
+				const facts = current.composerFacts();
+				return facts.sendable && !facts.blockedBy && facts.text === "" ? facts.ghost || null : null;
+			};
 			await current.start();
 			await vi.waitFor(() => expect(current.state.phase, current.state.error ?? "host startup").toBe("live"), { timeout: 20_000 });
 			await vi.waitFor(async () => expect((await nativeBridge(current.id).editorDraft({ operation: "peek", sessionId: current.state.sessionId! })).text).toBe(""), { timeout: 15_000 });
 			await current.submit("Fixture first prompt");
-			await vi.waitFor(async () => expect(await paintedPrediction(current)).toBe("Review the fixture changes"), { timeout: 20_000 });
+			await vi.waitFor(() => expect(offer()).toBe("Review the fixture changes"), { timeout: 20_000 });
 			expect(requests).toBe(2);
 			await setConfigPath("global", root, ["composer", "predictions"], false);
-			await vi.waitFor(async () => expect(await paintedPrediction(current)).toBeNull(), { timeout: 15_000 });
+			await vi.waitFor(() => expect(offer()).toBeNull(), { timeout: 15_000 });
 		} finally {
 			try { await host?.stop(); }
 			finally {

@@ -1,4 +1,4 @@
-/** Native hook card. Classic reads painted dialogs; TSP reads complete semantic documents. */
+/** Native hook card driven by omp's semantic TSP documents. */
 import { Info, Question } from "@phosphor-icons/react";
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,9 +10,7 @@ import { useApp } from "../../state/app";
 import type { SessionController, SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { reportFailure } from "./drive";
-import { dialogKey, type OmpDialog, type OmpSelectDialog, type OmpTextDialog, parseOmpDialog } from "./ompDialog";
-import { cancelDialog, chooseOption, submitText } from "./ompDialogActions";
-import { screenPoller, useOmpScreen } from "./status";
+import type { OmpDialog, OmpSelectDialog, OmpTextDialog } from "./ompDialog";
 import { useTsp } from "../../state/tsp/useTsp";
 import { currentHook, dialogAnswer, nativeDialog, waitForNodeToLeave } from "./ompDialogTsp";
 import type { TspHookAnswer } from "@shared/tsp/dialogs";
@@ -21,7 +19,7 @@ import { clearHookDraft, hookDraftKey, useHookDraft } from "../../state/tsp/hook
 
 interface DialogActions {
 	disabled: boolean;
-	draftKey?: string | null;
+	draftKey: string | null;
 	choose(index: number): Promise<void>;
 	text(text: string): Promise<void>;
 	cancel(): Promise<void>;
@@ -31,7 +29,7 @@ const Actions = createContext<DialogActions | null>(null);
 
 type Busy = "answer" | "cancel" | number | null;
 
-function useAction(session: SessionController): [Busy, (busy: Exclude<Busy, null>, action: () => Promise<void>) => Promise<void>] {
+function useAction(): [Busy, (busy: Exclude<Busy, null>, action: () => Promise<void>) => Promise<void>] {
 	const [busy, setBusy] = useState<Busy>(null);
 	const run = async (next: Exclude<Busy, null>, action: () => Promise<void>) => {
 		if (busy !== null) return;
@@ -42,7 +40,6 @@ function useAction(session: SessionController): [Busy, (busy: Exclude<Busy, null
 			reportFailure(error);
 		} finally {
 			setBusy(null);
-			if (session.getSnapshot().host?.transport !== "tsp") void screenPoller(session).refresh();
 		}
 	};
 	return [busy, run];
@@ -56,14 +53,10 @@ function Detail({ dialog }: { dialog: OmpDialog }): ReactNode {
 function SelectBody({ session, dialog }: { session: SessionController; dialog: OmpSelectDialog }): ReactNode {
 	const { t } = useTranslation("session");
 	const titleId = useId();
-	const actions = useContext(Actions);
-	// The pick follows its label, because a windowed list repaints other rows as omp's highlight scrolls.
-	const [pickedLabel, setPickedLabel] = useState(dialog.options[dialog.selected]?.label ?? "");
-	const [pickedIndex, setPickedIndex] = useState(dialog.selected);
-	const found = dialog.options.findIndex(option => option.label === pickedLabel);
-	const picked = actions ? pickedIndex : found >= 0 ? found : dialog.selected;
-	const [busy, run] = useAction(session);
-	const answer = (index: number) => run(dialog.confirm ? index : "answer", () => actions ? actions.choose(index) : chooseOption(session, dialog, index));
+	const actions = useContext(Actions)!;
+	const [picked, setPicked] = useState(dialog.selected);
+	const [busy, run] = useAction();
+	const answer = (index: number) => run(dialog.confirm ? index : "answer", () => actions.choose(index));
 
 	if (dialog.confirm) {
 		return (
@@ -75,10 +68,10 @@ function SelectBody({ session, dialog }: { session: SessionController; dialog: O
 					<Detail dialog={dialog} />
 				</Heading>
 				<div className="mt-3 flex justify-end gap-2">
-					<Button variant="secondary" loading={busy === 1} disabled={busy !== null || actions?.disabled || actions?.optionDisabled(1)} onClick={() => void answer(1)}>
+					<Button variant="secondary" loading={busy === 1} disabled={busy !== null || actions.disabled || actions.optionDisabled(1)} onClick={() => void answer(1)}>
 						{dialog.options[1]?.label}
 					</Button>
-					<Button variant="primary" loading={busy === 0} disabled={busy !== null || actions?.disabled || actions?.optionDisabled(0)} onClick={() => void answer(0)}>
+					<Button variant="primary" loading={busy === 0} disabled={busy !== null || actions.disabled || actions.optionDisabled(0)} onClick={() => void answer(0)}>
 						{dialog.options[0]?.label}
 					</Button>
 				</div>
@@ -96,14 +89,14 @@ function SelectBody({ session, dialog }: { session: SessionController; dialog: O
 				{dialog.help && <p className="mt-0.5 text-sm text-fg-muted">{dialog.help}</p>}
 			</Heading>
 			<ChoiceGrid
-				choices={dialog.options.map((option, index) => ({ label: option.label, description: option.description ?? undefined, disabled: actions?.optionDisabled(index) }))}
+				choices={dialog.options.map((option, index) => ({ label: option.label, description: option.description ?? undefined, disabled: actions.optionDisabled(index) }))}
 				multi={false}
 				labelledBy={titleId}
 				isOn={index => index === picked}
 				activeIndex={picked}
-				onSelect={index => { setPickedLabel(dialog.options[index]?.label ?? ""); setPickedIndex(index); }}
+				onSelect={setPicked}
 				onConfirm={index => void answer(index)}
-				disabled={busy !== null || actions?.disabled}
+				disabled={busy !== null || actions.disabled}
 			/>
 			{dialog.hidden > 0 && (
 				<div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-fg-muted">
@@ -117,10 +110,10 @@ function SelectBody({ session, dialog }: { session: SessionController; dialog: O
 				</div>
 			)}
 			<div className="mt-3 flex justify-end gap-2">
-				<Button variant="ghost" loading={busy === "cancel"} disabled={busy !== null || actions?.disabled} onClick={() => void run("cancel", () => actions ? actions.cancel() : cancelDialog(session, dialog))}>
+				<Button variant="ghost" loading={busy === "cancel"} disabled={busy !== null || actions.disabled} onClick={() => void run("cancel", () => actions.cancel())}>
 					{t("ompDialog.cancel")}
 				</Button>
-				<Button variant="primary" loading={busy === "answer"} disabled={busy !== null || actions?.disabled || actions?.optionDisabled(picked)} onClick={() => void answer(picked)}>
+				<Button variant="primary" loading={busy === "answer"} disabled={busy !== null || actions.disabled || actions.optionDisabled(picked)} onClick={() => void answer(picked)}>
 					{t("ompDialog.choose")}
 				</Button>
 			</div>
@@ -128,15 +121,15 @@ function SelectBody({ session, dialog }: { session: SessionController; dialog: O
 	);
 }
 
-function TextBody({ session, dialog }: { session: SessionController; dialog: OmpTextDialog }): ReactNode {
+function TextBody({ dialog }: { dialog: OmpTextDialog }): ReactNode {
 	const { t } = useTranslation("session");
 	const titleId = useId();
-	const actions = useContext(Actions);
-	const [text, setText] = useHookDraft(actions?.draftKey ?? null, dialog.value);
-	const [busy, run] = useAction(session);
+	const actions = useContext(Actions)!;
+	const [text, setText] = useHookDraft(actions.draftKey, dialog.value);
+	const [busy, run] = useAction();
 	const send = () => run("answer", () => {
 		const value = dialog.kind === "input" ? text.replace(/\s*\n\s*/g, " ") : text;
-		return actions ? actions.text(value) : submitText(session, dialog, value);
+		return actions.text(value);
 	});
 
 	return (
@@ -159,7 +152,7 @@ function TextBody({ session, dialog }: { session: SessionController; dialog: Omp
 								}
 							}}
 							placeholder={t("ompDialog.placeholder")}
-							disabled={busy !== null || actions?.disabled}
+							disabled={busy !== null || actions.disabled}
 							autoFocus
 						/>
 					) : (
@@ -176,52 +169,21 @@ function TextBody({ session, dialog }: { session: SessionController; dialog: Omp
 							placeholder={t("ompDialog.placeholder")}
 							minRows={2}
 							maxRows={8}
-							disabled={busy !== null || actions?.disabled}
+							disabled={busy !== null || actions.disabled}
 							autoFocus
 						/>
 					)}
 				</div>
 			</Heading>
 			<div className="mt-3 flex justify-end gap-2">
-				<Button variant="ghost" loading={busy === "cancel"} disabled={busy !== null || actions?.disabled} onClick={() => void run("cancel", () => actions ? actions.cancel() : cancelDialog(session, dialog))}>
+				<Button variant="ghost" loading={busy === "cancel"} disabled={busy !== null || actions.disabled} onClick={() => void run("cancel", () => actions.cancel())}>
 					{t("ompDialog.cancel")}
 				</Button>
-				<Button variant="primary" loading={busy === "answer"} disabled={busy !== null || actions?.disabled} onClick={() => void send()}>
+				<Button variant="primary" loading={busy === "answer"} disabled={busy !== null || actions.disabled} onClick={() => void send()}>
 					{t("ompDialog.send")}
 				</Button>
 			</div>
 		</>
-	);
-}
-
-function selectClassicDialog(view: SessionView) {
-	return {
-		live: view.mode === "live" && !view.readOnly && view.host?.transport !== "tsp",
-		focused: view.host?.tui?.focused ?? null,
-		asking: Boolean(view.guest?.uiRequest),
-	};
-}
-
-/** The card after the transcript while omp shows one of its in-place dialogs. */
-function ClassicDialogCard({ session }: ChatSlotProps) {
-	const { t } = useTranslation("session");
-	const { live, focused, asking } = useVisualSelection(session.subscribe, session.getSnapshot, selectClassicDialog, shallow);
-	const { lines } = useOmpScreen(session);
-
-	// A dialog takes keyboard focus from omp's editor: read the screen now instead of on the next idle tick.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `focused` is the trigger, not an input.
-	useEffect(() => {
-		if (live) void screenPoller(session).refresh();
-	}, [focused, live, session]);
-
-	const dialog = live && !asking ? parseOmpDialog(lines) : null;
-	if (!dialog) return null;
-	return (
-		<Rise as="section" key={dialogKey(dialog)} className="my-3" aria-label={t("ompDialog.aria")}>
-			<div className={cardClass}>
-				{dialog.kind === "select" ? <SelectBody session={session} dialog={dialog} /> : <TextBody session={session} dialog={dialog} />}
-			</div>
-		</Rise>
 	);
 }
 
@@ -234,7 +196,7 @@ function selectTspDialog(view: SessionView) {
 	};
 }
 
-function TspDialogCard({ session }: ChatSlotProps) {
+export function OmpDialogCard({ session }: ChatSlotProps) {
 	const { t } = useTranslation(["session", "palette"]);
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
 	const { hostId, generation, mode, readOnly } = useVisualSelection(session.subscribe, session.getSnapshot, selectTspDialog, shallow);
@@ -295,16 +257,8 @@ function TspDialogCard({ session }: ChatSlotProps) {
 			<div className={cardClass}>
 				{(disabled || closed) && <p role="status" className="mb-3 text-sm text-fg-muted">{t(`palette:tsp.${label}`)}</p>}
 				{error && <p role="alert" className="mb-3 whitespace-pre-wrap break-words text-sm text-err">{error}</p>}
-				{dialog.kind === "select" ? <SelectBody session={session} dialog={dialog} /> : <TextBody session={session} dialog={dialog} />}
+				{dialog.kind === "select" ? <SelectBody session={session} dialog={dialog} /> : <TextBody dialog={dialog} />}
 			</div>
 		</Rise>
 	</Actions.Provider>;
-}
-
-const selectIsTsp = (view: SessionView) => view.host?.transport === "tsp";
-
-/** Public slot props and classic behavior stay unchanged. */
-export function OmpDialogCard(props: ChatSlotProps) {
-	const tsp = useVisualSelection(props.session.subscribe, props.session.getSnapshot, selectIsTsp);
-	return tsp ? <TspDialogCard {...props} /> : <ClassicDialogCard {...props} />;
 }

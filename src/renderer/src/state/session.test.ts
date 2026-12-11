@@ -58,32 +58,36 @@ const fakes = vi.hoisted(() => {
 });
 vi.mock("../ui/toast", async importOriginal => ({ ...await importOriginal<typeof ToastModule>(), toast: vi.fn() }));
 vi.mock("../collab/lib/client", () => ({ APP_GUEST_NAME: "visual-omp", GuestClient: fakes.FakeGuest }));
-// typed.ts drives omp's painted screen; these stand-ins type the command and let the test end its watch.
+// typed.ts drives omp's TSP editor; these stand-ins type the command and let the test end its watch.
 vi.mock("../features/session-tools/drive", () => ({
 	OmpBusyError: class OmpBusyError extends Error {},
-	readScreen: async () => [],
-	readyEditor: async () => [],
+	readyEditor: async () => undefined,
 	reportFailure: () => undefined,
 	sleep: () => fakes.watch.end.promise,
+	TspEditorWatch: class {
+		ended = false;
+		snapshot = { hostId: "h1", generation: 1, epoch: 1, revision: 1, negotiated: true, lifecycle: "live", documentGeneration: 1, failure: null, availability: { available: true, reason: null }, surfaces: [] };
+		subscribe() { return () => undefined; }
+		async ready() { return undefined; }
+		watch() { return fakes.watch.end.promise; }
+		async outcome() { return null; }
+		async back() { return undefined; }
+		dispose() { this.ended = true; }
+	},
 }));
 vi.mock("../features/session-tools/results", () => ({
 	addCommandResult: () => undefined,
+	addTspCommandResult: () => undefined,
 	clearCommandResults: () => undefined,
-	drawsRow: () => false,
 	linesTone: () => "info",
+	mainCommandFeedback: () => () => undefined,
 	presentLines: (lines: string[]) => lines,
 	roomKey: () => "room",
-	startWatch: () => ({ replaced: false }),
-	supersededResult: () => null,
-	WATCH: { replacedPolls: 2 },
-	watchStep: (state: unknown) => [state, { kind: "stop" }],
 }));
-vi.mock("../features/session-tools/screen", () => ({ parseStatusLine: () => ({}) }));
 vi.mock("../features/session-tools/slash", () => ({
 	routeSlash: async () => false,
 	parseSlash: (line: string) => ({ name: line.trim().slice(1).split(/[\s:]/)[0], args: line.trim().replace(/^\/[^\s:]+[\s:]?/, "").trim() }),
 }));
-vi.mock("../features/palette/overlays", () => ({ isNativeOverlay: () => false }));
 vi.mock("../features/palette/TerminalSheet", () => ({ autoOpened: { tabId: null } }));
 vi.mock("../chat/branch", () => ({ displayedEntries: () => [] }));
 vi.mock("./app", () => ({ useApp: { getState: () => ({ view: "home", terminalTabId: null, openTerminal: () => undefined }) } }));
@@ -116,10 +120,12 @@ beforeEach(() => {
 				if (channel === "sessions:read") return savedText;
 				if (channel === "sessions:resolve") return (await respond?.(channel)) ?? args[0];
 				if (channel === "composer:commands") return [];
-				if (channel === "composer:isSideCommand") return false;
 				if (channel === "host:ack-submission") submissionAcks.push([channel, ...args]);
 				if (channel !== "sessions:find" && channel !== "host:tsp-snapshot" && channel !== "host:ack-submission") invoked.push([channel, ...args]);
-				return (await respond?.(channel)) ?? null;
+				const answered = respond?.(channel);
+				if (answered !== undefined) return answered;
+				if (channel === "host:prepare-restart") return true;
+				return null;
 			},
 		},
 	});
@@ -146,7 +152,8 @@ const host = (patch: Partial<HostState>): HostState => ({
 	pid: 1,
 	exitCode: null,
 	error: null,
-	tui: null,
+	transport: "tsp",
+	tspAvailability: { available: true, reason: null },
 	cols: 80,
 	rows: 24,
 	...patch,
@@ -746,15 +753,15 @@ describe("SessionController working start", () => {
 		} finally { await session.dispose(); vi.useRealTimers(); }
 	});
 
-	it.each((["classic", "tsp"] as const).flatMap(transport => ["slash cancellation", "Tasks Stop", "quiet completion"].map(source => ({ transport, source }))))("releases queued compaction after $source in $transport", async ({ transport, source }) => {
+	it.each(["slash cancellation", "Tasks Stop", "quiet completion"] as const)("releases queued compaction after %s", async source => {
 		vi.useFakeTimers();
-		const session = new SessionController({ tabId: `wait-release-${transport}`, projectPath: "/p", sessionFile: null });
+		const session = new SessionController({ tabId: `wait-release-${source}`, projectPath: "/p", sessionFile: null });
 		const slash = vi.fn(async () => undefined);
 		setSlashDelivery(slash);
 		const samples = [true, true, false];
 		respond = channel => channel === "native:asyncWork" ? Promise.resolve(samples.shift() ?? true) : undefined;
 		try {
-			session.attach(host({ link: "L1", transport }));
+			session.attach(host({ link: "L1" }));
 			const guest = fakes.guests[0]!;
 			guest.emit("live", [u1, a1], true);
 			guest.emit("live", [u1, a1], false, { awaitingAsyncWork: true, asyncWaitRevision: 1 });
@@ -862,7 +869,14 @@ describe("SessionController working start", () => {
 	});
 });
 
-const tui = (overlays: number) => ({ overlays, focused: "vw", altScreen: false, overlayKinds: [] });
+const panelOpen = (): Pick<HostState, "tspAvailability" | "tspComposer"> => ({
+	tspAvailability: { available: false, reason: "omp owns the editor." },
+	tspComposer: { sendable: true, text: "", cursor: 0, ghost: "", editorId: "e", surfaceId: "s", queued: [], blockedBy: "panel" },
+});
+const panelClosed = (): Pick<HostState, "tspAvailability" | "tspComposer"> => ({
+	tspAvailability: { available: true, reason: null },
+	tspComposer: { sendable: true, text: "", cursor: 0, ghost: "", editorId: "e", surfaceId: "s", queued: [], blockedBy: null },
+});
 /** Let promise callbacks settle (deliveries, holds, whenLive, a typed command's watch); no timers involved. */
 const flush = async () => {
 	for (let i = 0; i < 50; i++) await Promise.resolve();
@@ -871,14 +885,14 @@ const queued = (session: SessionController) => session.getSnapshot().queue.map(i
 /** A live chat in the middle of a turn. */
 function working(tabId: string) {
 	const session = new SessionController({ tabId, projectPath: "/p", sessionFile: null });
-	session.attach(host({ link: "L1", tui: tui(0) }));
+	session.attach(host({ link: "L1" }));
 	fakes.guests.at(-1)?.emit("live", [u1], true);
 	return session;
 }
-/** A live chat waiting for the next message; `overlays` > 0 means omp's own full-screen menu is open. */
-function idle(tabId: string, overlays = 0) {
+/** A live chat waiting for the next message; `blocked` means omp's own full-screen menu is open. */
+function idle(tabId: string, blocked = false) {
 	const session = new SessionController({ tabId, projectPath: "/p", sessionFile: null });
-	session.attach(host({ link: "L1", tui: tui(overlays) }));
+	session.attach(host({ link: "L1", ...(blocked ? panelOpen() : panelClosed()) }));
 	fakes.guests.at(-1)?.emit("live", [u1], false);
 	return session;
 }
@@ -893,8 +907,8 @@ function fakeDelivery() {
 	return calls;
 }
 const shot = { path: "/tmp/Screen Shot.png", name: "Screen Shot.png" };
-const pasteShot = ["composer:paste", "h1", "/tmp/Screen\\ Shot.png"];
-const submit = (text: string) => ["host:submit", "h1", text, "steer", ...(!text.startsWith("/") && !/^!!?/.test(text) && !/^\$\$?\s/.test(text) ? [undefined, expect.any(String)] : [])];
+const shotPath = "/tmp/Screen\\ Shot.png";
+const submit = (text: string, images?: string) => ["host:submit", "h1", text, "steer", ...(images !== undefined ? [images, expect.any(String)] : !text.startsWith("/") && !/^!!?/.test(text) && !/^\$\$?\s/.test(text) ? [undefined, expect.any(String)] : [])];
 
 describe("SessionController account pin submission guard", () => {
 	it.each(["host", "generation", "session", "provider", "reply"] as const)("refuses a pin when %s changes behind an earlier serialized write", async change => {
@@ -912,9 +926,9 @@ describe("SessionController account pin submission guard", () => {
 		const rejected = expect(pin).rejects.toThrow(change === "reply" ? "finish replying" : "chat or model changed");
 		await flush();
 		expect(invoked.filter(call => call[0] === "host:submit")).toEqual([submit("/hold")]);
-		if (change === "host") session.attach(host({ hostId: "h2", link: "L2", tui: tui(0) }));
-		else if (change === "generation") sendHost({ link: "L1", generation: 2, tui: tui(0) });
-		else if (change === "session") sendHost({ link: "L1", sessionId: "s2", tui: tui(0) });
+		if (change === "host") session.attach(host({ hostId: "h2", link: "L2" }));
+		else if (change === "generation") sendHost({ link: "L1", generation: 2 });
+		else if (change === "session") sendHost({ link: "L1", sessionId: "s2" });
 		const model = change === "provider" ? { ...state.model, provider: "openai-codex" } : state.model;
 		fakes.guests.at(-1)!.emit("live", [u1], change === "reply", { state: { ...state, model } });
 		block.resolve(null);
@@ -927,15 +941,15 @@ describe("SessionController account pin submission guard", () => {
 describe("SessionController rejected prompt recovery", () => {
 	afterEach(() => { vi.useRealTimers(); });
 
-	it.each(["classic", "tsp"] as const)("retains a direct %s rejection arriving before submit resolves, including images and a newer draft", async transport => {
-		const session = idle(`rejected-before-${transport}`);
-		sendHost({ transport, link: "L1" });
+	it("retains a direct TSP rejection arriving before submit resolves, including images and a newer draft", async () => {
+		const session = idle("rejected-before-tsp");
+		sendHost({ link: "L1" });
 		const write = Promise.withResolvers<null>();
 		respond = channel => channel === "host:submit" ? write.promise : undefined;
 		const sending = session.send("Original prompt", [shot]);
 		await flush();
 		const call = invoked.find(entry => entry[0] === "host:submit")!;
-		expect(call).toEqual(["host:submit", "h1", "Original prompt", "steer", transport === "tsp" ? "/tmp/Screen\\ Shot.png" : undefined, expect.any(String)]);
+		expect(call).toEqual(["host:submit", "h1", "Original prompt", "steer", shotPath, expect.any(String)]);
 		useComposerDrafts.getState().setDraft(session.tabId, "A newer draft");
 		useComposerDrafts.getState().addAttachments(session.tabId, [{ path: "/tmp/new.png", name: "new.png" }]);
 		const failure = { id: call[5] as string, generation: 1, diagnostic: "No API key found for provider.", cleared: true };
@@ -944,8 +958,8 @@ describe("SessionController rejected prompt recovery", () => {
 			if (channel === "host:ack-submission") retainedAtReceipt = session.getSnapshot().queue.some(item => item.text === "Original prompt" && item.error === failure.diagnostic);
 			return channel === "host:submit" ? write.promise : undefined;
 		};
-		sendHost({ transport, link: "L1", promptFailures: [failure] });
-		sendHost({ transport, link: "L1", promptFailures: [failure] });
+		sendHost({ link: "L1", promptFailures: [failure] });
+		sendHost({ link: "L1", promptFailures: [failure] });
 		expect(retainedAtReceipt).toBe(true);
 		expect(session.getSnapshot().queue).toMatchObject([{ text: "Original prompt", images: [shot], error: failure.diagnostic }]);
 		expect(submissionAcks).toEqual([["host:ack-submission", "h1", failure.id]]);
@@ -997,7 +1011,7 @@ describe("SessionController rejected prompt recovery", () => {
 		await session.sendNow(original.id);
 		const retry = invoked.filter(entry => entry[0] === "host:submit").at(-1)!;
 		expect(retry[5]).not.toBe(first[5]);
-		expect(invoked.filter(entry => entry[0] === "composer:paste")).toEqual([pasteShot, pasteShot]);
+		expect(invoked.filter(entry => entry[0] === "host:submit").map(entry => entry[4])).toEqual([shotPath, shotPath]);
 		expect(queued(session)).toEqual(["Following prompt"]);
 		sendHost({ link: "L1", promptFailures: [failure] });
 		expect(queued(session)).toEqual(["Following prompt"]);
@@ -1218,9 +1232,9 @@ describe("SessionController rejected prompt recovery", () => {
 		expect(submissionAcks).toEqual([["host:ack-submission", "h1", id]]);
 	});
 
-	it.each(["classic", "tsp"] as const)("returns unavailable ordinary-text observation to the %s caller without consuming its draft, then permits a later send", async transport => {
-		const session = idle(`observation-unavailable-${transport}`);
-		sendHost({ transport, link: "L1" });
+	it("returns unavailable ordinary-text observation to the caller without consuming its draft, then permits a later send", async () => {
+		const session = idle("observation-unavailable-tsp");
+		sendHost({ link: "L1" });
 		const draft = "  Keep this original draft.\n";
 		useComposerDrafts.getState().setDraft(session.tabId, draft);
 		failOnce("host:submit", "Prompt observation is unavailable. Try again.");
@@ -1331,24 +1345,24 @@ describe("messages while ask waits", () => {
 	const args = { questions: [{ id: "db", question: "Which database?", options: [{ label: "SQLite" }] }] };
 	const request = { reqId: 7, kind: "select" as const, title: "Which database?", options: ["SQLite", "Other (type your own)", "Chat about this"] };
 	const ask = { uiRequest: request, activeTools: new Map([["ask-1", { toolCallId: "ask-1", toolName: "ask", args, startedAt: 0 }]]) };
-	it.each(["classic", "tsp"] as const)("sends Enter and Send now through a user collab prompt in %s without touching the question selector", async transport => {
-		const session = working(`ask-${transport}`);
-		sendHost({ transport, link: "L1", tui: tui(1), tspAvailability: { available: false, reason: "Question", reasonCode: "matched-question", questionReqId: 7 } });
+	it("sends Enter and Send now through a user collab prompt without touching the question selector", async () => {
+		const session = working("ask-tsp");
+		sendHost({ link: "L1", tspAvailability: { available: false, reason: "Question", reasonCode: "matched-question", questionReqId: 7 } });
 		const guest = fakes.guests.at(-1)!;
 		guest.emit("live", [u1], true, ask);
 		await deliver(session, "Use Postgres instead.", [], false);
 		await deliver(session, "Keep the existing schema.", [], true);
 		expect(guest.sendPrompt.mock.calls.map(call => call.slice(0, 2))).toEqual([["Use Postgres instead.", []], ["Keep the existing schema.", []]]);
-		expect(invoked.filter(call => ["host:submit", "host:keys", "composer:paste"].includes(call[0] as string))).toEqual([]);
+		expect(invoked.filter(call => ["host:submit", "host:keys"].includes(call[0] as string))).toEqual([]);
 		expect(queued(session)).toEqual([]);
 		expect(session.getSnapshot().inputHistory.map(item => item.text)).toEqual(["Use Postgres instead.", "Keep the existing schema."]);
 	});
 
-	it.each(["classic", "tsp"] as const)("sends an existing queued message over collab while ask waits in %s", async transport => {
-		const session = working(`queued-ask-${transport}`);
+	it("sends an existing queued message over collab while ask waits", async () => {
+		const session = working("queued-ask-tsp");
 		await session.send("Use Postgres.");
 		const id = session.getSnapshot().queue[0]!.id;
-		sendHost({ transport, link: "L1", tui: tui(1), tspAvailability: { available: false, reason: "Question", reasonCode: "matched-question", questionReqId: 7 } });
+		sendHost({ link: "L1", tspAvailability: { available: false, reason: "Question", reasonCode: "matched-question", questionReqId: 7 } });
 		const guest = fakes.guests.at(-1)!;
 		guest.emit("live", [u1], true, ask);
 		await session.sendNow(id);
@@ -1361,14 +1375,14 @@ describe("messages while ask waits", () => {
 		const session = working("observed-tsp-rich-ask");
 		await session.send("Previously queued.");
 		const queuedId = session.getSnapshot().queue[0]!.id;
-		sendHost({ transport: "tsp", link: "L1", tui: tui(0), tspAvailability: { available: false, reason: "Answer the question card before sending a message.", reasonCode: "ask-editor" } });
+		sendHost({ link: "L1", tspAvailability: { available: false, reason: "Answer the question card before sending a message.", reasonCode: "ask-editor" } });
 		const guest = fakes.guests.at(-1)!;
 		guest.emit("live", [u1], true, ask);
 		await session.send("Use Postgres.");
 		await session.steer("Keep the schema.");
 		await session.sendNow(queuedId);
 		expect(guest.sendPrompt.mock.calls.map(call => call.slice(0, 2))).toEqual([["Use Postgres.", []], ["Keep the schema.", []], ["Previously queued.", []]]);
-		expect(invoked.some(call => call[0] === "host:submit" || call[0] === "composer:paste")).toBe(false);
+		expect(invoked.some(call => call[0] === "host:submit")).toBe(false);
 		expect(queued(session)).toEqual([]);
 	});
 
@@ -1447,7 +1461,7 @@ describe("messages while ask waits", () => {
 		expect(queued(session)).toEqual(["Keep this message."]);
 	});
 
-	it("keeps classic approval sends on their existing sending-denies path", async () => {
+	it("routes approval message sends through the host submit path", async () => {
 		const session = working("approval-message");
 		const guest = fakes.guests.at(-1)!;
 		guest.emit("live", [u1], true, { uiRequest: { reqId: 8, kind: "select", title: "Run command?", options: ["Approve Once", "Deny"] } });
@@ -1591,7 +1605,7 @@ describe("messages while ask waits", () => {
 describe("SessionController TSP input", () => {
 	const preview = (busy: boolean) => {
 		const session = busy ? working("preview-working") : idle("preview-idle");
-		sendHost({ transport: "tsp", link: "L1", tui: tui(0), tspAvailability: { available: true, reason: null } });
+		sendHost({ link: "L1", tspAvailability: { available: true, reason: null } });
 		return session;
 	};
 
@@ -1723,52 +1737,38 @@ describe("SessionController TSP input", () => {
 		expect(session.getSnapshot().queue).toEqual([]);
 	});
 
-	it("delivers an idle prompt from semantic composer facts despite a stale classic overlay count", async () => {
+	it("delivers an idle prompt when semantic composer facts are ready", async () => {
 		const session = preview(false);
-		sendHost({ transport: "tsp", link: "L1", tui: tui(4), tspAvailability: { available: true, reason: null } });
+		sendHost({ link: "L1", tspAvailability: { available: true, reason: null } });
 		expect(session.busy).toBe(false);
 		await session.send("Use the semantic editor.");
 		expect(invoked).toEqual([submit("Use the semantic editor.")]);
 		expect(queued(session)).toEqual([]);
 	});
 
-	it.each(["panel", "ask"] as const)("holds queued input for the semantic %s and releases it independently of classic focus", async blockedBy => {
+	it.each(["panel", "ask"] as const)("holds queued input for the semantic %s and releases it when cleared", async blockedBy => {
 		const session = preview(true);
 		const facts = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "e", surfaceId: "s", queued: [] };
 		await session.send("After omp returns.");
-		sendHost({ transport: "tsp", link: "L1", tui: tui(0), tspAvailability: { available: false, reason: "omp owns the editor." }, tspComposer: { ...facts, blockedBy } });
+		sendHost({ link: "L1", tspAvailability: { available: false, reason: "omp owns the editor." }, tspComposer: { ...facts, blockedBy } });
 		fakes.guests.at(-1)!.emit("live", [u1, a1], false);
 		await flush();
 		expect(invoked).toEqual([]);
 		expect(queued(session)).toEqual(["After omp returns."]);
-		sendHost({ transport: "tsp", link: "L1", tui: tui(4), tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, blockedBy: null } });
+		sendHost({ link: "L1", tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, blockedBy: null } });
 		await flush();
 		expect(invoked).toEqual([submit("After omp returns.")]);
-		expect(queued(session)).toEqual([]);
-	});
-
-	it("releases a previous classic overlay hold when the replacement TSP host is ready", async () => {
-		const session = working("classic-overlay-replacement");
-		await session.send("Continue in the replacement.");
-		sendHost({ link: "L1", tui: tui(1) });
-		fakes.guests.at(-1)!.emit("live", [u1, a1], false);
-		await flush();
-		expect(invoked).toEqual([]);
-		session.attach(host({ hostId: "h2", transport: "tsp", link: "L2", tui: tui(4), tspAvailability: { available: true, reason: null } }));
-		fakes.guests.at(-1)!.emit("live", [u1, a1], false);
-		await flush();
-		expect(invoked).toEqual([["host:submit", "h2", "Continue in the replacement.", "steer", undefined, expect.any(String)]]);
 		expect(queued(session)).toEqual([]);
 	});
 
 	it("holds the app queue behind omp's own queued follow-up until its dock clears", async () => {
 		const session = preview(false);
 		const facts = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "e", surfaceId: "s", queued: ["omp follow-up"], blockedBy: null } as const;
-		sendHost({ transport: "tsp", link: "L1", tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, queued: [...facts.queued] } });
+		sendHost({ link: "L1", tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, queued: [...facts.queued] } });
 		await session.send("app follow-up");
 		expect(queued(session)).toEqual(["app follow-up"]);
 		expect(invoked).toEqual([]);
-		sendHost({ transport: "tsp", link: "L1", tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, queued: [] } });
+		sendHost({ link: "L1", tspAvailability: { available: true, reason: null }, tspComposer: { ...facts, queued: [] } });
 		await flush();
 		expect(invoked).toEqual([submit("app follow-up")]);
 	});
@@ -1782,20 +1782,20 @@ describe("SessionController TSP input", () => {
 		expect(invoked.filter(call => call[0] === "host:submit")).toHaveLength(1);
 	});
 
-	it.each(["classic", "tsp"] as const)("retains a restored failed image with omp's error until an explicit retry in %s", async transport => {
+	it("retains a restored failed image with omp's error until an explicit retry", async () => {
 		const session = preview(false);
-		sendHost({ transport, link: "L1" });
-		failOnce(transport === "tsp" ? "host:submit" : "composer:paste", "Image submission was restored. Failed to read pasted image path");
+		sendHost({ link: "L1" });
+		failOnce("host:submit", "Image submission was restored. Failed to read pasted image path");
 		await session.send("look", [shot]);
 		expect(session.getSnapshot().strandedImages).toBe(false);
 		const [failed] = session.getSnapshot().queue;
 		expect(failed).toMatchObject({ text: "look", images: [shot], error: "Failed to read pasted image path" });
-		const before = invoked.filter(call => call[0] === "host:submit" || call[0] === "composer:paste").length;
-		sendHost({ transport, link: "L1" });
+		const before = invoked.filter(call => call[0] === "host:submit").length;
+		sendHost({ link: "L1" });
 		fakes.guests.at(-1)?.emit("live", [u1], true);
 		fakes.guests.at(-1)?.emit("live", [u1, a1], false);
 		await flush();
-		expect(invoked.filter(call => call[0] === "host:submit" || call[0] === "composer:paste")).toHaveLength(before);
+		expect(invoked.filter(call => call[0] === "host:submit")).toHaveLength(before);
 		expect(session.getSnapshot().queue).toEqual([failed]);
 		await session.sendNow(failed!.id);
 		expect(session.getSnapshot().queue).toEqual([]);
@@ -1867,12 +1867,12 @@ describe("SessionController TSP input", () => {
 		expect(session.getSnapshot().host?.hostId).toBe("h2");
 	});
 
-	it.each(["tsp", "classic"] as const)("relaunches %s after its guest ends instead of waiting for a dead mirror", async transport => {
+	it("relaunches TSP after its guest ends instead of waiting for a dead mirror", async () => {
 		const session = preview(false);
-		sendHost({ transport, link: "L1", tspEpoch: 7, tspAvailability: { available: true, reason: null } });
+		sendHost({ link: "L1", tspEpoch: 7, tspAvailability: { available: true, reason: null } });
 		fakes.guests.at(-1)!.emit("ended", [u1, a1]);
 		respond = channel => channel === "host:prepare-restart" ? Promise.resolve(true)
-			: channel === "host:start" ? Promise.resolve(host({ hostId: "h2", transport })) : undefined;
+			: channel === "host:start" ? Promise.resolve(host({ hostId: "h2" })) : undefined;
 		await session.restart();
 		expect(invoked.filter(call => call[0] === "host:stop")).toEqual([["host:stop", "h1"]]);
 		expect(invoked.find(call => call[0] === "host:start")?.[1]).toMatchObject({ resumeFile: "/p/session.jsonl" });
@@ -1880,9 +1880,9 @@ describe("SessionController TSP input", () => {
 		expect(session.getSnapshot().host?.hostId).toBe("h2");
 	});
 
-	it.each(["tsp", "classic"] as const)("keeps the existing %s Restart path while a guest is reconnecting", async transport => {
+	it("keeps the existing TSP Restart path while a guest is reconnecting", async () => {
 		const session = preview(false);
-		sendHost({ transport, link: "L1", tspEpoch: 7 });
+		sendHost({ link: "L1", tspEpoch: 7 });
 		const guest = fakes.guests.at(-1)!;
 		guest.emit("reconnecting", [u1, a1]);
 		respond = channel => channel === "host:prepare-restart" ? Promise.resolve(true) : undefined;
@@ -1895,10 +1895,10 @@ describe("SessionController TSP input", () => {
 
 	it("relaunches if the guest ends while semantic Restart preparation is pending", async () => {
 		const session = preview(false);
-		sendHost({ transport: "tsp", link: "L1", tspEpoch: 7 });
+		sendHost({ link: "L1", tspEpoch: 7 });
 		const prepared = Promise.withResolvers<boolean>();
 		respond = channel => channel === "host:prepare-restart" ? prepared.promise
-			: channel === "host:start" ? Promise.resolve(host({ hostId: "h2", transport: "tsp" })) : undefined;
+			: channel === "host:start" ? Promise.resolve(host({ hostId: "h2" })) : undefined;
 		const restarting = session.restart(); await flush();
 		fakes.guests.at(-1)!.emit("ended", [u1, a1]);
 		prepared.resolve(true); await restarting;
@@ -1907,14 +1907,15 @@ describe("SessionController TSP input", () => {
 		expect(session.getSnapshot().host?.hostId).toBe("h2");
 	});
 
-	it("relaunches classic required recovery without appending /restart to contaminated image input", async () => {
+	it("relaunches required recovery without appending /restart to contaminated image input", async () => {
 		const session = preview(false);
-		sendHost({ transport: "classic", link: "L1" });
-		failOnce("composer:paste", "Image submission needs recovery. Failed image text includes Image submission was restored. unsafe");
+		sendHost({ link: "L1" });
+		failOnce("host:submit", "Image submission needs recovery. Failed image text includes Image submission was restored. unsafe");
 		await session.send("look", [shot]);
 		expect(session.getSnapshot().strandedImages).toBe(true);
 		expect(session.getSnapshot().queue[0]?.error).toBeUndefined();
-		respond = channel => channel === "host:start" ? Promise.resolve(host({ hostId: "h2", transport: "classic" })) : undefined;
+		invoked = [];
+		respond = channel => channel === "host:start" ? Promise.resolve(host({ hostId: "h2", phase: "starting", tspAvailability: { available: false, reason: "Starting" } })) : undefined;
 		await session.restart();
 		expect(invoked.filter(call => call[0] === "host:stop")).toEqual([["host:stop", "h1", "editor-recovery"]]);
 		expect(invoked.some(call => call[0] === "host:submit" || call[0] === "host:prepare-restart")).toBe(false);
@@ -2088,7 +2089,7 @@ describe("SessionController TSP input", () => {
 
 it("keeps plain preview sends on the composer’s existing explicit steer submit mode", async () => {
 	const session = idle("preview-plain");
-	sendHost({ transport: "tsp", link: "L1", tui: tui(0) });
+	sendHost({ link: "L1" });
 	await deliver(session, "plain text", [], false);
 	expect(invoked).toEqual([submit("plain text")]);
 	expect(session.getSnapshot().error).toBeNull();
@@ -2100,12 +2101,12 @@ describe("SessionController queue around omp's own screens", () => {
 		const session = working("q1");
 		await session.send("/fast status");
 		// A command sent now opened a full-screen report; the turn ends behind it.
-		sendHost({ link: "L1", tui: tui(1) });
+		sendHost({ link: "L1", ...panelOpen() });
 		fakes.guests[0]?.emit("live", [u1, a1], false);
 		await flush();
 		expect(calls).toEqual([]);
 		expect(queued(session)).toEqual(["/fast status"]);
-		sendHost({ link: "L1", tui: tui(0) });
+		sendHost({ link: "L1", ...panelClosed() });
 		await flush();
 		expect(calls.map(call => call.line)).toEqual(["/fast status"]);
 		expect(queued(session)).toEqual([]);
@@ -2168,7 +2169,7 @@ describe("SessionController queue with images", () => {
 		expect(session.getSnapshot().queue).toMatchObject([{ text: "what is this?", images: [shot] }]);
 		fakes.guests[0]?.emit("live", [u1, a1], false);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("what is this?")]);
+		expect(invoked).toEqual([submit("what is this?", shotPath)]);
 		expect(queued(session)).toEqual([]);
 	});
 
@@ -2187,7 +2188,7 @@ describe("SessionController queue with images", () => {
 		fakes.guests[0]?.emit("live", [u1, a1, u2], true);
 		fakes.guests[0]?.emit("live", [u1, a1, u2], false);
 		await flush();
-		expect(invoked).toEqual([submit("first"), pasteShot, submit("second")]);
+		expect(invoked).toEqual([submit("first"), submit("second", shotPath)]);
 		expect(queued(session)).toEqual(["third"]);
 	});
 
@@ -2195,7 +2196,7 @@ describe("SessionController queue with images", () => {
 		const session = working("m3");
 		await deliver(session, "first", [], false);
 		await deliver(session, "look here", [shot], true);
-		expect(invoked).toEqual([pasteShot, submit("look here")]);
+		expect(invoked).toEqual([submit("look here", shotPath)]);
 		expect(queued(session)).toEqual(["first"]);
 	});
 
@@ -2204,7 +2205,7 @@ describe("SessionController queue with images", () => {
 		await deliver(session, "", [shot], false);
 		fakes.guests[0]?.emit("live", [u1, a1], false);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("")]);
+		expect(invoked).toEqual([submit("", shotPath)]);
 	});
 });
 
@@ -2230,12 +2231,12 @@ describe("SessionController queue admission and acknowledgement", () => {
 	});
 
 	it("queues Enter while omp's full-screen menu is open or a hold stands, and sends it afterwards", async () => {
-		const session = idle("g2", 1);
+		const session = idle("g2", true);
 		await deliver(session, "after the menu", [shot], false);
 		expect(invoked).toEqual([]);
-		sendHost({ link: "L1", tui: tui(0) });
+		sendHost({ link: "L1", ...panelClosed() });
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("after the menu")]);
+		expect(invoked).toEqual([submit("after the menu", shotPath)]);
 
 		const held = idle("g3");
 		const screen = Promise.withResolvers<void>();
@@ -2260,26 +2261,27 @@ describe("SessionController queue admission and acknowledgement", () => {
 		expect(invoked).toEqual([submit("/fast status"), submit("hi")]);
 	});
 
-	it("waits however long the paste and the turn start take before sending the next message", async () => {
+	it("waits however long the image submit and the turn start take before sending the next message", async () => {
 		vi.useFakeTimers();
-		const paste = Promise.withResolvers<null>();
-		respond = channel => (channel === "composer:paste" ? paste.promise : undefined);
+		const pending = Promise.withResolvers<null>();
+		respond = channel => (channel === "host:submit" ? pending.promise : undefined);
 		const session = idle("g5");
 		const first = deliver(session, "look", [shot], false);
 		await deliver(session, "next", [], false);
 		vi.advanceTimersByTime(60_000);
 		await flush();
-		expect(invoked).toEqual([pasteShot]);
-		paste.resolve(null);
+		expect(invoked).toEqual([submit("look", shotPath)]);
+		respond = null;
+		pending.resolve(null);
 		await first;
 		vi.advanceTimersByTime(60_000);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("look")]);
+		expect(invoked).toEqual([submit("look", shotPath)]);
 		expect(queued(session)).toEqual(["next"]);
 		fakes.guests[0]?.emit("live", [u1, u2], true);
 		fakes.guests[0]?.emit("live", [u1, u2, a1], false);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("look"), submit("next")]);
+		expect(invoked).toEqual([submit("look", shotPath), submit("next")]);
 	});
 
 	/** The entry omp appends when a shell line it ran itself finishes. */
@@ -2337,7 +2339,7 @@ describe("SessionController queue admission and acknowledgement", () => {
 			await deliver(session, "next", [], false);
 			await flush();
 			if (change === "exit") sendHost({ phase: "exited", link: null, exitCode: 0 });
-			sendHost({ link: "L2", tui: tui(0), generation: 2 });
+			sendHost({ link: "L2", generation: 2 });
 			respond = null;
 			write.resolve(null);
 			await first;
@@ -2364,22 +2366,24 @@ describe("SessionController queue admission and acknowledgement", () => {
 		expect(queued(session)).toEqual(["b"]);
 	});
 
-	/** omp's partial failure: the paste of A's images got through, its submit did not; B waits behind A. */
+	/** omp's partial failure: image submission needs editor recovery; B waits behind A. */
 	async function strandedAfterTurn(tabId: string) {
-		failOnce("host:submit", "pty closed");
+		failOnce("host:submit", "omp screen: Image submission needs recovery. omp did not attach the image.");
 		const session = working(tabId);
 		await deliver(session, "look", [shot], false);
 		await deliver(session, "b", [], false);
 		fakes.guests[0]?.emit("live", [u1, a1], false);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("look")]);
+		expect(invoked).toEqual([submit("look", shotPath)]);
 		expect(session.getSnapshot().strandedImages).toBe(true);
 		return session;
 	}
-	/** "Restart omp": the app types /restart, and omp comes back in a new room with a new, empty editor. */
+	/** "Restart omp": stops the contaminated host with editor-recovery and relaunches a fresh one. */
 	async function restartOmp(session: SessionController) {
+		respond = channel => channel === "host:start" ? Promise.resolve(host({ hostId: "h1", link: "L9", generation: 9 })) : undefined;
 		await session.restart();
-		sendHost({ link: "L9", tui: tui(0), generation: 9 });
+		respond = null;
+		fakes.guests.at(-1)?.emit("live", [u1], false);
 		await flush();
 	}
 
@@ -2395,52 +2399,30 @@ describe("SessionController queue admission and acknowledgement", () => {
 		fakes.guests[0]?.emit("live", [u1, a1, u2], false);
 		await flush();
 		// Removing the message did not release the hold: B never reached the editor that may hold the images.
-		expect(invoked).toEqual([pasteShot, submit("look")]);
+		expect(invoked).toEqual([submit("look", shotPath)]);
 		expect(queued(session)).toEqual(["b", "steer"]);
 		expect(session.getSnapshot().strandedImages).toBe(true);
 		await restartOmp(session);
 		expect(session.getSnapshot().strandedImages).toBe(false);
-		expect(invoked).toEqual([pasteShot, submit("look"), submit("/restart"), submit("b")]);
+		expect(invoked.filter(call => call[0] === "host:stop")).toEqual([["host:stop", "h1", "editor-recovery"]]);
+		expect(invoked.filter(call => call[0] === "host:submit")).toEqual([submit("look", shotPath), submit("b")]);
 	});
 
-	it("releases the hold only on a generation after the restart, and then pastes the images exactly once", async () => {
+	it("keeps the stranded image hold across room changes until omp relaunches, then delivers the images once", async () => {
 		const session = await strandedAfterTurn("g11");
-		const typed = () => invoked.filter(call => call[0] === "composer:paste" || call[0] === "host:submit");
+		const typed = () => invoked.filter(call => call[0] === "host:submit");
 		// A new room without a restart (a new session, say) keeps the editor, so the hold stays.
-		sendHost({ link: "L2", tui: tui(0), generation: 2 });
+		sendHost({ link: "L2", generation: 2 });
 		fakes.guests.at(-1)?.emit("live", [u1], false);
 		await deliver(session, "c", [], false);
 		await flush();
-		expect(typed()).toEqual([pasteShot, submit("look")]);
-
-		// A restart that failed to type keeps the hold, even through a later room change.
-		failOnce("host:submit", "pty closed");
-		await expect(session.restart()).rejects.toThrow("pty closed");
-		sendHost({ link: "L3", tui: tui(0), generation: 3 });
-		fakes.guests.at(-1)?.emit("live", [u1], false);
-		await flush();
+		expect(typed()).toEqual([submit("look", shotPath)]);
 		expect(session.getSnapshot().strandedImages).toBe(true);
 
-		// Updates within the generation /restart was typed in keep it too, during and after the write.
-		const write = Promise.withResolvers<null>();
-		respond = channel => (channel === "host:submit" ? write.promise : undefined);
-		const restarting = session.restart();
-		await flush();
-		sendHost({ link: "L3", tui: tui(0), generation: 3 });
-		await flush();
-		respond = null;
-		write.resolve(null);
-		await restarting;
-		sendHost({ link: "L3", tui: tui(0), generation: 3 });
-		await flush();
-		expect(session.getSnapshot().strandedImages).toBe(true);
-		expect(typed()).toEqual([pasteShot, submit("look"), submit("/restart"), submit("/restart")]);
-
-		// The restarted omp's room is the next generation: its editor is empty, so A goes with one fresh paste.
-		sendHost({ link: "L4", tui: tui(0), generation: 4 });
-		await flush();
+		// Relaunch clears the contaminated editor and sends A once with its images.
+		await restartOmp(session);
 		expect(session.getSnapshot().strandedImages).toBe(false);
-		expect(typed()).toEqual([pasteShot, submit("look"), submit("/restart"), submit("/restart"), pasteShot, submit("look")]);
+		expect(typed()).toEqual([submit("look", shotPath), submit("look", shotPath)]);
 		expect(queued(session)).toEqual(["b", "c"]);
 		// B waits for omp's turn for A, then goes.
 		fakes.guests.at(-1)?.emit("live", [u1], true);
@@ -2449,19 +2431,19 @@ describe("SessionController queue admission and acknowledgement", () => {
 		expect(invoked.at(-1)).toEqual(submit("b"));
 	});
 
-	it("keeps a composer message whose submit failed after its paste in the queue until omp restarts", async () => {
-		failOnce("host:submit", "pty closed");
+	it("keeps a composer message whose image submit needs recovery in the queue until omp restarts", async () => {
+		failOnce("host:submit", "omp screen: Image submission needs recovery. omp did not attach the image.");
 		const session = idle("g13");
 		await deliver(session, "look", [shot], false);
 		expect(queued(session)).toEqual(["look"]);
 		await deliver(session, "next", [], false);
 		await flush();
-		expect(invoked).toEqual([pasteShot, submit("look")]);
+		expect(invoked).toEqual([submit("look", shotPath)]);
 		await restartOmp(session);
-		expect(invoked).toEqual([pasteShot, submit("look"), submit("/restart"), pasteShot, submit("look")]);
+		expect(invoked.filter(call => call[0] === "host:submit")).toEqual([submit("look", shotPath), submit("look", shotPath)]);
 		expect(queued(session)).toEqual(["next"]);
 
-		// Without a paste nothing can be left in omp, so the composer gets the message back.
+		// Without stranded images nothing can be left in omp, so the composer gets the message back.
 		failOnce("host:submit", "pty closed");
 		const plain = idle("g14");
 		await expect(deliver(plain, "hi", [], false)).rejects.toThrow("pty closed");
@@ -2884,7 +2866,7 @@ describe("visible Send now pending messages", () => {
 	const liveHost = (patch: Partial<HostState> = {}): HostState => ({
 		hostId: "h-now", cwd: "/p", phase: "live", link: "https://relay.example/room#key",
 		sessionId: "s-now", sessionFile: "/p/s-now.jsonl", pid: 1, generation: 1,
-		exitCode: null, error: null, tui: null, cols: 80, rows: 24, ...patch,
+		exitCode: null, error: null, transport: "tsp", tspAvailability: { available: true, reason: null }, cols: 80, rows: 24, ...patch,
 	});
 	const userEntry = (id: string, text: string): MessageEntry => ({
 		id, parentId: null, timestamp: "2026-11-23T00:00:00Z", type: "message",

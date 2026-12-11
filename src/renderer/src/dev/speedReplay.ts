@@ -155,7 +155,6 @@ export async function install(data: Scenario) {
     transport: 'tsp',
     link: hostLink,
     error: null,
-    tui: null,
     pid: null,
     exitCode: null,
     cols: 120,

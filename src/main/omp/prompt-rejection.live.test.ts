@@ -37,9 +37,9 @@ vi.mock("electron", () => ({
 
 import { SessionHost } from "./host";
 import { nativeBridge, type NativeBridge } from "./native-bridge";
-import { classicPromptRejections, semanticPromptRejections } from "./prompt-rejection";
+import { semanticPromptRejections } from "./prompt-rejection";
 
-type Transport = "classic" | "tsp";
+type Transport = "tsp";
 type Failure = NonNullable<HostState["promptFailures"]>[number];
 interface ProviderRequest { messages: Array<{ role: string; content: string | Array<{ type: string; text?: string }> }> }
 interface QueuedMessage {
@@ -178,9 +178,7 @@ async function startHost(fixture: Fixture, model?: string): Promise<SessionHost>
 	fixture.controller.attach(host.state);
 	await until(() => fixture.controller.getSnapshot().guest?.phase === "live" && !fixture.controller.getSnapshot().working, "Controller-owned collab guest did not join");
 	await until(async () => (await peek(fixture)).text === "", "Native editor did not start empty");
-	if (fixture.transport === "tsp") {
-		await until(() => host.tspSnapshot()?.availability.available === true, "TSP editor did not become available");
-	} else await until(async () => (await host.tuiFocus())?.overlays === 0, "Classic editor did not become available");
+	await until(() => host.tspSnapshot()?.availability.available === true, "TSP editor did not become available");
 	return host;
 }
 
@@ -198,8 +196,7 @@ async function assertEmptyEditor(fixture: Fixture): Promise<void> {
 
 async function paintedDiagnostic(fixture: Fixture): Promise<string | undefined> {
 	const host = fixture.host!;
-	if (fixture.transport === "tsp") return semanticPromptRejections(host.tspSnapshot()?.surfaces ?? [])[0]?.text;
-	return classicPromptRejections(await host.screenLines())[0]?.text;
+	return semanticPromptRejections(host.tspSnapshot()?.surfaces ?? [])[0]?.text;
 }
 
 function queue(fixture: Fixture): readonly QueuedMessage[] { return fixture.controller.getSnapshot().queue; }
@@ -236,21 +233,14 @@ async function assertRejected(fixture: Fixture, text: string, diagnosticPrefix: 
 	const observed = fixture.observations.get(fixture.host!.id)!;
 	const watchIndex = observed.watch.mock.calls.findIndex(([watch]) => watch.id === sent.id);
 	expect(watchIndex).toBeGreaterThanOrEqual(0);
-	expect(observed.watch.mock.calls[watchIndex]).toEqual([{ id: sent.id, sessionId: fixture.host!.state.sessionId, text, ...(fixture.transport === "classic" ? { classicEditor: { expected: "" } } : {}) }]);
+	expect(observed.watch.mock.calls[watchIndex]).toEqual([{ id: sent.id, sessionId: fixture.host!.state.sessionId, text }]);
 	const armed = observed.watch.mock.results[watchIndex]!;
 	expect(armed.type).toBe("return");
 	if (armed.type === "return") expect(await armed.value).toEqual({ emptyResume: false });
 	const replies = await Promise.all(observed.editor.mock.results.map(result => result.type === "return" ? result.value.catch(() => null) : null));
 	// The exact draft came from the trusted SDK, not a screen scrape or an invented queue row.
 	expect(replies.some(reply => reply?.text === text)).toBe(true);
-	if (fixture.transport === "classic") {
-		const taken = observed.editor.mock.calls.findIndex(([request]) => request.operation === "take" && request.expected === text);
-		expect(taken).toBeGreaterThanOrEqual(0);
-		expect(replies[taken]).toMatchObject({ text, cleared: true });
-	} else {
-		expect(fixture.host!.composerFacts().text).toBe("");
-		expect(fixture.host!.screenReadAttempts()).toEqual([]);
-	}
+	expect(fixture.host!.composerFacts().text).toBe("");
 	expect(fixture.requests).toHaveLength(0);
 	expect(fixture.maxUserEntries).toBe(0);
 	await record(fixture, `rejected:${text}`, row.error!);
@@ -292,7 +282,6 @@ async function withFixture(name: string, transport: Transport, work: (fixture: F
 		const { stdout } = await runFile(isolated.bin, ["--version"], { cwd: root, env: isolated.env, timeout: 15_000 });
 		report.version = /\b(18\.(?:15|16)\.\d+)\b/.exec(stdout)?.[1];
 		expect(report.version, "This gate covers the supplied omp 18.15/18.16 binaries").toBeDefined();
-		vi.stubEnv("VOMP_TSP", transport === "tsp" ? undefined : "0");
 		const listeners = new Map<string, Set<(value: unknown) => void>>();
 		const fixture: Fixture = { root, agent, transport, legacy: report.version!.startsWith("18.15."), controller: undefined!, hosts,
 			observations: new Map(), submits: [], acks: [], failures: new Map(), requests: [], providerErrors: [], baseUrl: "", expectedProviderImages: [], maxUserEntries: 0, report };
@@ -325,7 +314,6 @@ async function withFixture(name: string, transport: Transport, work: (fixture: F
 					case "host:keys": return host.keys(...args.slice(1) as Parameters<SessionHost["keys"]>);
 					case "host:ack-editor-restore": return host.ackEditorRestore(args[1] as string);
 					case "host:retry-editor-restore": return host.retryEditorRestore(args[1] as string);
-					case "composer:paste": return host.paste(args[1] as string, true);
 					case "native:asyncWork": return nativeBridge(host.id).asyncWork(args[1] as number);
 					default: throw new Error(`Unexpected live-gate IPC ${channel}`);
 				}
@@ -415,7 +403,8 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 		}, null, 2));
 	});
 
-	it.each(["classic", "tsp"] as const)("measures submission start to trusted omp input observation (%s)", async transport => {
+	it("measures submission start to trusted omp input observation (tsp)", async () => {
+		const transport: Transport = "tsp";
 		for (let sample = 1; sample <= 5; sample++) {
 			await withFixture(`submission-input-timing-${sample}`, transport, async fixture => {
 				await configureProvider(fixture);
@@ -445,7 +434,7 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 					const promptWatchJobs = observed.watch.mock.calls.length - watchStart;
 					expect(editorPeekJobs).toBe(0);
 					expect(promptWatchJobs).toBe(1);
-					expect(observed.watch.mock.calls[watchStart]).toEqual([{ id: sent.id, sessionId: host.state.sessionId, text, ...(transport === "classic" ? { classicEditor: { expected: "" } } : {}) }]);
+					expect(observed.watch.mock.calls[watchStart]).toEqual([{ id: sent.id, sessionId: host.state.sessionId, text }]);
 					const inputReceiptMs = receipts[0]!.at;
 					expect(inputReceiptMs).toBeGreaterThan(submissionStartMs);
 					fixture.report.timing = { sample, submissionStartMs, inputReceiptMs, elapsedMs: inputReceiptMs - submissionStartMs, editorPeekJobs, promptWatchJobs };
@@ -458,9 +447,9 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 		}
 	}, 120_000);
 
-	it.each((["classic", "tsp"] as const).flatMap(transport => (["model", "credential"] as const).map(missing => ({ transport, missing }))))(
-		"retains normal, queued and Send now missing-$missing rejections, then retries explicitly ($transport)", async ({ transport, missing }) => {
-			await withFixture(`missing-${missing}`, transport, async fixture => {
+	it.each(["model", "credential"] as const)(
+		"retains normal, queued and Send now missing-%s rejections, then retries explicitly (tsp)", async missing => {
+			await withFixture(`missing-${missing}`, "tsp", async fixture => {
 				// Override even the keyless built-in provider's URL: an unexpected request can only hit our loopback recorder.
 				if (missing === "credential") await writeFile(join(fixture.agent, "models.yml"), JSON.stringify({ providers: { anthropic: { baseUrl: fixture.baseUrl } } }));
 				const firstHost = await startHost(fixture, missing === "credential" ? "anthropic/claude-sonnet-4-5" : undefined);
@@ -525,30 +514,27 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 		}, 120_000,
 	);
 
-	it.each(["classic", "tsp"] as const)("keeps a rejected image with its text and retries once after explicit relaunch (%s)", async transport => {
-		await withFixture("missing-model-image", transport, async fixture => {
+	it("keeps a rejected image with its text and retries once after explicit relaunch (tsp)", async () => {
+		await withFixture("missing-model-image", "tsp", async fixture => {
 			if (fixture.legacy) { fixture.report.status = "not-required-18.15"; return; }
 			const path = join(fixture.root, "fixture.webp");
-			// Valid image bytes from the standalone classic-image-success fixture's decoded output.
 			await writeFile(path, Buffer.from("UklGRoIAAABXRUJQVlA4IHYAAABQDACdASrIAMgAPm02mUmkIyKhIEgAgA2JaW7hdrEbQBPa9FXCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20WcAAD+/9GgAAAAAAAA", "base64"));
 			const image = { path, name: "fixture.webp" };
 			const text = "REJECTED_IMAGE_SENTINEL\nKeep this image with its original text.";
 			const first = await startHost(fixture);
 			await fixture.controller.send(text, [image]);
 			await until(() => queue(fixture).some(item => item.text === text && item.error?.startsWith("No model selected.")), "Rejected image prompt was not retained").catch(async error => {
-				throw new Error(`${String(error)}\nQueue: ${JSON.stringify(queue(fixture))}\nExact editor: ${JSON.stringify(await peek(fixture))}\nDiagnostic: ${await paintedDiagnostic(fixture)}\nScreen: ${transport === "classic" ? JSON.stringify(await fixture.host!.screenLines()) : "semantic"}`);
+				throw new Error(`${String(error)}\nQueue: ${JSON.stringify(queue(fixture))}\nExact editor: ${JSON.stringify(await peek(fixture))}\nDiagnostic: ${await paintedDiagnostic(fixture)}\nScreen: semantic`);
 			});
 			const row = queue(fixture).find(item => item.text === text)!;
 			expect(row.images).toEqual([image]);
 			expect(fixture.requests).toHaveLength(0);
 			const sent = fixture.submits[0]!;
-			expect(fixture.failures.get(sent.id)?.cleared).toBe(transport === "tsp");
-			expect(fixture.controller.getSnapshot().strandedImages).toBe(transport === "classic");
-			if (transport === "tsp") await assertEmptyEditor(fixture);
-			else expect((await peek(fixture)).text).not.toBe("");
+			expect(fixture.failures.get(sent.id)?.cleared).toBe(true);
+			expect(fixture.controller.getSnapshot().strandedImages).toBe(false);
+			await assertEmptyEditor(fixture);
 			await record(fixture, "rejected-image-retained", row.error!);
 			await first.stop();
-			if (transport === "classic") expect(fixture.observations.get(first.id)!.shutdown).toHaveBeenCalledOnce();
 			await configureProvider(fixture);
 			await startHost(fixture, fixtureModel);
 			await assertHeld(fixture);
@@ -563,16 +549,16 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 		});
 	}, 90_000);
 
-	it.each((["classic", "tsp"] as const).flatMap(transport => ([".", "c"] as const).map(text => ({ transport, text }))))(
-		"retains the consumed empty-editor Nothing to resume outcome for '$text' ($transport)", async ({ transport, text }) => {
-			await withFixture(`empty-resume-${text}`, transport, async fixture => {
+	it.each([".", "c"] as const)(
+		"retains the consumed empty-editor Nothing to resume outcome for '%s' (tsp)", async text => {
+			await withFixture(`empty-resume-${text}`, "tsp", async fixture => {
 				if (fixture.legacy) { fixture.report.status = "not-required-18.15"; return; }
 				await startHost(fixture);
 				await fixture.controller.send(text);
 				await until(() => queue(fixture).some(item => item.text === text && /^Nothing to resume\.?$/.test(item.error ?? "")), "Consumed resume input was not retained");
 				const sent = fixture.submits[0]!;
 				const observed = fixture.observations.get(fixture.host!.id)!;
-				expect(observed.watch.mock.calls).toEqual([[{ id: sent.id, sessionId: fixture.host!.state.sessionId, text, ...(transport === "classic" ? { classicEditor: { expected: "" } } : {}) }]]);
+				expect(observed.watch.mock.calls).toEqual([[{ id: sent.id, sessionId: fixture.host!.state.sessionId, text }]]);
 				const result = observed.watch.mock.results[0]!;
 				expect(result.type).toBe("return");
 				if (result.type === "return") expect(await result.value).toEqual({ emptyResume: true });
@@ -587,23 +573,4 @@ describe.skipIf(!enabled)("live rejected-prompt recovery with the application co
 			});
 		}, 60_000,
 	);
-
-	it("closes classic with a hidden user draft through SDK shutdown without submitting it", async () => {
-		await withFixture("classic-close-hidden-draft", "classic", async fixture => {
-			await configureProvider(fixture);
-			const host = await startHost(fixture, fixtureModel);
-			const draft = "HIDDEN_USER_DRAFT_SENTINEL\nThis must never be sent, including with /exit appended.";
-			expect(await nativeBridge(host.id).editorDraft({ operation: "restore", sessionId: host.state.sessionId!, expected: "", restoreText: draft })).toMatchObject({ restored: true });
-			expect((await peek(fixture)).text).toBe(draft);
-			await record(fixture, "hidden-user-draft-before-normal-close");
-			const observation = fixture.observations.get(host.id)!;
-			await host.stop(); // Normal close, deliberately not editor-recovery.
-			expect(host.state.phase).toBe("exited");
-			expect(observation.shutdown).toHaveBeenCalledTimes(1);
-			expect(fixture.submits).toEqual([]);
-			expect(fixture.requests).toHaveLength(0);
-			expect(fixture.maxUserEntries).toBe(0);
-			fixture.report.steps.push({ action: "normal-close-sdk-shutdown-without-submit", diagnostic: null, draft, queueResult: [], providerCount: 0 });
-		});
-	}, 60_000);
 });

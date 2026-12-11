@@ -469,7 +469,7 @@ function FormSeriesPresenter({ session, series, request, form, context, owner, c
 /** A collab card claims only the exact hook main associates with this visible request. */
 function QuestionPresentationClaim({ session, reqId }: { session: SessionController; reqId: number }) {
 	const host = session.getSnapshot().host;
-	return host?.transport === "tsp" ? <TspQuestionPresentationClaim hostId={host.hostId} generation={host.generation} reqId={reqId} /> : null;
+	return host ? <TspQuestionPresentationClaim hostId={host.hostId} generation={host.generation} reqId={reqId} /> : null;
 }
 function TspQuestionPresentationClaim({ hostId, generation, reqId }: { hostId: string; generation: number; reqId: number }) {
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
@@ -500,7 +500,7 @@ export function usePendingQuestion(session: SessionController, request: CollabUi
 	if (series?.formHtml && lastFormSeries !== series) setLastFormSeries(series);
 	const view = session.getSnapshot();
 	const host = view.host;
-	const tspHostId = host?.transport === "tsp" ? host.hostId : null;
+	const tspHostId = host?.hostId ?? null;
 	const tspGeneration = host?.generation;
 	const selectForms = useCallback(
 		(snapshot: TspHostSnapshot | null) => selectNativeForms(snapshot, tspHostId, tspGeneration),

@@ -130,7 +130,7 @@ describe.skipIf(!enabled || process.platform === "win32")("isolated real omp HTM
 			capture("completed");
 			expect(nativeEvents).not.toHaveBeenCalled();
 			expect(nativeAnswers).not.toHaveBeenCalled();
-			expect(host.screenReadAttempts()).toEqual([]);
+			expect(host.state.transport).toBe("tsp");
 			const entries = guest.getSnapshot().entries;
 			const calls = entries.flatMap(entry => entry.type === "message" && entry.message.role === "assistant" ? entry.message.content : []).filter((part): part is ToolCallContent => part.type === "toolCall" && part.name === "ask");
 			expect(calls).toHaveLength(1);

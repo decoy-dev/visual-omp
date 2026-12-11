@@ -1,6 +1,6 @@
 import type { TspKind, TspMenuItem, TspNode, TspText } from "@shared/tsp";
 import { shellProps } from "@shared/tsp/shell";
-import type { TerminalColors } from "@shared/contracts/native";
+import { readTerminalTheme, type TerminalColors } from "@shared/contracts/native";
 import { isHookNode, isKnownAction, isKnownRole, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { HookDialog } from "../interactive/HookDialog";
 import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Newspaper, Warning, X } from "@phosphor-icons/react";
@@ -89,13 +89,16 @@ function Fallback({ node, context }: NodeProps) {
 	useEffect(() => {
 		if (!context.hostId) return;
 		let live = true;
-		let request = 0;
-		const refresh = () => {
-			const current = ++request;
-			void window.vomp.invoke("native:terminalTheme", context.hostId!).then(next => { if (live && current === request) setPalette(next); }).catch(() => undefined);
-		};
-		refresh();
-		const off = window.vomp.on("native:changed", event => { if (event.hostId === context.hostId) refresh(); });
+		let revision = 0;
+		const request = ++revision;
+		void window.vomp.invoke("native:snapshot", context.hostId).then(snapshot => {
+			if (live && revision === request) setPalette(readTerminalTheme(snapshot));
+		}).catch(() => undefined);
+		const off = window.vomp.on("native:changed", event => {
+			if (event.hostId !== context.hostId) return;
+			revision++;
+			if (live) setPalette(readTerminalTheme(event.snapshot));
+		});
 		return () => { live = false; off(); };
 	}, [context.hostId]);
 	const props = node.p as Record<string, unknown> | undefined;

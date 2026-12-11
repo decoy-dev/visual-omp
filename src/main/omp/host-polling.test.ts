@@ -47,7 +47,7 @@ vi.mock("node-pty", () => ({
 vi.mock("./windows-pty-cleanup", () => ({ releaseWindowsConpty: vi.fn(async () => {}) }));
 vi.mock("../env", () => ({ userEnv: async () => ({}), ptyEnv: (env: unknown) => env }));
 vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
-vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], classicPresentation: false }) }));
+vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], theme: "light", reducedMotion: "off" }) }));
 vi.mock("../services/diagnostics/events", () => ({ writeDiagnostic: vi.fn() }));
 vi.mock("./cli", () => ({
 	runOmpJson: async (args: string[]) => {
@@ -82,7 +82,6 @@ vi.mock("./relay", () => ({
 		stop() { spies.rooms.clear(); }
 	},
 }));
-vi.mock("./tui-debug", () => ({ TuiDebugClient: class { info = async () => null; screen = async () => []; values = async () => ({}); keys = async () => {}; close() {} } }));
 vi.mock("electron", () => ({
 	app: { getPath: () => "/nonexistent/visual-omp-host-polling-test-profile" },
 	BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
@@ -115,7 +114,6 @@ import { getHost, setHostsVisible, startHost, stopAllHosts } from "./host";
 
 beforeEach(async () => {
 	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-	vi.stubEnv("VOMP_TSP", "0");
 	clearSessionRecapsCache();
 	setHostsVisible(true);
 	spies.root = await mkdtemp(join(tmpdir(), "vomp-host-poll-"));

@@ -35,14 +35,13 @@ afterEach(async () => {
 	usePredictionCaptures.setState({ captures: [] });
 });
 
-it.each(["tsp", "classic"] as const)("opens the correct %s recovery screen without exposing the hidden escape", async transport => {
+it("opens the omp recovery screen without exposing the hidden escape", async () => {
 	const capture = { id: "capture", hostId: "host", generation: 1, tabId: "tab", folder: "/project", text: null, blocked: true, error: null };
 	fake.invoke.mockResolvedValue([capture]);
 	usePredictionCaptures.setState({ captures: [capture] });
-	const session = { tabId: "tab", hostId: "host", getSnapshot: () => ({ host: { transport } }) } as unknown as SessionController;
+	const session = { tabId: "tab", hostId: "host", getSnapshot: () => ({ host: { transport: "tsp" } }) } as unknown as SessionController;
 	await act(async () => root.render(createElement(PredictionRecovery, { session, readOnly: false })));
-	const label = transport === "tsp" ? "Open omp screen" : "Open omp terminal";
-	const button = [...element.querySelectorAll("button")].find(candidate => candidate.textContent === label);
+	const button = [...element.querySelectorAll("button")].find(candidate => candidate.textContent === "Open omp screen");
 	expect(button).toBeDefined();
 	expect(element.textContent).not.toContain("VOMP_TSP");
 	expect(element.textContent).not.toContain("preview");

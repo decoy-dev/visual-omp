@@ -26,7 +26,7 @@ export const BtwPresentation = createContext<BtwPresentation | null>(null);
 export const BtwDrawerContent = lazyView(() => import("./BtwPaneContent").then(module => module.BtwDrawerHost), BtwDrawerLoading, BtwDrawerFailed);
 
 function selectBtwPresentation(view: SessionView | null) {
-	const host = view?.host?.transport === "tsp" ? view.host : null;
+	const host = view?.host ?? null;
 	return {
 		readOnly: view?.readOnly ?? false,
 		hostId: host?.hostId ?? null,

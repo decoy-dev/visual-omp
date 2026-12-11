@@ -6,7 +6,6 @@ import { parse } from "yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Sessions from "./sessions";
 import type { RelayEvents } from "./relay";
-import type { TuiFocus } from "@shared/ipc";
 import type { EditorDraftRequest, EditorDraftResult } from "@shared/contracts/composer";
 import type { NativePromptWatch } from "./native-bridge";
 import type { MessageBoxOptions } from "electron";
@@ -30,15 +29,10 @@ const pty = vi.hoisted(() => ({
 	collabListCalls: 0,
 	collabLinkCalls: 0,
 	diagnostic: vi.fn(),
-	focus: null as TuiFocus | null,
 	cwd: "/tmp",
 	location: undefined as { cwd: string; sessionFile: string | null; sessionId: string } | undefined,
 	historyDbPath: undefined as string | undefined,
 	shutdown: undefined as "teardown" | undefined,
-	screen: [] as string[],
-	screenReads: vi.fn(),
-	keys: vi.fn(async (_keys: string) => {}),
-	values: vi.fn(async (): Promise<Record<string, unknown>> => ({})),
 	requestShutdown: vi.fn(),
 	editorDraft: vi.fn(async (_request: EditorDraftRequest): Promise<EditorDraftResult> => ({ text: "", cleared: true, imageChips: 0, imageSymbol: "IMAGE" })),
 	watchPrompt: vi.fn(async (_request: NativePromptWatch) => ({ emptyResume: false })),
@@ -69,8 +63,7 @@ vi.mock("node-pty", () => ({
 vi.mock("./windows-pty-cleanup", () => ({ releaseWindowsConpty: (...args: unknown[]) => pty.release(...args) }));
 vi.mock("../env", () => ({ userEnv: async () => ({}), ptyEnv: (env: unknown) => env }));
 vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
-const prefs = vi.hoisted(() => ({ classicPresentation: false }));
-vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], classicPresentation: prefs.classicPresentation }) }));
+vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], theme: "light", reducedMotion: "off" }) }));
 vi.mock("../services/diagnostics/events", () => ({ writeDiagnostic: pty.diagnostic }));
 vi.mock("./cli", () => ({
 	runOmpJson: async (args: string[]) => {
@@ -102,7 +95,6 @@ vi.mock("./relay", () => ({
 		stop() { pty.rooms.clear(); }
 	},
 }));
-vi.mock("./tui-debug", () => ({ TuiDebugClient: class { info = async () => pty.focus; screen = async () => { pty.screenReads(); return pty.screen; }; values = pty.values; keys = pty.keys; close() {} } }));
 // `app.getPath` names a missing profile, so no chat has a saved compaction point.
 vi.mock("electron", () => ({ app: { getPath: () => "/nonexistent/visual-omp-host-test-profile" }, BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] }, dialog: { showMessageBox: pty.confirm }, nativeTheme: { on: vi.fn(), removeListener: vi.fn(), shouldUseDarkColors: false }, systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: false }) } }));
 vi.mock("./native-bridge", () => ({ createNativeBridge: async () => ({ extensionPath: "/native.mjs", url: "http://127.0.0.1/native", requestShutdown: pty.requestShutdown, editorDraft: pty.editorDraft, watchPrompt: pty.watchPrompt, forgetPrompt: pty.forgetPrompt, set onPromptInput(callback: typeof pty.onPromptInput) { pty.onPromptInput = callback; }, set onSnapshot(callback: typeof pty.onSnapshot) { pty.onSnapshot = callback; }, snapshot: { get location() { return pty.location; }, get historyDbPath() { return pty.historyDbPath; }, get shutdown() { return pty.shutdown; } }, beginGeneration: vi.fn(), close: async () => {} }) }));
@@ -125,8 +117,6 @@ import { TspSession } from "./tsp/session";
 
 let host: SessionHost;
 beforeEach(async () => {
-	vi.stubEnv("VOMP_TSP", "0");
-	prefs.classicPresentation = false;
 	pty.root = await mkdtemp(join(tmpdir(), "vomp-host-test-"));
 	pty.events = {};
 	pty.rooms.clear();
@@ -135,34 +125,17 @@ beforeEach(async () => {
 	pty.collabListCalls = 0;
 	pty.collabLinkCalls = 0;
 	pty.diagnostic.mockClear();
-	pty.focus = null;
 	pty.cwd = "/tmp";
 	pty.location = undefined;
 	pty.historyDbPath = undefined;
 	pty.shutdown = undefined;
-	pty.screen = [];
-	pty.screenReads.mockClear();
-	pty.keys.mockReset().mockResolvedValue(undefined);
-	pty.values.mockReset().mockResolvedValue({});
 	pty.requestShutdown.mockReset();
-	pty.watchPrompt.mockReset().mockImplementation(async request => {
-		if (request.classicEditor) {
-			for (let read = 0; read < 2; read++) {
-				const draft = await pty.editorDraft({ operation: "peek", sessionId: request.sessionId });
-				if (draft.error || draft.text === null) throw new Error("omp could not check its editor before sending. Try again when omp is ready.");
-				if (draft.text !== "" && draft.text !== request.classicEditor.expected) throw new Error("omp has unsent text in its editor. Recover it or restart omp before sending another message.");
-			}
-		}
-		return { emptyResume: false };
-	});
+	pty.watchPrompt.mockReset().mockResolvedValue({ emptyResume: false });
 	pty.forgetPrompt.mockReset();
 	pty.onPromptInput = null;
 	pty.confirm.mockReset().mockResolvedValue({ response: 0 });
 	pty.writes.mockReset();
-	pty.editorDraft.mockReset().mockImplementation(async () => {
-		const imageChips = pty.writes.mock.calls.filter(call => String(call[0]).endsWith(".png\x1b[201~")).length;
-		return { text: imageChips ? `IMAGE #${imageChips} ` : "", cleared: imageChips === 0, imageChips, imageSymbol: "IMAGE" };
-	});
+	pty.editorDraft.mockReset().mockResolvedValue({ text: "", cleared: true, imageChips: 0, imageSymbol: "IMAGE" });
 	pty.kill.mockReset();
 	pty.release.mockReset().mockResolvedValue(undefined);
 	pty.sessionId = "old";
@@ -202,23 +175,11 @@ describe("host overlay", () => {
 		});
 		// Interim replies, SVG, predictions, recaps and worktree exit choices follow the user's omp settings.
 		expect(overlay).not.toHaveProperty("out");
-		expect(overlay.composer).toEqual({ shape: "box" });
-		expect(overlay.statusLine.preset).toBe("default");
+		expect(overlay).not.toHaveProperty("composer");
+		expect(overlay.statusLine.preset).toBe("full");
 		expect(overlay).not.toHaveProperty("recap");
 		expect(overlay.tui).not.toHaveProperty("renderSvg");
 		expect(overlay.worktree).not.toHaveProperty("onExit");
-	});
-
-	it("logs an unreadable border once without recording terminal transcript lines", () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			pty.screen = ["Private transcript text", "╭── custom status ──╮"];
-			host.reportUnreadableStatus("╭── custom status ──╮");
-			host.reportUnreadableStatus("╭── another status ──╮");
-			expect(warn).toHaveBeenCalledExactlyOnceWith("[visual-omp] Could not read omp's classic status line:", {
-				hostId: host.id, cols: 120, rows: 36, border: "╭── custom status ──╮",
-			});
-		} finally { warn.mockRestore(); }
 	});
 });
 
@@ -366,8 +327,6 @@ describe("startup exit", () => {
 
 	it("retains the last non-empty startup screen when omp clears it", async () => {
 		pty.data?.("Model unavailable: provider/model-name\r\n");
-		// A write callback precedes the next output chunk, as it would after a separate terminal frame.
-		await vi.waitFor(() => expect(host.serializedScreen()).toContain("Model unavailable"));
 		pty.data?.("\u001b[2J\u001b[H");
 		await exit(1);
 		expect(host.state.exitReason).toBe("Model unavailable: provider/model-name");
@@ -389,27 +348,6 @@ describe("startup diagnostic boundaries", () => {
 		expect(host.state.exitReason?.endsWith("…")).toBe(true);
 	});
 
-	it.each([
-		"╭── π ▶ ⬢ Model · high ──╮",
-		" π ▶ ⬢ Sonnet 4.6 · ◒ high ▶ 🗑 project ▶─0.3%─┃1M─",
-		" π \ue0b0 \uec19 Sonnet 4.6 · ◒ high \ue0b0 🗑 project \ue0b0─0.3%─┃1M─",
-		" π ▶ 🗑 …tools ▶─0.3%─────────────╎┃──1M─",
-		" π ▶ 🗑 …tools ▶─0.3%─────┃─1M─",
-		" 🗑 …tools ▶───────╎┃",
-	])("excludes diagnostic-looking drafts below %s before collab connects", async border => {
-		pty.data?.(
-			"private startup output\r\nError: Could not restore model provider/model-name\r\n" +
-			"Warning: Default model provider/missing not found. Using provider/available\r\n" +
-			`${border}\r\nSession file not found: /tmp/visual-omp-missing-session-host-test.jsonl\r\n` +
-			"Warning: Default model private/draft not found. Using private/model\r\n" +
-			"unsent private draft\r\n╰──────────────────────╯\r\n",
-		);
-		await exit(1);
-		expect(host.state.exitReason).toBe("Error: Could not restore model provider/model-name");
-		expect(host.state.resumeFileMissing).toBe(false);
-		expect(host.state.notices?.map(notice => notice.text)).toEqual(["Default model provider/missing not found. Using provider/available"]);
-	});
-
 	it("never promotes live TUI content or an unrelated missing-file line after connection", async () => {
 		await connect();
 		pty.data?.("Session file not found: /tmp/visual-omp-missing-session-host-test.jsonl\r\nprivate draft\r\n");
@@ -420,27 +358,9 @@ describe("startup diagnostic boundaries", () => {
 
 	it("forgets an earlier diagnostic as soon as the process opens its own collab room", async () => {
 		pty.data?.("Error: transient startup message\r\n");
-		await vi.waitFor(() => expect(host.serializedScreen()).toContain("transient"));
 		await connect();
 		await exit(1);
 		expect(host.state.exitReason).toBeNull();
-	});
-
-	it("stops capture once the debug channel reports interactive focus", async () => {
-		pty.focus = { focused: "Editor", overlays: 0, overlayKinds: [], altScreen: false };
-		await vi.waitFor(() => expect(host.state.tui?.focused).toBe("Editor"));
-		pty.data?.("Session file not found: /tmp/visual-omp-missing-session-host-test.jsonl\r\n");
-		await exit(1);
-		expect(host.state.exitReason).toBeNull();
-		expect(host.state.resumeFileMissing).toBe(false);
-	});
-
-	it("stops capture when terminal input may have created an editable draft", async () => {
-		host.write("Session file not found: /tmp/visual-omp-missing-session-host-test.jsonl");
-		pty.data?.("Session file not found: /tmp/visual-omp-missing-session-host-test.jsonl\r\n");
-		await exit(1);
-		expect(host.state.exitReason).toBeNull();
-		expect(host.state.resumeFileMissing).toBe(false);
 	});
 
 	it("does not classify a different missing path as the requested resume file", async () => {
@@ -494,16 +414,6 @@ describe("native host observations", () => {
 		await vi.waitFor(() => expect(host.state.programStatus).toBeNull());
 	});
 
-	it("captures model substitution notices after collab connects, excluding the editor", async () => {
-		await connect();
-		pty.data?.("Warning: Default model provider/missing not found. Using provider/available\r\n");
-		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toContain("Using provider/available"));
-		host.write("a private draft");
-		pty.data?.("Warning: Default model private/draft not found. Using private/model\r\n");
-		await exit(0);
-		expect(host.state.notices).toHaveLength(1);
-	});
-
 	it("offers restore only for a nonzero exit lacking this launch's session_exit record", async () => {
 		const bucket = join(pty.root, "crash"); await mkdir(bucket);
 		const file = join(bucket, "old.jsonl");
@@ -536,48 +446,6 @@ describe("native worktree lifecycle", () => {
 		pty.location = { ...pty.location, sessionFile: file };
 		await vi.waitFor(() => expect(host.state.sessionFile).toBe(file));
 		expect(host.state.generation).toBe(0);
-	});
-
-	it("retries slow background worktree reads without a lasting chat error, logging once", async () => {
-		await connect();
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			const timeout = () => { throw new Error("TUI debug text timed out"); };
-			pty.screenReads.mockImplementationOnce(timeout).mockImplementationOnce(timeout);
-			pty.focus = { focused: "Editor", overlays: 0, overlayKinds: [], altScreen: false };
-			await vi.waitFor(() => expect(pty.screenReads.mock.calls.length).toBeGreaterThanOrEqual(3), { timeout: 5000 });
-			expect(host.state.error).toBeNull();
-			pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-			pty.screen = ["╭─ Remove worktree? ───────╮", "│                          │", "│ /tmp/worktree (wt/test): has uncommitted changes │", "│                          │", "│  ❯ Yes                   │", "│    No                    │", "│                          │", "│ ↑/↓ navigate ⏎ select ⎋ cancel │", "╰──────────────────────────╯"];
-			await vi.waitFor(() => expect(pty.confirm).toHaveBeenCalled());
-			await vi.waitFor(() => expect(pty.keys).toHaveBeenCalled());
-			expect(warn).toHaveBeenCalledTimes(1);
-		} finally { warn.mockRestore(); }
-	});
-
-	it("still refuses application input when its worktree check cannot read omp's screen", async () => {
-		await connect();
-		pty.screenReads.mockImplementationOnce(() => { throw new Error("TUI debug text timed out"); });
-		pty.writes.mockClear();
-		await expect(host.submit("hello")).rejects.toThrow("TUI debug text timed out");
-		expect(pty.writes).not.toHaveBeenCalled();
-	});
-
-	it("waits for a native worktree decision before finishing shutdown", async () => {
-		await connect();
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-		pty.screen = ["╭─ Remove worktree? ───────╮", "│                          │", "│ /tmp/worktree (wt/test): has uncommitted changes │", "│                          │", "│  ❯ Yes                   │", "│    No                    │", "│                          │", "│ ↑/↓ navigate ⏎ select ⎋ cancel │", "╰──────────────────────────╯"];
-		pty.focus = { focused: "HookSelector", overlays: 0, overlayKinds: [], altScreen: false };
-		const stop = host.stop();
-		await vi.waitFor(() => expect(pty.confirm).toHaveBeenCalledOnce());
-		expect(pty.kill).not.toHaveBeenCalled();
-		decision.resolve({ response: 0 });
-		await vi.waitFor(() => expect(pty.keys).toHaveBeenCalledWith("down enter"));
-		await exit(0);
-		await stop;
-		expect(pty.kill).not.toHaveBeenCalled();
 	});
 });
 
@@ -699,150 +567,6 @@ describe("collab room attachment", () => {
 	});
 });
 
-it("answers a startup worktree question natively before typing a queued message", async () => {
-	const decision = Promise.withResolvers<{ response: number }>();
-	pty.confirm.mockImplementationOnce(() => decision.promise);
-	pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-	pty.screen = ["╭─ Create a worktree for this session? ─╮", "│                                     │", "│ Work happens on a new wt/* branch.   │", "│                                     │", "│  ❯ Yes                              │", "│    No                               │", "│                                     │", "│ ↑/↓ navigate ⏎ select ⎋ cancel      │", "╰─────────────────────────────────────╯"];
-	const pending = host.submit("Queued message");
-	await vi.waitFor(() => expect(pty.confirm).toHaveBeenCalledOnce());
-	expect(pty.writes).not.toHaveBeenCalled();
-	decision.resolve({ response: 1 });
-	await pending;
-	expect(pty.keys).toHaveBeenCalledWith("enter");
-	expect(pty.writes).toHaveBeenCalledWith("\u001b[200~Queued message\u001b[201~\r");
-});
-
-const startupQuestion = ["╭─ Create a worktree for this session? ─╮", "│                                     │", "│ New wt/* branch                     │", "│                                     │", "│  ❯ Yes                              │", "│    No                               │", "│                                     │", "│ ↑/↓ navigate ⏎ select ⎋ cancel      │", "╰─────────────────────────────────────╯"];
-
-describe("serialized application input", () => {
-	it("cancels a pending submission when shutdown supersedes its startup decision", async () => {
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.screen = startupQuestion;
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-		const pending = host.submit("Must remain unsent");
-		const rejected = expect(pending).rejects.toThrow("closing this chat");
-		await vi.waitFor(() => expect(pty.confirm).toHaveBeenCalledOnce());
-		const stopped = host.stop();
-		decision.resolve({ response: 1 });
-		await rejected;
-		await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith("\u001b[200~/exit\u001b[201~\r"));
-		expect(pty.keys).toHaveBeenCalledWith("down enter");
-		expect(pty.writes.mock.calls.some(call => String(call[0]).includes("Must remain unsent"))).toBe(false);
-		await exit(0); await stopped;
-	});
-
-	it("rejects concurrently queued input once stop begins, while retaining intentional terminal bytes", async () => {
-		const pending = host.submit("Must remain unsent");
-		const rejected = expect(pending).rejects.toThrow("closing this chat");
-		const stopped = host.stop();
-		await rejected;
-		await expect(host.submit("Later message")).rejects.toThrow("closing this chat");
-		await expect(host.paste("/tmp/image.png")).rejects.toThrow("closing this chat");
-		await expect(host.keys("enter")).rejects.toThrow("closing this chat");
-		host.write("terminal-only");
-		expect(pty.writes).toHaveBeenCalledWith("terminal-only");
-		await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith("\u001b[200~/exit\u001b[201~\r"));
-		expect(pty.writes.mock.calls.some(call => String(call[0]).includes("Must remain unsent"))).toBe(false);
-		await exit(0); await stopped;
-	});
-
-	it("holds image-only Enter for a native question and never sends an empty paste", async () => {
-		await connect();
-		await host.paste("/tmp/image.png", true);
-		pty.writes.mockClear();
-		pty.screen = startupQuestion;
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-		const pending = host.submit("");
-		await vi.waitFor(() => expect(pty.confirm).toHaveBeenCalledOnce());
-		expect(pty.writes).not.toHaveBeenCalled();
-		decision.resolve({ response: 0 });
-		await pending;
-		expect(pty.keys).toHaveBeenCalledWith("down enter");
-		expect(pty.writes).toHaveBeenCalledExactlyOnceWith("\r");
-	});
-});
-
-describe("classic contaminated-editor shutdown", () => {
-	async function stageMixedImageFailure(): Promise<void> {
-		await connect();
-		pty.editorDraft.mockReset()
-			.mockResolvedValueOnce({ text: "", cleared: true, imageChips: 0, imageSymbol: "IMAGE" })
-			.mockResolvedValueOnce({ text: "", cleared: true, imageChips: 0, imageSymbol: "IMAGE" })
-			.mockResolvedValueOnce({ text: "IMAGE #1 ", cleared: false, imageChips: 1, imageSymbol: "IMAGE" })
-			.mockResolvedValue({ text: "IMAGE #1 /tmp/rejected.png", cleared: false, imageChips: 1, imageSymbol: "IMAGE" });
-		pty.values.mockResolvedValueOnce({}).mockResolvedValueOnce({})
-			.mockResolvedValue({ failure: { textPreview: "Failed to read pasted image path: /tmp/rejected.png" } });
-		await expect(host.paste("/tmp/staged.png /tmp/rejected.png", true)).rejects.toThrow("Image submission needs recovery.");
-		expect(pty.writes.mock.calls.map(([data]) => data)).toEqual([
-			"\x1b[200~/tmp/staged.png\x1b[201~", "\x1b[200~/tmp/rejected.png\x1b[201~",
-		]);
-		pty.writes.mockClear();
-	}
-
-	it("requests SDK shutdown after mixed image failure and waits for upstream teardown without submitting the draft", async () => {
-		await stageMixedImageFailure();
-		vi.useFakeTimers();
-		const stopped = host.stop("editor-recovery");
-		await vi.advanceTimersByTimeAsync(100);
-		expect(pty.requestShutdown).toHaveBeenCalledOnce();
-		pty.shutdown = "teardown";
-		await vi.advanceTimersByTimeAsync(14_000);
-		expect(pty.confirm).not.toHaveBeenCalled();
-		expect(pty.kill).not.toHaveBeenCalled();
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.keys).not.toHaveBeenCalled();
-		pty.exit?.({ exitCode: 0 }); await vi.advanceTimersByTimeAsync(100); await stopped;
-		expect(pty.writes).not.toHaveBeenCalled();
-	});
-
-	it.each(["unresponsive", "unavailable"] as const)("offers only an explicit native stop when SDK shutdown is %s", async availability => {
-		await stageMixedImageFailure();
-		// Normal Close and application Quit have no renderer recovery argument.
-		if (availability === "unavailable") pty.requestShutdown.mockImplementationOnce(() => { throw new Error("SDK shutdown unavailable"); });
-		vi.useFakeTimers();
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.kill.mockImplementationOnce(() => { pty.exit?.({ exitCode: 1 }); });
-		const stopped = host.stop();
-		await vi.advanceTimersByTimeAsync(4100);
-		expect(pty.requestShutdown).toHaveBeenCalledOnce();
-		expect(pty.confirm).toHaveBeenCalledOnce();
-		expect(pty.kill).not.toHaveBeenCalled();
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.keys).not.toHaveBeenCalled();
-		decision.resolve({ response: 1 });
-		await vi.advanceTimersByTimeAsync(100); await stopped;
-		expect(pty.kill).toHaveBeenCalledOnce();
-		expect(pty.writes).not.toHaveBeenCalled();
-	});
-
-	it("preserves the native worktree decision created by SDK shutdown", async () => {
-		await stageMixedImageFailure();
-		vi.useFakeTimers();
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.requestShutdown.mockImplementationOnce(() => {
-			pty.focus = { focused: "HookSelector", overlays: 0, overlayKinds: [], altScreen: false };
-			pty.screen = ["╭─ Remove worktree? ─╮", "│ /tmp/worktree (wt/test): has uncommitted changes │", "│  ❯ Yes │", "│    No │", "│ ↑/↓ navigate ⏎ select ⎋ cancel │", "╰────────────────────╯"];
-		});
-		pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-		const stopped = host.stop("editor-recovery");
-		await vi.advanceTimersByTimeAsync(1000);
-		expect(pty.confirm).toHaveBeenCalledOnce();
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.kill).not.toHaveBeenCalled();
-		decision.resolve({ response: 0 });
-		await vi.advanceTimersByTimeAsync(100);
-		expect(pty.keys).toHaveBeenCalledExactlyOnceWith("down enter");
-		expect(pty.writes).not.toHaveBeenCalled();
-		pty.exit?.({ exitCode: 0 }); await vi.advanceTimersByTimeAsync(100); await stopped;
-	});
-});
-
 describe("bounded explicit shutdown escape", () => {
 	it("offers an explicit escape for an unacknowledged exit even while collab remains connected", async () => {
 		await connect();
@@ -864,13 +588,15 @@ describe("bounded explicit shutdown escape", () => {
 	});
 
 	it("does not auto-kill cleanup after acknowledgement, teardown and room closure", async () => {
+		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
+		tspComposer();
 		await connect();
 		vi.useFakeTimers();
 		const decision = Promise.withResolvers<{ response: number }>();
 		pty.confirm.mockImplementationOnce(() => decision.promise);
 		const stopped = host.stop();
 		await vi.advanceTimersByTimeAsync(0);
-		pty.data?.("Closing session…\r\n");
+		tspMessage("f", { sf: "s:1", s: 2, ops: [["add", "closing", "s:1", null, { id: "closing", k: "toast", p: { role: "omp.toast.status", text: "Closing session…" } }]] });
 		await vi.advanceTimersByTimeAsync(100);
 		pty.shutdown = "teardown";
 		await vi.advanceTimersByTimeAsync(100);
@@ -888,25 +614,6 @@ describe("bounded explicit shutdown escape", () => {
 		await vi.advanceTimersByTimeAsync(100);
 		await stopped;
 		expect(pty.kill).not.toHaveBeenCalled();
-	});
-
-	it("does not turn time spent answering a worktree question into a kill deadline", async () => {
-		vi.useFakeTimers();
-		pty.screen = startupQuestion;
-		const decision = Promise.withResolvers<{ response: number }>();
-		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.keys.mockImplementationOnce(async () => { pty.screen = []; });
-		const stopped = host.stop();
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(pty.confirm).toHaveBeenCalledOnce();
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.kill).not.toHaveBeenCalled();
-		decision.resolve({ response: 0 });
-		await vi.advanceTimersByTimeAsync(100);
-		expect(pty.writes).toHaveBeenCalledWith("\u001b[200~/exit\u001b[201~\r");
-		pty.exit?.({ exitCode: 0 });
-		await vi.advanceTimersByTimeAsync(100);
-		await stopped;
 	});
 
 	it("bounds an explicit force-stop whose exit cannot be confirmed", async () => {
@@ -963,58 +670,10 @@ describe("owning-process recap paths", () => {
 	});
 });
 
-it("cancels a pending native text-dialog paste when shutdown starts", async () => {
-	const pending = host.paste("Native dialog answer\nwith a second line");
-	const rejected = expect(pending).rejects.toThrow("closing this chat");
-	const stopped = host.stop();
-	await rejected;
-	await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith("\u001b[200~/exit\u001b[201~\r"));
-	expect(pty.writes.mock.calls.some(call => String(call[0]).includes("Native dialog answer"))).toBe(false);
-	await exit(0);
-	await stopped;
-});
-it("keeps native text-dialog pastes independent of image attachment controls", async () => {
-	await host.paste("Native dialog answer\nwith a second line");
-	expect(pty.writes).toHaveBeenCalledExactlyOnceWith("\u001b[200~Native dialog answer\nwith a second line\u001b[201~");
-	expect(pty.editorDraft).not.toHaveBeenCalled();
-});
-
-
-it("holds one input transaction across editor keys and the following exact transfer", async () => {
-	await connect();
-	const transfer = Promise.withResolvers<void>();
-	const entered = Promise.withResolvers<void>();
-	const pending = host.withEditorInput(async input => {
-		await input.keys("tab");
-		entered.resolve();
-		await transfer.promise;
-		input.assertOpen();
-		return "accepted prediction";
-	});
-	await entered.promise;
-	const after = host.paste("/tmp/next.png", true);
-	expect(pty.keys).toHaveBeenCalledWith("tab");
-	expect(pty.writes).not.toHaveBeenCalled();
-	transfer.resolve();
-	await expect(pending).resolves.toBe("accepted prediction");
-	await after;
-	expect(pty.writes).toHaveBeenCalledExactlyOnceWith("\u001b[200~/tmp/next.png\u001b[201~");
-});
-
-it("blocks composed input after an uncertain editor transfer without blocking recovery keys or Stop", async () => {
-	host.setEditorTransferBlocked("The editor transfer requires recovery.");
-	await expect(host.submit("Keep this unsent")).rejects.toThrow("requires recovery");
-	await expect(host.paste("Keep this unsent")).rejects.toThrow("requires recovery");
-	await host.keys("escape");
-	await expect(host.withEditorInput(async input => { input.assertOpen(); return "recovery available"; })).resolves.toBe("recovery available");
-	expect(pty.writes).not.toHaveBeenCalled();
-	const stopped = host.stop();
-	await vi.waitFor(() => expect(pty.requestShutdown).toHaveBeenCalledOnce());
-	expect(pty.writes).not.toHaveBeenCalled();
-	await exit(0); await stopped;
-});
-
 it("offers a bounded explicit stop while an editor transaction is unresponsive", async () => {
+	tspMessage("q", { q: "hello", v: [1], features: ["send", "edit"] });
+	tspComposer();
+	await connect();
 	vi.useFakeTimers();
 	const transfer = Promise.withResolvers<void>();
 	const entered = Promise.withResolvers<void>();
@@ -1037,19 +696,15 @@ it("offers a bounded explicit stop while an editor transaction is unresponsive",
 	await rejected;
 });
 
-it("reads fresh focus without treating the periodic projection as current", async () => {
-	expect(host.state.tui).toBeNull();
-	pty.focus = { focused: "HookSelector", overlays: 1, overlayKinds: ["HookSelector"], altScreen: false };
-	await expect(host.tuiFocus()).resolves.toMatchObject({ overlays: 1, focused: "HookSelector" });
-	expect(host.state.tui).toBeNull();
-});
-
 it("rejects editor transaction methods after their input lock has been released", async () => {
+	tspMessage("q", { q: "hello", v: [1], features: ["send", "edit"] });
+	tspComposer();
+	await connect();
 	let released: EditorInputTransaction | undefined;
 	await host.withEditorInput(async input => { released = input; });
 	expect(() => released!.assertOpen()).toThrow("already finished");
 	await expect(released!.keys("tab")).rejects.toThrow("already finished");
-	expect(pty.keys).not.toHaveBeenCalled();
+	expect(pty.writes.mock.calls.some(([bytes]) => String(bytes) === "\t")).toBe(false);
 });
 
 async function launchTsp(platform: NodeJS.Platform = "darwin", fakeClock = false, resumeFile?: string): Promise<void> {
@@ -1080,7 +735,7 @@ function tspComposer(surface = "s:1", editor = "editor", sendable = true): void 
 	] });
 }
 
-describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transport => {
+describe("tsp rejected prompt recovery", () => {
 	const modelDiagnostic = "No model selected.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db\n\nThen use /model to select a model.";
 	const keyDiagnostic = "No API key found for anthropic.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db";
 	let sequence: number;
@@ -1088,11 +743,9 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 	let draft: string;
 
 	beforeEach(async () => {
-		if (transport === "tsp") {
-			await launchTsp();
-			tspMessage("q", { q: "hello", v: [1], features: ["send", "edit"] });
-			tspComposer();
-		}
+		await launchTsp();
+		tspMessage("q", { q: "hello", v: [1], features: ["send", "edit"] });
+		tspComposer();
 		await connect();
 		sequence = 1;
 		notice = 0;
@@ -1108,35 +761,27 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 
 	function restore(text: string): void {
 		draft = text;
-		if (transport === "tsp") tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["set", "editor", { text, cursor: text.length }]] });
+		tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["set", "editor", { text, cursor: text.length }]] });
 	}
 
 	async function diagnostic(text = modelDiagnostic): Promise<void> {
-		if (transport === "tsp") {
-			const id = `rejection-${++notice}`;
-			tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["add", id, "s:1", null, {
-				id, k: "row", p: { role: "omp.notice.error", tone: "error" },
-				c: [{ id: `${id}-text`, k: "text", p: { spans: [{ t: text }] } }],
-			}]] });
-		} else {
-			// Match the real TranscriptNotice padding and pinned classic composer chrome.
-			pty.data?.(`\x1b[2J\x1b[H\r\n Error: ${text.replaceAll("\n", "\r\n ")}\r\n\r\n╭── π ▶ ⬢ model ▶ project ──╮\r\n╰─ ${"─".repeat(115)}╯\r\n`);
-			await vi.waitFor(() => expect(host.serializedScreen()).toContain(text.split("\n")[0]));
-		}
+		const id = `rejection-${++notice}`;
+		tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["add", id, "s:1", null, {
+			id, k: "row", p: { role: "omp.notice.error", tone: "error" },
+			c: [{ id: `${id}-text`, k: "text", p: { spans: [{ t: text }] } }],
+		}]] });
 		// Rejection recovery shares the application queue with real host writers.
 		await host.withEditorInput(async input => { input.assertOpen(); });
 	}
 
 	function confirmSemanticClear(): void {
-		if (transport !== "tsp") return;
 		pty.writes.mockImplementation((bytes: string) => {
 			if (bytes.includes('"ev":"edit"') && bytes.includes('"text":""')) restore("");
 		});
 	}
 
 	function expectPromptWrite(text: string): void {
-		if (transport === "classic") expect(pty.writes).toHaveBeenCalledWith(`\x1b[200~${text}\x1b[201~\r`);
-		else expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ ev: "send", sf: "s:1", id: "editor", text })));
+		expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ ev: "send", sf: "s:1", id: "editor", text })));
 	}
 
 	function takes(): EditorDraftRequest[] {
@@ -1147,7 +792,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		const armed = Promise.withResolvers<{ emptyResume: boolean }>();
 		pty.watchPrompt.mockImplementationOnce(() => armed.promise);
 		const sending = host.submit("Watch before writing", "steer", undefined, "arm-first");
-		await vi.waitFor(() => expect(pty.watchPrompt).toHaveBeenCalledExactlyOnceWith({ id: "arm-first", sessionId: "old", text: "Watch before writing", ...(transport === "classic" ? { classicEditor: { expected: "" } } : {}) }));
+		await vi.waitFor(() => expect(pty.watchPrompt).toHaveBeenCalledExactlyOnceWith({ id: "arm-first", sessionId: "old", text: "Watch before writing" }));
 		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes("Watch before writing"))).toBe(false);
 		armed.resolve({ emptyResume: false });
 		await sending;
@@ -1173,8 +818,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await diagnostic();
 		await host.submit("Accepted ordinary text", "steer", undefined, "stale-error");
 		pty.onPromptInput?.("stale-error");
-		if (transport === "classic") await diagnostic();
-		else tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["set", "editor", { cursor: 0 }]] });
+		tspMessage("f", { sf: "s:1", s: ++sequence, ops: [["set", "editor", { cursor: 0 }]] });
 		await host.withEditorInput(async () => {});
 		expect(host.state.promptFailures ?? []).toEqual([]);
 		expect(takes()).toEqual([]);
@@ -1191,12 +835,9 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await diagnostic(message);
 		await vi.waitFor(() => expect(host.state.promptFailures).toEqual([{ id: "preflight", generation: 1, diagnostic: message, cleared: true }]));
 		expect(draft).toBe("");
-		if (transport === "classic") expect(takes()).toEqual([{ operation: "take", sessionId: "old", expected: text }]);
-		else {
-			expect(takes()).toEqual([]);
-			expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ ev: "edit", sf: "s:1", id: "editor", from: 0, to: text.length, text: "", cursor: 0, len: text.length })));
-			expect(host.composerFacts().text).toBe("");
-		}
+		expect(takes()).toEqual([]);
+		expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ ev: "edit", sf: "s:1", id: "editor", from: 0, to: text.length, text: "", cursor: 0, len: text.length })));
+		expect(host.composerFacts().text).toBe("");
 	});
 
 	it("handles the same error again after retry instead of deduplicating its diagnostic text", async () => {
@@ -1211,27 +852,6 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		}
 		expect(host.state.promptFailures).toEqual([]);
 		expect(pty.watchPrompt).toHaveBeenCalledTimes(2);
-	});
-
-	if (transport === "classic") it("retains rejected staged images for SDK relaunch instead of claiming a text clear removed their payloads", async () => {
-		pty.editorDraft.mockImplementation(async request => {
-			const text = draft;
-			const cleared = request.operation === "take" && request.expected === text;
-			if (cleared) draft = "";
-			return { text, cleared, imageChips: draft.startsWith("IMAGE #1 ") ? 1 : 0, imageSymbol: "IMAGE" };
-		});
-		pty.writes.mockImplementation((bytes: string) => {
-			if (bytes === "\x1b[200~/tmp/staged.png\x1b[201~") draft = "IMAGE #1 ";
-		});
-		await host.paste("/tmp/staged.png", true);
-		await host.submit("Describe this image", "steer", undefined, "rejected-image");
-		restore("IMAGE #1 Describe this image");
-		pty.onPromptInput?.("rejected-image");
-		await diagnostic();
-		await vi.waitFor(() => expect(host.state.promptFailures).toEqual([{ id: "rejected-image", generation: 1, diagnostic: modelDiagnostic, cleared: false }]));
-		expect(takes()).toEqual([]);
-		expect(draft).toBe("IMAGE #1 Describe this image");
-		await expect(host.submit("Must not carry the rejected image")).rejects.toThrow("Restart omp");
 	});
 
 	it("retains a failure until its own acknowledgement, not an unrelated acknowledgement or later input", async () => {
@@ -1282,20 +902,6 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		armed.resolve({ emptyResume: false });
 		await rejected;
 		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes("Never written"))).toBe(false);
-		expect(host.state.promptFailures ?? []).toEqual([]);
-	});
-
-	if (transport === "classic") it("refuses matching foreign input during the atomic final peek even when that peek is empty", async () => {
-		const read = pty.editorDraft.getMockImplementation()!;
-		let peeks = 0;
-		pty.editorDraft.mockImplementation(async request => {
-			if (request.operation === "peek" && ++peeks === 2) pty.onPromptInput?.("foreign-final-peek");
-			return read(request);
-		});
-		await expect(host.submit("Matching foreign text", "steer", undefined, "foreign-final-peek")).rejects.toThrow(/another input|again/i);
-		expect(peeks).toBe(2);
-		expect(draft).toBe("");
-		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes("Matching foreign text"))).toBe(false);
 		expect(host.state.promptFailures ?? []).toEqual([]);
 	});
 
@@ -1390,8 +996,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await showing;
 		await vi.waitFor(() => expect(host.state.promptFailures).toEqual([{ id: "compare-clear-race", generation: 1, diagnostic: modelDiagnostic, cleared: false }]));
 		expect(draft).toBe("Newer text after the read");
-		if (transport === "classic") expect(takes()).toEqual([{ operation: "take", sessionId: "old", expected: "Rejected original draft" }]);
-		else expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes('"ev":"edit"'))).toBe(false);
+		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes('"ev":"edit"'))).toBe(false);
 		await expect(host.submit("Stay blocked", "steer", undefined, "after-compare-race")).rejects.toThrow(/recover|restart/i);
 	});
 
@@ -1402,7 +1007,6 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		expect(host.state.promptFailures ?? []).toEqual([]);
 		confirmSemanticClear();
 		restore("Restore after notice");
-		if (transport === "classic") await diagnostic();
 		await vi.waitFor(() => expect(host.state.promptFailures).toEqual([{ id: "notice-first", generation: 1, diagnostic: modelDiagnostic, cleared: true }]));
 		expect(draft).toBe("");
 	});
@@ -1412,7 +1016,6 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		restore("Retain this rejected draft");
 		if (failure === "read-error") pty.editorDraft.mockRejectedValue(new Error("Exact editor read failed"));
 		else if (failure === "read-unavailable") pty.editorDraft.mockResolvedValue({ text: null, cleared: false, error: "Editor unavailable" });
-		else if (transport === "classic") pty.editorDraft.mockImplementation(async request => ({ text: draft, cleared: false, ...(request.operation === "take" ? { error: "Exact take failed" } : {}) }));
 		else pty.writes.mockImplementation((bytes: string) => {
 			if (bytes.includes('"ev":"edit"')) throw new Error("Semantic clear write failed");
 		});
@@ -1433,7 +1036,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await exit(0); await stopping;
 	});
 
-	if (transport === "tsp") it("keeps a rejected draft blocked when semantic clear has no confirmation", async () => {
+	it("keeps a rejected draft blocked when semantic clear has no confirmation", async () => {
 		await host.submit("Unconfirmed semantic draft", "steer", undefined, "unconfirmed-clear");
 		restore("Unconfirmed semantic draft");
 		pty.onPromptInput?.("unconfirmed-clear");
@@ -1449,7 +1052,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await expect(host.submit("No duplicate sends", "steer", undefined, "after-unconfirmed")).rejects.toThrow(/recover|restart/i);
 	});
 
-	it.each(["generation", "session", ...(transport === "tsp" ? ["epoch"] : [])])("refuses a prompt whose %s changes while SDK observation is arming", async change => {
+	it.each(["generation", "session", "epoch"] as const)("refuses a prompt whose %s changes while SDK observation is arming", async change => {
 		const armed = Promise.withResolvers<{ emptyResume: boolean }>();
 		pty.watchPrompt.mockImplementationOnce(() => armed.promise);
 		const sending = host.submit("Old scope must stay unsent", "steer", undefined, "stale-watch");
@@ -1470,7 +1073,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		expect(pty.forgetPrompt).toHaveBeenCalledWith("stale-watch");
 	});
 
-	it.each(["generation", "session", ...(transport === "tsp" ? ["epoch", "editor"] : [])])("does not clear a newer %s after an exact recovery read was suspended", async change => {
+	it.each(["generation", "session", "epoch", "editor"] as const)("does not clear a newer %s after an exact recovery read was suspended", async change => {
 		await host.submit("Rejected in old scope", "steer", undefined, "stale-read");
 		const reading = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<EditorDraftResult>();
@@ -1499,21 +1102,17 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		expect(host.state.promptFailures ?? []).toEqual([]);
 	});
 
-	it.each(["generation", "session", ...(transport === "tsp" ? ["epoch"] : [])])("does not publish stale recovery after its %s changes during clear confirmation", async change => {
+	it.each(["generation", "session", "epoch"] as const)("does not publish stale recovery after its %s changes during clear confirmation", async change => {
 		await host.submit("Rejected before clear", "steer", undefined, "stale-clear");
 		restore("Rejected before clear");
 		const clearing = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<EditorDraftResult>();
-		if (transport === "classic") pty.editorDraft.mockImplementation(async request => {
-			if (request.operation === "take") { clearing.resolve(); return release.promise; }
-			return { text: draft, cleared: false, imageChips: 0 };
-		});
-		else pty.writes.mockImplementation((bytes: string) => {
+		pty.writes.mockImplementation((bytes: string) => {
 			if (bytes.includes('"ev":"edit"')) clearing.resolve();
 		});
 		pty.onPromptInput?.("stale-clear");
 		const showing = diagnostic().catch(error => {
-			if (transport !== "tsp" || change !== "generation") throw error;
+			if (change !== "generation") throw error;
 			expect(String(error)).toMatch(/session changed|not ready/);
 		});
 		await clearing.promise;
@@ -1530,101 +1129,7 @@ describe.each(["classic", "tsp"] as const)("%s rejected prompt recovery", transp
 		await showing;
 		expect(draft).toBe("New text written during clear");
 		expect(host.state.promptFailures ?? []).toEqual([]);
-		if (transport === "classic") expect(takes()).toEqual([{ operation: "take", sessionId: "old", expected: "Rejected before clear" }]);
-		else expect(pty.writes.mock.calls.filter(([bytes]) => String(bytes).includes('"ev":"edit"'))).toHaveLength(1);
-	});
-
-});
-
-describe("classic exact editor ownership for submission and shutdown", () => {
-	it("refuses a later application send instead of appending to an unknown hidden draft", async () => {
-		await connect();
-		await host.submit("First accepted message", "steer", undefined, "first-accepted");
-		host.acknowledgeSubmission("first-accepted");
-		pty.editorDraft.mockResolvedValue({ text: "Private terminal draft", cleared: false, imageChips: 0 });
-		pty.writes.mockClear();
-		await expect(host.submit("Must not append", "steer", undefined, "refused-hidden")).rejects.toThrow(/unsent|recover/i);
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.watchPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ id: "refused-hidden", classicEditor: { expected: "" } }));
-		expect(pty.editorDraft).toHaveBeenLastCalledWith({ operation: "peek", sessionId: "old" });
-	});
-
-	it("allows the exact app-staged image marker and writes only the new message text", async () => {
-		await connect();
-		await host.paste("/tmp/staged.png", true);
-		await host.submit("Describe this image", "steer", undefined, "staged-image");
-		expect(pty.writes.mock.calls.map(([bytes]) => bytes)).toEqual([
-			"\x1b[200~/tmp/staged.png\x1b[201~",
-			"\x1b[200~Describe this image\x1b[201~\r",
-		]);
-		expect(pty.watchPrompt).toHaveBeenCalledExactlyOnceWith({ id: "staged-image", sessionId: "old", text: "Describe this image", images: 1, classicEditor: { expected: "IMAGE #1 " } });
-	});
-
-	it("keeps already staged image payloads behind SDK relaunch if prompt observation cannot be armed", async () => {
-		await connect();
-		await host.paste("/tmp/staged.png", true);
-		pty.editorDraft.mockResolvedValue({ text: "IMAGE #1 ", cleared: false, imageChips: 1, imageSymbol: "IMAGE" });
-		pty.watchPrompt.mockRejectedValueOnce(new Error("Exact input observation unavailable"));
-		pty.writes.mockClear();
-		await expect(host.submit("Keep this image", "steer", undefined, "unarmed-image")).rejects.toThrow("Image submission needs recovery.");
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(host.state.promptFailures ?? []).toEqual([]);
-		await expect(host.submit("/restart")).rejects.toThrow("Image submission needs recovery.");
-		const stopping = host.stop();
-		await vi.waitFor(() => expect(pty.requestShutdown).toHaveBeenCalledOnce());
-		expect(pty.writes).not.toHaveBeenCalled();
-		await exit(0); await stopping;
-	});
-
-	it("refuses a staged image marker after unrelated native text has been appended", async () => {
-		await connect();
-		await host.paste("/tmp/staged.png", true);
-		pty.editorDraft.mockResolvedValue({ text: "IMAGE #1 Native private text", cleared: false, imageChips: 1, imageSymbol: "IMAGE" });
-		pty.writes.mockClear();
-		await expect(host.submit("Must not append", "steer", undefined, "changed-image-draft")).rejects.toThrow(/unsent|recover/i);
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.watchPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ id: "changed-image-draft", classicEditor: { expected: "IMAGE #1 " } }));
-	});
-
-	it("does not mistake a marker staged in the previous generation for app-owned input", async () => {
-		await connect();
-		await host.paste("/tmp/staged.png", true);
-		pty.events.onHostClose?.("room");
-		await connect("next-room", "next-session");
-		pty.editorDraft.mockResolvedValue({ text: "IMAGE #1 ", cleared: false, imageChips: 1, imageSymbol: "IMAGE" });
-		pty.writes.mockClear();
-		await expect(host.submit("Must not use old images", "steer", undefined, "old-image-draft")).rejects.toThrow(/unsent|recover/i);
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.watchPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ id: "old-image-draft", classicEditor: { expected: "" } }));
-	});
-
-	it.each(["nonempty", "unavailable", "failed-read"] as const)("uses SDK shutdown for ordinary Close and Quit with a %s hidden editor", async state => {
-		await connect();
-		if (state === "failed-read") pty.editorDraft.mockRejectedValue(new Error("Exact editor bridge unavailable"));
-		else pty.editorDraft.mockResolvedValue({ text: state === "nonempty" ? "Do not submit me" : null, cleared: false });
-		pty.writes.mockClear();
-		const stopping = host.stop();
-		await vi.waitFor(() => expect(pty.requestShutdown).toHaveBeenCalledOnce());
-		expect(pty.writes).not.toHaveBeenCalled();
-		expect(pty.keys).not.toHaveBeenCalled();
-		await exit(0); await stopping;
-		expect(pty.writes).not.toHaveBeenCalledWith(expect.stringContaining("/exit"));
-	});
-
-	it("rechecks generation after the editor peek before a normal shutdown can write /exit", async () => {
-		await connect();
-		const reading = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<EditorDraftResult>();
-		pty.editorDraft.mockImplementationOnce(async () => { reading.resolve(); return release.promise; });
-		pty.writes.mockClear();
-		const stopping = host.stop();
-		await reading.promise;
-		pty.events.onHostClose?.("room");
-		await connect("replacement-room", "replacement-session");
-		release.resolve({ text: "", cleared: false, imageChips: 0 });
-		await vi.waitFor(() => expect(pty.requestShutdown).toHaveBeenCalledOnce());
-		expect(pty.writes).not.toHaveBeenCalled();
-		await exit(0); await stopping;
+		expect(pty.writes.mock.calls.filter(([bytes]) => String(bytes).includes('"ev":"edit"'))).toHaveLength(1);
 	});
 });
 
@@ -1649,7 +1154,6 @@ describe("TSP side-question writer", () => {
 		expect(published().tspAvailability).toMatchObject({ available: false, reason: "Put away the side question to send a message.", reasonCode: "btw" });
 		expect(pty.writes.mock.calls.some(([data]) => String(data).includes('"ev":"ack","sf":"s:1","s":2'))).toBe(true);
 		expect(pty.writes.mock.calls.some(([data]) => String(data).includes("Do not swallow"))).toBe(false);
-		expect(pty.keys).not.toHaveBeenCalled(); expect(pty.screenReads).not.toHaveBeenCalled();
 	});
 
 	it("rejects a queued BTW request after the protocol epoch changes", async () => {
@@ -1727,7 +1231,6 @@ describe("TSP tree navigation writer", () => {
 		expect(input).toBe(inputs.length);
 		expect(emitted.filter(event => event.ev === "activate" && event.item === "00000003")).toHaveLength(1);
 		expect(pty.writes).not.toHaveBeenCalledWith("\x03");
-		expect(pty.keys).not.toHaveBeenCalled(); expect(pty.screenReads).not.toHaveBeenCalled();
 		await exit(0);
 	});
 
@@ -1776,17 +1279,7 @@ function tspAskDock(): void {
 }
 
 describe("semantic transport", () => {
-	it("leaves classic launch, raw output and snapshots unchanged in a classic host", () => {
-		expect(pty.spawnOptions?.env).toMatchObject({ PI_TUI_NATIVE: "0" });
-		expect(pty.spawnOptions?.env?.OMP_TUI_DEBUG).toBeTruthy();
-		expect(pty.spawnOptions?.env).not.toHaveProperty("TERM_PROGRAM");
-		expect(pty.spawnOptions).not.toHaveProperty("encoding");
-		expect(pty.spawnOptions).not.toHaveProperty("useConptyDll");
-		expect(host.state.transport).toBeUndefined();
-		expect(host.tspSnapshot()).toBeNull();
-	});
-
-	it("launches a raw-byte Tern client only when explicitly enabled", async () => {
+	it("launches a raw-byte Tern client unconditionally", async () => {
 		await launchTsp();
 		expect(parse(await readFile(pty.args[1]!, "utf8"))).not.toHaveProperty("composer");
 		expect(pty.spawnOptions?.env).toMatchObject({ TERM_PROGRAM: "tern" });
@@ -1933,80 +1426,33 @@ describe("semantic transport", () => {
 		expect(host.tspSnapshot()?.questionMatches).toMatchObject([{ status: "answering" }]);
 	});
 
-	it.each(["darwin", "linux"] as const)("defaults to semantic input on %s and keeps it for the host lifetime while the next host follows the setting", async platform => {
-		await launchTsp(platform);
-		expect(process.env.VOMP_TSP).toBeUndefined();
+	it.each(["darwin", "linux", "win32"] as const)("always launches TSP on %s even when VOMP_TSP=0 is set in the environment", async platform => {
+		await exit(0);
+		vi.stubEnv("VOMP_TSP", "0");
+		vi.stubGlobal("process", new Proxy(process, { get: (target, key) => key === "platform" ? platform : Reflect.get(target, key) }));
+		host = new SessionHost({ cwd: tmpdir() });
+		await host.start();
 		expect(host.state.transport).toBe("tsp");
 		expect(pty.spawnOptions?.env).toMatchObject({ TERM_PROGRAM: "tern" });
 		expect(pty.spawnOptions?.env).not.toHaveProperty("PI_TUI_NATIVE");
+		expect(pty.spawnOptions?.env).not.toHaveProperty("OMP_TUI_DEBUG");
 		expect(pty.spawnOptions).toMatchObject({ encoding: null });
+		expect(pty.spawnOptions?.useConptyDll === true).toBe(platform === "win32");
 		const overlay = parse(await readFile(pty.args[1]!, "utf8"));
+		expect(overlay).not.toHaveProperty("composer");
 		expect(overlay.statusLine).toMatchObject({ preset: "full", compactThinkingLevel: false, segmentOptions: { model: { showThinkingLevel: true } } });
 		expect(overlay.statusLine).not.toHaveProperty("leftSegments");
 		expect(overlay.statusLine).not.toHaveProperty("rightSegments");
-		expect(pty.spawnOptions).not.toHaveProperty("useConptyDll");
-		prefs.classicPresentation = true;
 		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
 		tspComposer();
 		await connect();
 		await host.submit("Default semantic message");
 		expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"ev":"send"'));
 		expect(host.state.transport).toBe("tsp");
-		expect(host.screenReadAttempts()).toEqual([]);
-		await exit(0);
-		host = new SessionHost({ cwd: tmpdir() });
-		await host.start();
-		expect(host.tspSnapshot()).toBeNull();
-		expect(pty.spawnOptions?.env).toMatchObject({ PI_TUI_NATIVE: "0" });
-		const bytes = "\x1b[200~Next chat in classic\x1b[201~\r";
-		host.write(bytes);
-		expect(pty.writes).toHaveBeenCalledWith(bytes);
 	});
 
-	it.each(["darwin", "win32"] as const)("uses semantic input on %s when VOMP_TSP=1 overrides the classic setting", async platform => {
-		await exit(0);
-		prefs.classicPresentation = true;
-		vi.stubEnv("VOMP_TSP", "1");
-		vi.stubGlobal("process", new Proxy(process, { get: (target, key) => key === "platform" ? platform : Reflect.get(target, key) }));
-		host = new SessionHost({ cwd: tmpdir() });
-		await host.start();
-		expect(host.state.transport).toBe("tsp");
-		expect(pty.spawnOptions?.env).toMatchObject({ TERM_PROGRAM: "tern" });
-		expect(pty.spawnOptions?.env).not.toHaveProperty("OMP_TUI_DEBUG");
-		expect(pty.spawnOptions?.useConptyDll === true).toBe(platform === "win32");
-		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
-		tspComposer();
-		await connect();
-		await host.submit("Override message");
-		expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"ev":"send"'));
-		expect(host.screenReadAttempts()).toEqual([]);
-	});
-
-	it.each([
-		["darwin", "setting"], ["linux", "setting"], ["darwin", "VOMP_TSP=0"], ["linux", "VOMP_TSP=0"],
-	] as const)("uses classic input on %s when chosen by %s", async (platform, source) => {
-		await exit(0);
-		vi.stubEnv("VOMP_TSP", source === "setting" ? undefined : "0");
-		prefs.classicPresentation = source === "setting";
-		vi.stubGlobal("process", new Proxy(process, { get: (target, key) => key === "platform" ? platform : Reflect.get(target, key) }));
-		host = new SessionHost({ cwd: tmpdir() });
-		await host.start();
-		expect(pty.spawnOptions?.env).toMatchObject({ PI_TUI_NATIVE: "0" });
-		expect(pty.spawnOptions?.env?.OMP_TUI_DEBUG).toBeTruthy();
-		expect(pty.spawnOptions?.env).not.toHaveProperty("TERM_PROGRAM");
-		expect(pty.spawnOptions).not.toHaveProperty("encoding");
-		expect(host.tspSnapshot()).toBeNull();
-		expect(parse(await readFile(pty.args[1]!, "utf8")).composer).toEqual({ shape: "box" });
-		vi.stubEnv("VOMP_TSP", undefined);
-		const bytes = "\x1b[200~Classic escape message\x1b[201~\r";
-		host.write(bytes);
-		expect(pty.writes).toHaveBeenCalledWith(bytes);
-		expect(host.tspSnapshot()).toBeNull();
-	});
-
-	it("uses bundled ConPTY and raw bytes for a Windows TSP host by default", async () => {
+	it("uses bundled ConPTY and raw bytes for a Windows TSP host", async () => {
 		await launchTsp("win32");
-		expect(process.env.VOMP_TSP).toBeUndefined();
 		expect(pty.spawnOptions?.env).toMatchObject({ TERM_PROGRAM: "tern" });
 		expect(pty.spawnOptions?.env).not.toHaveProperty("PI_TUI_NATIVE");
 		expect(pty.spawnOptions?.env).not.toHaveProperty("OMP_TUI_DEBUG");
@@ -2019,30 +1465,6 @@ describe("semantic transport", () => {
 		expect(host.tspSnapshot()).toMatchObject({ negotiated: true, lifecycle: "live" });
 		await host.tspEvent(1, { ev: "send", sf: "s:1", id: "editor", text: "café 🐢" });
 		expect(pty.writes).toHaveBeenCalledWith(expect.stringMatching(/^\x1b_tsp;e;.*"text":"café 🐢".*\x1b\\$/));
-	});
-
-	it.each(["setting", "VOMP_TSP=0"] as const)("keeps classic Windows spawn options and terminal bytes unchanged when chosen by %s", async source => {
-		await exit(0);
-		vi.stubEnv("VOMP_TSP", source === "setting" ? undefined : "0");
-		prefs.classicPresentation = source === "setting";
-		vi.stubGlobal("process", new Proxy(process, { get: (target, key) => key === "platform" ? "win32" : Reflect.get(target, key) }));
-		host = new SessionHost({ cwd: tmpdir() });
-		await host.start();
-		expect(pty.spawnOptions).toEqual({
-			name: "xterm-256color", cols: 120, rows: 36, cwd: tmpdir(),
-			env: {
-				OMP_SKIP_SETUP: "1", OMP_TUI_DEBUG: `\\\\.\\pipe\\visual-omp-${host.id}`,
-				VOMP_NATIVE_BRIDGE: "http://127.0.0.1/native", PI_TUI_NATIVE: "0",
-			},
-		});
-		expect(parse(await readFile(pty.args[1]!, "utf8")).composer).toEqual({ shape: "box" });
-		expect(host.state.transport).toBeUndefined();
-		expect(host.tspSnapshot()).toBeNull();
-		const bytes = "\x1b[200~café 🐢\x1b[201~\r";
-		host.write(bytes);
-		expect(pty.writes).toHaveBeenCalledWith(bytes);
-		pty.data?.(bytes);
-		expect(broadcast).toHaveBeenCalledWith("host:data", { hostId: host.id, data: bytes });
 	});
 
 	it.each([1, 13, 197])("replays missing-resume startup bytes in %i-byte reads with fresh-chat recovery", async size => {
@@ -2146,7 +1568,7 @@ describe("semantic transport", () => {
 		await rejected;
 	});
 
-	it("submits plain text using semantic readiness and keeps painted adapters unavailable", async () => {
+	it("submits plain text using semantic readiness", async () => {
 		await launchTsp();
 		tspMessage("q", { q: "hello", v: [1], features: ["send", "edit"] });
 		tspComposer("s:1", "editor", false);
@@ -2161,19 +1583,6 @@ describe("semantic transport", () => {
 		pty.writes.mockImplementation((bytes: string) => { if (bytes === "\x1b[200~pasted text\x1b[201~") tspMessage("f", { sf: "s:1", s: 3, ops: [["set", "editor", { text: "pasted text" }]] }); });
 		await host.paste("pasted text");
 		await expect(host.submit("")).rejects.toThrow("Enter a message");
-		expect(host.screenReadAttempts()).toEqual([]);
-		for (const action of [
-			() => host.screenLines(),
-			() => host.screenPaint(),
-			() => host.debugValues(),
-			() => host.tuiFocus(),
-		]) await expect(action()).rejects.toThrow("not available for an omp screen chat");
-		expect(() => host.serializedScreen()).toThrow("not available");
-		expect(host.screenReadAttempts()).toEqual([
-			{ source: "host:screen" }, { source: "screenPaint" }, { source: "debugValues" },
-			{ source: "host:tui-focus" }, { source: "host:buffer" },
-		]);
-		expect(pty.screenReads).not.toHaveBeenCalled();
 		expect(host.state.error).toBeNull();
 		await host.keys("escape", host.state.generation, host.tspSnapshot()!.epoch);
 		expect(pty.writes).toHaveBeenCalledWith("\x1b");
@@ -2729,10 +2138,11 @@ describe("semantic transport", () => {
 		await launchTsp();
 		tspMessage("q", { q: "hello", v: [1] });
 		tspMessage("o", { id: "s:1", mode: "inline" });
-		expect(() => pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1","s":1,"ops":[["add"]]}\x1b\\Error: raw startup failure\r\n'))).not.toThrow();
+		expect(() => pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1","s":1,"ops":[["add"]]}\x1b\\\x1b]7501;state=working:app=omp\x07'))).not.toThrow();
 		expect(host.tspSnapshot()).toMatchObject({ lifecycle: "failed", failure: expect.stringContaining("Invalid TSP frame") });
 		expect(host.state.error).toBeNull();
-		expect(broadcast).toHaveBeenCalledWith("host:data", expect.objectContaining({ data: "Error: raw startup failure\r\n" }));
+		expect(host.state.programStatus).toMatchObject({ state: "working" });
+		expect(broadcast).not.toHaveBeenCalledWith("host:data", expect.anything());
 		await exit(1);
 		expect(host.state.exitReason).toBeNull();
 	});
@@ -2890,7 +2300,7 @@ describe("recorded TSP lifecycle gate", () => {
 		await connect();
 		const decision = Promise.withResolvers<{ response: number }>();
 		pty.confirm.mockImplementationOnce(() => decision.promise);
-		pty.writes.mockClear(); pty.screenReads.mockClear();
+		pty.writes.mockClear();
 		const stopping = host.stop();
 		await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(exitEvent.body))));
 		for (const message of messages.slice(exitEvent.afterMessage, choice.afterMessage)) tspMessage(message.verb, message.body);
@@ -2918,8 +2328,6 @@ describe("recorded TSP lifecycle gate", () => {
 		const close = messages.at(-1)!;
 		tspMessage(close.verb, close.body);
 		pty.exit?.({ exitCode: 0 }); await vi.advanceTimersByTimeAsync(100); await stopping;
-		expect(pty.screenReads).not.toHaveBeenCalled();
-		expect(pty.keys).not.toHaveBeenCalled();
 		expect(pty.kill).not.toHaveBeenCalled();
 	});
 
@@ -3190,7 +2598,6 @@ it.each(["valid", "generation", "epoch", "queued-room-change"] as const)("guards
 		await rejected;
 		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes('"act":"save"'))).toBe(false);
 	}
-	expect(pty.screenReads).not.toHaveBeenCalled();
 });
 
 it("unrefs the focus polling interval so it cannot keep Node alive on quit", async () => {

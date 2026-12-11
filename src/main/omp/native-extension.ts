@@ -303,18 +303,8 @@ export default function visualOmpNative(pi) {
 							const readContinueShortcuts = await continueShortcutsReader;
 							if (stopped || current !== lifecycle) return;
 							const effectiveContinueShortcuts = readContinueShortcuts?.() ?? [".", "c"];
-							const checkEditor = () => {
-								if (!watch.classicEditor) return;
-								if (typeof watch.classicEditor.expected !== "string") throw new Error("omp could not check its editor before sending. Try again when omp is ready.");
-								const read = exactEditorDraft(context.ui, { operation: "peek", sessionId: armed.sessionId }, context.sessionManager.getSessionId());
-								if (read.error || read.text === null) throw new Error("omp could not check its editor before sending. Try again when omp is ready.");
-								if (read.text !== "" && read.text !== watch.classicEditor.expected) throw new Error("omp has unsent text in its editor. Recover it or restart omp before sending another message.");
-							};
-							// Keep both editor reads and arming synchronous inside omp's input process.
-							checkEditor();
 							promptWatches.set(item.id, armed);
 							armed.timer = setTimeout(() => { if (promptWatches.get(item.id) === armed) forgetPrompt(item.id); }, 30_000);
-							checkEditor();
 							if (promptWatches.get(item.id) !== armed) throw new Error("omp received another input before this message could be written. Send it again.");
 							delete watch.text;
 							const branch = !armed.images && effectiveContinueShortcuts.includes(armed.text) && context.isIdle() && !context.hasPendingMessages() ? context.sessionManager.getBranch?.() : undefined;
@@ -346,19 +336,6 @@ export default function visualOmpNative(pi) {
 					if (item.kind === "editorDraft") {
 						const result = exactEditorDraft(context.ui, item.editor, context.sessionManager.getSessionId());
 						await fetch(url + "/editor/" + item.id, { method: "POST", body: JSON.stringify(result), signal: AbortSignal.timeout(2000) });
-						continue;
-					}
-					if (item.kind === "sideCommands") {
-						try {
-							const sdk = await sdkModule;
-							const discover = typeof discoverSlashCommands === "function" ? discoverSlashCommands : sdk.discoverSlashCommands;
-							const shadowed = new Set(pi.getCommands().map(command => command.name));
-							const files = typeof discover === "function" ? await discover({ cwd: context.sessionManager.getCwd() }) : [];
-							const commands = files.filter(command => command.side === true && !shadowed.has(command.name)).map(command => command.name);
-							await fetch(url + "/commands/" + item.id, { method: "POST", body: JSON.stringify({ commands }), signal: AbortSignal.timeout(2000) });
-						} catch (error) {
-							await fetch(url + "/commands/" + item.id, { method: "POST", body: JSON.stringify({ error: String(error) }), signal: AbortSignal.timeout(2000) });
-						}
 						continue;
 					}
 					if (!context.sessionModes) continue;

@@ -57,7 +57,7 @@ panes.register({ id: "plan", order: 50, title: "panes:names.plan", icon: Clipboa
 panes.register({
 	id: "btw", order: 55, title: "panes:names.btw", icon: ChatCircle,
 	component: BtwPane,
-	when: session => session?.getSnapshot().host?.transport === "tsp",
+	when: session => Boolean(session?.getSnapshot().host),
 });
 panes.register({ id: "terminal", order: 60, title: "panes:names.terminal", icon: TerminalWindow, component: lazyView(() => import("./TerminalPane").then(m => m.TerminalPane), PaneLoading), badge: TerminalBadge });
 
@@ -80,7 +80,7 @@ for (const { id, icon } of SHOW) {
 		keywords: `panes:commands.${id}.keywords`,
 		group: "navigation",
 		icon,
-		when: ctx => id !== "btw" || ctx.session?.getSnapshot().host?.transport === "tsp",
+		when: ctx => id !== "btw" || Boolean(ctx.session?.getSnapshot().host),
 		run: ctx => useApp.getState().showPane(id, ctx.session?.tabId),
 	});
 }

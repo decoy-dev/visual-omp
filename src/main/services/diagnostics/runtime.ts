@@ -15,14 +15,13 @@ const log = initializeDiagnosticsLog(join(folder, "diagnostics.log"));
 const recovery = new RendererRecovery();
 const hang = new PendingHang(join(folder, "pending-hang.json"));
 const initialPrefs = getPrefs();
-const transport = (classic: boolean) => process.env.VOMP_TSP === "1" || (process.env.VOMP_TSP !== "0" && !classic) ? "tsp" as const : "classic" as const;
 const override = !app.isPackaged ? process.env.VOMP_SENTRY_DSN : undefined;
 // Handle storage failure without creating an unhandled rejection or substituting a machine identity.
 const installId = diagnosticInstallId(join(app.getPath("userData"), "diagnostics-install-id")).catch(() => "");
 const sender = new SentrySender({
 	dsn: override ?? SENTRY_DSN, packaged: app.isPackaged, developmentOverride: !!override,
 	enabled: initialPrefs.sendCrashReports !== false, version: app.getVersion(), platform: process.platform, arch: process.arch,
-	transport: transport(initialPrefs.classicPresentation), classic: initialPrefs.classicPresentation, home: homedir(), installId, log,
+	transport: "tsp", home: homedir(), installId, log,
 });
 setDiagnosticReporter(event => sender.capture(event));
 let countHosts = () => 0;
@@ -43,7 +42,6 @@ export const crashReportingReady = settleWithin(mkdir(join(folder, "crashes"), {
 			"sentry[tags][platform]": process.platform,
 			"sentry[tags][arch]": process.arch,
 			"sentry[tags][transport]": sender.options.transport,
-			"sentry[tags][classic]": String(sender.options.classic),
 		},
 	});
 	reporterStarted = true;
@@ -52,8 +50,6 @@ export const crashReportingReady = settleWithin(mkdir(join(folder, "crashes"), {
 
 onBroadcast("app:prefs", prefs => {
 	sender.setEnabled(prefs.sendCrashReports !== false);
-	sender.options.classic = prefs.classicPresentation;
-	sender.options.transport = transport(prefs.classicPresentation);
 	if (reporterStarted) crashReporter.setUploadToServer(sender.enabled);
 });
 
@@ -74,11 +70,11 @@ app.on("child-process-gone", (_event, details) => {
 	});
 });
 
-export function startDiagnostics(options: { classic: boolean; hosts(): number }): void {
+export function startDiagnostics(options: { hosts(): number }): void {
 	countHosts = options.hosts;
 	writeDiagnostic({
 		event: "app-start", version: app.getVersion(), platform: process.platform, arch: process.arch,
-		electron: process.versions.electron, classic: options.classic, transport: transport(options.classic),
+		electron: process.versions.electron, transport: "tsp",
 	});
 	void hang.recover().then(event => { if (event) writeDiagnostic(event); });
 	const timer = setInterval(() => sampleMemory("interval"), 5 * 60_000);

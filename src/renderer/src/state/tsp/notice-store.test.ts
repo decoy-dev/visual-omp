@@ -43,9 +43,9 @@ it("subscribes independently of mounted UI, rejects late reads, and detaches on 
 	expect(test.store.getSnapshot()).toMatchObject([{ id: "tsp:2:surface:warning", content: "Restart warning." }]);
 	test.store.dispose(); await Promise.resolve(); expect(test.updates.size).toBe(0); expect(test.store.getSnapshot()).toEqual([]);
 });
-it("leaves classic hosts unsubscribed and isolates host replacements", async () => {
+it("leaves unhosted chats unsubscribed and isolates host replacements", async () => {
 	const test = setup();
-	test.set({ host: { ...host(), transport: "classic" } }); expect(test.invoke).not.toHaveBeenCalled();
+	test.set({ host: null }); expect(test.invoke).not.toHaveBeenCalled();
 	test.set({ host: host(), guest: guest("old") }); await test.send(snapshot("Old warning.", 1));
 	test.set({ host: host("second"), guest: guest("new") });
 	expect(test.store.getSnapshot()).toEqual([]);

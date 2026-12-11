@@ -56,7 +56,7 @@ function host(id: string): HostState {
 	return {
 		hostId: `host-${id}`, cwd: "/project", phase: "live", link: `room-${id}`,
 		generation: 1, sessionId: `session-${id}`, sessionFile: null, pid: 1,
-		exitCode: null, error: null, tui: null, cols: 80, rows: 24, transport: "tsp",
+		exitCode: null, error: null, cols: 80, rows: 24, transport: "tsp",
 	};
 }
 

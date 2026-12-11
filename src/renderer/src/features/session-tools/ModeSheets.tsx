@@ -55,7 +55,7 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 		try {
 			const command = kind === "rename" ? `/rename ${value.trim()}` : kind === "handoff" ? `/handoff${value.trim() ? ` ${value.trim()}` : ""}` : kind === "guided" ? `/guided-goal${value.trim() ? ` ${value.trim()}` : ""}` : `/compact${value.trim() ? ` ${value.trim()}` : ""}`;
 			await runCommand(session, command, {
-				timeoutMs: 10000, until: (_screen, output) => output.length > 0,
+				timeoutMs: 10000,
 				present: result => {
 					if (!result.output.length) return false;
 					if (result.status) return reportOutput(result.output, undefined, result.status);

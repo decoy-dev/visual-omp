@@ -5,12 +5,12 @@ import { z } from "zod";
 import { completionDiagnosticSchema } from "@shared/completion-diagnostics";
 
 const count = z.number().int().nonnegative().finite();
-const transport = z.enum(["tsp", "classic"]);
+const transport = z.literal("tsp");
 const version = z.string().regex(/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/).max(80);
 const reason = z.enum(["clean-exit", "abnormal-exit", "killed", "crashed", "oom", "launch-failed", "integrity-failure", "memory-eviction", "unknown"]);
 const processType = z.enum(["Browser", "Tab", "Utility", "Zygote", "Sandbox helper", "GPU", "Pepper Plugin", "Pepper Plugin Broker", "Unknown"]);
 const schemas = {
-	"app-start": z.object({ version, platform: z.enum(["darwin", "win32", "linux", "freebsd", "openbsd", "netbsd", "cygwin", "aix", "sunos", "android", "haiku"]), arch: z.string().regex(/^[a-z0-9_]{1,20}$/), electron: version, transport, classic: z.boolean() }),
+	"app-start": z.object({ version, platform: z.enum(["darwin", "win32", "linux", "freebsd", "openbsd", "netbsd", "cygwin", "aix", "sunos", "android", "haiku"]), arch: z.string().regex(/^[a-z0-9_]{1,20}$/), electron: version, transport }),
 	"omp-version": z.object({ version: version.nullable() }),
 	"crash-reporter": z.object({ started: z.boolean() }),
 	"window-unresponsive": z.object({ windowId: count }),

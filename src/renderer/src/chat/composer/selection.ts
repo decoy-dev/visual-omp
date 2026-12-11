@@ -23,7 +23,6 @@ export function composerSelection(view: SessionView) {
 		scheduledPrompts: host?.scheduledPrompts,
 		scheduledPromptsTotal: host?.scheduledPromptsTotal,
 		generation: host?.generation ?? 0,
-		transport: host?.transport,
 		/** Decides whether a `? question` draft goes to omp as a side question (`SessionController.btwLine`). */
 		ompVersion: host?.ompVersion,
 		tspAvailability: host?.tspAvailability,

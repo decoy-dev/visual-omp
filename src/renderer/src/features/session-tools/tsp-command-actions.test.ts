@@ -31,37 +31,25 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const exportPath = "C:\\fixture\\omp-session-chat.html";
-const session = (transport: "tsp" | "classic") => ({ tabId: "chat", sessionFile: "C:\\sessions\\chat.jsonl", projectPath: "C:\\fixture", getSnapshot: () => ({ host: { transport } }) }) as unknown as SessionController;
+const session = () => ({ tabId: "chat", sessionFile: "C:\\sessions\\chat.jsonl", projectPath: "C:\\fixture", getSnapshot: () => ({ host: { transport: "tsp" } }) }) as unknown as SessionController;
 
 it("reports TSP security feedback through notices without inventing a success toast or a second command", async () => {
-	const chat = session("tsp");
+	const chat = session();
 	await fake.commands.get("chat.security")!.run({ session: chat, projectPath: "/tmp" });
 	expect(fake.runCommand).toHaveBeenCalledExactlyOnceWith(chat, "/security scan", expect.objectContaining({ screenIntent: "request" }));
 	expect(fake.toast).not.toHaveBeenCalled();
 });
 
 it("requests TSP cleanse live-board presentation without opening the classic sheet directly", async () => {
-	const chat = session("tsp");
+	const chat = session();
 	await fake.commands.get("chat.cleanse")!.run({ session: chat, projectPath: "/tmp" });
 	expect(fake.runAndReport).toHaveBeenCalledExactlyOnceWith(chat, "/cleanse", { screenIntent: "request" });
 	expect(fake.openTerminal).not.toHaveBeenCalled();
 });
 
-it("preserves classic security disabled-result reporting", async () => {
-	fake.runCommand.mockResolvedValue({ output: ["Security is disabled"], screen: [] });
-	await fake.commands.get("chat.security")!.run({ session: session("classic"), projectPath: "/tmp" });
-	expect(fake.runCommand).toHaveBeenCalledOnce();
-	expect(fake.toast).toHaveBeenCalledWith({ tone: "warn", message: expect.any(String) });
-});
-
-it("preserves classic cleanse opening when the painted editor is replaced", async () => {
-	await fake.commands.get("chat.cleanse")!.run({ session: session("classic"), projectPath: "/tmp" });
-	expect(fake.openTerminal).toHaveBeenCalledExactlyOnceWith("chat");
-});
-
 it("displays native export success and preserves the complete path in its Show action", async () => {
-	const chat = session("tsp");
-	const result: CommandResult = { output: [`Session exported to: ${exportPath}`], screen: [], status: "success" };
+	const chat = session();
+	const result: CommandResult = { output: [`Session exported to: ${exportPath}`], status: "success" };
 	fake.runCommand.mockImplementation(async (_session: SessionController, _line: string, options: CommandOptions) => {
 		expect(options.present?.(result)).toBe(true);
 		return result;
@@ -77,12 +65,12 @@ it("displays native export success and preserves the complete path in its Show a
 });
 
 it("displays native export failures as errors without requiring an Error prefix or offering Show", async () => {
-	const result: CommandResult = { output: ["Failed to export session: destination is read-only", "Choose another destination."], screen: [], status: "error" };
+	const result: CommandResult = { output: ["Failed to export session: destination is read-only", "Choose another destination."], status: "error" };
 	fake.runCommand.mockImplementation(async (_session: SessionController, _line: string, options: CommandOptions) => {
 		expect(options.present?.(result)).toBe(true);
 		return result;
 	});
-	const chat = session("tsp");
+	const chat = session();
 	await fake.commands.get("chat.export")!.run({ session: chat, projectPath: chat.projectPath });
 	expect(fake.invoke).toHaveBeenCalledExactlyOnceWith("share:defaultExport", chat.sessionFile, chat.projectPath, false);
 	expect(fake.runCommand).toHaveBeenCalledExactlyOnceWith(chat, `/export ${exportPath}`, expect.anything());

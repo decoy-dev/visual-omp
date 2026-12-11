@@ -25,8 +25,7 @@ vi.mock("../../state/app", () => ({
 vi.mock("../../registry/lazy", async () => {
 	// This test intentionally replaces the lazy loading boundary with the real semantic content.
 	const { OmpScreenSheet } = await vi.importActual<typeof OmpScreenModule>("../tsp/OmpScreenSheet");
-	let count = 0;
-	return { lazyView: () => ++count === 1 ? () => { fake.mirror(); return createElement("div", { className: "xterm" }); } : OmpScreenSheet };
+	return { lazyView: () => OmpScreenSheet };
 });
 vi.mock("../../ui", () => ({
 	cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
@@ -48,21 +47,20 @@ vi.mock("../../ui", () => ({
 let element: HTMLDivElement;
 let root: Root;
 const render = async () => { await act(async () => root.render(createElement(TerminalSheetHost))); };
-const hostView = (tsp: boolean) => ({
+const hostView = () => ({
 	mode: "live", readOnly: false,
-	host: { hostId: "host", generation: 2, phase: "running", cols: 80, rows: 24, ...(tsp ? { transport: "tsp" } : {}), tui: { overlays: 1, focused: "picker", overlayKinds: ["picker"] } },
+	host: { hostId: "host", generation: 2, phase: "running", cols: 80, rows: 24, transport: "tsp" },
 }) as unknown as SessionView;
 
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	vi.useFakeTimers();
-	fake.tabId = "tab"; fake.view = hostView(true);
+	fake.tabId = "tab"; fake.view = hostView();
 	fake.closeTerminal.mockReset().mockImplementation(() => { fake.tabId = null; });
 	fake.ensureLive.mockReset().mockResolvedValue(undefined); fake.keys.mockReset().mockResolvedValue(undefined);
 	fake.restart.mockReset().mockResolvedValue(undefined);
 	fake.mirror.mockClear(); fake.invoke.mockReset(); fake.on.mockReset().mockReturnValue(() => {});
 	fake.invoke.mockImplementation(async (channel: string) => {
-		if (channel === "host:screen") return ["╭─ Settings ───╮"];
 		if (channel === "host:tsp-snapshot") return { hostId: "host", generation: 2, revision: 1, negotiated: true, lifecycle: "live", documentGeneration: 2, failure: null, surfaces: [] };
 		return undefined;
 	});
@@ -72,8 +70,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); await vi.runAllTicks(); element.remove(); vi.useRealTimers(); });
 
-it.each([{ transport: "TSP", tsp: true }, { transport: "classic", tsp: false }])("marks the $transport presentation for immediate sheet entry", async ({ tsp }) => {
-	fake.view = hostView(tsp);
+it("marks the TSP presentation for immediate sheet entry", async () => {
+	fake.view = hostView();
 	await render();
 	expect(element.querySelector(".omp-screen-sheet")).not.toBeNull();
 });
@@ -148,7 +146,7 @@ it("shows a failed omp screen restart error in the sheet", async () => {
 });
 
 it("restarts an exited omp screen without exposing the classic escape", async () => {
-	fake.view = { ...hostView(true), mode: "exited", host: { ...hostView(true).host!, phase: "exited" } };
+	fake.view = { ...hostView(), mode: "exited", host: { ...hostView().host!, phase: "exited" } };
 	fake.invoke.mockResolvedValue({ hostId: "host", generation: 2, revision: 2, negotiated: false, lifecycle: "exited", documentGeneration: 1, failure: null, surfaces: [] });
 	await render();
 	expect(element.textContent).not.toContain("VOMP_TSP");
@@ -156,22 +154,4 @@ it("restarts an exited omp screen without exposing the classic escape", async ()
 	expect(restart).toBeDefined();
 	await act(async () => restart.click());
 	expect(fake.restart).toHaveBeenCalledOnce();
-});
-
-it("keeps classic screen naming, the mirror and the leave confirmation with Escape", async () => {
-	fake.view = hostView(false);
-	await render();
-	await act(async () => { vi.advanceTimersByTime(250); });
-	expect(fake.mirror).toHaveBeenCalled();
-	expect(element.querySelector("h2")?.textContent).toBe("omp terminal: Settings");
-	expect(fake.on.mock.calls.map(call => call[0])).toContain("host:data");
-	expect(fake.invoke.mock.calls.map(call => call[0])).not.toContain("host:tsp-snapshot");
-	await act(async () => terminalSheet.requestClose?.());
-	expect(fake.closeTerminal).not.toHaveBeenCalled();
-	expect(element.querySelector('[role="dialog"]')?.textContent).toContain("Leave this omp screen?");
-	const leave = [...element.querySelectorAll("button")].find(button => button.textContent === "Leave screen")!;
-	await act(async () => leave.click()); await render();
-	expect(fake.keys).toHaveBeenCalledWith("escape");
-	expect(fake.closeTerminal).toHaveBeenCalledOnce();
-	expect(fake.invoke).toHaveBeenCalledWith("host:resize", "host", 80, 24);
 });

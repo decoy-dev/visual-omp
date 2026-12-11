@@ -41,8 +41,7 @@ vi.mock("./run", () => ({ runCommand: vi.fn() }));
 vi.mock("../../registry/lazy", async () => {
 	// This test intentionally replaces the lazy loading boundary with the real semantic content.
 	const { OmpScreenSheet } = await vi.importActual<typeof OmpScreenModule>("../tsp/OmpScreenSheet");
-	let count = 0;
-	return { lazyView: () => ++count === 1 ? () => null : OmpScreenSheet };
+	return { lazyView: () => OmpScreenSheet };
 });
 vi.mock("../../ui", async () => {
 	// Load the real Radix primitive inside the hoisted mock, without the mocked UI barrel.

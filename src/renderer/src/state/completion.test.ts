@@ -39,7 +39,7 @@ describe("completion evidence before queue delivery", () => {
 		session = new SessionController({ tabId: "completion", projectPath: "/fixture", sessionFile: null });
 		const events: string[] = [];
 		session.onEvent(event => events.push(event.kind));
-		session.attach({ hostId: "fixture", cwd: "/fixture", phase: "live", link: "fixture", generation: 1, sessionId: "fixture", sessionFile: null, pid: 1, exitCode: null, error: null, tui: null, cols: 80, rows: 24, transport: "tsp" } satisfies HostState);
+		session.attach({ hostId: "fixture", cwd: "/fixture", phase: "live", link: "fixture", generation: 1, sessionId: "fixture", sessionFile: null, pid: 1, exitCode: null, error: null, cols: 80, rows: 24, transport: "tsp" } satisfies HostState);
 		const feed = (frame: object) => transport.socket!.onFrame(frame as HostFrame);
 		const state = { isStreaming: false, participants: [] };
 		feed({ t: "welcome", header: null, entryCount: 0, state, agents: [] });
@@ -76,7 +76,7 @@ describe("completion evidence before queue delivery", () => {
 		const slash = vi.fn(async () => undefined);
 		setSlashDelivery(slash);
 		session = new SessionController({ tabId: `recorded-${scenario}`, projectPath: "/fixture", sessionFile: null });
-		session.attach({ hostId: "fixture", cwd: "/fixture", phase: "live", link: "fixture", generation: 1, sessionId: "fixture", sessionFile: null, pid: 1, exitCode: null, error: null, tui: null, cols: 80, rows: 24, transport: "tsp" } satisfies HostState);
+		session.attach({ hostId: "fixture", cwd: "/fixture", phase: "live", link: "fixture", generation: 1, sessionId: "fixture", sessionFile: null, pid: 1, exitCode: null, error: null, cols: 80, rows: 24, transport: "tsp" } satisfies HostState);
 		const fixture = recordings[`../collab/lib/fixtures/completion-${scenario}.jsonl`]!;
 		// These are complete collab frames captured from the isolated omp 18.16 fixture run.
 		const rows = fixture.trim().split("\n").map(line => JSON.parse(line) as { at: string; frame: HostFrame });

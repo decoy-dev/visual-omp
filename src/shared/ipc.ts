@@ -112,17 +112,6 @@ export interface FollowState {
 	ownership: SessionOwnership;
 }
 
-/** Live TUI focus snapshot from omp's `OMP_TUI_DEBUG` socket. */
-export interface TuiFocus {
-	/** Visible overlays (full-screen menus, Plan Review, pickers); hidden registrations are excluded. */
-	overlays: number;
-	/** Component kind that holds keyboard focus (the main editor when idle). */
-	focused: string | null;
-	altScreen: boolean;
-	/** Component kinds at the root of each open overlay. */
-	overlayKinds: string[];
-}
-
 export type HostPhase = "starting" | "connecting" | "live" | "restarting" | "exited";
 
 export interface ProgramStatus {
@@ -151,8 +140,8 @@ export interface HostState {
 	hostId: string;
 	cwd: string;
 	phase: HostPhase;
-	/** Launch-only developer transport. Absent for classic hosts and terminal-follow views. */
-	transport?: "classic" | "tsp";
+	/** Active host transport (always `"tsp"` for app-hosted chats; absent for terminal-follow views). */
+	transport?: "tsp";
 	/** Semantic startup failed; the existing chat restart action remains available. */
 	tspFailed?: boolean;
 	tspAvailability?: TspAvailability;
@@ -191,9 +180,7 @@ export interface HostState {
 	/** Startup warnings and journaled idle recaps, outside model context. */
 	notices?: readonly HostNotice[];
 	error: string | null;
-	/** null when the TUI debug socket is unavailable. */
-	tui: TuiFocus | null;
-	/** Current PTY size (the terminal sheet resizes it while open and restores it after). */
+	/** Current PTY size. */
 	cols: number;
 	rows: number;
 	/** The compaction point saved for this chat's session, in tokens; null or absent leaves it to omp's settings. */
@@ -251,7 +238,7 @@ export interface AppPreferences {
 	colorTheme: string;
 	/** The user's own color themes, newest last. */
 	customThemes: CustomTheme[];
-	/** Percent, 90–130. */
+	/** Percent, 90-130. */
 	textScale: number;
 	reducedMotion: "system" | "on" | "off";
 	transcriptMode: "normal" | "thinking" | "verbose";
@@ -281,8 +268,6 @@ export interface AppPreferences {
 	notifications: boolean;
 	/** Enable omp's speech-to-text in each chat's hidden omp (per-process overlay, never the global config). */
 	voiceInput: boolean;
-	/** New chats use omp's painted terminal instead of the omp screen (TSP). Running chats keep their presentation. */
-	classicPresentation: boolean;
 	/** Automatically send crash reports and app events. Native crash reports may contain process memory. */
 	sendCrashReports: boolean;
 	/**
@@ -385,31 +370,19 @@ export interface IpcInvokeMap {
 	"host:stop": { args: [hostId: string, mode?: HostStopMode]; result: void };
 	/** Saves the chat's compaction point (null for omp's settings) for the session and generation it was chosen in. */
 	"host:setCompactAt": { args: [hostId: string, generation: number, sessionId: string, tokens: number | null]; result: void };
-	"host:write": { args: [hostId: string, data: string]; result: void };
-	/** Application paste through the host's closing-aware input queue, without submitting. */
-	"host:paste": { args: [hostId: string, text: string]; result: void };
-	/** Type `text` into the TUI and submit it. `followUp` queues it until omp yields instead of steering. */
+	/** Type `text` into omp and submit it. `followUp` queues it until omp yields instead of steering. */
 	"host:submit": { args: [hostId: string, text: string, mode?: "steer" | "followUp", imagePaths?: string, submissionId?: string]; result: void };
 	/** Retire only the correlated submission whose success or retained rejection the renderer observed. */
 	"host:ack-submission": { args: [hostId: string, submissionId: string]; result: void };
 	/** Close declared TSP menu controls before /restart; false requests an explicit saved-session relaunch. */
 	"host:prepare-restart": { args: [hostId: string, generation: number, epoch?: number]; result: boolean };
-	/** Classic named keys, or semantic raw bytes guarded by collab generation and protocol epoch. */
+	/** Semantic raw keys guarded by collab generation and protocol epoch. */
 	"host:keys": { args: [hostId: string, keys: string, generation?: number, epoch?: number]; result: void };
 	"host:retry-editor-restore": { args: [hostId: string, id: string]; result: void };
 	"host:ack-editor-restore": { args: [hostId: string, id: string]; result: void };
 	/** Retain the exact observed TSP draft before clearing it through recoverable editor transfer. */
 	"host:take-editor-restore": { args: [hostId: string, generation: number, epoch: number, surfaceId: string, editorId: string, text: string]; result: void };
-	/** Painted TUI screen lines (plain text). */
-	"host:screen": { args: [hostId: string]; result: string[] };
-	/** Fresh classic debug focus for input readiness; null when focus cannot be read. */
-	"host:tui-focus": { args: [hostId: string]; result: TuiFocus | null };
-	/** Log one unreadable classic status border per host, without capturing the transcript. */
-	"host:statusUnreadable": { args: [hostId: string, border: string | null]; result: void };
-	"host:resize": { args: [hostId: string, cols: number, rows: number]; result: void };
-	/** Serialized terminal state for attaching an xterm view mid-session. */
-	"host:buffer": { args: [hostId: string]; result: string };
-	/** The published semantic documents that later `host:tsp-patch` events build on; null for classic hosts. */
+	/** The published semantic documents that later `host:tsp-patch` events build on. */
 	"host:tsp-snapshot": { args: [hostId: string]; result: TspHostSnapshot | null };
 	/** Renderer input shares the application input lock and rejects a stale collab generation. */
 	"host:tsp-event": { args: [hostId: string, generation: number, event: TspRendererEvent, epoch: number]; result: void };
@@ -441,7 +414,6 @@ export interface IpcInvokeMap {
 
 export interface IpcEventMap {
 	"host:state": HostState;
-	"host:data": { hostId: string; data: string };
 	/** Changes since the previously published TSP revision; see `@shared/tsp/patch`. */
 	"host:tsp-patch": TspHostPatch;
 	"term:data": { termId: string; data: string };

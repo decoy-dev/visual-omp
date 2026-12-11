@@ -165,7 +165,6 @@ function OwnerNotice({ session, ownerUnverified }: { session: SessionController;
 interface WorkingStatusSlice {
 	hostId: string | null;
 	generation: number;
-	transport: NonNullable<SessionView["host"]>["transport"] | undefined;
 	mode: SessionView["mode"];
 	readOnly: boolean;
 	working: boolean;
@@ -182,7 +181,6 @@ function selectWorkingStatus(view: SessionView): WorkingStatusSlice {
 	return {
 		hostId: host?.hostId ?? null,
 		generation: host?.generation ?? 0,
-		transport: host?.transport,
 		mode: view.mode,
 		readOnly: view.readOnly,
 		working: view.working,
@@ -234,7 +232,7 @@ export function WorkingRow({ view, session, activity, stopFocus }: { view: Sessi
 }
 
 function WorkingStatusView({ state, session, activity, stopFocus }: { state: WorkingStatusSlice; session: SessionController; activity: ShownActivity | null; stopFocus: RefObject<boolean> }): ReactNode {
-	const nativeForm = usePresentedForm(state.mode === "live" && !state.readOnly && state.transport === "tsp" ? state.hostId : null, state.generation);
+	const nativeForm = usePresentedForm(state.mode === "live" && !state.readOnly ? state.hostId : null, state.generation);
 	const form = state.questionFormCallId ?? nativeForm;
 	const hostScope = `${state.hostId ?? undefined}:${state.hostId ? state.generation : undefined}`;
 	const previousForm = useRef(form);
@@ -268,7 +266,7 @@ function SessionWorkingStatus({ session, activity, stopFocus }: { session: Sessi
 interface ChatViewSlice {
 	title: string | null;
 	readOnly: boolean;
-	transport: NonNullable<SessionView["host"]>["transport"] | undefined;
+	hasHost: boolean;
 	btwPaused: boolean;
 	ownerUnverified: boolean;
 }
@@ -277,7 +275,7 @@ function selectChatView(view: SessionView): ChatViewSlice {
 	return {
 		title: chatTitle(view, null),
 		readOnly: view.readOnly,
-		transport: view.host?.transport,
+		hasHost: view.host !== null,
 		btwPaused: view.host?.tspAvailability?.available === false && view.host.tspAvailability.reasonCode === "btw",
 		ownerUnverified: view.ownerUnverified,
 	};
@@ -303,7 +301,7 @@ export function ChatView({ session, title, focused }: { session: SessionControll
 		if (current === null || current === document.body || current instanceof HTMLElement && current.dataset.ompStop !== undefined) useComposerDrafts.getState().focus(session.tabId);
 	}, [active, session]);
 	const parentTitle = state.title || title || t("chat.newTitle");
-	const paused = !state.readOnly && state.transport === "tsp" && (requested || state.btwPaused);
+	const paused = !state.readOnly && state.hasHost && (requested || state.btwPaused);
 	return (
 		<section
 			className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg", !focused && "opacity-[0.97]")}
@@ -330,7 +328,7 @@ export function ChatView({ session, title, focused }: { session: SessionControll
 					<Composer session={session} />
 				</div>
 				</div>
-				{state.transport === "tsp" && <BtwDrawer session={session} />}
+				{state.hasHost && <BtwDrawer session={session} />}
 				{helper && <>
 					<HelperConversationAnnouncement key={helper.id} helper={helper} parentTitle={parentTitle} />
 					<HelperFocusView session={session} helper={helper} parentTitle={parentTitle} />

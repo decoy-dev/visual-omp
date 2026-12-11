@@ -233,7 +233,7 @@ function Harness() {
 				await ensureGateController();
 				const toolCallId = entries.flatMap(entry => entry.type === "message" && entry.message.role === "assistant" ? entry.message.content : []).flatMap(part => part.type === "toolCall" && part.name === "ask" ? [part.id] : [])[0] ?? "form";
 				const replica: GuestSnapshot = { phase: "live", endedReason: null, header: null, state: null, agents: [], progress: new Map(), lifecycle: new Map(), streamDone: false, backgroundTools: new Map(), notices: [], thinkingSelector: null, readOnly: false, loading: null, uiRequest: request, pendingUiRequests: request ? [request] : [], activeTools: new Map(result ? [] : [[toolCallId, { toolCallId, toolName: "ask", args, intent: undefined, startedAt: 0 }]]), entries, stream: null, working: !result };
-				view = { ...view, working: !result, host: { ...view.host!, transport: classic ? "classic" : "tsp" }, guest: replica };
+				view = { ...view, working: !result, host: { ...view.host!, transport: "tsp" }, guest: replica };
 				update(snapshot);
 				setShowPlan(false);
 				setAsk({ request, args, result });

@@ -23,7 +23,6 @@ export async function exportChat(session: SessionController, useUserThemes = fal
 		}
 		await runCommand(session, plan.command, {
 			timeoutMs: 10000,
-			until: (_lines, output) => output.some(line => /Session exported to:|Failed to export session:/i.test(line)),
 			present: result => {
 				if (result.status === "error" || result.status === "cancelled" || result.output.some(line => /Failed to export session:/i.test(line))) return reportOutput(result.output, undefined, result.status);
 				const parsed = parseSessionExportOutput(result.output);

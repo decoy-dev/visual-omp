@@ -6,13 +6,13 @@ import "../i18n";
 import { StatusBar } from "./StatusBar";
 import { statusItems } from "../registry/slots";
 
-const fake = vi.hoisted(() => ({ transport: "classic" as "classic" | "tsp" | undefined, open: vi.fn(), openSheet: vi.fn(), version: null as string | null, ompUpdating: false, layout: null as { hidden: string[]; order: string[] } | null }));
+const fake = vi.hoisted(() => ({ open: vi.fn(), openSheet: vi.fn(), version: null as string | null, ompUpdating: false, layout: null as { hidden: string[]; order: string[] } | null }));
 vi.mock("../state/app", () => ({
 	focusedTabId: () => "tab", focusedController: () => ({}),
 	useApp: Object.assign((select: (state: unknown) => unknown) => select({ omp: { version: "18.14.0" }, activeProject: "/tmp", prefs: { statusBar: fake.layout } }), { getState: () => ({ openTerminal: fake.open, openSheet: fake.openSheet }) }),
 }));
 vi.mock("./hooks", () => {
-	const current = () => ({ mode: "live", host: { transport: fake.transport } });
+	const current = () => ({ mode: "live", host: { transport: "tsp" } });
 	return {
 		useSessionView: current,
 		useSessionSelection: (_controller: unknown, select: (view: unknown) => unknown) => select(current()),
@@ -33,11 +33,9 @@ vi.mock("../ui", () => ({
 let root: Root; let element: HTMLDivElement;
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); element = document.createElement("div"); document.body.append(element); root = createRoot(element); fake.open.mockClear(); fake.openSheet.mockClear(); fake.version = null; fake.ompUpdating = false; fake.layout = null; });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
-it.each(["tsp", "classic", undefined] as const)("names the status menu's screen entry for a %s host", async transport => {
-	fake.transport = transport;
+it("names the status menu's screen entry Show omp screen and opens the chat sheet", async () => {
 	await act(async () => root.render(createElement(StatusBar)));
-	const label = transport === "tsp" ? "Show omp screen" : "Show omp terminal";
-	const button = [...element.querySelectorAll("button")].find(button => button.textContent === label)!;
+	const button = [...element.querySelectorAll("button")].find(button => button.textContent === "Show omp screen")!;
 	expect(button).toBeDefined();
 	await act(async () => button.click());
 	expect(fake.open).toHaveBeenCalledExactlyOnceWith("tab");

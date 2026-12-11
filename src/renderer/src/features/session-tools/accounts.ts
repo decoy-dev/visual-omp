@@ -70,5 +70,5 @@ export async function pinSessionAccount(session: SessionController, listing: Ses
 		if (current?.accounts.some(account => account.credentialId === credentialId && account.active)) return current;
 		await sleep(120);
 	} while (Date.now() < deadline);
-	throw new Error(i18n.t(initial.host?.transport === "tsp" ? "session:account.notConfirmedTsp" : "session:account.notConfirmed"));
+	throw new Error(i18n.t("session:account.notConfirmedTsp"));
 }

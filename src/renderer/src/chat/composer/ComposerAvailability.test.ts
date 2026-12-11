@@ -72,7 +72,7 @@ afterEach(async () => {
 	if (fontsDescriptor) Object.defineProperty(document, "fonts", fontsDescriptor);
 	else Reflect.deleteProperty(document, "fonts");
 });
-it("renders the matched question instruction and keeps ordinary menu and classic composer behavior distinct", async () => {
+it("renders the matched question instruction and keeps ordinary menu composer behavior distinct", async () => {
 	view = { ...view, host: host("tsp", { available: false, reason: "Main fallback text", reasonCode: "matched-question" }) };
 	await act(async () => root.render(createElement(TooltipProvider, null, createElement(Composer, { session }))));
 	expect(element.querySelector('[role="status"]')?.textContent).toBe("Answer the question card before sending a message.");
@@ -80,7 +80,7 @@ it("renders the matched question instruction and keeps ordinary menu and classic
 	expect(element.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.disabled).toBe(true);
 	await publish({ host: host("tsp", { available: false, reason: "Close the open omp menu before sending a message." }) });
 	expect(element.querySelector('[role="status"]')?.textContent).toBe("Close the open omp menu before sending a message.");
-	await publish({ host: host("classic", { available: false, reason: "Main fallback text", reasonCode: "matched-question" }) });
+	await publish({ host: host("tsp", { available: true, reason: null }) });
 	expect(element.querySelector('[role="status"]')).toBeNull();
 	expect(element.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.disabled).toBe(false);
 });
@@ -135,9 +135,9 @@ it("routes a ? question the /btw way and explains it once the running omp report
 });
 
 
-it.each(["classic", "tsp"] as const)("offers Send message rather than Queue message for a live ask in %s", async transport => {
+it("offers Send message rather than Queue message for a live ask", async () => {
 	const args = { questions: [{ id: "db", question: "Which database?", options: [{ label: "SQLite" }] }] };
-	view = { ...view, working: true, host: host(transport, { available: false, reason: "Answer the question card before sending a message.", reasonCode: "ask-editor" }), guest: {
+	view = { ...view, working: true, host: host("tsp", { available: false, reason: "Answer the question card before sending a message.", reasonCode: "ask-editor" }), guest: {
 		phase: "live", endedReason: null, header: null, readOnly: false, entries: [], state: null, stream: null, streamDone: false, working: true,
 		agents: [], progress: new Map(), lifecycle: new Map(), backgroundTools: new Map(), awaitingAsyncWork: false, notices: [], thinkingSelector: null, loading: null,
 		uiRequest: { reqId: 7, kind: "select", title: "Which database?", options: ["SQLite", "Other (type your own)", "Chat about this"] },
@@ -342,7 +342,7 @@ it("completes model efforts with Tab without sending, then preserves the selecte
 	const original = window.vomp.invoke;
 	window.vomp.invoke = vi.fn(async () => ({ items: [{ value: "fixture/reasoner:high", description: "Fixture reasoner · high" }], keywords: [] })) as typeof window.vomp.invoke;
 	try {
-		view = { ...view, host: host("classic", { available: true, reason: null }) };
+		view = { ...view, host: host("tsp", { available: true, reason: null }) };
 		useComposerDrafts.getState().setDraft("availability", "use ^fixture/reasoner:h");
 		await act(async () => root.render(createElement(TooltipProvider, null, createElement(Composer, { session }))));
 		const editor = element.querySelector("textarea")!;
@@ -382,7 +382,7 @@ it("keeps plain Enter from sending while model completion is awaiting omp", asyn
 		return { items: null, keywords: [] };
 	}) as typeof window.vomp.invoke;
 	try {
-		view = { ...view, host: host("classic", { available: true, reason: null }) };
+		view = { ...view, host: host("tsp", { available: true, reason: null }) };
 		useComposerDrafts.getState().setDraft("availability", "use ^fixture/reasoner:h");
 		await act(async () => root.render(createElement(TooltipProvider, null, createElement(Composer, { session }))));
 		const editor = element.querySelector("textarea")!;

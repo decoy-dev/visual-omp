@@ -111,13 +111,8 @@ be able to use it, and it exposes the features that set omp apart from other cod
   Cmd+J, requested native commands and deliberate native path/board handoffs. Errors,
   task output and leftover app-driven pickers do not open it. Native departure closes only
   a command-opened sheet, without a closing delay. A hidden window or pane does not open
-  a sheet. Classic chats follow the same opening policy with their painted terminal sheet.
-  Settings > Advanced offers **Classic omp terminal**, off by default, to make new chats use
-  omp's terminal screen if a chat does not work with the omp screen. Main reads the app preference
-  `classicPresentation` when each host launches; open chats keep their view until omp restarts in them.
-  Developer overrides `VOMP_TSP=1` and `VOMP_TSP=0` force TSP and classic respectively on every
-  platform. Windows TSP hosts use node-pty's bundled ConPTY; classic hosts use the system ConPTY.
-  Classic code remains while the setting exists; any later removal is the owner's decision.
+  a sheet. App-hosted chats use omp's Tern Surface Protocol (TSP) on macOS, Linux and Windows;
+  Windows hosts use node-pty's bundled ConPTY.
 - Setup keeps a permission mode the user already chose and suggests **Ask me first** (omp
   `always-ask`) only while omp is on its default. It saves a changed mode globally and blocks
   Continue when omp reports a mode it does not recognize. The permission button next to Send can change it later. `ensureNewUserApproval`

@@ -22,7 +22,7 @@ const host: HostState = {
 	hostId: "host", cwd: "/project", generation: 2, phase: "live", transport: "tsp",
 	tspAvailability: { available: true, reason: null }, tspComposer: composer,
 	link: null, sessionId: "session", sessionFile: null, pid: 1, exitCode: null,
-	error: null, tui: null, cols: 80, rows: 24,
+	error: null, cols: 80, rows: 24,
 };
 const guest = (patch: Partial<GuestSnapshot> = {}): GuestSnapshot => ({
 	phase: "live", endedReason: null, header: null, entries: [user, aborted], state: null,
@@ -71,10 +71,6 @@ describe("Continue eligibility", () => {
 		for (const patch of hostPatches) {
 			expect(continueEligible(view({ host: { ...host, ...patch } }))).toBe(false);
 		}
-	});
-	it("requires classic editor inspection without overlays", () => {
-		expect(continueEligible(view({ host: { ...host, transport: "classic", tui: null } }))).toBe(false);
-		expect(continueEligible(view({ host: { ...host, transport: "classic", tui: { overlays: 0, focused: "Editor", altScreen: false, overlayKinds: [] } } }))).toBe(true);
 	});
 	it.each([undefined, [], ["c"], [".", "c"]])("remains eligible on omp 19.4.8 regardless of continueShortcuts=%j", continueShortcuts => {
 		const state = { isStreaming: false, queuedMessageCount: 0, cwd: "/project", participants: [], ...(continueShortcuts !== undefined ? { continueShortcuts } : {}) };

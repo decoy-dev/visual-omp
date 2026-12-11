@@ -8,7 +8,7 @@ import type { ComposerAssist, ComposerAssistRequest, EditorDraftRequest, EditorD
 import { broadcast } from "../ipc";
 import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
 
-export interface NativePromptWatch { id: string; sessionId: string; text: string; images?: number; classicEditor?: { expected: string } }
+export interface NativePromptWatch { id: string; sessionId: string; text: string; images?: number }
 export interface NativePromptWatchResult { emptyResume: boolean }
 interface PromptWatch {
 	watch: NativePromptWatch | null;
@@ -31,7 +31,6 @@ const bridges = new Map<string, NativeBridge>();
 export class NativeBridge {
 	readonly #token = randomUUID();
 	readonly #pending = new Map<string, { request: ModeRequest; delivered: boolean; resolve(result: ModeResult): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
-	readonly #commands = new Map<string, { delivered: boolean; resolve(commands: string[]): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
 	readonly #editors = new Map<string, { request: EditorDraftRequest; delivered: boolean; resolve(result: EditorDraftResult): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
 	readonly #asyncWork = new Map<string, { delivered: boolean; resolve(pending: boolean | null): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
 	readonly #accounts = new Map<string, { delivered: boolean; resolve(accounts: SessionAccounts | null): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
@@ -63,7 +62,6 @@ export class NativeBridge {
 				if (request.method === "GET" && route === "/requests") {
 					const items = [
 						...[...this.#pending].filter(([, item]) => !item.delivered).map(([id, item]) => { item.delivered = true; return { id, request: item.request }; }),
-						...[...this.#commands].filter(([, item]) => !item.delivered).map(([id, item]) => { item.delivered = true; return { id, kind: "sideCommands" }; }),
 						...[...this.#editors].filter(([, item]) => !item.delivered).map(([id, item]) => { item.delivered = true; return { id, kind: "editorDraft", editor: item.request }; }),
 						...[...this.#asyncWork].filter(([, item]) => !item.delivered).map(([id, item]) => { item.delivered = true; return { id, kind: "asyncWork" }; }),
 						...[...this.#accounts].filter(([, item]) => !item.delivered).map(([id, item]) => { item.delivered = true; return { id, kind: "sessionAccounts" }; }),
@@ -180,16 +178,6 @@ export class NativeBridge {
 						this.#asyncWork.delete(id);
 						item.resolve(result.pending);
 					}
-				} else if (route.startsWith("/commands/")) {
-					const id = route.slice("/commands/".length);
-					const item = this.#commands.get(id);
-					const result = z.object({ commands: z.array(z.string()).optional(), error: z.string().optional() }).parse(parsed);
-					if (item) {
-						clearTimeout(item.timer);
-						this.#commands.delete(id);
-						if (result.error || !result.commands) item.reject(new Error(result.error ?? "omp did not report its side commands."));
-						else item.resolve(result.commands);
-					}
 				} else if (route.startsWith("/editor/")) {
 					const id = route.slice("/editor/".length);
 					const item = this.#editors.get(id);
@@ -299,13 +287,6 @@ export class NativeBridge {
 		for (const item of this.#asyncWork.values()) { clearTimeout(item.timer); item.reject(new Error(message)); }
 		this.#asyncWork.clear();
 	}
-	sideCommands(): Promise<string[]> {
-		const id = randomUUID();
-		const { promise, resolve, reject } = Promise.withResolvers<string[]>();
-		const timer = setTimeout(() => { this.#commands.delete(id); reject(new Error("omp did not report its side commands in time.")); }, 10_000);
-		this.#commands.set(id, { delivered: false, resolve, reject, timer });
-		return promise;
-	}
 	/** One SDK request per process generation. Lack of progress never falls back to editor input. */
 	requestShutdown(): void {
 		this.#shutdownRequest ??= "pending";
@@ -322,7 +303,6 @@ export class NativeBridge {
 		if (this.#closed) return Promise.reject(new Error("omp's prompt observation is unavailable."));
 		if (!watch.id || !watch.sessionId || this.#prompts.has(watch.id) || this.#prompts.size >= 64 || watch.text.length > 1_048_576) return Promise.reject(new Error("omp could not arm the exact prompt observation."));
 		if (watch.images !== undefined && (!Number.isSafeInteger(watch.images) || watch.images < 1)) return Promise.reject(new Error("omp could not arm the exact prompt attachment observation."));
-		if (watch.classicEditor && (typeof watch.classicEditor.expected !== "string" || watch.classicEditor.expected.length > 1_048_576)) return Promise.reject(new Error("omp could not check its editor before sending. Try again when omp is ready."));
 		const { promise, resolve, reject } = Promise.withResolvers<NativePromptWatchResult>();
 		const timer = setTimeout(() => this.forgetPrompt(watch.id), 5000);
 		this.#prompts.set(watch.id, { watch: { ...watch }, sessionId: watch.sessionId, epoch: this.#jobsEpoch, delivered: false, armed: false, resolve, reject, timer });
@@ -355,8 +335,6 @@ export class NativeBridge {
 		this.#clearComposer("omp stopped before reporting its composer choices.");
 		for (const item of this.#pending.values()) { clearTimeout(item.timer); item.reject(new Error("omp stopped before answering the mode request")); }
 		this.#pending.clear();
-		for (const item of this.#commands.values()) { clearTimeout(item.timer); item.reject(new Error("omp stopped before reporting its side commands.")); }
-		this.#commands.clear();
 		for (const item of this.#editors.values()) { clearTimeout(item.timer); item.reject(new Error("omp stopped before answering the exact editor request.")); }
 		this.#editors.clear();
 		this.#server.closeAllConnections();

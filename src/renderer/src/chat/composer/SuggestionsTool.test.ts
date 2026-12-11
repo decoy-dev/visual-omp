@@ -29,8 +29,8 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 const mount = () => act(async () => root.render(createElement(TooltipProvider, null, createElement(SuggestionsTool, { session }))));
 const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
 
-it.each(["classic", "tsp"])("keeps omp's off default and saves both choices through its global settings (%s)", async transport => {
-	view = { ...view, host: { transport } } as SessionView;
+it("keeps omp's off default and saves both choices through its global settings", async () => {
+	view = { ...view, host: { transport: "tsp" } } as SessionView;
 	await mount();
 	expect(toggle().getAttribute("aria-pressed")).toBe("false");
 	await act(async () => toggle().click());

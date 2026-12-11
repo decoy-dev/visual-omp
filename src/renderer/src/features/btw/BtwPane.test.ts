@@ -462,9 +462,9 @@ describe("BTW presentation ownership", () => {
 		expect(container.textContent).toContain("Open omp screen");
 	});
 
-	it("does not read or claim BTW state for classic chats", async () => {
-		const view = { host: { transport: "classic" } };
-		const session = { tabId: "classic", getSnapshot: () => view, subscribe: () => () => {} } as unknown as SessionController;
+	it("does not read or claim BTW state for unhosted chats", async () => {
+		const view = { host: null };
+		const session = { tabId: "saved", getSnapshot: () => view, subscribe: () => () => {} } as unknown as SessionController;
 		const container = document.createElement("div"); document.body.append(container);
 		const root = createRoot(container); mounted.push({ root, container });
 		await act(async () => root.render(createElement(TooltipProvider, null, createElement(BtwPane, { session, projectPath: null }))));

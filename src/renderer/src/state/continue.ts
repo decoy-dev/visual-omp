@@ -14,9 +14,7 @@ export function continueEligible(view: SessionView): boolean {
 	const host = view.host;
 	if (view.mode !== "live" || !host || host.phase !== "live" || view.readOnly || view.strandedImages
 		|| view.guest?.phase !== "live" || view.guest.readOnly || view.guest.uiRequest || view.guest.pendingUiRequests?.length) return false;
-	if (host.transport === "tsp") {
-		if (!host.tspAvailability?.available || host.tspComposer?.blockedBy || host.tspComposer?.queued.length) return false;
-	} else if (!host.tui || host.tui.overlays !== 0) return false;
+	if (!host.tspAvailability?.available || host.tspComposer?.blockedBy || host.tspComposer?.queued.length) return false;
 	if (view.working) return true;
 	const entries = activeBranch(view.guest.entries, view.displayLeaf, savedParents(view.history));
 	for (let index = entries.length - 1; index >= 0; index--) {

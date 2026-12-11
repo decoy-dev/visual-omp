@@ -114,8 +114,6 @@ export default defineConfig(({ command }) => {
 			resolve: {
 				alias: {
 					"@shared": shared,
-					// The package's `module` field names lib/xterm.mjs, which it does not ship.
-					"@xterm/headless": "@xterm/headless/lib-headless/xterm-headless.mjs",
 				},
 			},
 			build: {

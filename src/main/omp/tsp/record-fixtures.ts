@@ -15,7 +15,7 @@ import { TspStream } from "./stream";
 import { encodeTspJson } from "./encode";
 import type { TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import { sanitizeFixtureBytes } from "./sanitize-fixture";
-import { parseOmpDialog, type OmpDialog } from "../../../renderer/src/features/session-tools/ompDialog";
+import type { OmpDialog } from "../../../renderer/src/features/session-tools/ompDialog";
 import { planReview, planChoice } from "../../../shared/tsp/plan-review";
 import { composerFacts as readComposerFacts } from "./composer";
 import { LoopbackRelay } from "../relay";
@@ -665,18 +665,6 @@ const scenarios: Scenario[] = [
   } },
 ];
 if (compareSemver(expectedVersion, "18.18.4") >= 0) scenarios.push(...formScenarios);
-// Each positive classic capture has an independently recorded native counterpart.
-for (const name of ["selector-descriptions", "selector-descriptions-moved", "selector-windowed", "selector-search", "selector-outline", "confirm", "confirm-detail", "confirm-detail-no", "input-below-panel", "input-empty", "editor-prompt", "editor-hook", "editor-hook-empty"]) {
-  const text = await readFile(resolve(`src/renderer/src/features/session-tools/fixtures/omp-dialogs/${name}.txt`), "utf8");
-  const parity = parseOmpDialog(text.split("\n"));
-  if (!parity) throw new Error(`Unrecognized classic parity capture: ${name}`);
-  if (parity.kind === "select" && parity.hidden) {
-    // The classic capture documents all 20 regions; only its painted window/filter is incomplete.
-    parity.options = Array.from({ length: 20 }, (_, i) => ({ label: `Region ${i + 1}`, description: null }));
-    parity.selected = 0;
-  }
-  scenarios.push({ name: `hook-parity-${name}`, command: `/vomp-fixture-parity ${JSON.stringify({ ...parity, outline: name === "selector-outline" })}`, hook: parity.kind === "select" ? parity.confirm ? "confirm" : "select" : parity.kind, end: "submit", parity });
-}
 for (const scenario of scenarios) {
   const { name, hook, end } = scenario;
   let command = scenario.command;

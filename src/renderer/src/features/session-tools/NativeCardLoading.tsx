@@ -20,7 +20,6 @@ function selectNativeCardScope(view: SessionView | null) {
 	return {
 		hostId: view?.host?.hostId ?? null,
 		generation: view?.host?.generation ?? null,
-		transport: view?.host?.transport,
 		live: view?.mode === "live" || view?.mode === "starting",
 	};
 }
@@ -28,12 +27,12 @@ function selectNativeCardScope(view: SessionView | null) {
 /** A stable slot owns the readable document before loading and throughout the card's first subscription. */
 export function NativeCardPresentation({ session, kind, children }: PropsWithChildren<ChatSlotProps & { kind: "plan" | "dialog" }>) {
 	const { t } = useTranslation("session");
-	const { hostId, generation, transport, live } = useSessionSelection(session, selectNativeCardScope, shallow);
-	const { snapshot } = useTsp(transport === "tsp" ? hostId : null);
+	const { hostId, generation, live } = useSessionSelection(session, selectNativeCardScope, shallow);
+	const { snapshot } = useTsp(hostId);
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
 	let target: PresentationTarget | null = null;
 	let content: LoadingContent | null = null;
-	if (live && transport === "tsp" && hostId !== null && generation !== null && snapshot) {
+	if (live && hostId !== null && generation !== null && snapshot) {
 		if (kind === "plan") {
 			const current = snapshot.hostId === hostId && snapshot.generation === generation && snapshot.negotiated && snapshot.lifecycle === "live";
 			const review = current ? planReview(snapshot.surfaces.filter(surface => surface.documentGeneration === generation)) : null;
@@ -67,7 +66,7 @@ export function NativeCardLoading() {
 
 /**
  * If the interactive card does not load, the document stays readable and a compact notice offers Try again. Without
- * a document to show (a classic chat), only the notice shows.
+ * a document to show, only the notice shows.
  */
 export function NativeCardFailed({ retry }: LoadFailureProps) {
 	const content = useContext(Content);

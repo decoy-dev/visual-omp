@@ -504,11 +504,10 @@ export function ModelButton({ session }: ChatSlotProps) {
 
 /** Keep the chosen selector separate from the effort omp displays or records for Auto. */
 export function useThinking(session: SessionController): ThinkingState {
-	const status = useOmpScreen(session).status;
 	const view = useVisualSelection(session.subscribe, session.getSnapshot, selectThinking, shallow);
-	const tsp = useTsp(view.transport === "tsp" ? view.hostId : null).snapshot;
+	const tsp = useTsp(view.hostId).snapshot;
 	const entries = useBranchEntries(view.entries, view.leaf, view.history);
-	const sampled = view.transport === "tsp" ? semanticThinkingEffort(tsp) : status?.thinking ?? null;
+	const sampled = semanticThinkingEffort(tsp);
 	const event = view.event;
 	const current = observeSessionThinking(session, view.hostId ? { hostId: view.hostId, generation: view.generation } : null, sampled, event);
 	// A remounted reader can briefly lack its display source. Retain this session's last

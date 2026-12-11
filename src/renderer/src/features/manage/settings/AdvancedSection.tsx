@@ -85,13 +85,6 @@ export function AdvancedSection({ projectPath, scope, setScope, props }: Setting
 				<SettingsSection title={t("advanced.app.title")} description={t("advanced.app.description")}>
 					<Switch
 						className="py-3"
-						label={t("advanced.app.classic.label")}
-						description={t("advanced.app.classic.description")}
-						checked={prefs.classicPresentation}
-						onCheckedChange={classicPresentation => void setPrefs({ classicPresentation })}
-					/>
-					<Switch
-						className="py-3"
 						label={t("advanced.app.crashReports.label")}
 						description={t("advanced.app.crashReports.description")}
 						checked={prefs.sendCrashReports}

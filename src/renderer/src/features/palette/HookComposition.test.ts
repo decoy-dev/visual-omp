@@ -35,8 +35,7 @@ vi.mock("../../chat/ChatView", () => ({
 vi.mock("../../registry/lazy", async () => {
 	// Only the chunk boundary is replaced, using the production semantic renderer.
 	const { OmpScreenSheet } = await vi.importActual<typeof OmpScreenModule>("../tsp/OmpScreenSheet");
-	let count = 0;
-	return { lazyView: () => ++count === 1 ? () => null : OmpScreenSheet };
+	return { lazyView: () => OmpScreenSheet };
 });
 vi.mock("motion/react", () => {
 	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, variants, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);

@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document describes current behavior. App-hosted chats use omp's Tern Surface Protocol (TSP) by default on macOS, Linux and Windows. Settings > Advanced offers "Classic omp terminal" for new chats; the switch is off by default. Classic adapters remain while that setting exists. The migration and dated platform evidence are tracked in [TSP-MIGRATION.md](TSP-MIGRATION.md).
+This document describes current behavior. App-hosted chats use omp's Tern Surface Protocol (TSP) on macOS, Linux and Windows. Classic terminal-mirror adapters, `@xterm/headless`, `TuiDebugClient`, `classicPresentation`, and `VOMP_TSP` overrides have been retired. Historical migration notes and dated platform evidence remain in [TSP-MIGRATION.md](TSP-MIGRATION.md).
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,6 @@ flowchart LR
     UI[Chat / panes / screens]
     GC[Collab guest client<br/>(AES-GCM, vendored from collab-web)]
     TS[Semantic omp screen / native controls]
-    XT[xterm.js terminal sheet<br/>classic hosts]
   end
   subgraph Main [Electron main (Node)]
     SH[SessionHost]
@@ -192,26 +191,13 @@ Each SessionHost:
 
 1. Allocates a loopback WebSocket relay on a free port (listening on `127.0.0.1` and `::1` only).
 2. Writes a per-session config overlay (`collab.autoStart: control`,
-   `collab.relayUrl: ws://localhost:<port>`, `collab.displayName`, plus a fixed status line style:
-   `symbolPreset: unicode` and `statusLine` preset `full` for TSP or `default` for classic, separator
-   `powerline`, thinking level as a word) into a private temporary directory and spawns
+   `collab.relayUrl: ws://localhost:<port>`, `collab.displayName`, plus
+   `symbolPreset: unicode` and `statusLine` preset `full` with `powerline` separator and full thinking words) into a private temporary directory and spawns
    `omp --config <overlay> --extension <private bridge> [--resume <file>]` in a node-pty with the project as cwd. Crash recovery uses `--restore <file>` instead.
-   Main selects TSP at host launch on macOS, Linux and Windows unless the app preference
-   `classicPresentation` is on through Settings > Advanced > Classic omp terminal.
-   `VOMP_TSP=1` forces TSP and `VOMP_TSP=0` forces classic as developer overrides on every platform.
-   A running host keeps its choice until omp restarts in it. Classic session tools read the model and thinking segment
-   from the painted screen, so the overlay still pins the status line for both presentations.
-   TSP uses omp's own full preset to request optional cache diagnostics without sending unsupported
-   segment ids to older engines. omp 18.15 and 18.16 omit the cache fact. The preset's other facts
-   do not become native status items or replace the app's collab and semantic composer readers.
-   Classic hosts also pin `composer.shape: box`; TSP hosts keep the user's composer shape.
-   The reader accepts both the boxed composer and omp's default band composer, including narrow bands
-   that omit the model segment while leaving the editor usable. A theme's symbol overrides still apply
-   after the preset. The user's own `config.yml` is never modified for this. Classic readiness reads a
-   fresh non-hidden overlay count from the debug tree and refuses input when that state is unavailable.
-   A missing status line without an open overlay reports a read failure. Main logs only a candidate
-   status border with composer structure, once per host and at most 2,048 characters. It logs null
-   when no composer-context candidate is available, without copying dialog titles or transcript boxes.
+   All app-hosted chats launch in TSP mode (`TERM_PROGRAM=tern`, raw byte stream `encoding: null`, and bundled ConPTY `useConptyDll: true` on Windows).
+   TSP uses omp's own full status-line preset to request optional cache diagnostics without sending unsupported
+   segment ids to older engines, and keeps the user's composer shape untouched.
+   The user's own `config.yml` is never modified for this.
    Of the feature pins reviewed for 0.7, table charting and startup worktree creation remain overridden for hosted chats. `tui.autoGraph: "always"` charts tables with
    omp's local rules, which the app draws natively, and avoids the model judge calls of `auto` and
    `smart`, whose chart plans collab does not carry. `worktree.onStart: "off"` stays until omp exposes
@@ -544,32 +530,23 @@ Worktree shutdown: the host lets omp apply its own keep, remove and ask policy. 
 
 Startup readiness remains an omp API gap. A live collab snapshot can precede the editor's submit gate and the outer startup worktree choice. Classic debug values and screen text do not expose that outer readiness flag. Preflight protects a worktree question already painted or being answered; it cannot establish that a later startup question will not appear. The app does not automatically resend an unacknowledged submission. See the parity findings for the source trace.
 
-TSP is the default presentation for app-hosted chats on macOS, Linux and Windows. Main reads
-the app preference `classicPresentation` at host launch; it defaults to `false`. Settings > Advanced >
-Classic omp terminal turns it on for chats started or restarted afterwards. Developer overrides
-`VOMP_TSP=1` and `VOMP_TSP=0` force TSP and classic respectively on every platform, taking
-precedence over the preference. Running hosts keep their presentation.
-Windows TSP hosts alone set node-pty's `useConptyDll: true`, using the app's bundled
-`OpenConsole.exe` and `conpty.dll`; classic hosts use the system ConPTY. Phase 6 manual criteria
-5 and 6 passed on the owner's Windows ARM VM with x64 emulation on 2026-11-04, with the
-cross-build, synthetic input and unexercised SmartScreen differences recorded and accepted in
-[TSP-MIGRATION.md](TSP-MIGRATION.md). Classic hosts and painted-screen adapters remain while
-the setting exists. File-based terminal-follow is unchanged; any later classic removal is the owner's decision.
+TSP is the sole presentation for app-hosted chats on macOS, Linux and Windows.
+Windows hosts set node-pty's `useConptyDll: true`, using the app's bundled
+`OpenConsole.exe` and `conpty.dll`. File-based terminal-follow is unchanged.
 
-Both presentations run the same omp session, private extension and collab relay in a hidden PTY.
-A TSP launch sets `TERM_PROGRAM=tern`, removes `PI_TUI_NATIVE`, and reads raw PTY bytes. Its
-incremental splitter removes only TSP APC messages before the existing non-TSP byte paths.
-Chunk bodies are joined as bytes before UTF-8 decoding. If a chat does not work with the omp
-screen, turn on Classic omp terminal in Settings > Advanced, then start a chat or restart omp in it.
+Each host runs the omp session, private extension and collab relay in a hidden PTY with
+`TERM_PROGRAM=tern`, without `PI_TUI_NATIVE` or `OMP_TUI_DEBUG`, and reads raw PTY bytes. Its
+incremental splitter removes TSP APC messages before the non-TSP byte path, where the
+lightweight `TerminalScanner` (`src/main/omp/tsp/terminal-scanner.ts`) decodes OSC 7501 root
+status records and replies to DA1 (`CSI c`) and DSR cursor-position (`CSI 6 n`) probes without
+`@xterm/headless`. Chunk bodies are joined as bytes before UTF-8 decoding.
 
-Before its first surface opens, a TSP host captures recognized startup failures directly from the
+Before its first surface opens, the host captures recognized startup failures directly from the
 non-TSP byte path. Incremental UTF-8 decoding preserves split characters; escape parsing discards
 CSI controls and OSC, DCS and APC payloads without retaining them. Failure text is bounded to
 eight lines and 1,200 characters. The first surface, collab connection or application input ends
-capture. TSP startup diagnostics and warnings never inspect painted rows: post-surface warnings
-use the notice projection below. Classic screen diagnostics and raw TSP failures share the same
-recognition and exact requested-resume-file comparison, including omp 18.15.0's quoted missing
-session message. That classification preserves Start a fresh chat in the same folder; other
+capture. Post-surface warnings use the semantic notice projection below. Exact
+requested-resume-file comparison preserves Start a fresh chat in the same folder; other
 startup failures retain Start omp again. The credential-free `startup-missing-resume` recording
 contains only pre-TUI error bytes, with an empty TSP journal and no emitted input.
 

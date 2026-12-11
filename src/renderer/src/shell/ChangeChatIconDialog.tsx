@@ -45,7 +45,7 @@ export function ChangeChatIconDialog({ title, live, session, close }: { title: s
 		setError(null);
 		try {
 			if (live) {
-				const result = await runCommand(live, `/rename ${composed}`, { timeoutMs: 10000, until: (_screen, output) => output.length > 0 });
+				const result = await runCommand(live, `/rename ${composed}`, { timeoutMs: 10000 });
 				const outcome = commandOutcomeSpec("/rename")!;
 				const failure = result.output.find(line => outcome.errors?.some(pattern => pattern.test(line)));
 				if (failure || result.status === "error" || result.status === "cancelled") throw new Error(failure ?? (result.output.join("\n") || t("changeIcon.unconfirmed")));

@@ -125,23 +125,6 @@ describe("hosted native mode bridge", () => {
 		await fetch(bridge.url + "/result/" + requests[0]!.id, { method: "POST", body: JSON.stringify({ ok: false, code: "disabled", message: "Mode control disabled by the user", state: modes }) });
 		await expect(pending).resolves.toMatchObject({ ok: false, code: "disabled" });
 	});
-	it("delivers effective side-command queries separately from mode changes", async () => {
-		dir = await mkdtemp(join(tmpdir(), "composer-bridge-")); bridge = await createNativeBridge("test", dir);
-		const pending = bridge.sideCommands();
-		const requests = await (await fetch(bridge.url + "/requests")).json() as { id: string; kind: string }[];
-		expect(requests[0]?.kind).toBe("sideCommands");
-		expect(await (await fetch(bridge.url + "/requests")).json()).toEqual([]);
-		await fetch(bridge.url + "/commands/" + requests[0]!.id, { method: "POST", body: JSON.stringify({ commands: ["nested", "folder:nested"] }) });
-		await expect(pending).resolves.toEqual(["nested", "folder:nested"]);
-	});
-	it("rejects a failed effective discovery instead of guessing from file metadata", async () => {
-		dir = await mkdtemp(join(tmpdir(), "composer-bridge-")); bridge = await createNativeBridge("test", dir);
-		const pending = bridge.sideCommands();
-		const rejected = expect(pending).rejects.toThrow("Discovery failed");
-		const requests = await (await fetch(bridge.url + "/requests")).json() as { id: string }[];
-		await fetch(bridge.url + "/commands/" + requests[0]!.id, { method: "POST", body: JSON.stringify({ error: "Discovery failed" }) });
-		await rejected;
-	});
 
 	it("reassembles multi-byte UTF-8 split mid-codepoint across TCP chunks on /snapshot and /editor/", async () => {
 		dir = await mkdtemp(join(tmpdir(), "utf8-bridge-")); bridge = await createNativeBridge("utf8-test", dir);
@@ -356,20 +339,6 @@ describe("native prompt observation bridge", () => {
 		await response.json();
 		await fetch(bridge.url + "/prompt/unavailable", { method: "POST", body: JSON.stringify({ state: "error", epoch, sessionId: "session" }) });
 		await rejected;
-		expect(observed).not.toHaveBeenCalled();
-	});
-
-	it("keeps a classic prompt unsent when its atomic editor guard reports private draft text", async () => {
-		dir = await mkdtemp(join(tmpdir(), "prompt-classic-editor-")); bridge = await createNativeBridge("prompt-test", dir);
-		const observed = vi.fn(); bridge.onPromptInput = observed;
-		const pending = bridge.watchPrompt({ id: "classic", sessionId: "session", text: "New message", classicEditor: { expected: "" } });
-		const rejected = expect(pending).rejects.toThrow("omp has unsent text in its editor.");
-		const response = await fetch(bridge.url + "/requests");
-		const epoch = response.headers.get("X-Vomp-Jobs-Epoch");
-		expect(await response.json()).toEqual([{ id: "classic", kind: "watchPrompt", prompt: { id: "classic", sessionId: "session", text: "New message", classicEditor: { expected: "" } }, epoch }]);
-		await fetch(bridge.url + "/prompt/classic", { method: "POST", body: JSON.stringify({ state: "error", epoch, sessionId: "session", error: "omp has unsent text in its editor." }) });
-		await rejected;
-		expect((await fetch(bridge.url + "/prompt/classic", { method: "POST", body: JSON.stringify({ state: "input", epoch, sessionId: "session" }) })).status).toBe(409);
 		expect(observed).not.toHaveBeenCalled();
 	});
 

@@ -14,7 +14,7 @@ beforeEach(() => {
 	vi.stubGlobal("window", { vomp: { invoke: fake.invoke } });
 	fake.invoke.mockResolvedValue({ path: "/project/omp-session-chat.html", command: "/export /project/omp-session-chat.html" });
 	fake.run.mockImplementation(async (_session: SessionController, _line: string, options: CommandOptions) => {
-		const result: CommandResult = { output: ["Session exported to: C:\\project\\chat.html"], screen: [] };
+		const result: CommandResult = { output: ["Session exported to: C:\\project\\chat.html"] };
 		options.present?.(result);
 		return result;
 	});
@@ -46,7 +46,7 @@ it("explains a live export saved in Downloads and keeps its Show action", async 
 	const path = "C:\\Downloads\\omp-session-chat.html";
 	fake.invoke.mockResolvedValue({ path, command: `/export --themes ${path}`, fallback: "downloads" });
 	fake.run.mockImplementation(async (_session, _line, options: CommandOptions) => {
-		const result = { output: [`Session exported to: ${path}`], screen: [], status: "success" as const };
+		const result = { output: [`Session exported to: ${path}`], status: "success" as const };
 		options.present?.(result);
 		return result;
 	});
@@ -59,7 +59,7 @@ it("explains a live export saved in Downloads and keeps its Show action", async 
 });
 
 it.each(["error", "cancelled", undefined] as const)("reports failed export feedback through the existing output handler: %s", async status => {
-	const result = { output: ["Failed to export session: EACCES"], screen: [], status };
+	const result = { output: ["Failed to export session: EACCES"], status };
 	fake.run.mockImplementation(async (_session, _line, options: CommandOptions) => { options.present?.(result); return result; });
 	await exportChat(session);
 	expect(fake.output).toHaveBeenCalledWith(result.output, undefined, status);

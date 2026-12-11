@@ -74,6 +74,17 @@ export const NativeSnapshotSchema = z.object({
 export type NativeSnapshot = z.infer<typeof NativeSnapshotSchema>;
 export interface TerminalColors { background?: string; foreground?: string; ansi?: string[]; }
 
+/** Derive ANSI fallback colors from the hosted native snapshot's theme without an extra IPC channel. */
+export function readTerminalTheme(snapshot: NativeSnapshot): TerminalColors | null {
+	const active = snapshot.theme;
+	if (!active) return null;
+	return {
+		background: active.terminal?.background || active.background,
+		foreground: active.terminal?.foreground || active.foreground,
+		ansi: active.terminal?.ansi,
+	};
+}
+
 declare module "../ipc" {
 	interface IpcInvokeMap {
 		"native:snapshot": { args: [hostId: string]; result: NativeSnapshot };
@@ -81,7 +92,6 @@ declare module "../ipc" {
 		/** Fresh SDK sample, requested after a collab background wait begins. Null means unavailable. */
 		"native:asyncWork": { args: [hostId: string, generation: number]; result: boolean | null };
 		"native:setMode": { args: [hostId: string, request: ModeRequest]; result: ModeResult };
-		"native:terminalTheme": { args: [hostId: string]; result: TerminalColors | null };
 	}
 	interface IpcEventMap { "native:changed": { hostId: string; snapshot: NativeSnapshot }; }
 }

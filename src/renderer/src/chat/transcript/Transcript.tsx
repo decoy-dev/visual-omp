@@ -1029,7 +1029,7 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	);
 	const guest = liveGuest(view);
 	const entries = useDisplayedEntries(view);
-	const tspHost = view.host?.transport === "tsp" ? view.host : null;
+	const tspHost = view.host;
 	const tspHostId = tspHost?.hostId ?? null;
 	const tspGeneration = tspHost?.generation;
 	const selectUserRuns = useCallback(

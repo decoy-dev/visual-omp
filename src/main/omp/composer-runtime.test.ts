@@ -107,42 +107,6 @@ describe.skipIf(!runtime.binary || !runtime.agentDir)("isolated omp 18.14 compos
 		for (const marker of [mcpMarker, extensionMarker, preloadMarker]) expect(existsSync(marker), marker).toBe(false);
 	}, 120_000);
 
-	it("uses effective user/project discovery, nested aliases, toggles and precedence from the compiled SDK", async () => {
-		const files = await fixture();
-		await save(join(files.home, ".claude/commands/user-side.md"), "---\nside: true\n---\nUser question\n");
-		await save(join(files.project, ".claude/commands/folder/deep.md"), "---\nside: true\n---\nNested question\n");
-		await save(join(files.project, ".claude/commands/folder/collision.md"), "---\nside: true\n---\nNested question\n");
-		await save(join(files.project, ".claude/commands/collision.md"), "Root command\n");
-		await save(join(files.project, ".claude/commands/shadowed.md"), "---\nside: true\n---\nShadowed file\n");
-		await save(join(files.project, ".claude/commands/shared.md"), "---\nside: true\n---\nClaude file\n");
-		await saveAgent(join(files.agent, "commands/shared.md"), "---\nside: true\n---\nUser native file\n");
-		await save(join(files.project, ".omp/commands/shared.md"), "Project native command\n");
-		const shadowExtension = join(files.root, "registered-command.mjs");
-		await save(shadowExtension, "export default function(pi){pi.registerCommand('shadowed',{description:'Registered extension command',handler:async()=>{}})}\n");
-		const cases = [
-			{ user: true, project: true, disabled: [] as string[], present: ["user-side", "deep", "folder:deep", "folder:collision"], absent: ["collision", "shared", "shadowed"] },
-			{ user: false, project: true, disabled: [] as string[], present: ["deep", "folder:deep"], absent: ["user-side", "collision", "shared", "shadowed"] },
-			{ user: true, project: false, disabled: [] as string[], present: ["user-side"], absent: ["deep", "folder:deep", "folder:collision", "shared", "shadowed"] },
-			{ user: true, project: true, disabled: ["claude"], present: [], absent: ["user-side", "deep", "folder:deep", "folder:collision", "shared", "shadowed"] },
-		];
-		for (const [index, test] of cases.entries()) {
-			const config = join(files.root, `commands-${index}.yml`);
-			await save(config, JSON.stringify({ commands: { enableClaudeUser: test.user, enableClaudeProject: test.project }, disabledProviders: test.disabled }));
-			const privateDir = join(files.root, `bridge-${index}`); await mkdir(privateDir);
-			const bridge = await createNativeBridge(`composer-${index}`, privateDir); bridges.push(bridge);
-			const child = spawn(runtime.binary!, ["--mode", "rpc", "--model", "anthropic/claude-sonnet-4-6", "--no-session", "--no-extensions", "--no-context-files", "--no-rules", "--no-skills", "--no-lsp", "--no-title", "--config", config, "-e", bridge.extensionPath, "-e", shadowExtension], { cwd: files.project, env: { ...draftEnvironment(runtime.env), VOMP_NATIVE_BRIDGE: bridge.url }, stdio: "pipe" });
-			children.push(child); child.stdout.resume();
-			let diagnostic = ""; child.stderr.on("data", data => { diagnostic += String(data); });
-			const exited = Promise.withResolvers<never>();
-			child.once("exit", code => exited.reject(new Error(`Discovery fixture exited (${code}): ${diagnostic}`)));
-			const names = await Promise.race([bridge.sideCommands(), exited.promise]);
-			for (const name of test.present) expect(names, `case ${index}`).toContain(name);
-			for (const name of test.absent) expect(names, `case ${index}`).not.toContain(name);
-			await stop(child);
-			// The bridge's own source remains the tested generated extension, not a replacement harness.
-			expect(await readFile(bridge.extensionPath, "utf8")).toContain("discoverSlashCommands");
-		}
-	}, 120_000);
 	it("reads and clears a real wrapped TUI draft over 120 code units through the exact SDK API", async () => {
 		const files = await fixture();
 		const full = `Please inspect https://example.test/${"long_identifier_".repeat(15)}?a=one|two&b=日本語🧭 and preserve literal | pipes.`;
@@ -159,7 +123,7 @@ describe.skipIf(!runtime.binary || !runtime.agentDir)("isolated omp 18.14 compos
 		child.onData(data => { diagnostic = (diagnostic + data).slice(-8000); });
 		const failed = Promise.withResolvers<never>(), ended = Promise.withResolvers<void>();
 		child.onExit(event => { ended.resolve(); failed.reject(new Error(`Wrapped fixture exited (${event.exitCode}): ${diagnostic}`)); });
-		await Promise.race([bridge.sideCommands(), failed.promise]).catch(error => { throw new Error(`${String(error)}\n${diagnostic}`); });
+		await Promise.race([vi.waitFor(() => expect(bridge.snapshot.location?.sessionId).toBeTruthy(), { timeout: 30_000 }), failed.promise]).catch(error => { throw new Error(`${String(error)}\n${diagnostic}`); });
 		const sessionId = bridge.snapshot.location!.sessionId;
 		const exact = await bridge.editorDraft({ operation: "peek", sessionId });
 		expect(exact.text).toBe(full);

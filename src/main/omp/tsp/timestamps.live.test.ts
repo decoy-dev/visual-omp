@@ -66,7 +66,6 @@ describe.skipIf(!process.env.OMP_BIN || process.env.VOMP_TIMESTAMPS_LIVE !== "1"
 			expect(responses[2]!.timestamp - responses[0]!.timestamp).toBeGreaterThan(85_000);
 			expect(ended - responses[3]!.timestamp).toBeLessThan(5_000);
 			expect(current.state.transport).toBe("tsp");
-			expect(current.screenReadAttempts()).toEqual([]);
 			if (evidence) {
 				await writeFile(join(evidence, "observations.json"), JSON.stringify({ root, started, ended, observations }));
 				await writeFile(join(evidence, "session.jsonl"), await readFile(current.state.sessionFile!, "utf8"));

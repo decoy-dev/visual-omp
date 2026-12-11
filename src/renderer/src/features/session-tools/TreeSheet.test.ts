@@ -10,8 +10,8 @@ import { parseSessionTree } from "./tree";
 import { TreeSheet } from "./TreeSheet";
 import { presentationClaims } from "../../state/tsp/presentation-claims";
 
-const fake = vi.hoisted(() => ({ transport: "classic" as "classic" | "tsp", hostId: "host", generation: 1, snapshot: null as TspHostSnapshot | null, toast: vi.fn(), open: vi.fn(), command: vi.fn(), answer: vi.fn(), navigate: vi.fn(), load: vi.fn() }));
-const controller = { tabId: "tab", command: fake.command, answer: fake.answer, getSnapshot: () => ({ mode: "live", host: { hostId: fake.hostId, generation: fake.generation, transport: fake.transport } }) };
+const fake = vi.hoisted(() => ({ hostId: "host", generation: 1, snapshot: null as TspHostSnapshot | null, toast: vi.fn(), open: vi.fn(), command: vi.fn(), answer: vi.fn(), navigate: vi.fn(), load: vi.fn() }));
+const controller = { tabId: "tab", command: fake.command, answer: fake.answer, getSnapshot: () => ({ mode: "live", host: { hostId: fake.hostId, generation: fake.generation, transport: "tsp" } }) };
 vi.mock("../../state/app", () => ({ controllerFor: () => controller, useApp: { getState: () => ({ openTerminal: fake.open }) } }));
 vi.mock("../../shell/hooks", () => ({ useSessionView: () => controller.getSnapshot() }));
 vi.mock("../../state/tsp/useTsp", () => ({ useTsp: () => ({ snapshot: fake.snapshot }) }));
@@ -38,7 +38,6 @@ function treeSnapshot(): TspHostSnapshot {
 }
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-	fake.transport = "classic";
 	fake.hostId = "host"; fake.generation = 1; fake.snapshot = null;
 	fake.toast.mockReset(); fake.open.mockReset(); fake.command.mockReset(); fake.answer.mockReset(); fake.navigate.mockReset().mockRejectedValue(new Error("Navigation unavailable"));
 	useComposerDrafts.setState({ drafts: { tab: "Existing app draft" }, previews: {}, editorRestores: {}, setDraft: originalSetDraft });
@@ -48,7 +47,6 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); vi.restoreAllMocks(); });
 
 it.each(["user", "assistant"] as const)("navigates to the selected TSP %s entry without assigning the app draft", async role => {
-	fake.transport = "tsp";
 	fake.snapshot = treeSnapshot();
 	const exactDraft = "  Selected user prompt café | https://example.com/long/path\n\n  Keep these spaces.  \n";
 	fake.load.mockResolvedValue(parseSessionTree([
@@ -87,11 +85,9 @@ it.each(["user", "assistant"] as const)("navigates to the selected TSP %s entry 
 });
 
 it.each([
-	{ transport: "classic", existing: "selector" },
-	{ transport: "tsp", existing: "selector" },
-	{ transport: "tsp", existing: "summary question" },
-] as const)("keeps the sheet open and preserves the existing $existing after failed $transport navigation", async ({ transport, existing }) => {
-	fake.transport = transport;
+	{ existing: "selector" },
+	{ existing: "summary question" },
+] as const)("keeps the sheet open and preserves the existing $existing after failed TSP navigation", async ({ existing }) => {
 	fake.snapshot = treeSnapshot();
 	if (existing === "summary question") fake.snapshot.surfaces[0]!.document = { id: "summary", k: "picker", p: {
 		title: "Summarize branch?", layout: "rows", noun: "options", items: [{ id: "0", label: "No summary" }, { id: "1", label: "Summarize" }],
@@ -110,17 +106,16 @@ it.each([
 	expect(useComposerDrafts.getState().drafts.tab).toBe("Existing app draft");
 	expect(fake.toast).toHaveBeenCalledOnce();
 	const action = fake.toast.mock.calls[0][0].action as { label: string; onClick(): void };
-	expect(action.label).toBe(transport === "tsp" ? "Open omp screen" : "Open tree in terminal");
+	expect(action.label).toBe("Open omp screen");
 	action.onClick();
-	if (transport === "tsp") expect(fake.command).not.toHaveBeenCalled();
-	else expect(fake.command).toHaveBeenCalledExactlyOnceWith("/tree");
+	expect(fake.command).not.toHaveBeenCalled();
 	expect(fake.answer).not.toHaveBeenCalled();
 	expect(fake.open).toHaveBeenCalledExactlyOnceWith("tab");
 	expect(presentationClaims.getSnapshot()).toEqual([]);
 });
 
 it.each(["close", "unmount", "host", "generation", "epoch"] as const)("releases the pending tree selector claim on %s", async change => {
-	fake.transport = "tsp"; fake.snapshot = treeSnapshot();
+	fake.snapshot = treeSnapshot();
 	const navigation = Promise.withResolvers<{ draft: string | null }>();
 	fake.navigate.mockReturnValue(navigation.promise);
 	const close = vi.fn();

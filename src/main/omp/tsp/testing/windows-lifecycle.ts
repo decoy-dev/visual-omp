@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import hostLabels from "../../../../shared/i18n/en/host.json";
 import { hookQuestions } from "../../../../shared/tsp/hook-questions";
 import { SessionHost } from "../../host";
 import { lifecyclePlatform, nativeTheme } from "./windows-lifecycle-platform";
@@ -77,14 +76,12 @@ async function stopWithDeadline(host: SessionHost): Promise<void> {
 if (process.platform !== "win32") throw new Error("The SessionHost lifecycle recorder requires Windows");
 const destination = process.env.VOMP_TSP_LIFECYCLE_REPORT;
 const extension = process.env.VOMP_TSP_LIFECYCLE_EXTENSION;
-const variant = process.env.VOMP_TSP;
-if (variant !== "0" && variant !== "1") throw new Error("VOMP_TSP must select classic (0) or TSP (1)");
-const transport = variant === "1" ? "tsp" : "classic";
+const transport = "tsp";
 if (!destination || !extension || !process.env.OMP_BIN) throw new Error("Lifecycle report, extension and OMP_BIN are required");
 await mkdir(dirname(resolve(destination)), { recursive: true });
 const report = {
-	status: "running", transport, variant, pid: process.pid, node: process.versions,
-	boundary: "Production SessionHost, node-pty, native bridge, relay, debug client and CLI; headless Electron UI/IPC/preferences and isolated launch environment",
+	status: "running", transport, pid: process.pid, node: process.versions,
+	boundary: "Production SessionHost, node-pty, native bridge, relay and CLI; headless Electron UI/IPC/preferences and isolated launch environment",
 	baseline: undefined as ResourceSample | undefined,
 	cycles: [] as Cycle[],
 	final: undefined as ResourceSample | undefined,
@@ -117,7 +114,6 @@ try {
 	// Production path readers use os.homedir(); keep this isolated recorder's own home aligned.
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
-	process.env.VOMP_TSP = variant;
 	report.baseline = await sample(knownPids);
 	persist();
 	for (let index = 1; index <= 3; index++) for (const mode of ["natural", "force"] as const) {
@@ -130,12 +126,10 @@ try {
 		try {
 			await host.start();
 			await until(
-				() => host.state.phase === "exited" || (host.state.phase === "live" && (transport === "tsp"
-					? !!host.tspSnapshot()?.availability.available
-					: !!host.state.tui?.focused && host.state.tui.overlays === 0)),
+				() => host.state.phase === "exited" || (host.state.phase === "live" && !!host.tspSnapshot()?.availability.available),
 				() => {
 					const s = host.state;
-					return `Host did not reach a live ${transport} editor within 45s (phase=${s.phase}, tui=${JSON.stringify(s.tui)}, error=${s.error ?? "none"}, exitReason=${s.exitReason ?? "none"}, exitCode=${s.exitCode ?? "null"})`;
+					return `Host did not reach a live ${transport} editor within 45s (phase=${s.phase}, error=${s.error ?? "none"}, exitReason=${s.exitReason ?? "none"}, exitCode=${s.exitCode ?? "null"})`;
 				},
 				45_000,
 			);
@@ -144,41 +138,13 @@ try {
 			if (cycle.pid) knownPids.push(cycle.pid);
 			cycle.live = await sample(knownPids);
 			persist();
-			const releaseInput = Promise.withResolvers<void>();
-			let heldInput: Promise<void> | undefined;
-			try {
-				if (mode === "force") {
-					if (transport === "tsp") {
-						await host.submit("/vomp-fixture-select");
-						await until(() => hookQuestions(host.tspSnapshot()?.surfaces ?? [], host.state.generation).length > 0, "Force-stop fixture did not open its hook");
-					} else {
-						// Classic stop dismisses overlays. Hold a public input transaction instead,
-						// so production input draining offers its confirmed force-stop decision.
-						let entered = false;
-						heldInput = host.withEditorInput(async () => {
-							entered = true;
-							await releaseInput.promise;
-						});
-						void heldInput.catch(() => undefined);
-						await Promise.race([until(() => entered, "Classic input transaction did not start"), heldInput]);
-						if (!entered) throw new Error("Classic input transaction finished without holding input");
-					}
-				}
-				const before = lifecyclePlatform.confirmations.length;
-				await stopWithDeadline(host);
-				cycle.confirmations = lifecyclePlatform.confirmations.length - before;
-			} finally {
-				// The transaction stays held until the production stop has finished.
-				releaseInput.resolve();
-				try { await heldInput; }
-				catch (error) {
-					// Production verifies the transaction again after its callback returns.
-					// Successful confirmed shutdown has already closed application input.
-					const stoppedState = host.state;
-					if (!(transport === "classic" && mode === "force" && cycle.confirmations === 1
-						&& stoppedState.phase === "exited" && error instanceof Error && error.message === hostLabels.closingInput)) throw error;
-				}
+			if (mode === "force") {
+				await host.submit("/vomp-fixture-select");
+				await until(() => hookQuestions(host.tspSnapshot()?.surfaces ?? [], host.state.generation).length > 0, "Force-stop fixture did not open its hook");
 			}
+			const before = lifecyclePlatform.confirmations.length;
+			await stopWithDeadline(host);
+			cycle.confirmations = lifecyclePlatform.confirmations.length - before;
 			await until(() => host.state.phase === "exited", "Stopped host did not publish exit");
 			cycle.confirmations ??= 0;
 			cycle.exitCode = host.state.exitCode;

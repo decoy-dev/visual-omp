@@ -63,11 +63,10 @@ export const PlanPane = memo(function PlanPane({ session }: PaneProps) {
 		(view: SessionView | null) => ({
 			sessionFile: view ? (session?.sessionFile ?? null) : null,
 			readOnly: view?.readOnly ?? false,
-			tsp: view?.host?.transport === "tsp",
 		}),
 		[session],
 	);
-	const { sessionFile, readOnly, tsp } = useSessionSelection(session, selectPlanPane, shallow);
+	const { sessionFile, readOnly } = useSessionSelection(session, selectPlanPane, shallow);
 	const visible = usePaneVisible("plan");
 	const { plan, loaded } = usePlanFile(sessionFile, visible);
 	const pending = usePlanReviewPending(session);
@@ -121,8 +120,7 @@ export const PlanPane = memo(function PlanPane({ session }: PaneProps) {
 					<Button size="sm" variant="ghost" icon={<TreeView />} onClick={() => useApp.getState().openTerminal(session.tabId)} title={t("plan.optionsHint")}>
 						{t("plan.options")}
 					</Button>
-					<Button size="sm" variant="primary" icon={<Play />} disabled={tsp && (approving || semantic.disabled || semantic.review?.committed || !semantic.review?.options.some(option => option.action === "execute" && !option.disabled))} onClick={() => {
-						if (!tsp) { void session.keys("enter"); return; }
+					<Button size="sm" variant="primary" icon={<Play />} disabled={approving || semantic.disabled || semantic.review?.committed || !semantic.review?.options.some(option => option.action === "execute" && !option.disabled)} onClick={() => {
 						if (!semantic.review) return;
 						setApproving(true);
 						void semantic.choose(semantic.review, "execute").catch(error => toast({ tone: "err", message: t("plan.failed"), description: error instanceof Error ? error.message : String(error) })).finally(() => setApproving(false));

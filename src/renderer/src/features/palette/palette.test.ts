@@ -1,28 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screenName } from "./overlays";
 import { rank, rankFiles } from "./search";
-
-describe("screenName", () => {
-	it("names a screen from the title inset in its top rule", () => {
-		expect(screenName(["╭─ Settings ─────────────────╮", "│ Appearance  Model  Tools │"])).toBe("settings");
-		expect(screenName(["┏━ Resume Session (all projects) ━━━┓"])).toBe("resume");
-		expect(screenName(["╭─ Models ────────── 42 available ─╮"])).toBe("models");
-	});
-
-	it("ignores the same words in ordinary transcript text", () => {
-		expect(screenName(["Settings saved.", "│ Settings are stored in config.yml", "> open Usage page"])).toBeNull();
-	});
-
-	it("prefers the more specific screen when several titles are painted", () => {
-		const lines = ["╭─ Settings ───╮", "╭─ Plan Review ───────╮"];
-		expect(screenName(lines)).toBe("planReview");
-	});
-
-	it("recognises in-place dialogs by their prompt text", () => {
-		expect(screenName(["", "  Select provider to login", "  Anthropic", "  OpenAI"])).toBe("login");
-		expect(screenName(["─── Goal objective ───", "  ⏎ submit  esc cancel"])).toBe("goal");
-	});
-});
 
 describe("rank", () => {
 	const commands = [

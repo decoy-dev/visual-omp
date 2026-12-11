@@ -38,8 +38,8 @@ describe("session account state", () => {
 		]) expect(currentSessionAccounts(value, view)).toBeNull();
 		expect(currentSessionAccounts(native(), { ...view, mode: "history" })).toBeNull();
 	});
-	it.each(["classic", "tsp"] as const)("pins a stable credential identity in %s and waits for omp's active state", async transport => {
-		view = { ...view, host: { ...view.host!, transport } };
+	it("pins a stable credential identity and waits for omp's active state", async () => {
+		view = { ...view, host: { ...view.host!, transport: "tsp" } };
 		fake.invoke.mockResolvedValueOnce(native()).mockResolvedValueOnce(native(selected()));
 		await expect(pinSessionAccount(session, listing, 12)).resolves.toEqual(selected());
 		expect(command).toHaveBeenCalledExactlyOnceWith("/session pin OAuth credential #12", expect.any(Function));

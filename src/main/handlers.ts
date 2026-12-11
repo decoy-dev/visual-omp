@@ -147,8 +147,6 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 		if (tokens !== null && compactAtValue(tokens) === null) throw new Error("A compaction point is a whole number of tokens.");
 		return getHost(hostId).setCompactAt(generation, sessionId, tokens);
 	});
-	handle("host:write", (hostId, data) => getHost(hostId).write(data));
-	handle("host:paste", (hostId, text) => getHost(hostId).paste(text));
 	handle("host:submit", (hostId, text, mode, imagePaths, submissionId) => getHost(hostId).submit(text, mode, imagePaths, submissionId));
 	handle("host:ack-submission", (hostId, submissionId) => getHost(hostId).acknowledgeSubmission(submissionId));
 	handle("host:prepare-restart", (hostId, generation, epoch) => getHost(hostId).prepareRestart(generation, epoch));
@@ -157,11 +155,6 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("host:ack-editor-restore", (hostId, id) => getHost(hostId).ackEditorRestore(id));
 	handle("host:take-editor-restore", (hostId, generation, epoch, sf, id, text) => getHost(hostId).takeEditorRestore(generation, epoch, sf, id, text));
 	handle("host:tsp-tree-activate", (hostId, generation, epoch, sf, id, entryId) => getHost(hostId).tspTreeActivate(generation, epoch, sf, id, entryId));
-	handle("host:screen", hostId => getHost(hostId).screenLines());
-	handle("host:tui-focus", hostId => getHost(hostId).tuiFocus());
-	handle("host:statusUnreadable", (hostId, border) => getHost(hostId).reportUnreadableStatus(border));
-	handle("host:resize", (hostId, cols, rows) => getHost(hostId).resize(cols, rows));
-	handle("host:buffer", hostId => getHost(hostId).serializedScreen());
 	handle("host:tsp-snapshot", hostId => getHost(hostId).publishedTspSnapshot());
 	handle("host:tsp-event", (hostId, generation, event, epoch) => {
 		if (!Number.isInteger(epoch)) throw new Error("omp screen: A current protocol epoch is required.");

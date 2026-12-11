@@ -18,7 +18,7 @@ import { agentDataDir } from "../omp/paths";
 import { closePredictions, predictFeedback, predictWord, releasePredictionFolder, retainPredictionFolder } from "../omp/predict";
 import { closeDictation, startDictation, stopDictation } from "../omp/dictation";
 import { nativeBridge } from "../omp/native-bridge";
-import { PredictionTransfers } from "../omp/prediction-transfer";
+import { PredictionTransfers } from "../omp/tsp/prediction-transfer";
 
 const THUMB_EDGE = 96;
 const SAFE_EXTENSION = /^[a-z0-9]{1,8}$/;
@@ -132,12 +132,6 @@ async function thumbnail(path: string): Promise<string | null> {
 
 
 
-/** Deliver omp's image-path attachment syntax without Enter; caller submits message text afterward. */
-async function paste(hostId: string, text: string): Promise<void> {
-	if (!text.trim()) throw new Error("Image attachment paths are required");
-	await getHost(hostId).paste(text, true);
-}
-
 export function register(): void {
 	handle("sessions:promptHistory", async sessionId => readPromptHistory(join(agentDataDir(await userEnv()), "history.db"), sessionId));
 	handle("composer:assist", (hostId, generation, request) => nativeBridge(hostId).composerAssist(generation, request));
@@ -150,18 +144,12 @@ export function register(): void {
 	handle("composer:voiceStop", id => stopDictation(id));
 	handle("composer:retainPredictions", (cwd, owner) => retainPredictionFolder(cwd, owner));
 	handle("composer:releasePredictions", (cwd, owner) => releasePredictionFolder(cwd, owner));
-	handle("composer:isSideCommand", async (hostId, name) => {
-		if ((await installedBuiltins()).some(command => command.name === name || command.aliases.includes(name))) return false;
-		return (await nativeBridge(hostId).sideCommands()).includes(name);
-	});
 	handle("composer:predictWord", (cwd, text, cursor) => predictWord(cwd, text, cursor));
 	handle("composer:predictFeedback", (cwd, text, cursor, suggestion, accepted) => predictFeedback(cwd, text, cursor, suggestion, accepted));
-	handle("composer:tuiPrediction", hostId => predictionTransfers.offer(hostId));
 	handle("composer:takePrediction", request => predictionTransfers.take(request));
 	handle("composer:predictionCaptures", () => predictionTransfers.list());
 	handle("composer:retryPrediction", id => predictionTransfers.retry(id));
 	handle("composer:ackPrediction", id => predictionTransfers.acknowledge(id));
-	handle("composer:paste", (hostId, text) => paste(hostId, text));
 	handle("composer:slashCommands", (cwd, fresh) => slashCommands(cwd, fresh === true));
 	// What omp lists depends on skills, plugins (extensions and commands), MCP servers (prompts),
 	// providers (extension-backed ones) and config (`skills.enableSkillCommands`).

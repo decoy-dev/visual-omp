@@ -69,7 +69,7 @@ describe("diagnostics log", () => {
 	it("records every supported event shape", () => {
 		const chatId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 		const events: DiagnosticEvent[] = [
-			{ event: "app-start", version: "0.7.7", platform: "win32", arch: "x64", electron: "44.5.1", transport: "tsp", classic: false },
+			{ event: "app-start", version: "0.7.7", platform: "win32", arch: "x64", electron: "44.5.1", transport: "tsp" },
 			{ event: "omp-version", version: "18.16.0" }, { event: "crash-reporter", started: true },
 			{ event: "window-unresponsive", windowId: 1 }, { event: "window-responsive", windowId: 1, durationMs: 12000 },
 			{ event: "renderer-gone", windowId: 1, reason: "oom", exitCode: -1, reload: true },

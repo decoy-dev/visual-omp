@@ -61,8 +61,7 @@ export interface SenderOptions {
 	version: string;
 	platform: string;
 	arch: string;
-	transport: "tsp" | "classic";
-	classic: boolean;
+	transport: "tsp";
 	home: string;
 	installId: Promise<string>;
 	log: DiagnosticsLog;
@@ -124,7 +123,7 @@ export class SentrySender {
 				platform: "node", level: "error", logger: "visual-omp.diagnostics", message: `visual-omp ${name}`,
 				release: `visual-omp@${this.options.version}`, environment: this.options.packaged ? "production" : "development",
 				...(installId ? { user: { id: installId } } : {}),
-				tags: { platform: this.options.platform, arch: this.options.arch, transport: this.options.transport, classic: String(this.options.classic) },
+				tags: { platform: this.options.platform, arch: this.options.arch, transport: this.options.transport },
 				contexts: { runtime: { name: "Electron", version: process.versions.electron ?? "" } },
 				fingerprint: [name, String(data.reason ?? ""), String(data.exitCode ?? ""), String(data.fingerprint ?? "")],
 				extra: { event: data, diagnostics },

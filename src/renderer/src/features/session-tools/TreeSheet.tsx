@@ -137,14 +137,14 @@ function TreeSheet({ props, close }: SheetProps<TreeProps>) {
 	const session = controllerFor(props.tabId);
 	const view = useSessionView(session);
 	const host = view?.host;
-	const { snapshot } = useTsp(host?.transport === "tsp" ? host.hostId : null);
+	const { snapshot } = useTsp(host?.hostId ?? null);
 	const [map, setMap] = useState<TreeMap | null>(null);
 	const [selected, setSelected] = useState<string | null>(props.entryId ?? null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [navigationScope, setNavigationScope] = useState<{ hostId: string; generation: number; epoch: number } | null>(null);
-	const current = host?.transport === "tsp" && snapshot?.hostId === host.hostId &&
-		snapshot.generation === host.generation && snapshot.negotiated && snapshot.lifecycle === "live" &&
+	const current = Boolean(host) && snapshot?.hostId === host!.hostId &&
+		snapshot.generation === host!.generation && snapshot.negotiated && snapshot.lifecycle === "live" &&
 		(view?.mode === "live" || view?.mode === "starting");
 	const target = current && navigationScope?.hostId === snapshot.hostId &&
 		navigationScope.generation === snapshot.generation && navigationScope.epoch === snapshot.epoch
@@ -178,8 +178,7 @@ function TreeSheet({ props, close }: SheetProps<TreeProps>) {
 			closeSheet();
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : String(reason));
-			const tsp = session.getSnapshot().host?.transport === "tsp";
-			toast({ tone: "warn", message: reason instanceof Error ? reason.message : String(reason), action: { label: t(tsp ? "tree.openScreen" : "tree.openTerminal"), onClick: () => { if (!tsp) void session.command("/tree"); useApp.getState().openTerminal(session.tabId); } } });
+			toast({ tone: "warn", message: reason instanceof Error ? reason.message : String(reason), action: { label: t("tree.openScreen"), onClick: () => useApp.getState().openTerminal(session.tabId) } });
 		} finally { setBusy(false); setNavigationScope(null); }
 	};
 

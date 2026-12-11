@@ -70,7 +70,7 @@ async function render(entries: SessionEntry[], { mode = "normal", live = false, 
 	// These scenarios are one conversation branch, in the same order as persisted session entries.
 	entries = entries.map((entry, index) => ({ ...entry, parentId: entries[index - 1]?.id ?? null }));
 	const guest = { phase: "live", header: { id: "runs" }, entries, stream: null, activeTools: new Map(), agents: [], progress: new Map(), lifecycle: new Map(), uiRequest: null, loading: null };
-	const view = { mode: live ? "live" : "saved", guest: live ? guest : null, host: live ? { hostId: "runs", transport: data.snapshot ? "tsp" : "classic", generation: 1 } : null, history: live ? null : { header: { id: "runs" }, entries }, working: false } as unknown as SessionView;
+	const view = { mode: live ? "live" : "saved", guest: live ? guest : null, host: live ? { hostId: "runs", transport: "tsp", generation: 1 } : null, history: live ? null : { header: { id: "runs" }, entries }, working: false } as unknown as SessionView;
 	const session = { projectPath: "/repo", tabId: "runs", subscribe: () => () => {}, getSnapshot: () => view, guestClient: () => null, onEvent: () => () => {}, tspNotices: { subscribe: () => () => {}, getSnapshot: () => noNotices } } as unknown as SessionController;
 	await act(async () => root.render(createElement(TooltipProvider, null, createElement(PresentationVisibility, { visible }, createElement(Transcript, { session, view, mode })), fallback ? createElement("div", { "data-fallback": "" }, createElement(OmpScreenSheet, { hostId: "runs", generation: 1, snapshot: data.snapshot, failed: false, readOnly: false })) : null)));
 }
@@ -123,7 +123,7 @@ describe("user execution transcript rows", () => {
 	});
 	it.each(["normal", "thinking", "verbose"] as const)("bounds long shell/Python output and reveals all lines in %s, live and saved", async mode => {
 		const output = Array.from({ length: 25 }, (_, index) => `result ${index + 1}`).join("\n");
-		for (const source of ["classic", "native", "saved"] as const) {
+		for (const source of ["collab", "native", "saved"] as const) {
 			await act(async () => root.render(null));
 			data.snapshot = source === "native" ? snapshot([native("shell", false, "running", output), native("python", true, "done", output)]) : null;
 			await render(source === "native" ? [] : [execution("shell", false, { output }), execution("python", true, { output })], { mode, live: source !== "saved" });
@@ -144,7 +144,7 @@ describe("user execution transcript rows", () => {
 		}
 	});
 	it.each(["normal", "thinking", "verbose"] as const)("shows empty shell/Python output immediately in %s, live and saved", async mode => {
-		for (const source of ["classic", "native", "saved"] as const) {
+		for (const source of ["collab", "native", "saved"] as const) {
 			await act(async () => root.render(null));
 			data.snapshot = source === "native" ? snapshot([native("shell", false, "done", ""), native("python", true, "done", "")]) : null;
 			await render(source === "native" ? [] : [execution("shell", false, { output: "" }), execution("python", true, { output: "" })], { mode, live: source !== "saved" });

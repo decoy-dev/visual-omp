@@ -23,9 +23,6 @@ import {
 	crashedWithoutExit,
 	parseProgramStatus,
 	readSessionRecaps,
-	startupModelWarning,
-	startupModelWarnings,
-	worktreeConfirmation,
 } from "./host-observations";
 
 let root: string;
@@ -139,21 +136,4 @@ describe("readSessionRecaps signature cache (A-11)", () => {
 			writer.close();
 		}
 	});
-});
-
-it("captures startup substitutions, excluding arbitrary text and drafts", () => {
-	expect(startupModelWarning("Warning: Default model provider/missing not found. Using provider/available")).toBe("Default model provider/missing not found. Using provider/available");
-	expect(startupModelWarning("Warning: Dictation model provider/missing not found; using the built-in local model")).toContain("Dictation model");
-	expect(startupModelWarning("│ Default model private draft │")).toBeNull();
-	expect(startupModelWarning("ordinary model output")).toBeNull();
-});
-
-it("retains omp's worktree risk text and current confirmation selection", () => {
-	const lines = ["╭─ Remove worktree? ─────────╮", "│                           │", "│ /work/tree (wt/test): has uncommitted changes │", "│                           │", "│  ❯ Yes                    │", "│    No                     │", "│                           │", "│ ↑/↓ navigate ⏎ select ⎋ cancel │", "╰───────────────────────────╯"];
-	expect(worktreeConfirmation(lines)).toEqual({ title: "Remove worktree?", detail: "/work/tree (wt/test): has uncommitted changes", selectedYes: true });
-	expect(worktreeConfirmation(lines.map(line => line.replace("Remove worktree?", "Delete file?")))).toBeNull();
-});
-
-it("joins painted word-wrapped warning rows without copying editor content", () => {
-	expect(startupModelWarnings([" Warning: Default model provider/missing not found. Using ", " provider/available ", "", "╭── π ▶ ⬢ Model ──╮", " Warning: a private draft"])).toEqual(["Default model provider/missing not found. Using provider/available"]);
 });

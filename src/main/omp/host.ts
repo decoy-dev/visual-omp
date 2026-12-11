@@ -1,24 +1,22 @@
 /**
- * SessionHost: one hidden omp TUI per chat.
+ * SessionHost: one hidden omp process per chat using the Tern Surface Protocol (TSP).
  *
  * omp runs in a node-pty with a per-session `--config` overlay that makes it host a collab room on
  * a private loopback relay. When the room opens, the control link is resolved through
  * `omp collab list/link --json` and handed to the renderer's guest client, which mirrors the
- * session as native UI. Input is typed into the real TUI; focus/overlay state comes from omp's
- * `OMP_TUI_DEBUG` socket. See docs/ARCHITECTURE.md.
+ * session as native UI. Semantic UI and input travel over TSP; non-TSP bytes are scanned for
+ * OSC 7501 status updates, terminal probes (DA1/DSR), and bounded startup diagnostics.
+ * See docs/ARCHITECTURE.md.
  */
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
-import { SerializeAddon } from "@xterm/addon-serialize";
-import { Terminal } from "@xterm/headless";
 import { type IPty, spawn } from "node-pty";
 import { stringify } from "yaml";
 import { z } from "zod";
-import type { HostNotice, HostStartOptions, HostState, HostStopMode, PromptSubmissionFailure, TuiFocus } from "@shared/ipc";
+import type { HostNotice, HostStartOptions, HostState, HostStopMode, PromptSubmissionFailure } from "@shared/ipc";
 import { TSP_CLASSIC_ACTION_UNAVAILABLE, type TspEditorRestore, type TspHostSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { composer, openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
@@ -33,7 +31,7 @@ import { tspHostPatch } from "@shared/tsp/patch";
 import { composerFacts as readComposerFacts } from "./tsp/composer";
 import { app, BrowserWindow, dialog, nativeTheme, systemPreferences, type MessageBoxOptions, type MessageBoxReturnValue } from "electron";
 import hostLabels from "../../shared/i18n/en/host.json";
-import { crashedWithoutExit, parseProgramStatus, readSessionRecaps, startupModelWarnings, worktreeConfirmation } from "./host-observations";
+import { crashedWithoutExit, parseProgramStatus, readSessionRecaps } from "./host-observations";
 import { createNativeBridge, type NativeBridge } from "./native-bridge";
 import { ptyEnv, userEnv } from "../env";
 import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys } from "../git/worktree-guard";
@@ -47,17 +45,16 @@ import { ompStartError } from "./refused";
 import { LoopbackRelay } from "./relay";
 import { findRoomHost } from "./room-host";
 import { findSessionFile, onSessionsChanged } from "./sessions";
-import { TuiDebugClient, type TuiPaint } from "./tui-debug";
-import { attachClassicImages, classicImageFailure } from "./classic-image-paste";
 import { TspInputStateError, TspSession, type TspEditorTarget } from "./tsp/session";
 import { TspStream } from "./tsp/stream";
+import { TerminalScanner } from "./tsp/terminal-scanner";
 import { worktreeExitConfirmation, type WorktreeExitConfirmation } from "./tsp/worktree";
-import { StartupDiagnosticCapture, startupDiagnostic, STARTUP_DIAGNOSTIC_MAX_CHARS } from "./startup-diagnostics";
+import { StartupDiagnosticCapture } from "./startup-diagnostics";
 import type { BtwInputScope, BtwState, BtwTopicRef } from "../../shared/contracts/btw";
 import { BtwDriver, type BtwOperation } from "./tsp/btw-driver";
 import { BtwHistoryState } from "./tsp/btw-state";
 import { releaseWindowsConpty } from "./windows-pty-cleanup";
-import { classicPromptRejections, semanticPromptRejections, type PromptRejection } from "./prompt-rejection";
+import { semanticPromptRejections, type PromptRejection } from "./prompt-rejection";
 import { expandedPromptTextMatches } from "../../shared/prompt-input";
 import { writeDiagnostic } from "../services/diagnostics/events";
 
@@ -99,8 +96,8 @@ interface PromptSubmission {
 	text: string;
 	generation: number;
 	sessionId: string;
-	epoch?: number;
-	target?: TspEditorTarget;
+	epoch: number;
+	target: TspEditorTarget;
 	diagnostics: ReadonlySet<string>;
 	revision: number;
 	expected: readonly string[];
@@ -116,16 +113,12 @@ export class SessionHost {
 	readonly id = randomUUID();
 	readonly #options: HostStartOptions;
 	readonly #relay = new LoopbackRelay();
-	readonly #screen: Terminal;
-	readonly #serializer = new SerializeAddon();
+	readonly #terminalScanner: TerminalScanner;
+	readonly #cols: number;
+	readonly #rows: number;
 	#pty: IPty | null = null;
-	#debug: TuiDebugClient | null = null;
-	readonly #screenReadAttempts: { readonly source: string }[] = [];
-	#loggedUnreadableStatus = false;
-	#loggedSlowWorktreeRead = false;
 	#privateDir: string | null = null;
 	#overlayPath: string | null = null;
-	#useTsp = true;
 	/** The compaction point saved for the session this host runs, carried by its config overlay. */
 	readonly #compaction = new ChatCompactionOverlay(chatCompactionStore(), tokens => this.#writeOverlay(tokens), compactAt => this.#update({ compactAt }), error => {
 		console.warn("[visual-omp] Could not read the saved compaction points:", error instanceof Error ? error.message : String(error));
@@ -151,7 +144,6 @@ export class SessionHost {
 	#lastExitReason: string | null = null;
 	#startupComplete = false;
 	#startupResumeFileMissing = false;
-	#captureStartupNotices = true;
 	#recapIdentity: string | null = null;
 	#latestScheduledSnapshot: { generation: number; sessionId: string | null; prompts: NonNullable<HostState["scheduledPrompts"]>; total: number } | null = null;
 	#confirmingWorktree = false;
@@ -164,7 +156,6 @@ export class SessionHost {
 	#editorTransferBlocked: string | null = null;
 	#shutdownStage: ShutdownStage = "requested";
 	#shutdownProgressAt = 0;
-	#shutdownPrompt = false;
 	#nativeBridge: NativeBridge | null = null;
 	#tsp: TspSession | null = null;
 	#tspStream: TspStream | null = null;
@@ -187,28 +178,24 @@ export class SessionHost {
 	#promptRevision = 0;
 	#promptCheckQueued = false;
 	#promptRecheck = false;
-	#classicStagedDraft: string | null = null;
-	#classicStagedImages = 0;
-	#classicImageSymbol: string | undefined;
 	#tspAppearanceChanged = (): void => {
 		if (!this.#tsp || this.state.phase === "exited") return;
 		const { dark, reduceMotion } = this.#tspAppearance();
 		void Promise.all([this.#tsp.theme(dark), this.#tsp.motion(reduceMotion)]).catch(error => this.#update({ error: String(error) }));
 	};
-	#terminalDecoder = new StringDecoder("utf8");
 	state: HostState;
 
 	constructor(options: HostStartOptions) {
 		this.#options = options;
-		const cols = options.cols ?? 120;
-		const rows = options.rows ?? 36;
-		this.#screen = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 2000 });
-		this.#screen.loadAddon(this.#serializer);
-		this.#screen.parser.registerOscHandler(7501, body => {
-			const programStatus = parseProgramStatus(body);
-			if (programStatus !== undefined) this.#update({ programStatus });
-			if (programStatus === null && this.#closing && this.#shutdownStage === "teardown") this.#shutdownProgress("cleanup");
-			return true;
+		this.#cols = options.cols ?? 120;
+		this.#rows = options.rows ?? 36;
+		this.#terminalScanner = new TerminalScanner({
+			onOsc7501: body => {
+				const programStatus = parseProgramStatus(body);
+				if (programStatus !== undefined) this.#update({ programStatus });
+				if (programStatus === null && this.#closing && this.#shutdownStage === "teardown") this.#shutdownProgress("cleanup");
+			},
+			onTerminalReply: reply => this.#tsp?.terminalReply(reply),
 		});
 		const { promise, resolve } = Promise.withResolvers<void>();
 		this.#exited = promise;
@@ -217,6 +204,7 @@ export class SessionHost {
 			hostId: this.id,
 			cwd: options.cwd,
 			phase: "starting",
+			transport: "tsp",
 			link: null,
 			generation: 0,
 			sessionId: null,
@@ -229,18 +217,13 @@ export class SessionHost {
 			programStatus: null,
 			restoreAvailable: false,
 			notices: [],
-			tui: null,
-			cols,
-			rows,
+			cols: this.#cols,
+			rows: this.#rows,
 		};
 	}
 
 	async start(): Promise<void> {
 		try {
-			// Read only in main at launch. Existing hosts never change renderer mid-session.
-			// VOMP_TSP=1 or 0 overrides the user's choice for live tests and lifecycle recorders.
-			const tspFlag = process.env.VOMP_TSP;
-			const useTsp = tspFlag === "1" || (tspFlag !== "0" && !getPrefs().classicPresentation);
 			const [bin, env] = await Promise.all([ompPath(), userEnv()]);
 			await this.#relay.start();
 			this.#relay.events = {
@@ -261,7 +244,7 @@ export class SessionHost {
 					for (const listener of resyncListeners) listener(this.id);
 				},
 			};
-			// Owner-only directory: the debug socket accepts keystrokes, so nobody else may reach it.
+			// Owner-only directory for this host's config overlay and native bridge extension.
 			this.#privateDir = await mkdtemp(join(tmpdir(), "vomp-"));
 			this.#nativeBridge = await createNativeBridge(this.id, this.#privateDir);
 			this.#nativeBridge.onPromptInput = id => {
@@ -297,101 +280,94 @@ export class SessionHost {
 			};
 			const overlay = join(this.#privateDir, "overlay.yml");
 			this.#overlayPath = overlay;
-			this.#useTsp = useTsp;
 			// A resumed chat starts with its own compaction point, before omp accepts any input.
 			const compactAt = await this.#compaction.initial(this.#options.resumeFile ? await resumeSessionId(this.#options.resumeFile) : null);
-			await writeFile(overlay, stringify(this.#overlayConfig(useTsp, compactAt)), { mode: 0o600 });
+			await writeFile(overlay, stringify(this.#overlayConfig(compactAt)), { mode: 0o600 });
 			this.#update({ compactAt });
-			const debugPath = useTsp
-				? null
-				: process.platform === "win32" ? `\\\\.\\pipe\\visual-omp-${this.id}` : join(this.#privateDir, "tui.sock");
 			const args = ["--config", overlay, "--extension", this.#nativeBridge.extensionPath];
 			if (this.#options.resumeFile) args.push(this.#options.restore ? "--restore" : "--resume", this.#options.resumeFile);
 			args.push(...(this.#options.extraArgs ?? []));
-			const childEnv: NodeJS.ProcessEnv = { ...env, OMP_SKIP_SETUP: "1", ...(debugPath ? { OMP_TUI_DEBUG: debugPath } : {}) };
-			childEnv.VOMP_NATIVE_BRIDGE = this.#nativeBridge.url;
-			if (useTsp) {
-				this.#tspStartup = new StartupDiagnosticCapture();
-				childEnv.TERM_PROGRAM = "tern";
-				delete childEnv.PI_TUI_NATIVE;
-				const appearance = this.#tspAppearance();
-				this.#tsp = new TspSession({
-					write: data => this.#writeInput(data),
-					onUpdate: (reason, surface) => {
-						if (reason === "hello") {
-							this.#cancelTspRecovery();
-							this.#tspSurfaceGenerations.clear();
-							this.#tspFailure = null;
-							this.#update({ tspFailed: false });
-							this.#armTspHandshake(5000, true);
-						}
-						if (reason === "open") {
-							this.#finishStartup();
-							if (!this.#tspRecovery) {
-								clearTimeout(this.#tspHandshakeTimer ?? undefined);
-								this.#tspHandshakeTimer = null;
-							}
-						}
-						if (reason === "close" && !this.#closing && !this.#tspFailure && !this.#tspRecovery && !this.#tsp!.snapshot().surfaces.some(surface => !surface.closed)) this.#armTspHandshake(5000, true);
-						if (this.#closing && ((reason === "close" && surface === this.#tspExitSurface) || this.#tspClosingNotice())) this.#shutdownProgress("acknowledged");
-						if (reason === "frame" && surface && (this.state.phase === "live" || !this.#hadCollabRoom)) {
-							this.#tspSurfaceGenerations.set(surface, this.state.generation);
-							if (this.#tspRecovery) this.#cancelTspRecovery();
-						}
-						// omp sends a frame per streamed token; other updates publish at once.
-						if (reason === "frame") this.#scheduleTspPublish();
-						else this.#publishTsp();
-						this.#promptRevision++;
-						this.#queuePromptRejectionCheck();
-					},
-					onError: error => {
-						if (this.state.phase === "exited") return;
+			const childEnv: NodeJS.ProcessEnv = { ...env, OMP_SKIP_SETUP: "1", VOMP_NATIVE_BRIDGE: this.#nativeBridge.url, TERM_PROGRAM: "tern" };
+			delete childEnv.PI_TUI_NATIVE;
+
+			this.#tspStartup = new StartupDiagnosticCapture();
+			const appearance = this.#tspAppearance();
+			this.#tsp = new TspSession({
+				write: data => this.#writeInput(data),
+				onUpdate: (reason, surface) => {
+					if (reason === "hello") {
 						this.#cancelTspRecovery();
-						this.#tspFailure = `omp screen: ${error.message}. Restart omp to try again.`;
-						this.#publishTsp();
-					},
-					cols: this.#screen.cols,
-					...appearance,
-				});
-				this.#tspStream = new TspStream({
-					onMessage: message => this.#tsp!.receive(message),
-					onData: data => this.#terminalOutput(data),
-				});
-				// Headless xterm answers ordinary terminal probes only after the hello is queued.
-				this.#screen.onData(data => this.#tsp!.terminalReply(data));
-				this.#update({ transport: "tsp" });
-				nativeTheme.on("updated", this.#tspAppearanceChanged);
-			} else {
-				childEnv.PI_TUI_NATIVE = "0";
-				delete childEnv.TERM_PROGRAM;
-			}
+						this.#tspSurfaceGenerations.clear();
+						this.#tspFailure = null;
+						this.#update({ tspFailed: false });
+						this.#armTspHandshake(5000, true);
+					}
+					if (reason === "open") {
+						this.#finishStartup();
+						if (!this.#tspRecovery) {
+							clearTimeout(this.#tspHandshakeTimer ?? undefined);
+							this.#tspHandshakeTimer = null;
+						}
+					}
+					if (reason === "close" && !this.#closing && !this.#tspFailure && !this.#tspRecovery && !this.#tsp!.snapshot().surfaces.some(surface => !surface.closed)) {
+						this.#armTspHandshake(5000, true);
+					}
+					if (this.#closing && ((reason === "close" && surface === this.#tspExitSurface) || this.#tspClosingNotice())) {
+						this.#shutdownProgress("acknowledged");
+					}
+					if (reason === "frame" && surface && (this.state.phase === "live" || !this.#hadCollabRoom)) {
+						this.#tspSurfaceGenerations.set(surface, this.state.generation);
+						if (this.#tspRecovery) this.#cancelTspRecovery();
+					}
+					// omp sends a frame per streamed token; other updates publish at once.
+					if (reason === "frame") this.#scheduleTspPublish();
+					else this.#publishTsp();
+					this.#promptRevision++;
+					this.#queuePromptRejectionCheck();
+				},
+				onError: error => {
+					if (this.state.phase === "exited") return;
+					this.#cancelTspRecovery();
+					this.#tspFailure = `omp screen: ${error.message}. Restart omp to try again.`;
+					this.#publishTsp();
+				},
+				cols: this.#cols,
+				...appearance,
+			});
+			this.#tspStream = new TspStream({
+				onMessage: message => this.#tsp!.receive(message),
+				onData: data => this.#terminalOutput(data),
+			});
+			nativeTheme.on("updated", this.#tspAppearanceChanged);
+
 			try {
 				this.#spawnedAt = Date.now();
 				this.#runStartedAt = this.#spawnedAt;
 				this.#pty = spawn(bin, args, {
 					name: "xterm-256color",
-					cols: this.#screen.cols,
-					rows: this.#screen.rows,
+					cols: this.#cols,
+					rows: this.#rows,
 					cwd: this.#options.cwd,
 					env: ptyEnv(childEnv),
-					...(useTsp ? { encoding: null } : {}),
-					...(useTsp && process.platform === "win32" ? { useConptyDll: true } : {}),
+					encoding: null,
+					...(process.platform === "win32" ? { useConptyDll: true } : {}),
 				});
 			} catch (error) {
 				throw await ompStartError(error, bin);
 			}
-			writeDiagnostic({ event: "host-start", chatId: this.id, transport: useTsp ? "tsp" : "classic" });
-			this.#debug = debugPath ? new TuiDebugClient(debugPath, operation => this.#assertClassicRead(`debug:${operation}`)) : null;
+			writeDiagnostic({ event: "host-start", chatId: this.id, transport: "tsp" });
 			this.#pty.onData(data => {
-				if (this.#tspStream) {
-					const bytes = typeof data === "string" ? Buffer.from(data) : data;
-					if (this.#tspFirstBytes.length < 2048) this.#tspFirstBytes = Buffer.concat([this.#tspFirstBytes, bytes.subarray(0, 2048 - this.#tspFirstBytes.length)]);
-					this.#tspStream.push(bytes);
-					if (!this.#tspHandshakeTimer && !this.#tsp!.snapshot().negotiated && !this.#tspFailure) this.#armTspHandshake(Math.max(0, TSP_NEGOTIATION_MS - (Date.now() - this.#spawnedAt)), false);
-				} else this.#terminalOutput(data);
+				const bytes = typeof data === "string" ? Buffer.from(data) : data;
+				if (this.#tspFirstBytes.length < 2048) {
+					this.#tspFirstBytes = Buffer.concat([this.#tspFirstBytes, bytes.subarray(0, 2048 - this.#tspFirstBytes.length)]);
+				}
+				this.#tspStream!.push(bytes);
+				if (!this.#tspHandshakeTimer && !this.#tsp!.snapshot().negotiated && !this.#tspFailure) {
+					this.#armTspHandshake(Math.max(0, TSP_NEGOTIATION_MS - (Date.now() - this.#spawnedAt)), false);
+				}
 			});
 			this.#pty.onExit(({ exitCode, signal }) => void this.#onExit(exitCode, signal));
-			if (this.#tsp) this.#armTspHandshake(TSP_NEGOTIATION_MS, false);
+			this.#armTspHandshake(TSP_NEGOTIATION_MS, false);
 			this.#update({ phase: "connecting", pid: this.#pty.pid });
 			this.#visible = hostsVisible;
 			this.#armFocusTimer();
@@ -402,7 +378,7 @@ export class SessionHost {
 	}
 
 	/** Settings layered over the user's config for this process only. */
-	#overlayConfig(useTsp: boolean, compactAt: number | null): Record<string, unknown> {
+	#overlayConfig(compactAt: number | null): Record<string, unknown> {
 		return {
 			collab: { autoStart: "control", relayUrl: this.#relay.url, displayName: "visual-omp" },
 			startup: { setupWizard: false, checkUpdate: false, changelogMode: "hidden", quiet: true },
@@ -417,8 +393,7 @@ export class SessionHost {
 				autoGraph: "always",
 			},
 			worktree: {
-				// omp 18.14 does not expose when startup input is accepted, so a startup worktree question
-				// could meet an early keystroke. Remove once omp reports input readiness.
+				// Avoid unexpected startup worktree prompts racing early session input.
 				onStart: "off",
 			},
 			title: {
@@ -427,16 +402,10 @@ export class SessionHost {
 				// below. The app has no Nerd Font and strips those glyphs, so app chats keep emoji icons.
 				icons: "emoji",
 			},
-			// The app reads this TUI's status line from the editor border (renderer session-tools/screen.ts),
-			// so it pins the format that parser reads over the user's status line settings. A theme's
-			// symbol overrides still apply after the preset and can change those glyphs.
 			symbolPreset: "unicode",
-			// Classic screen readers need a stable editor frame as well as stable status segments.
-			...(!useTsp ? { composer: { shape: "box" } } : {}),
 			statusLine: {
-				// omp owns the supported segment list. Full adds cache facts on capable TSP hosts;
-				// older omp omits them, while classic readers keep their established format.
-				preset: useTsp ? "full" : "default",
+				// omp owns the supported segment list. Full adds prompt cache facts on TSP hosts.
+				preset: "full",
 				separator: "powerline",
 				compactThinkingLevel: false,
 				segmentOptions: { model: { showThinkingLevel: true } },
@@ -452,7 +421,7 @@ export class SessionHost {
 		const overlay = this.#overlayPath;
 		if (!overlay) throw new Error("omp has not started in this chat.");
 		const temporary = `${overlay}.${randomUUID()}.tmp`;
-		await writeFile(temporary, stringify(this.#overlayConfig(this.#useTsp, compactAt)), { mode: 0o600 });
+		await writeFile(temporary, stringify(this.#overlayConfig(compactAt)), { mode: 0o600 });
 		await rename(temporary, overlay);
 	}
 
@@ -469,20 +438,9 @@ export class SessionHost {
 		this.#pty?.write(data);
 	}
 
-	#terminalOutput(data: string | Uint8Array): void {
-		if (this.#tspStartup && !this.#startupComplete) this.#tspStartup.push(typeof data === "string" ? Buffer.from(data) : data);
-		this.#screen.write(data, () => {
-			// TSP startup failures use raw bytes; post-surface notices use semantic nodes.
-			if (!this.#tsp) {
-				if (!this.#startupComplete) this.#rememberStartupDiagnostic();
-				if (this.#captureStartupNotices) this.#rememberStartupNotices();
-				if (this.#closing) this.#rememberShutdownProgress();
-				this.#promptRevision++;
-				this.#queuePromptRejectionCheck();
-			}
-		});
-		// Decode a copy for legacy observers; xterm receives the original bytes, including split UTF-8.
-		broadcast("host:data", { hostId: this.id, data: typeof data === "string" ? data : this.#terminalDecoder.write(Buffer.from(data)) });
+	#terminalOutput(data: Uint8Array): void {
+		if (this.#tspStartup && !this.#startupComplete) this.#tspStartup.push(data);
+		this.#terminalScanner.push(data);
 	}
 
 	#tspAppearance(): { dark: boolean; reduceMotion: boolean } {
@@ -569,7 +527,7 @@ export class SessionHost {
 
 	async btwList(): Promise<BtwState> {
 		const snapshot = this.tspSnapshot();
-		if (!snapshot) throw new Error("Side questions use the omp terminal in classic chats.");
+		if (!snapshot) throw new Error("Side questions are unavailable before omp connects.");
 		this.#btwHistory ??= new BtwHistoryState(state => broadcast("btw:changed", state));
 		this.#btwHistory.update(snapshot, this.state.sessionFile, this.#runStartedAt);
 		return this.#btwHistory.refresh();
@@ -634,7 +592,9 @@ export class SessionHost {
 
 	#assertTspInput(generation: number): void {
 		this.#assertApplicationInput(true);
-		if (!this.#tsp || generation !== this.state.generation || this.tspSnapshot()?.lifecycle !== "live") throw new Error("omp screen: The session changed or its semantic UI is not ready.");
+		if (!this.#tsp || generation !== this.state.generation || this.tspSnapshot()?.lifecycle !== "live") {
+			throw new Error("omp screen: The session changed or its semantic UI is not ready.");
+		}
 	}
 
 	/**
@@ -655,6 +615,7 @@ export class SessionHost {
 			return this.#tsp.prepareRestart(assertCurrent, surface => this.#tspSurfaceGenerations.get(surface) === generation);
 		});
 	}
+
 	tspEvent(generation: number, input: unknown, epoch = this.#tsp?.snapshot().epoch): Promise<void> {
 		const parsed = TspRendererEvent.safeParse(input);
 		if (!parsed.success) return Promise.reject(new Error("omp screen: Invalid or main-owned renderer event."));
@@ -671,6 +632,7 @@ export class SessionHost {
 			await this.#tsp!.send(event, assertCurrent);
 		});
 	}
+
 	/** Bind advisor file actions to the prepared scope at both serialized input boundaries. */
 	tspAdvisor(generation: number, input: unknown, epoch: number): Promise<void> {
 		const parsed = TspAdvisorAction.safeParse(input);
@@ -726,18 +688,9 @@ export class SessionHost {
 		});
 	}
 
-	/** Raw bytes to the TUI (terminal sheet keystrokes). */
-	write(data: string): void | Promise<void> {
-		if (this.#tsp) return Promise.reject(new Error(TSP_CLASSIC_ACTION_UNAVAILABLE));
-		this.#captureStartupNotices = false;
-		this.#finishStartup();
-		this.#writeInput(data);
-	}
-
 	/**
-	 * Type `text` as one bracketed paste and submit it in the same write, so multi-line text never
-	 * submits early and a large paste becomes an attachment chip instead of a menu.
-	 * `steer` (Enter) interrupts a running turn at the next safe point; `followUp` (Ctrl+Q) waits for the yield.
+	 * Submit `text` (and optional escaped image paths) through TSP.
+	 * `steer` interrupts a running turn at the next safe point; `followUp` waits for the yield.
 	 * A prompt waits until the overlay carries the compaction point for the session it goes to, and is refused
 	 * if the chat moves to another session, generation or semantic screen meanwhile.
 	 */
@@ -756,65 +709,33 @@ export class SessionHost {
 	#submitNow(text: string, mode: "steer" | "followUp", followUpSource: { target: TspEditorTarget; text: string } | null, imagePaths?: string, submissionId?: string): Promise<void> {
 		const generation = this.state.generation;
 		const epoch = this.#tsp?.snapshot().epoch;
-		if (this.#tsp) {
-			return this.#applicationInput(async () => {
-				const assertCurrent = (): void => {
-					this.#assertTspInput(generation);
-					if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-					if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
-					if (followUpSource) {
-						followUpSource.target.assertCurrent();
-						if (this.composerFacts().text !== followUpSource.text) throw new Error("omp screen: The editor changed before the follow-up could be written.");
-					}
-				};
-				assertCurrent();
-				if (text.startsWith("/") && this.composerFacts().blockedBy === "approval") throw new Error("omp screen: Answer the approval before sending a command.");
-				const allowed = (surface: string) => this.#tspSurfaceGenerations.get(surface) === generation;
-				const submission = submissionId ? await this.#beginPromptSubmission(submissionId, text, imagePaths?.match(/(?:\\.|[^\s])+/g)?.length ?? 0) : null;
-				try {
-					assertCurrent();
-					if (submission) submission.written = true;
-					if (imagePaths) await this.#tsp!.submitImages(text, imagePaths, assertCurrent, allowed, prepared => {
-						if (submission) submission.expected = [text, prepared];
-					});
-					else if (mode === "followUp") await this.#tsp!.followUp(text, assertCurrent, allowed);
-					else await this.#tsp!.submit(text, assertCurrent, allowed);
-				} catch (error) {
-					if (submission) this.acknowledgeSubmission(submission.id);
-					throw error;
-				}
-				this.#captureStartupNotices = false;
-				this.#finishStartup();
-			});
-		}
 		return this.#applicationInput(async () => {
-			let submission: PromptSubmission | null = null;
+			const assertCurrent = (): void => {
+				this.#assertTspInput(generation);
+				if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
+				if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
+				if (followUpSource) {
+					followUpSource.target.assertCurrent();
+					if (this.composerFacts().text !== followUpSource.text) throw new Error("omp screen: The editor changed before the follow-up could be written.");
+				}
+			};
+			assertCurrent();
+			if (text.startsWith("/") && this.composerFacts().blockedBy === "approval") throw new Error("omp screen: Answer the approval before sending a command.");
+			const allowed = (surface: string) => this.#tspSurfaceGenerations.get(surface) === generation;
+			const submission = submissionId ? await this.#beginPromptSubmission(submissionId, text, imagePaths?.match(/(?:\\.|[^\s])+/g)?.length ?? 0) : null;
 			try {
-				await this.#resolveWorktreeQuestion();
-				this.#assertApplicationInput(true);
-				if (this.#editorTransferBlocked) throw new Error(this.#editorTransferBlocked);
-				if (this.state.generation !== generation) throw new Error("The chat changed before its message could be sent.");
-				submission = submissionId ? await this.#beginPromptSubmission(submissionId, text, this.#classicStagedImages) : null;
-				if (submission) {
-					this.#assertPromptScope(submission);
-					if (submission.inputBeforeWrite) throw new Error("omp received another input before this message could be written. Send it again.");
-					submission.written = true;
-				} else if (this.state.sessionId) await this.#assertClassicEditorDraft();
-				this.#captureStartupNotices = false;
-				this.#finishStartup();
-				// An image-only submission is Enter, without the empty paste that reads the clipboard.
-				this.#writeInput(`${text ? `\x1b[200~${text}\x1b[201~` : ""}${mode === "followUp" ? "\x11" : "\r"}`);
-				this.#classicStagedDraft = null;
-				this.#classicStagedImages = 0;
+				assertCurrent();
+				if (submission) submission.written = true;
+				if (imagePaths) await this.#tsp!.submitImages(text, imagePaths, assertCurrent, allowed, prepared => {
+					if (submission) submission.expected = [text, prepared];
+				});
+				else if (mode === "followUp") await this.#tsp!.followUp(text, assertCurrent, allowed);
+				else await this.#tsp!.submit(text, assertCurrent, allowed);
 			} catch (error) {
 				if (submission) this.acknowledgeSubmission(submission.id);
-				if (this.#classicStagedDraft !== null && generation === this.state.generation) {
-					this.#editorTransferBlocked = "Restart omp before sending more text after its attached input could not be submitted.";
-					this.#stopWithoutEditor = true;
-					throw new Error(`Image submission needs recovery. ${error instanceof Error ? error.message : String(error)}`);
-				}
 				throw error;
 			}
+			this.#finishStartup();
 		});
 	}
 
@@ -831,23 +752,19 @@ export class SessionHost {
 	}
 
 	#promptDiagnostics(): PromptRejection[] {
-		if (this.#tsp) return semanticPromptRejections(this.#tsp.snapshot().surfaces.filter(surface => this.#tspSurfaceGenerations.get(surface.open.id) === this.state.generation));
-		this.#assertClassicRead("prompt:rejection");
-		const buffer = this.#screen.buffer.active;
-		const lines: string[] = [];
-		for (let index = buffer.baseY; index < buffer.length; index++) lines.push(buffer.getLine(index)?.translateToString(true) ?? "");
-		let images = 0;
-		for (const submission of this.#promptSubmissions.values()) if (submission.written && submission.inputObserved && !submission.failure) images = Math.max(images, submission.images);
-		return classicPromptRejections(lines, images > 0 && this.#classicImageSymbol ? { symbol: this.#classicImageSymbol, count: images } : undefined);
+		if (!this.#tsp) return [];
+		return semanticPromptRejections(this.#tsp.snapshot().surfaces.filter(surface => this.#tspSurfaceGenerations.get(surface.open.id) === this.state.generation));
 	}
 
 	#assertPromptScope(submission: PromptSubmission): void {
 		this.#assertApplicationInput();
-		if (this.#promptSubmissions.get(submission.id) !== submission || this.state.generation !== submission.generation || this.state.sessionId !== submission.sessionId) throw new Error("The chat changed before its submitted message could be recovered.");
-		if (this.#tsp) {
-			if (this.#tsp.snapshot().epoch !== submission.epoch) throw new Error("omp restarted before its submitted message could be recovered.");
-			submission.target?.assertCurrent();
+		if (this.#promptSubmissions.get(submission.id) !== submission || this.state.generation !== submission.generation || this.state.sessionId !== submission.sessionId) {
+			throw new Error("The chat changed before its submitted message could be recovered.");
 		}
+		if (!this.#tsp || this.#tsp.snapshot().epoch !== submission.epoch) {
+			throw new Error("omp restarted before its submitted message could be recovered.");
+		}
+		submission.target.assertCurrent();
 	}
 
 	async #beginPromptSubmission(id: string, text: string, images = 0): Promise<PromptSubmission> {
@@ -855,19 +772,27 @@ export class SessionHost {
 		if (this.#promptSubmissions.size >= 128) throw new Error("Wait for omp to acknowledge its pending messages.");
 		const bridge = this.#nativeBridge;
 		const sessionId = this.state.sessionId;
-		if (!bridge || !sessionId) throw new Error("Wait for omp to connect before sending a message.");
+		if (!bridge || !sessionId || !this.#tsp) throw new Error("Wait for omp to connect before sending a message.");
 		const generation = this.state.generation;
 		const submission: PromptSubmission = {
-			id, text, generation, sessionId, epoch: this.#tsp?.snapshot().epoch,
-			target: this.#tsp?.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation),
-			diagnostics: new Set(this.#promptDiagnostics().map(diagnostic => diagnostic.key)), revision: this.#promptRevision,
-			expected: this.#classicStagedDraft ? [text, this.#classicStagedDraft + text] : [text],
+			id,
+			text,
+			generation,
+			sessionId,
+			epoch: this.#tsp.snapshot().epoch,
+			target: this.#tsp.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation),
+			diagnostics: new Set(this.#promptDiagnostics().map(diagnostic => diagnostic.key)),
+			revision: this.#promptRevision,
+			expected: [text],
 			images,
-			written: false, inputObserved: false, inputBeforeWrite: false, emptyResume: false,
+			written: false,
+			inputObserved: false,
+			inputBeforeWrite: false,
+			emptyResume: false,
 		};
 		this.#promptSubmissions.set(id, submission);
 		try {
-			const observed = await bridge.watchPrompt({ id, sessionId, text, ...(images > 0 ? { images } : {}), ...(!this.#tsp ? { classicEditor: { expected: this.#classicStagedDraft ?? "" } } : {}) });
+			const observed = await bridge.watchPrompt({ id, sessionId, text, ...(images > 0 ? { images } : {}) });
 			this.#assertPromptScope(submission);
 			if (submission.inputBeforeWrite) throw new Error("omp received another input before this message could be written. Send it again.");
 			submission.emptyResume = observed.emptyResume;
@@ -876,18 +801,6 @@ export class SessionHost {
 			this.acknowledgeSubmission(id);
 			throw error;
 		}
-	}
-
-	async #assertClassicEditorDraft(): Promise<void> {
-		const bridge = this.#nativeBridge;
-		const sessionId = this.state.sessionId;
-		if (!bridge || !sessionId) throw new Error("Wait for omp to connect before sending a message.");
-		const generation = this.state.generation;
-		const read = await bridge.editorDraft({ operation: "peek", sessionId });
-		this.#assertApplicationInput(true);
-		if (generation !== this.state.generation || sessionId !== this.state.sessionId) throw new Error("The chat changed before its editor could be checked.");
-		if (read.error || read.text === null) throw new Error(read.error ?? "omp's editor could not be checked.");
-		if (read.text !== "" && read.text !== this.#classicStagedDraft) throw new Error("omp has unsent text in its editor. Recover it or restart omp before sending another message.");
 	}
 
 	#queuePromptRejectionCheck(): void {
@@ -916,14 +829,14 @@ export class SessionHost {
 		if (!diagnostics.length) return;
 		for (const submission of this.#promptSubmissions.values()) {
 			if (submission.generation !== this.state.generation || submission.sessionId !== this.state.sessionId
-				|| this.#tsp && (submission.epoch !== this.#tsp.snapshot().epoch || submission.target?.ended())) {
+				|| !this.#tsp || submission.epoch !== this.#tsp.snapshot().epoch || submission.target.ended()) {
 				this.acknowledgeSubmission(submission.id);
 				continue;
 			}
 			if (!submission.written || submission.failure || this.#promptRevision <= submission.revision) continue;
 			const diagnostic = diagnostics.find(diagnostic => diagnostic.kind === "resume"
 				? submission.emptyResume && (submission.text === "." || submission.text === "c")
-				: submission.inputObserved && (!this.#tsp || !submission.diagnostics.has(diagnostic.key)));
+				: submission.inputObserved && !submission.diagnostics.has(diagnostic.key));
 			if (!diagnostic) continue;
 			this.#assertPromptScope(submission);
 			let cleared = false;
@@ -949,19 +862,11 @@ export class SessionHost {
 				else {
 					if (!matchesDraft(submission)) throw new Error("omp's editor has newer text. It was left unchanged.");
 					owned = true;
-					if (this.#tsp) {
-						const facts = this.composerFacts();
-						if (facts.text !== read.text) throw new Error("omp's semantic editor changed before recovery.");
-						await this.#tsp.editAndKeys(0, facts.text.length, "", 0, "", () => this.#assertPromptScope(submission), surface => this.#tspSurfaceGenerations.get(surface) === submission.generation);
-						await this.#tsp.waitFor(() => this.composerFacts().text === "" && this.#tsp!.imageCount(facts.surfaceId!) === 0, () => this.#assertPromptScope(submission), 8000, "omp did not confirm that its rejected message cleared.");
-						cleared = true;
-					} else {
-						// Public classic text replacement cannot discard pending image payloads.
-						if (submission.images > 0 || read.imageChips) throw new Error("omp still holds rejected images. Restart it without submitting the editor.");
-						const taken = await this.#nativeBridge!.editorDraft({ operation: "take", sessionId: submission.sessionId, expected: read.text });
-						this.#assertPromptScope(submission);
-						cleared = taken.cleared && !taken.error;
-					}
+					const facts = this.composerFacts();
+					if (facts.text !== read.text) throw new Error("omp's semantic editor changed before recovery.");
+					await this.#tsp.editAndKeys(0, facts.text.length, "", 0, "", () => this.#assertPromptScope(submission), surface => this.#tspSurfaceGenerations.get(surface) === submission.generation);
+					await this.#tsp.waitFor(() => this.composerFacts().text === "" && this.#tsp!.imageCount(facts.surfaceId!) === 0, () => this.#assertPromptScope(submission), 8000, "omp did not confirm that its rejected message cleared.");
+					cleared = true;
 				}
 			} catch {
 				// A diagnostic without its exact restored draft cannot establish submission ownership.
@@ -970,8 +875,6 @@ export class SessionHost {
 				this.#stopWithoutEditor = true;
 			}
 			if (!owned) continue;
-			this.#classicStagedDraft = null;
-			this.#classicStagedImages = 0;
 			submission.failure = { id: submission.id, generation: submission.generation, diagnostic: diagnostic.text, cleared };
 			this.#nativeBridge?.forgetPrompt(submission.id);
 			if (!cleared) {
@@ -983,70 +886,27 @@ export class SessionHost {
 		}
 	}
 
-	paste(text: string, imagePaths = false): Promise<void> {
-		if (this.#tsp) {
-			const generation = this.state.generation;
-			const epoch = this.#tsp.snapshot().epoch;
-			this.#tspPastesPending++;
-			return this.#applicationInput(async () => {
-				this.#assertTspInput(generation);
-				if (epoch !== this.#tsp!.snapshot().epoch || !this.tspSnapshot()?.availability.available) throw new Error("omp screen: Close the open omp menu before pasting.");
-				if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
-				await this.#tsp!.paste(text, () => {
-					this.#assertTspInput(generation);
-					if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-				}, surface => this.#tspSurfaceGenerations.get(surface) === generation);
-			}).catch(error => {
-				this.#editorTransferBlocked = "The paste did not finish. Restart omp before sending another message.";
-				this.#publishTsp();
-				throw error;
-			}).finally(() => { this.#tspPastesPending--; });
-		}
+	/** Serialize a bracketed paste into the TSP editor while guarding follow-up ordering. */
+	paste(text: string): Promise<void> {
+		if (!this.#tsp) return Promise.reject(new Error("omp is not running"));
+		const generation = this.state.generation;
+		const epoch = this.#tsp.snapshot().epoch;
+		this.#tspPastesPending++;
 		return this.#applicationInput(async () => {
-			await this.#resolveWorktreeQuestion();
-			this.#assertApplicationInput(true);
-			if (this.#editorTransferBlocked) throw new Error(this.#editorTransferBlocked);
-			this.#captureStartupNotices = false;
-			this.#finishStartup();
-			if (!imagePaths) {
-				this.#writeInput(`\x1b[200~${text}\x1b[201~`);
-				return;
+			this.#assertTspInput(generation);
+			if (epoch !== this.#tsp!.snapshot().epoch || !this.tspSnapshot()?.availability.available) {
+				throw new Error("omp screen: Close the open omp menu before pasting.");
 			}
-			const bridge = this.#nativeBridge;
-			const debug = this.#debug;
-			const sessionId = this.state.sessionId;
-			const generation = this.state.generation;
-			if (!bridge || !debug || !sessionId) throw new Error("omp's image attachment controls are unavailable.");
-			await this.#assertClassicEditorDraft();
-			await attachClassicImages(text, {
-				assertCurrent: () => {
-					this.#assertApplicationInput(true);
-					if (this.state.generation !== generation || this.state.sessionId !== sessionId) throw new Error("The chat changed while attaching its images.");
-				},
-				readEditor: () => bridge.editorDraft({ operation: "peek", sessionId }),
-				restoreEditor: (expected, restoreText) => bridge.editorDraft({ operation: "restore", sessionId, expected, restoreText }),
-				failureText: async () => classicImageFailure(await debug.values()),
-				paste: path => this.#writeInput(`\x1b[200~${path}\x1b[201~`),
-				wait: () => sleep(40),
-			}).catch(error => {
-				if (error instanceof Error && error.message.startsWith("Image submission needs recovery.")) {
-					// Quit and ordinary Close also reach stop() without renderer recovery intent.
-					this.#stopWithoutEditor = true;
-					this.#editorTransferBlocked = "Restart omp before sending more text after the failed image submission.";
-				}
-				throw error;
-			});
-			const staged = await bridge.editorDraft({ operation: "peek", sessionId });
-			this.#assertApplicationInput(true);
-			if (generation !== this.state.generation || sessionId !== this.state.sessionId || staged.error || staged.text === null || !staged.imageChips) {
-				this.#editorTransferBlocked = "Restart omp before sending more text after its image attachment changed.";
-				this.#stopWithoutEditor = true;
-				throw new Error("Image submission needs recovery. omp's attached editor could not be confirmed.");
-			}
-			this.#classicStagedDraft = staged.text;
-			this.#classicStagedImages = staged.imageChips;
-			this.#classicImageSymbol = staged.imageSymbol;
-		});
+			if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
+			await this.#tsp!.paste(text, () => {
+				this.#assertTspInput(generation);
+				if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
+			}, surface => this.#tspSurfaceGenerations.get(surface) === generation);
+		}).catch(error => {
+			this.#editorTransferBlocked = "The paste did not finish. Restart omp before sending another message.";
+			this.#publishTsp();
+			throw error;
+		}).finally(() => { this.#tspPastesPending--; });
 	}
 
 	/** Exact-transfer recovery gates composed input, while manual keys, recovery and Stop remain available. */
@@ -1066,35 +926,29 @@ export class SessionHost {
 			let active = true;
 			const assertOpen = (): void => {
 				if (!active) throw new Error(hostLabels.editorTransactionClosed);
-				this.#assertApplicationInput(true);
-				if (this.#tsp) {
-					this.#assertTspInput(generation);
-					if (epoch !== this.#tsp.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-				}
+				this.#assertTspInput(generation);
+				if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
 			};
 			const input: EditorInputTransaction = {
 				assertOpen,
 				edit: async (from, to, text, cursor) => {
 					assertOpen();
-					if (!this.#tsp) throw new Error("Exact semantic edits require a TSP host.");
-					await this.#tsp.editAndKeys(from, to, text, cursor, "", assertOpen, surface => this.#tspSurfaceGenerations.get(surface) === generation);
+					await this.#tsp!.editAndKeys(from, to, text, cursor, "", assertOpen, surface => this.#tspSurfaceGenerations.get(surface) === generation);
 				},
 				keys: async (keys, expectedGhost) => {
 					assertOpen();
-					if (this.#tsp) {
-						const before = this.composerFacts();
-						if (keys === "tab" && expectedGhost !== undefined && before.ghost !== expectedGhost) throw new Error("omp screen: The offered suggestion changed before Tab.");
-						const target = this.#tsp.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation);
-						if (this.#tsp.hasHookDialog() || !before.sendable || before.blockedBy) throw new Error("omp screen: Close the open omp menu before editing.");
-						this.#writeInput(keys === "tab" ? "\t" : keys === "escape" ? "\x1b" : keys);
-						if (keys === "tab" && before.ghost) {
-							await this.#tsp.waitFor(() => this.composerFacts().text !== before.text, () => { assertOpen(); target.assertCurrent(); }, 8000, "omp screen: omp did not accept the offered suggestion.");
-						}
-						return;
+					const before = this.composerFacts();
+					if (keys === "tab" && expectedGhost !== undefined && before.ghost !== expectedGhost) {
+						throw new Error("omp screen: The offered suggestion changed before Tab.");
 					}
-					if (!this.#debug) throw new Error("omp is not running");
-					await this.#debug.keys(keys);
-					assertOpen();
+					const target = this.#tsp!.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation);
+					if (this.#tsp!.hasHookDialog() || !before.sendable || before.blockedBy) {
+						throw new Error("omp screen: Close the open omp menu before editing.");
+					}
+					this.#writeInput(keys === "tab" ? "\t" : keys === "escape" ? "\x1b" : keys);
+					if (keys === "tab" && before.ghost) {
+						await this.#tsp!.waitFor(() => this.composerFacts().text !== before.text, () => { assertOpen(); target.assertCurrent(); }, 8000, "omp screen: omp did not accept the offered suggestion.");
+					}
 				},
 			};
 			try {
@@ -1122,76 +976,17 @@ export class SessionHost {
 		return pending;
 	}
 
-	/**
-	 * Shared by application input and shutdown; terminal-sheet bytes stay a separate explicit path.
-	 * Background polling passes `retryUnreadable` so a slow first read is retried by the next poll;
-	 * input and shutdown callers still fail when omp's screen cannot be read.
-	 */
-	async #resolveWorktreeQuestion(retryUnreadable = false): Promise<void> {
-		if (this.#tsp) {
-			if (!this.#closing || this.#tspShutdownScope?.generation !== this.state.generation || this.#tspShutdownScope.epoch !== this.#tsp.snapshot().epoch) return;
-			if (this.#worktreeDecision) return this.#worktreeDecision;
-			const confirmation = worktreeExitConfirmation(this.#tsp.snapshot().surfaces);
-			if (!confirmation) return;
-			if (!this.#tspQuestions.canAnswerShutdown(
-				{ hostId: this.id, generation: this.state.generation, epoch: this.#tsp.snapshot().epoch },
-				hookQuestions(this.#tsp.snapshot().surfaces, this.state.generation), confirmation.sf, confirmation.id,
-			)) return;
-			this.#worktreeDecision = this.#confirmTspWorktree(confirmation).finally(() => { this.#worktreeDecision = null; });
-			return this.#worktreeDecision;
-		}
+	async #resolveWorktreeQuestion(): Promise<void> {
+		if (!this.#tsp || !this.#closing || this.#tspShutdownScope?.generation !== this.state.generation || this.#tspShutdownScope.epoch !== this.#tsp.snapshot().epoch) return;
 		if (this.#worktreeDecision) return this.#worktreeDecision;
-		if (!this.#debug) throw new Error("omp is not running");
-		let screen: string[];
-		try {
-			screen = await this.#debug.screen();
-		} catch (error) {
-			if (!retryUnreadable) throw error;
-			// Reopening a long session can keep omp from answering within the debug channel's limit.
-			// The next poll looks again, so this background read must not become the chat's lasting error.
-			if (!this.#loggedSlowWorktreeRead) {
-				this.#loggedSlowWorktreeRead = true;
-				console.warn("[visual-omp] Could not read omp's screen to check for a worktree question; retrying.", error instanceof Error ? error.message : String(error));
-			}
-			return;
-		}
-		const confirmation = worktreeConfirmation(screen);
-		// A poll may have opened the native dialog during the screen request.
-		if (this.#worktreeDecision) return this.#worktreeDecision;
+		const confirmation = worktreeExitConfirmation(this.#tsp.snapshot().surfaces);
 		if (!confirmation) return;
-		this.#worktreeDecision = this.#confirmWorktree(confirmation).finally(() => { this.#worktreeDecision = null; });
+		if (!this.#tspQuestions.canAnswerShutdown(
+			{ hostId: this.id, generation: this.state.generation, epoch: this.#tsp.snapshot().epoch },
+			hookQuestions(this.#tsp.snapshot().surfaces, this.state.generation), confirmation.sf, confirmation.id,
+		)) return;
+		this.#worktreeDecision = this.#confirmTspWorktree(confirmation).finally(() => { this.#worktreeDecision = null; });
 		return this.#worktreeDecision;
-	}
-
-	async #confirmWorktree(confirmation: { title: string; detail: string; selectedYes: boolean }): Promise<void> {
-		this.#confirmingWorktree = true;
-		try {
-			const remove = confirmation.title === "Remove worktree?";
-			const result = await this.#messageBox({
-				type: remove ? "warning" : "question",
-				message: confirmation.title,
-				detail: confirmation.detail,
-				buttons: remove ? [hostLabels.keepWorktree, hostLabels.removeWorktree] : [hostLabels.keepFolder, hostLabels.createWorktree],
-				defaultId: 0,
-				cancelId: 0,
-				noLink: true,
-			});
-			if (!this.#debug || this.state.phase === "exited") return;
-			const current = worktreeConfirmation(await this.#debug.screen());
-			if (!current || current.title !== confirmation.title || current.detail !== confirmation.detail) return;
-			// Closing supersedes an outstanding startup request to create a new worktree.
-			const yes = result.response === 1 && (remove || !this.#closing);
-			await this.#debug.keys(yes === current.selectedYes ? "enter" : `${yes ? "up" : "down"} enter`);
-			// The debug acknowledgement precedes the next paint. Wait for that paint before
-			// returning a queued message to the editor, without answering the same dialog twice.
-			for (let attempt = 0; attempt < 60; attempt++) {
-				await sleep(50);
-				if (this.#pty === null) return;
-				const next = worktreeConfirmation(await this.#debug.screen());
-				if (!next || next.title !== current.title || next.detail !== current.detail) return;
-			}
-			throw new Error(hostLabels.worktreeQuestionUnresolved);
-		} finally { this.#confirmingWorktree = false; }
 	}
 
 	/** Closing owns only this exact exit confirm; ordinary hook input remains rejected. */
@@ -1238,7 +1033,9 @@ export class SessionHost {
 			if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
 			if (this.#editorRestore || this.#editorTransferBlocked) throw new Error("omp screen: Recover the previous editor transfer before restoring another message.");
 			const facts = this.composerFacts();
-			if (!facts.sendable || facts.blockedBy || facts.surfaceId !== surfaceId || facts.editorId !== editorId || facts.text !== text) throw new Error("omp screen: The restored editor changed before its draft could be saved. It was left unchanged.");
+			if (!facts.sendable || facts.blockedBy || facts.surfaceId !== surfaceId || facts.editorId !== editorId || facts.text !== text) {
+				throw new Error("omp screen: The restored editor changed before its draft could be saved. It was left unchanged.");
+			}
 			if (!text) return;
 			const target = this.#tsp!.pinEditor(surface => surface === surfaceId && this.#tspSurfaceGenerations.get(surface) === generation);
 			await this.#captureEditorRestore(generation, target, text);
@@ -1299,112 +1096,52 @@ export class SessionHost {
 	}
 
 	keys(keys: string, generation?: number, epoch?: number): Promise<void> {
-		if (this.#tsp) {
-			if (keys === "escape" || keys === "\x1b") {
-				const snapshot = this.tspSnapshot();
-				const dialogs = snapshot ? hookQuestions(snapshot.surfaces, this.state.generation) : [];
-				if (dialogs.length) {
-					if (generation === undefined || epoch === undefined || dialogs.length !== 1) return Promise.reject(new Error("omp screen: The current question is ambiguous."));
-					const target = dialogs[0]!;
-					return this.tspAnswer(generation, { kind: "cancel", sf: target.surfaceId, id: target.nodeId }, epoch);
-				}
+		if (keys === "escape" || keys === "\x1b") {
+			const snapshot = this.tspSnapshot();
+			const dialogs = snapshot ? hookQuestions(snapshot.surfaces, this.state.generation) : [];
+			if (dialogs.length) {
+				if (generation === undefined || epoch === undefined || dialogs.length !== 1) return Promise.reject(new Error("omp screen: The current question is ambiguous."));
+				const target = dialogs[0]!;
+				return this.tspAnswer(generation, { kind: "cancel", sf: target.surfaceId, id: target.nodeId }, epoch);
 			}
-			return this.#applicationInput(async () => {
-				if (generation === undefined || epoch === undefined) throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
-				this.#assertTspInput(generation);
-				if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-				if (this.#tsp!.hasHookDialog()) throw new Error("omp screen: Answer or cancel this question using its controls. Raw keys are unavailable while a question is open.");
-				if (this.#editorRestore) {
-					await this.#finishEditorRestore(this.#editorRestore);
-					return;
-				}
-				const before = this.composerFacts();
-				const target = before.queued.length ? this.#tsp!.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation) : null;
-				if (keys === "undo" || keys === "\x1a") {
-					if (!before.sendable || !before.surfaceId || !before.editorId || before.blockedBy) throw new Error("omp screen: Close the open omp menu before undoing an edit.");
-					await this.#tsp!.send({ ev: "undo", sf: before.surfaceId, id: before.editorId }, () => {
-						this.#assertTspInput(generation);
-						if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-					});
-					return;
-				}
-				this.#writeInput(keys === "escape" ? "\x1b" : keys === "tab" ? "\t" : keys);
-				if ((keys === "escape" || keys === "\x1b") && before.queued.length > 0) {
-					const assertCurrent = () => {
-						target!.assertCurrent();
-						this.#assertTspInput(generation);
-						if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
-						const current = this.composerFacts();
-						if (current.surfaceId !== target!.surfaceId || current.editorId !== target!.editorId) throw new Error("omp screen: The original editor changed.");
-					};
-					await this.#tsp!.waitFor(() => {
-						const facts = this.composerFacts();
-						return facts.queued.length === 0 && !!facts.text && facts.sendable;
-					}, assertCurrent, 8000, "omp screen: omp did not return the queued text to its editor.");
-					const facts = this.composerFacts();
-					if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
-					await this.#captureEditorRestore(generation, target!, facts.text);
-				}
-			});
 		}
 		return this.#applicationInput(async () => {
-			if (!this.#debug) throw new Error("omp is not running");
-			const lines = await this.#debug.screen();
-			if (this.#worktreeDecision || worktreeConfirmation(lines)) throw new Error(hostLabels.worktreeQuestionUnresolved);
-			this.#assertApplicationInput(true);
-			this.#captureStartupNotices = false;
-			this.#finishStartup();
-			await this.#debug.keys(keys);
+			if (generation === undefined || epoch === undefined) throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
+			this.#assertTspInput(generation);
+			if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
+			if (this.#tsp!.hasHookDialog()) throw new Error("omp screen: Answer or cancel this question using its controls. Raw keys are unavailable while a question is open.");
+			if (this.#editorRestore) {
+				await this.#finishEditorRestore(this.#editorRestore);
+				return;
+			}
+			const before = this.composerFacts();
+			const target = before.queued.length ? this.#tsp!.pinEditor(surface => this.#tspSurfaceGenerations.get(surface) === generation) : null;
+			if (keys === "undo" || keys === "\x1a") {
+				if (!before.sendable || !before.surfaceId || !before.editorId || before.blockedBy) throw new Error("omp screen: Close the open omp menu before undoing an edit.");
+				await this.#tsp!.send({ ev: "undo", sf: before.surfaceId, id: before.editorId }, () => {
+					this.#assertTspInput(generation);
+					if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
+				});
+				return;
+			}
+			this.#writeInput(keys === "escape" ? "\x1b" : keys === "tab" ? "\t" : keys);
+			if ((keys === "escape" || keys === "\x1b") && before.queued.length > 0) {
+				const assertCurrent = () => {
+					target!.assertCurrent();
+					this.#assertTspInput(generation);
+					if (epoch !== this.#tsp!.snapshot().epoch) throw new Error("omp screen: The semantic screen restarted.");
+					const current = this.composerFacts();
+					if (current.surfaceId !== target!.surfaceId || current.editorId !== target!.editorId) throw new Error("omp screen: The original editor changed.");
+				};
+				await this.#tsp!.waitFor(() => {
+					const facts = this.composerFacts();
+					return facts.queued.length === 0 && !!facts.text && facts.sendable;
+				}, assertCurrent, 8000, "omp screen: omp did not return the queued text to its editor.");
+				const facts = this.composerFacts();
+				if (this.#editorTransferBlocked) throw new Error(`omp screen: ${this.#editorTransferBlocked}`);
+				await this.#captureEditorRestore(generation, target!, facts.text);
+			}
 		});
-	}
-
-	/** Main-owned audit seam. Attempts are recorded before refusal, including after host exit. */
-	screenReadAttempts(): readonly { readonly source: string }[] {
-		return this.#screenReadAttempts.slice();
-	}
-
-	#assertClassicRead(source: string): void {
-		if (!this.#tsp) return;
-		this.#screenReadAttempts.push({ source });
-		throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
-	}
-
-	async screenLines(): Promise<string[]> {
-		this.#assertClassicRead("host:screen");
-		if (!this.#debug) return [];
-		return this.#debug.screen();
-	}
-
-	/** A failed classic readiness read records only its border, once for this host. */
-	reportUnreadableStatus(border: string | null): void {
-		if (this.#tsp || this.#loggedUnreadableStatus) return;
-		this.#loggedUnreadableStatus = true;
-		console.warn("[visual-omp] Could not read omp's classic status line:", {
-			hostId: this.id,
-			cols: this.state.cols,
-			rows: this.state.rows,
-			border: border?.slice(0, 2048) ?? null,
-		});
-	}
-
-	async screenPaint(): Promise<TuiPaint> {
-		this.#assertClassicRead("screenPaint");
-		if (!this.#debug) return { lines: [] };
-		return this.#debug.paint();
-	}
-
-	/** TUI component debug state (e.g. the editor's current text) for features that read omp's own UI. */
-	async debugValues(): Promise<Record<string, unknown>> {
-		this.#assertClassicRead("debugValues");
-		if (!this.#debug) return {};
-		return this.#debug.values();
-	}
-
-	/** Read current focus directly; cached HostState.tui is only a periodic UI projection. */
-	async tuiFocus(): Promise<TuiFocus | null> {
-		this.#assertClassicRead("host:tui-focus");
-		if (!this.#debug || this.#pty === null) return null;
-		return this.#debug.info().catch(() => null);
 	}
 
 	/** The largest number of bytes waiting to reach one of the windows following this chat. */
@@ -1421,22 +1158,9 @@ export class SessionHost {
 		this.#update({ sessionFile: file });
 	}
 
-	resize(cols: number, rows: number): void {
-		if (cols < 20 || rows < 5) return;
-		this.#pty?.resize(cols, rows);
-		this.#screen.resize(cols, rows);
-		if (this.#tsp) void this.#tsp.resize(cols).catch(error => this.#update({ error: String(error) }));
-		this.#update({ cols, rows });
-	}
-
 	tspResize(cols: number): Promise<void> {
 		if (!Number.isInteger(cols) || cols < 20 || cols > 1000) return Promise.reject(new Error("Invalid omp screen width."));
 		return this.#tsp?.resize(cols) ?? Promise.resolve();
-	}
-
-	serializedScreen(): string {
-		this.#assertClassicRead("host:buffer");
-		return this.#serializer.serialize();
 	}
 
 	/** Drop the positive-only `stat(sessionFile)` cache after a deletion or rename event. */
@@ -1486,15 +1210,6 @@ export class SessionHost {
 		// A submission may be awaiting a native startup decision. It rejects when that decision
 		// finishes because closing was set synchronously, before this drain.
 		if (!(await this.#drainApplicationInput(pty))) return;
-		// Main also guards ordinary close after a failed transfer, even if the renderer lost its recovery state.
-		this.#stopWithoutEditor ||= !this.#tsp && this.#editorTransferBlocked !== null;
-		if (!this.#tsp && !this.#stopWithoutEditor && this.#nativeBridge && this.state.sessionId) {
-			const generation = this.state.generation, sessionId = this.state.sessionId;
-			try {
-				const read = await this.#nativeBridge.editorDraft({ operation: "peek", sessionId });
-				this.#stopWithoutEditor = generation !== this.state.generation || sessionId !== this.state.sessionId || read.text !== "" || !!read.imageChips || !!read.error;
-			} catch { this.#stopWithoutEditor = true; }
-		}
 		if (this.#nativeBridge?.snapshot.shutdown === "teardown") this.#shutdownProgress("teardown");
 		let prepared = true;
 		if (this.#shutdownStage === "requested" || this.#shutdownStage === "acknowledged") {
@@ -1513,20 +1228,12 @@ export class SessionHost {
 			try { this.#nativeBridge?.requestShutdown(); }
 			catch (error) { this.#update({ error: error instanceof Error ? error.message : String(error) }); }
 			// A missing/unresponsive bridge goes through the existing explicit native stop decision.
-		} else if (!this.#tsp && prepared && this.#shutdownStage === "requested") {
-			if (this.state.tui && this.state.tui.overlays > 0) {
-				await this.#debug?.keys("escape").catch(() => undefined);
-				await sleep(150);
-			}
-			this.#writeInput("\x1b[200~/exit\x1b[201~\r");
 		}
 		this.#shutdownProgressAt = Date.now();
 		while (this.#pty === pty) {
-			if (this.#tsp || this.#stopWithoutEditor) {
-				try { await this.#resolveWorktreeQuestion(); }
-				catch (error) { this.#update({ error: error instanceof Error ? error.message : String(error) }); }
-				if (this.#pty !== pty) return;
-			}
+			try { await this.#resolveWorktreeQuestion(); }
+			catch (error) { this.#update({ error: error instanceof Error ? error.message : String(error) }); }
+			if (this.#pty !== pty) return;
 			if (this.#tsp && !this.#stopWithoutEditor && !exitSent && this.#shutdownStage === "requested") {
 				const surfaces = this.#tsp.snapshot().surfaces;
 				const overlay = openOverlay(surfaces, true);
@@ -1549,12 +1256,11 @@ export class SessionHost {
 				}
 			}
 			if (this.#nativeBridge?.snapshot.shutdown === "teardown") this.#shutdownProgress("teardown");
-			if (!this.#tsp) this.#rememberShutdownProgress();
 			if (this.#confirmingWorktree) this.#shutdownProgressAt = Date.now();
 			const deadline = this.#shutdownStage === "requested" ? STOP_GRACE_MS : STOP_PROGRESS_MS;
 			if (!this.#confirmingWorktree && Date.now() - this.#shutdownProgressAt >= deadline) {
 				// Neither room closure nor a timeout proves worktree removal is finished. There
-				// is deliberately no automatic kill, including after the terminal UI stops.
+				// is deliberately no automatic kill, including after the semantic UI stops.
 				if (await this.#offerShutdownEscape(pty)) return;
 				this.#shutdownProgressAt = Date.now();
 			}
@@ -1581,19 +1287,16 @@ export class SessionHost {
 
 	/** Returns true only after natural exit or the user's explicit, confirmed force-stop. */
 	async #offerShutdownEscape(pty: IPty): Promise<boolean> {
-		this.#shutdownPrompt = true;
 		let response: number;
-		try {
-			({ response } = await this.#messageBox({
-				type: "warning",
-				message: hostLabels.shutdownTitle,
-				detail: `${this.state.cwd}\n\n${hostLabels.shutdownStages[this.#shutdownStage]}`,
-				buttons: [hostLabels.keepWaiting, hostLabels.stopNow],
-				defaultId: 0,
-				cancelId: 0,
-				noLink: true,
-			}));
-		} finally { this.#shutdownPrompt = false; }
+		({ response } = await this.#messageBox({
+			type: "warning",
+			message: hostLabels.shutdownTitle,
+			detail: `${this.state.cwd}\n\n${hostLabels.shutdownStages[this.#shutdownStage]}`,
+			buttons: [hostLabels.keepWaiting, hostLabels.stopNow],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		}));
 		if (this.#pty !== pty) return true;
 		if (response !== 1) return false;
 		pty.kill();
@@ -1627,18 +1330,6 @@ export class SessionHost {
 		if (order.indexOf(stage) <= order.indexOf(this.#shutdownStage)) return;
 		this.#shutdownStage = stage;
 		this.#shutdownProgressAt = Date.now();
-	}
-
-	#rememberShutdownProgress(): void {
-		if (this.#shutdownStage !== "requested") return;
-		this.#assertClassicRead("shutdown:painted-progress");
-		const buffer = this.#screen.buffer.active;
-		for (let index = buffer.baseY; index < buffer.length; index++) {
-			if (/^\s*(?:Still closing|Closing session)…/.test(buffer.getLine(index)?.translateToString(true) ?? "")) {
-				this.#shutdownProgress("acknowledged");
-				return;
-			}
-		}
 	}
 
 	async #resolveLink(roomId: string): Promise<void> {
@@ -1739,7 +1430,6 @@ export class SessionHost {
 		this.#verifiedSessionFile = null;
 		this.#linkRetryAbort?.abort();
 		writeDiagnostic({ event: "collab-room", chatId: this.id, state: "closed", attempts: this.#linkAttempts });
-		this.#captureStartupNotices = true;
 		if (this.state.phase !== "exited") this.#update({ phase: "restarting", link: null });
 		const successor = this.#successorRoomId;
 		this.#successorRoomId = null;
@@ -1759,10 +1449,10 @@ export class SessionHost {
 	}
 
 	async #pollFocus(): Promise<void> {
-		if (!this.#pty || (!this.#tsp && !this.#debug) || this.state.phase === "exited" || this.#polling) return;
+		if (!this.#pty || !this.#tsp || this.state.phase === "exited" || this.#polling) return;
 		this.#polling = true;
 		try {
-			if (this.#tsp) this.#tspAppearanceChanged();
+			this.#tspAppearanceChanged();
 			const generation = this.state.generation;
 			const location = this.#nativeBridge?.snapshot.location;
 			if (location) {
@@ -1808,12 +1498,6 @@ export class SessionHost {
 					}
 				}
 			}
-			if (!this.#tsp && this.#debug) {
-				const tui = await this.#debug.info().catch(() => null);
-				if (tui?.focused || (tui?.overlays ?? 0) > 0) this.#finishStartup();
-				if (JSON.stringify(tui) !== JSON.stringify(this.state.tui)) this.#update({ tui });
-				if (tui && !this.#confirmingWorktree && !this.#shutdownPrompt) await this.#resolveWorktreeQuestion(true);
-			}
 			const historyFile = this.#nativeBridge?.snapshot.historyDbPath;
 			if (this.state.sessionId && historyFile) {
 				const identity = `${historyFile}\0${this.state.sessionId}`;
@@ -1839,26 +1523,20 @@ export class SessionHost {
 		this.#latestScheduledSnapshot = null;
 		this.#cancelTspRecovery();
 		this.#linkRetryAbort?.abort();
-		writeDiagnostic({ event: "host-exit", chatId: this.id, transport: this.#tsp ? "tsp" : "classic", exitCode, signal: signal ?? null, uptimeMs: Math.max(0, Date.now() - this.#spawnedAt) });
+		writeDiagnostic({ event: "host-exit", chatId: this.id, transport: "tsp", exitCode, signal: signal ?? null, uptimeMs: Math.max(0, Date.now() - this.#spawnedAt) });
 		const pty = this.#pty;
 		clearTimeout(this.#tspHandshakeTimer ?? undefined);
 		this.#tspHandshakeTimer = null;
 		this.#tspSurfaceGenerations.clear();
 		this.#tspStream?.end();
 		this.#tspStartup?.end();
-		const remainder = this.#terminalDecoder.end();
-		if (remainder) broadcast("host:data", { hostId: this.id, data: remainder });
-		// xterm parses writes asynchronously; flush the final error before disposing the screen.
-		const { promise, resolve } = Promise.withResolvers<void>();
-		this.#screen.write("", resolve);
-		await promise;
 		this.#roomId = null;
 		if (!this.#startupComplete) this.#rememberStartupDiagnostic();
 		const exitReason = exitCode !== 0 && !this.#startupComplete ? this.#lastExitReason : null;
 		const resumeFileMissing = exitReason !== null && this.#startupResumeFileMissing;
 		const restoreAvailable = exitCode !== 0 && !resumeFileMissing && await crashedWithoutExit(this.state.sessionFile, this.#runStartedAt);
 		this.#pty = null;
-		this.#update({ phase: "exited", exitCode, exitReason, resumeFileMissing, restoreAvailable, programStatus: null, link: null, tui: null, scheduledPrompts: [], scheduledPromptsTotal: 0 });
+		this.#update({ phase: "exited", exitCode, exitReason, resumeFileMissing, restoreAvailable, programStatus: null, link: null, scheduledPrompts: [], scheduledPromptsTotal: 0 });
 		const released = pty && process.platform === "win32" ? releaseWindowsConpty(pty).catch(error => {
 			const reason = error instanceof Error ? error.message : String(error);
 			this.#update({ error: `Could not release omp's Windows terminal resources: ${reason}` });
@@ -1876,70 +1554,13 @@ export class SessionHost {
 		this.#tspStartup = null;
 	}
 
-	#rememberStartupNotices(): void {
-		const notices = [...(this.state.notices ?? [])];
-		let changed = false;
-		for (const text of startupModelWarnings(this.#transcriptLines())) {
-			const existing = notices.findIndex(notice => notice.kind === "startup" && (notice.text.startsWith(text) || text.startsWith(notice.text)));
-			if (existing < 0) {
-				notices.push({ id: `startup:${this.id}:${notices.length}`, kind: "startup", text, timestamp: Date.now() });
-				changed = true;
-			} else if (text.length > notices[existing]!.text.length) {
-				notices[existing] = { ...notices[existing]!, text };
-				changed = true;
-			}
-		}
-		if (changed) this.#update({ notices });
-	}
-
-	#transcriptLines(): string[] {
-		this.#assertClassicRead("startup:painted-notices");
-		const buffer = this.#screen.buffer.active;
-		const lines: string[] = [];
-		let wrapped: string | null = null;
-		for (let index = 0; index < buffer.length; index++) {
-			const line = buffer.getLine(index);
-			if (!line) continue;
-			if (!line.isWrapped && wrapped !== null) { lines.push(wrapped); wrapped = ""; }
-			const text = line.translateToString(true);
-			if (/^\s*(?:[╭┌┏][─━]|π\s+[▶>\ue0b0]|🗑.*[▶>\ue0b0][─-])/u.test(text)) break;
-			wrapped = ((wrapped ?? "") + text).slice(0, STARTUP_DIAGNOSTIC_MAX_CHARS + 1);
-		}
-		if (wrapped !== null) lines.push(wrapped);
-		return lines;
-	}
-
-	/** Keep recognized diagnostics above the editor; never copy arbitrary startup output or drafts. */
+	/** Keep recognized startup diagnostics from non-TSP startup bytes before a surface opens. */
 	#rememberStartupDiagnostic(): void {
-		if (this.#tsp) {
-			const diagnostic = this.#tspStartup?.diagnostic(this.#options.resumeFile);
-			if (diagnostic) {
-				this.#lastExitReason = diagnostic.text;
-				this.#startupResumeFileMissing = diagnostic.resumeFileMissing;
-			}
-			return;
+		const diagnostic = this.#tspStartup?.diagnostic(this.#options.resumeFile);
+		if (diagnostic) {
+			this.#lastExitReason = diagnostic.text;
+			this.#startupResumeFileMissing = diagnostic.resumeFileMissing;
 		}
-		this.#assertClassicRead("startup:painted-diagnostic");
-		const buffer = this.#screen.buffer.active;
-		const lines: string[] = [];
-		let wrapped = "";
-		for (let index = 0; index < buffer.length; index++) {
-			const line = buffer.getLine(index);
-			if (!line) continue;
-			if (!line.isWrapped && wrapped) {
-				lines.push(wrapped);
-				wrapped = "";
-			}
-			const text = line.translateToString(true);
-			// Box and band composers both separate transcript output from editable content.
-			if (/^\s*(?:[╭┌┏][─━]|π\s+[▶>\ue0b0]|🗑.*[▶>\ue0b0][─-])/u.test(text)) break;
-			wrapped = (wrapped + text).slice(0, STARTUP_DIAGNOSTIC_MAX_CHARS + 1);
-		}
-		if (wrapped) lines.push(wrapped);
-		const diagnostic = startupDiagnostic(lines, this.#options.resumeFile);
-		if (!diagnostic) return;
-		this.#startupResumeFileMissing = diagnostic.resumeFileMissing;
-		this.#lastExitReason = diagnostic.text;
 	}
 
 	async #cleanup(): Promise<void> {
@@ -1953,13 +1574,12 @@ export class SessionHost {
 		clearInterval(this.#focusTimer ?? undefined);
 		this.#focusTimer = null;
 		this.#verifiedSessionFile = null;
+		this.#terminalScanner.reset();
 		this.#btwHistory?.close();
 		if (this.#tsp) nativeTheme.removeListener("updated", this.#tspAppearanceChanged);
-		this.#debug?.close();
 		this.#relay.stop();
 		await this.#nativeBridge?.close();
 		this.#nativeBridge = null;
-		this.#screen.dispose();
 		if (this.#privateDir) await rm(this.#privateDir, { recursive: true, force: true });
 		this.#privateDir = null;
 	}
@@ -1980,9 +1600,6 @@ export class SessionHost {
 			this.#verifiedSessionFile = null;
 			for (const id of this.#promptSubmissions.keys()) this.#nativeBridge?.forgetPrompt(id);
 			this.#promptSubmissions.clear();
-			this.#classicStagedDraft = null;
-			this.#classicStagedImages = 0;
-			this.#classicImageSymbol = undefined;
 			patch.promptFailures = [];
 		} else if (patch.sessionFile !== undefined && patch.sessionFile !== this.#verifiedSessionFile) {
 			this.#verifiedSessionFile = null;

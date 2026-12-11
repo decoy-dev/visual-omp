@@ -1,9 +1,9 @@
 /**
- * Driving omp for session tools. Classic hosts use the painted status area to confirm commands.
- * TSP hosts use main's send availability and document ownership; semantic notices report feedback.
+ * Driving omp for session tools over TSP: uses main's send availability and document ownership,
+ * with semantic notices carrying command feedback.
  */
 import { openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
-import { TSP_CLASSIC_ACTION_UNAVAILABLE, type TspHostSnapshot } from "@shared/tsp-host";
+import type { TspHostSnapshot } from "@shared/tsp-host";
 import { commandOutcome, commandOutcomeSpec, type CommandOutcome, type CommandOutcomeSpec } from "@shared/tsp/command-result";
 import { TSP_ROLES } from "@shared/tsp/roles";
 import { toast } from "@/ui";
@@ -19,9 +19,6 @@ import type { SessionController } from "../../state/session";
 import { outputTone, roomKey } from "./results";
 import { displayedEntries } from "../../chat/branch";
 import { startCommandPanels } from "./command-panels";
-import { newOutput, parseStatusLine, statusBorderLine } from "./screen";
-
-const POLL_MS = 120;
 
 export function sleep(ms: number): Promise<void> {
 	const { promise, resolve } = Promise.withResolvers<void>();
@@ -29,42 +26,11 @@ export function sleep(ms: number): Promise<void> {
 	return promise;
 }
 
-export async function readScreen(session: SessionController): Promise<string[]> {
-	if (session.getSnapshot().host?.transport === "tsp") throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
-	const hostId = session.hostId;
-	if (!hostId) return [];
-	return window.vomp.invoke("host:screen", hostId);
-}
-
-/** Poll the painted screen until `test` passes; resolves the matching lines, or null on timeout. */
-export async function waitForScreen(
-	session: SessionController,
-	test: (lines: string[]) => boolean,
-	timeoutMs = 4000,
-): Promise<string[] | null> {
-	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		const lines = await readScreen(session);
-		if (test(lines)) return lines;
-		if (Date.now() >= deadline) return null;
-		await sleep(POLL_MS);
-	}
-}
-
 /** Thrown when omp shows a menu or question of its own, so typing a command would land in it. */
 export class OmpBusyError extends Error {
 	constructor() {
 		super(i18n.t("session:errors.busy"));
 	}
-}
-
-/** Readiness failed without evidence that an omp menu is open. */
-export async function statusReadError(session: SessionController, lines: readonly string[]): Promise<Error> {
-	if (session.getSnapshot().host?.transport === "tsp") return new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
-	if (session.hostId) {
-		await window.vomp.invoke("host:statusUnreadable", session.hostId, statusBorderLine(lines)).catch(() => undefined);
-	}
-	return new Error(i18n.t("session:errors.statusUnreadable"));
 }
 
 /**
@@ -207,45 +173,25 @@ export class TspEditorWatch {
 		this.#listeners.clear();
 	}
 }
+
 /**
- * Wait until omp's prompt editor is on screen (it is hidden while a dialog, picker or full-screen
- * menu is open). Starts omp first when the chat is not live yet and waits for it to connect, because
- * a saved chat's omp has no screen to read until its TUI is up.
+ * Wait until omp's semantic editor is ready for input. Starts omp first when the chat is not live yet.
  */
-export async function readyEditor(session: SessionController): Promise<string[]> {
+export async function readyEditor(session: SessionController): Promise<void> {
 	await session.whenLive();
-	if (session.getSnapshot().host?.transport === "tsp") {
-		const watch = new TspEditorWatch(session);
-		try { await watch.ready(); return []; }
-		finally { watch.dispose(); }
-	}
-	let lastScreen: string[] = [];
-	const lines = await waitForScreen(session, screen => {
-		lastScreen = screen;
-		return parseStatusLine(screen) !== null;
-	}, 8000);
-	if (session.getSnapshot().host?.transport === "tsp") throw new Error("The chat changed while waiting for omp's classic editor.");
-	// Read after the screen wait: HostState.tui may predate an overlay change.
-	const hostId = session.hostId;
-	const focus = hostId ? await window.vomp.invoke("host:tui-focus", hostId) : null;
-	if (!focus) throw new Error(i18n.t("session:errors.focusUnavailable"));
-	if (focus.overlays > 0) throw new OmpBusyError();
-	if (!lines) throw await statusReadError(session, lastScreen);
-	return lines;
+	const watch = new TspEditorWatch(session);
+	try { await watch.ready(); }
+	finally { watch.dispose(); }
 }
 
 export interface CommandResult {
-	/** Feedback lines from the selected presentation. */
+	/** Semantic feedback lines from omp. */
 	output: string[];
-	/** Classic screen after the command; empty for TSP. */
-	screen: string[];
-	/** Semantic command status; classic callers keep their existing text-derived behavior. */
+	/** Semantic command status. */
 	status?: CommandOutcome["status"];
 }
 
 export interface CommandOptions {
-	/** Resolve once the screen passes this test (default: any new output line or a status-line change). */
-	until?: (lines: string[], output: string[]) => boolean;
 	timeoutMs?: number;
 	/** Deliberately show omp's live board or other unpresented native UI immediately. */
 	screenIntent?: "request";
@@ -260,7 +206,7 @@ export function openRequestedScreen(session: SessionController, snapshot: TspHos
 	const currentCandidate = (): { snapshot: TspHostSnapshot; key: string } | null => {
 		const view = session.getSnapshot();
 		const latest = source.getSnapshot();
-		if ((view.mode !== "live" && view.mode !== "starting") || view.readOnly || view.host?.transport !== "tsp"
+		if ((view.mode !== "live" && view.mode !== "starting") || view.readOnly || !view.host
 			|| view.host.hostId !== snapshot.hostId || view.host.generation !== snapshot.generation || view.host.sessionId !== sessionId
 			|| !latest || latest.hostId !== snapshot.hostId || latest.generation !== snapshot.generation || latest.epoch !== snapshot.epoch
 			|| latest.revision < snapshot.revision || !latest.negotiated || latest.lifecycle !== "live" || latest.closing) return null;
@@ -278,74 +224,44 @@ export function openRequestedScreen(session: SessionController, snapshot: TspHos
 	check();
 }
 
-/** Type a slash command into omp and collect the feedback it prints. */
+/** Type a slash command into omp and collect the semantic feedback it publishes. */
 export async function runCommand(session: SessionController, line: string, options: CommandOptions = {}): Promise<CommandResult> {
-	const before = await readyEditor(session);
-	if (session.getSnapshot().host?.transport === "tsp") {
-		const watch = new TspEditorWatch(session);
-		let reservation: TspCommandNoticeReservation | undefined;
-		let stopPanels: (() => void) | undefined;
-		let releaseIntent = () => {};
-		const offIntent = watch.subscribe(() => { if (watch.ended) releaseIntent(); });
-		try {
-			await watch.ready();
-			const baseline = watch.snapshot!;
-			const spec = commandOutcomeSpec(line);
-			const pinned = spec?.panel ? null : spec;
-			if (pinned) reservation = session.tspNotices.beginCommand(baseline, pinned);
-			const startedAt = Date.now();
-			const watching = pinned ? watch.outcome(baseline, pinned, startedAt, options.timeoutMs).then(outcome => {
-				if (!outcome) reservation?.cancel();
-				return outcome;
-			}) : watch.watch().then(() => null);
-			try {
-				await session.command(line, () => {
-					const current = watch.snapshot;
-					if (!current || watch.ended) return;
-					releaseIntent = screenActivity.hold(current, options.screenIntent ?? "drive");
-					const view = session.getSnapshot();
-					stopPanels = startCommandPanels(session, line, current, displayedEntries(view).at(-1)?.id ?? null, roomKey(view));
-				});
-			} finally { if (!options.screenIntent) releaseIntent(); }
-			if (options.screenIntent && !watch.ended && watch.snapshot) openRequestedScreen(session, watch.snapshot);
-			session.holdQueue(watching.then(() => undefined));
-			const outcome = await watching;
-			const result: CommandResult = { output: outcome?.lines ?? [], screen: [], ...(outcome ? { status: outcome.status } : {}) };
-			if (options.present?.(result) && outcome) reservation?.commit(outcome);
-			return result;
-		} catch (error) {
-			stopPanels?.();
-			throw error;
-		} finally { releaseIntent(); offIntent(); reservation?.cancel(); watch.dispose(); }
-	}
-	const beforeStatus = JSON.stringify(parseStatusLine(before));
+	await readyEditor(session);
+	const watch = new TspEditorWatch(session);
+	let reservation: TspCommandNoticeReservation | undefined;
+	let stopPanels: (() => void) | undefined;
 	let releaseIntent = () => {};
+	const offIntent = watch.subscribe(() => { if (watch.ended) releaseIntent(); });
 	try {
-		await session.command(line, () => {
-			const host = session.getSnapshot().host;
-			if (!host) return;
-			const release = screenActivity.hold({ hostId: host.hostId, generation: host.generation, epoch: null }, options.screenIntent ?? "drive");
-			const off = session.subscribe(() => {
-				const current = session.getSnapshot();
-				if (current.mode !== "live" || current.host?.hostId !== host.hostId || current.host.generation !== host.generation) releaseIntent();
+		await watch.ready();
+		const baseline = watch.snapshot!;
+		const spec = commandOutcomeSpec(line);
+		const pinned = spec?.panel ? null : spec;
+		if (pinned) reservation = session.tspNotices.beginCommand(baseline, pinned);
+		const startedAt = Date.now();
+		const watching = pinned ? watch.outcome(baseline, pinned, startedAt, options.timeoutMs).then(outcome => {
+			if (!outcome) reservation?.cancel();
+			return outcome;
+		}) : watch.watch().then(() => null);
+		try {
+			await session.command(line, () => {
+				const current = watch.snapshot;
+				if (!current || watch.ended) return;
+				releaseIntent = screenActivity.hold(current, options.screenIntent ?? "drive");
+				const view = session.getSnapshot();
+				stopPanels = startCommandPanels(session, line, current, displayedEntries(view).at(-1)?.id ?? null, roomKey(view));
 			});
-			releaseIntent = () => { release(); off(); };
-		});
-	} finally { releaseIntent(); }
-	let output: string[] = [];
-	const screen =
-		(await waitForScreen(
-			session,
-			lines => {
-				output = newOutput(before, lines).filter(text => text !== line);
-				if (options.until) return options.until(lines, output);
-				return output.length > 0 || JSON.stringify(parseStatusLine(lines)) !== beforeStatus;
-			},
-			options.timeoutMs ?? 4000,
-		)) ?? (await readScreen(session));
-	const result = { output, screen };
-	options.present?.(result);
-	return result;
+		} finally { if (!options.screenIntent) releaseIntent(); }
+		if (options.screenIntent && !watch.ended && watch.snapshot) openRequestedScreen(session, watch.snapshot);
+		session.holdQueue(watching.then(() => undefined));
+		const outcome = await watching;
+		const result: CommandResult = { output: outcome?.lines ?? [], ...(outcome ? { status: outcome.status } : {}) };
+		if (options.present?.(result) && outcome) reservation?.commit(outcome);
+		return result;
+	} catch (error) {
+		stopPanels?.();
+		throw error;
+	} finally { releaseIntent(); offIntent(); reservation?.cancel(); watch.dispose(); }
 }
 
 /** Show omp's feedback for a command as a toast (warnings and errors as warn/err). */
@@ -374,10 +290,4 @@ export async function runAndReport(session: SessionController, line: string, opt
 export function reportFailure(error: unknown): void {
 	if (isResumeDeclined(error)) return;
 	toast({ tone: "err", message: error instanceof Error ? error.message : String(error) });
-}
-
-/** Press keys (tmux-style tokens) and give omp a moment to repaint. */
-export async function press(session: SessionController, keys: string): Promise<void> {
-	await session.keys(keys);
-	await sleep(60);
 }

@@ -303,8 +303,6 @@ export class SessionController {
 	#slashDeliveries = 0;
 	/** Reasons the queue must not drain yet (omp shows a screen of its own, a typed command runs); see `holdQueue`. */
 	#queueHolds = 0;
-	/** A hold for omp's full-screen menu is in place. */
-	#overlayHold = false;
 	/** Messages and commands being written into omp's editor right now (`#deliverMessage`, `command`). */
 	#writing = 0;
 	/** The latest write into omp's editor; the next one starts after it, so two messages never interleave. */
@@ -715,7 +713,7 @@ export class SessionController {
 				() => undefined,
 			);
 		}
-		if (host.transport === "tsp") this.#resumeQueue();
+		this.#resumeQueue();
 	}
 
 	#openGuest(link: string): void {
@@ -903,9 +901,9 @@ export class SessionController {
 			this.#awaiting !== null ||
 			this.#slashDeliveries > 0 ||
 			this.#queueHolds > 0 ||
-			(view.host?.transport === "tsp"
-				? (view.host.tspComposer?.queued.length ?? 0) > 0 || view.host.tspComposer?.blockedBy === "panel" || view.host.tspComposer?.blockedBy === "ask"
-				: (view.host?.tui?.overlays ?? 0) > 0)
+			(view.host?.tspComposer?.queued.length ?? 0) > 0 ||
+			view.host?.tspComposer?.blockedBy === "panel" ||
+			view.host?.tspComposer?.blockedBy === "ask"
 		);
 	}
 
@@ -950,7 +948,7 @@ export class SessionController {
 		this.#assertTspApproval(message.text);
 		// Capture ask intent before any await or listener can change the pending request.
 		const askTarget = side ? undefined : this.#askPromptTarget(message.text);
-		const approval = !side && this.#view.host?.transport === "tsp" && (this.#view.host.tspComposer?.blockedBy === "approval" || (this.#view.guest?.uiRequest && isApprovalRequest(this.#view.guest.uiRequest)));
+		const approval = !side && Boolean(this.#view.host) && (this.#view.host!.tspComposer?.blockedBy === "approval" || (this.#view.guest?.uiRequest && isApprovalRequest(this.#view.guest.uiRequest)));
 		if ((askTarget || approval) && !this.#view.strandedImages) {
 			this.markInput();
 			this.noteSent();
@@ -1193,7 +1191,7 @@ export class SessionController {
 		if (!this.hostId) return;
 		this.markInput();
 		const host = this.#view.host;
-		await window.vomp.invoke("host:keys", this.hostId, keys, host?.transport === "tsp" ? host.generation : undefined, host?.transport === "tsp" ? host.tspEpoch : undefined);
+		await window.vomp.invoke("host:keys", this.hostId, keys, host?.generation, host?.tspEpoch);
 	}
 
 	#receiveEditorRestore(capture: TspEditorRestore): void {
@@ -1254,18 +1252,18 @@ export class SessionController {
 		const failed = this.#view.host;
 		beforeRestart?.();
 		const guestEnded = this.#view.guest?.phase === "ended";
-		if (failed && (failed.transport === "tsp" || this.#strandedSince?.requiresRelaunch || guestEnded) && failed.phase !== "exited") {
+		if (failed && failed.phase !== "exited") {
 			if (this.#disposed) throw new Error("This chat was closed.");
 			if (this.#view.readOnly) throw new Error("This chat is open elsewhere.");
 			this.#restarting ??= (async () => {
-				const prepared = !guestEnded && failed.transport === "tsp" && !failed.tspFailed && await window.vomp.invoke("host:prepare-restart", failed.hostId, failed.generation, failed.tspEpoch);
+				const prepared = !guestEnded && !failed.tspFailed && !this.#strandedSince?.requiresRelaunch && await window.vomp.invoke("host:prepare-restart", failed.hostId, failed.generation, failed.tspEpoch);
 				if (this.#disposed || this.#view.host?.hostId !== failed.hostId || this.#view.host.generation !== failed.generation) throw new Error("The chat changed before omp could restart.");
 				beforeRestart?.();
 				if (prepared && this.#view.guest?.phase !== "ended") {
 					await this.#restartCommand(beforeRestart);
 					return;
 				}
-				// A terminal mirror cannot deliver /restart; use the same saved-session relaunch as an unavailable editor.
+				// An unavailable editor, failed screen, or required recovery uses a saved-session relaunch.
 				this.#starting ??= (async () => {
 					beforeRestart?.();
 					if (this.#strandedSince?.requiresRelaunch) await window.vomp.invoke("host:stop", failed.hostId, "editor-recovery");
@@ -1344,7 +1342,7 @@ export class SessionController {
 	/** TSP commands must not consume an approval's pending decision. */
 	#assertTspApproval(text: string): void {
 		const view = this.#view;
-		if (view.host?.transport === "tsp" && text.startsWith("/") && (view.host.tspComposer?.blockedBy === "approval" || view.guest?.pendingUiRequests?.some(isApprovalRequest) || (view.guest?.uiRequest && isApprovalRequest(view.guest.uiRequest)))) throw new Error("Answer the approval before sending a command.");
+		if (view.host && text.startsWith("/") && (view.host.tspComposer?.blockedBy === "approval" || view.guest?.pendingUiRequests?.some(isApprovalRequest) || (view.guest?.uiRequest && isApprovalRequest(view.guest.uiRequest)))) throw new Error("Answer the approval before sending a command.");
 	}
 
 	/** Retain one original queue row before retiring main's rejection diagnostic. Never edit the composer. */
@@ -1423,7 +1421,7 @@ export class SessionController {
 		}
 		if (guest.uiRequest && (guest.uiRequest.reqId !== target.reqId || !pendingAsk(view))) throw new Error("Answer the question card before sending a message.");
 		const availability = view.host?.tspAvailability;
-		if (view.host?.transport === "tsp" && availability?.available !== true && !(tspAllowsAskPrompt(availability, target.reqId) && pendingAsk(view))) {
+		if (view.host && availability?.available !== true && !(tspAllowsAskPrompt(availability, target.reqId) && pendingAsk(view))) {
 			throw new Error(availability?.reason ?? "Waiting for omp to open its semantic screen.");
 		}
 	}
@@ -1446,7 +1444,7 @@ export class SessionController {
 				this.#assertTspApproval(item.text);
 				const target = askTarget ?? this.#askPromptTarget(item.text);
 				if (target) this.#assertAskPromptTarget(target);
-				if (this.#view.host?.transport === "tsp" && item.images.length === 0 && item.text.startsWith("/")) {
+				if (item.images.length === 0 && item.text.startsWith("/")) {
 					// A slash handler must be registered before this chat can deliver commands.
 					throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
 				}
@@ -1493,14 +1491,9 @@ export class SessionController {
 						if (tracked) tracked.submissionId = id;
 					}
 				}
-				if (item.images.length > 0 && this.#view.host?.transport === "tsp") {
+				if (item.images.length > 0) {
 					await window.vomp.invoke("host:submit", hostId, item.text, "steer", imagePathsText(item.images.map(image => image.path)), submission?.id);
 				} else {
-					if (item.images.length > 0) {
-						await window.vomp.invoke("composer:paste", hostId, imagePathsText(item.images.map(image => image.path)));
-						pasted = true;
-					}
-					// Empty classic text submits the staged image without reading the clipboard.
 					await this.#submit(item.text, "steer", submission?.id);
 				}
 				if (submission?.rejected) return before;
@@ -1556,7 +1549,7 @@ export class SessionController {
 	 * reason, and the caller gets the message back.
 	 */
 	async #deliverDirect(message: { id?: string; text: string; images: readonly Attachment[]; explicitRetry?: true }, askTarget?: AskPromptTarget): Promise<SendOwnership> {
-		if (this.#view.host?.transport === "tsp" && message.images.length === 0 && message.text.startsWith("/")) {
+		if (message.images.length === 0 && message.text.startsWith("/")) {
 			// UI-only commands have no collab user entry or turn acknowledgement.
 			if (!slashDelivery) throw new Error(TSP_CLASSIC_ACTION_UNAVAILABLE);
 			await this.#deliverSlash({ id: `q${nextQueueId++}`, ...message }, 0, false, false);
@@ -1739,30 +1732,11 @@ export class SessionController {
 		if (this.#continuing || this.#writing > 0 || this.#awaiting !== null || this.#slashDeliveries > 0 || this.#queueHolds > 0) return;
 		// A document watch can release before the separate HostState projection arrives.
 		// Missing availability leaves readiness to that watch and main's guarded writer.
-		if (view.host?.transport === "tsp") {
-			if (view.host.tspComposer?.queued.length || view.host.tspComposer?.blockedBy || view.host.tspAvailability?.available === false) return;
-			this.#drainOne();
-			return;
-		}
-		if ((view.host?.tui?.overlays ?? 0) === 0) {
-			this.#drainOne();
-			return;
-		}
-		if (this.#overlayHold) return;
-		this.#overlayHold = true;
-		const { promise, resolve } = Promise.withResolvers<void>();
-		const unsubscribe = this.subscribe(() => {
-			const next = this.#view;
-			if (next.host?.transport !== "tsp" && (next.host?.tui?.overlays ?? 0) > 0 && next.mode !== "exited") return;
-			unsubscribe();
-			this.#overlayHold = false;
-			resolve();
-		});
-		this.holdQueue(promise);
+		if (view.host?.tspComposer?.queued.length || view.host?.tspComposer?.blockedBy || view.host?.tspAvailability?.available === false) return;
+		this.#drainOne();
 	}
 
 	#reconcileTspQueue(host: HostState): void {
-		if (host.transport !== "tsp") return;
 		if (host.tspComposer?.queuedItems === undefined) {
 			this.#tspQueueOwnerKnown = false;
 			return;
@@ -1783,7 +1757,7 @@ export class SessionController {
 	}
 
 	#sendingNowList(host: HostState | null = this.#view.host): readonly QueuedMessage[] {
-		if (host?.transport === "tsp" && host.tspComposer?.queuedItems !== undefined) {
+		if (host?.tspComposer?.queuedItems !== undefined) {
 			const steer = host.tspComposer.queuedItems.filter(item => item.kind === "steer");
 			const remaining = new Map(this.#sendingNow);
 			const list: QueuedMessage[] = [];

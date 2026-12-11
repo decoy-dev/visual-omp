@@ -15,14 +15,14 @@ vi.mock("electron", () => ({ app: { getPath: () => "/nonexistent/visual-omp-live
 
 import { SessionHost } from "./host";
 import { nativeBridge } from "./native-bridge";
-import { paintedPrediction, PredictionTransfers } from "./prediction-transfer";
+import { PredictionTransfers } from "./tsp/prediction-transfer";
 import { walkNodes } from "@shared/tsp/view-state";
 
 const choices = ["Run the fixture tests", "Review the fixture changes", "Explain the fixture design", "Check the fixture types"];
 
 // Explicit opt-in: the alternatives setting was introduced after the supported 18.15 minimum.
 describe.skipIf(!process.env.OMP_BIN || !process.env.VOMP_PREDICTION_ALTERNATIVES_LIVE || process.platform === "win32")("live omp prediction alternatives with the application overlay", () => {
-	it.each(["classic", "tsp"] as const)("transfers the exact first prediction twice without opening a stuck alternatives popup (%s)", async transport => {
+	it("transfers the exact first prediction twice without opening a stuck alternatives popup", async () => {
 		const root = await mkdtemp(join(tmpdir(), "vomp-predictions-live-"));
 		const previousEnv = isolated.env, previousBin = isolated.bin;
 		let hostToStop: SessionHost | undefined;
@@ -49,24 +49,25 @@ describe.skipIf(!process.env.OMP_BIN || !process.env.VOMP_PREDICTION_ALTERNATIVE
 			if (!address || typeof address === "string") throw new Error("Missing fixture provider port");
 			await writeFile(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-fixture-only", api: "openai-completions", models: [{ id: "fixture-model", name: "Fixture model", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }] } } }));
 			await writeFile(join(agent, "config.yml"), JSON.stringify({ setupVersion: 999, composer: { predictions: true, predictionAlternatives: true }, autocomplete: { enabled: false }, recap: { enabled: false }, memory: { enabled: false }, idle: { enabled: false }, worktree: { onExit: "keep" }, modelRoles: { default: "fixture/fixture-model", smol: "fixture/fixture-model" } }));
-			vi.stubEnv("VOMP_TSP", transport === "tsp" ? undefined : "0");
 			const host = hostToStop = new SessionHost({ cwd: root, extraArgs: ["--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp", "--no-title", "--model", "fixture/fixture-model", "--thinking", "off"] });
 			const transfers = new PredictionTransfers(() => host, nativeBridge, () => {});
+			const offer = () => {
+				const facts = host.composerFacts();
+				return facts.sendable && !facts.blockedBy && facts.text === "" ? facts.ghost || null : null;
+			};
 			await host.start();
 			await vi.waitFor(() => expect(host.state.phase, host.state.error ?? "host startup").toBe("live"), { timeout: 20_000 });
 			await vi.waitFor(async () => expect((await nativeBridge(host.id).editorDraft({ operation: "peek", sessionId: host.state.sessionId! })).text).toBe(""), { timeout: 15_000 });
 			await host.submit("Fixture prediction prompt");
-			await vi.waitFor(async () => expect(await paintedPrediction(host)).toBe(choices[0]), { timeout: 20_000 });
+			await vi.waitFor(() => expect(offer()).toBe(choices[0]), { timeout: 20_000 });
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const capture = await transfers.take({ hostId: host.id, generation: host.state.generation, tabId: "tab", nativeDraft: "", expectedGhost: choices[0]! });
 				expect(capture).toMatchObject({ text: choices[0], blocked: false, error: null });
 				expect((await nativeBridge(host.id).editorDraft({ operation: "peek", sessionId: host.state.sessionId! })).text).toBe("");
-				if (transport === "tsp") {
-					expect(host.composerFacts()).toMatchObject({ text: "", blockedBy: null });
-					expect(host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]).some(node => node.p?.role === "omp.autocomplete")).toBe(false);
-				} else expect((await host.tuiFocus())?.overlays).toBe(0);
+				expect(host.composerFacts()).toMatchObject({ text: "", blockedBy: null });
+				expect(host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]).some(node => node.p?.role === "omp.autocomplete")).toBe(false);
 				transfers.acknowledge(capture!.id);
-				await vi.waitFor(async () => expect(await transfers.offer(host.id)).toBe(choices[0]), { timeout: 5000 });
+				await vi.waitFor(() => expect(offer()).toBe(choices[0]), { timeout: 5000 });
 			}
 			expect(requests).toBe(2);
 			const generation = host.state.generation;
@@ -75,27 +76,23 @@ describe.skipIf(!process.env.OMP_BIN || !process.env.VOMP_PREDICTION_ALTERNATIVE
 			// second-Tab popup separately so its semantic representation remains documented.
 			await host.keys("tab", generation, epoch);
 			await vi.waitFor(async () => expect((await nativeBridge(host.id).editorDraft({ operation: "peek", sessionId: host.state.sessionId! })).text).toBe(choices[0]), { timeout: 5000 });
-			expect(await transfers.offer(host.id)).toBeNull();
+			expect(offer()).toBeNull();
 			await host.keys("tab", generation, epoch);
-			if (transport === "tsp") {
-				await vi.waitFor(() => expect(host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]).some(node => node.p?.role === "omp.autocomplete")).toBe(true), { timeout: 5000 });
-				const nodes = host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]);
-				const popup = nodes.find(node => node.p?.role === "omp.autocomplete")!;
-				expect([...walkNodes(popup)].filter(node => node.k === "item").map(node => {
-					const label = node.p?.label;
-					return typeof label === "string" ? label : label?.map(span => span.t).join("");
-				})).toEqual(choices);
-			}
-			await host.keys(transport === "tsp" ? "\u001b[B\r" : "down enter", generation, epoch);
+			await vi.waitFor(() => expect(host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]).some(node => node.p?.role === "omp.autocomplete")).toBe(true), { timeout: 5000 });
+			const nodes = host.tspSnapshot()!.surfaces.flatMap(surface => [...walkNodes(surface.document)]);
+			const popup = nodes.find(node => node.p?.role === "omp.autocomplete")!;
+			expect([...walkNodes(popup)].filter(node => node.k === "item").map(node => {
+				const label = node.p?.label;
+				return typeof label === "string" ? label : label?.map(span => span.t).join("");
+			})).toEqual(choices);
+			await host.keys("\u001b[B\r", generation, epoch);
 			await vi.waitFor(async () => expect((await nativeBridge(host.id).editorDraft({ operation: "peek", sessionId: host.state.sessionId! })).text).toBe(choices[1]), { timeout: 5000 });
 			expect(await nativeBridge(host.id).editorDraft({ operation: "take", sessionId: host.state.sessionId!, expected: choices[1] })).toMatchObject({ text: choices[1], cleared: true });
-			await vi.waitFor(async () => expect(await transfers.offer(host.id)).toBe(choices[0]), { timeout: 5000 });
-			if (transport === "tsp") {
-				await host.withEditorInput(input => input.edit(0, 0, "Review", 6));
-				await vi.waitFor(() => expect(host.composerFacts()).toMatchObject({ text: "Review", ghost: " the fixture changes" }), { timeout: 5000 });
-				expect(await transfers.offer(host.id)).toBeNull();
-				expect(await nativeBridge(host.id).editorDraft({ operation: "take", sessionId: host.state.sessionId!, expected: "Review" })).toMatchObject({ cleared: true });
-			}
+			await vi.waitFor(() => expect(offer()).toBe(choices[0]), { timeout: 5000 });
+			await host.withEditorInput(input => input.edit(0, 0, "Review", 6));
+			await vi.waitFor(() => expect(host.composerFacts()).toMatchObject({ text: "Review", ghost: " the fixture changes" }), { timeout: 5000 });
+			expect(offer()).toBeNull();
+			expect(await nativeBridge(host.id).editorDraft({ operation: "take", sessionId: host.state.sessionId!, expected: "Review" })).toMatchObject({ cleared: true });
 		} finally {
 			try { await hostToStop?.stop(); }
 			finally {

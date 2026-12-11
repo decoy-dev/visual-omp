@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TspNode } from "../../shared/tsp";
 import type { TspSurfaceSnapshot } from "../../shared/tsp-host";
 import { TSP_ROLES } from "../../shared/tsp/roles";
-import { classicPromptRejections, semanticPromptRejections, type PromptRejection } from "./prompt-rejection";
+import { semanticPromptRejections } from "./prompt-rejection";
 
 // agent-session prompt preflight and TranscriptNotice.line producer strings, omp 18.15/18.16.
 const guidance = "Use /login, set an API key environment variable, or create ";
@@ -17,15 +17,6 @@ const notice = (text: string, id = "error", role: string = TSP_ROLES.noticeError
 function surface(nodes: TspNode[], id = "s:1"): TspSurfaceSnapshot {
 	return { open: { id, mode: "inline", role: TSP_ROLES.session }, sequence: 1, closed: false, suspended: false, settled: [], focus: null, document: { id, k: "col", c: nodes } };
 }
-function box(width = 80, draft = ""): string[] {
-	const status = "╭── π ▶ ⬢ Model ▶";
-	const input = `╰─ ${draft}`;
-	return [status + "─".repeat(width - status.length - 1) + "╮", input + " ".repeat(Math.max(1, width - input.length - 2)) + "─╯"];
-}
-function painted(text: string): string[] {
-	return ["", ...`Error: ${text}`.split("\n").map(row => row ? ` ${row}` : ""), "", ...box()];
-}
-const texts = (result: PromptRejection[]) => result.map(({ text }) => text);
 
 describe("semantic prompt rejection diagnostics", () => {
 	it("preserves the full missing-model and missing-key guidance, paragraphs and styled path", () => {
@@ -74,99 +65,5 @@ describe("semantic prompt rejection diagnostics", () => {
 		const after = semanticPromptRejections([surface([notice(model()), notice(model(), "new-error")]), surface([notice(model())], "s:2")]);
 		expect(after.filter(item => !previous.has(item.key))).toHaveLength(2);
 		expect(semanticPromptRejections([surface([notice(key())])])[0]!.key).not.toBe(before[0]!.key);
-	});
-});
-
-describe("classic prompt rejection diagnostics", () => {
-	it.each([model(), key(), "Nothing to resume", "Nothing to resume."])("preserves the complete omp diagnostic %j", text => {
-		expect(classicPromptRejections(painted(text))).toMatchObject([{ text, kind: text.startsWith("Nothing") ? "resume" : "preflight" }]);
-	});
-
-	it("joins word-wrapped guidance while preserving paragraph boundaries", () => {
-		const lines = [
-			"", " Error: No model selected.", "",
-			" Use /login, set an API key environment", " variable, or create /tmp/agent/agent.db", "",
-			" Then use /model to select a model.", "", ...box(),
-		];
-		expect(texts(classicPromptRejections(lines))).toEqual([model()]);
-	});
-
-	it("joins a hard-wrapped path without adding spaces or truncating the guidance", () => {
-		const width = 80;
-		const path = `C:\\Users\\${"long-directory\\".repeat(120)}agent.db`;
-		const chunks = path.match(/.{1,78}/g)!;
-		const lines = ["", " Error: No model selected.", "", ` ${guidance.trimEnd()}`, ...chunks.map(chunk => ` ${chunk}`), "", " Then use /model to select a model.", ...box(width)];
-		expect(texts(classicPromptRejections(lines))).toEqual([model(path)]);
-	});
-
-	it("keeps path spaces when the screen wraps between words rather than inside a long token", () => {
-		const lines = ["", " Error: No API key found for anthropic.", "", ` ${guidance}/Users/a`, " directory/agent/agent.db", "", ...box()];
-		expect(texts(classicPromptRejections(lines))).toEqual([key("anthropic", "/Users/a directory/agent/agent.db")]);
-	});
-
-	it.each([
-		[" π ▶ ⬢ Model ▶─0.3%─────────┃1M─", "╰─ input"],
-		[" π > [M] Model >-0.3%------┃1M-", "╰─ input"],
-		[" π \ue0b0 \uec19 Model \ue0b0─0.3%─────┃1M─", "╰─ input"],
-		[" 🗑 …tools ▶──────╎┃", "╰─"],
-	])("stops at verified band status chrome %j", (status, input) => {
-		expect(texts(classicPromptRejections(["", " Error: Nothing to resume", "", status, input]))).toEqual(["Nothing to resume"]);
-	});
-
-	it("stops before boxed multiline editor rows, including diagnostic-looking drafts", () => {
-		const [status, bottom] = box();
-		expect(texts(classicPromptRejections(["", " Error: Nothing to resume", "", status!, "│ Error: No model selected. │", "│ private newer draft █", bottom!]))).toEqual(["Nothing to resume"]);
-		expect(classicPromptRejections([status!, ...painted(model()).slice(1, -2).map(row => `│ ${row} │`), bottom!])).toEqual([]);
-	});
-
-	it("ignores stale transcript diagnostics when newer output separates them from the composer", () => {
-		const older = painted(model()).slice(0, -2);
-		expect(classicPromptRejections([...older, " Assistant answered normally.", "", ...box()])).toEqual([]);
-		expect(classicPromptRejections([...older, " Error: Request failed with status 401.", "", ...box()])).toEqual([]);
-		expect(classicPromptRejections([...older, " Warning: model changed", "", ...box()])).toEqual([]);
-	});
-
-	it("returns only the bottommost recognized error rather than transcript history", () => {
-		const lines = [...painted(model()).slice(0, -2), ...painted(key())];
-		expect(texts(classicPromptRejections(lines))).toEqual([key()]);
-	});
-
-	it("keeps classic signatures stable for stale and identical repeated errors", () => {
-		const before = classicPromptRejections(painted(model()));
-		expect(classicPromptRejections([" Earlier transcript", ...painted(model())])).toEqual(before);
-		expect(classicPromptRejections([...painted(model()).slice(0, -2), ...painted(model())])).toEqual(before);
-		expect(classicPromptRejections(painted(key()))[0]!.key).not.toBe(before[0]!.key);
-	});
-
-	it("looks through only the observed submission's numbered image previews", () => {
-		const previews = [1, 2].flatMap(index => [`╭── IMAGE #${index} ───╮`, "│ preview │", "╰─ 200x200 ──╯", ""]);
-		const lines = [...painted(model()).slice(0, -2), ...previews, ...box()];
-		expect(classicPromptRejections(lines)).toEqual([]);
-		expect(texts(classicPromptRejections(lines, { symbol: "IMAGE", count: 2 }))).toEqual([model()]);
-		expect(classicPromptRejections(lines, { symbol: "OTHER", count: 2 })).toEqual([]);
-		expect(classicPromptRejections(lines, { symbol: "IMAGE", count: 1 })).toEqual([]);
-		expect(classicPromptRejections(lines, { symbol: "IMAGE", count: 3 })).toEqual([]);
-	});
-
-	it.each([
-		["│ Error: Nothing to resume │"], ["> Error: Nothing to resume"], ["  Error: Nothing to resume"],
-		[" Tool output: Error: Nothing to resume"], ["```text", "", " Error: Nothing to resume"],
-		["~~~", "", " Error: Nothing to resume"], [" Error: Nothing to resume", " tool output continues"],
-		[" Error: No model selected.", "", " guidance from a tool"],
-	])("ignores transcript, quoted tool and unrelated error lookalikes %j", (...rows) => {
-		expect(classicPromptRejections(["", ...rows, "", ...box()])).toEqual([]);
-	});
-
-	it("accepts a real diagnostic after a closed code fence", () => {
-		expect(texts(classicPromptRejections(["```", "tool text", "```", ...painted(model())]))).toEqual([model()]);
-	});
-
-	it.each([
-		[], ["╭─ Generic dialog ─╮", "│ value │", "╰────────╯"],
-		["╭── π ▶ ⬢ Model ──╮", "ordinary transcript output", "╰─ quoted input ─╯"],
-		[" π ▶ ⬢ Model ▶─0.3%─", "ordinary transcript output"],
-		["╭── π ▶ ⬢ Model ──╮"],
-	])("requires adjacent editor context rather than a quoted border %j", (...chrome) => {
-		expect(classicPromptRejections(["", " Error: Nothing to resume", "", ...chrome])).toEqual([]);
 	});
 });

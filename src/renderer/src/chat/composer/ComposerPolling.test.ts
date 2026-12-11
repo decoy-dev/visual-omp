@@ -13,7 +13,6 @@ import { screenPoller, useOmpScreen } from "../../features/session-tools/status"
 import { OmpDialogCard } from "../../features/session-tools/OmpDialogCard";
 import { PlanReviewCard } from "../../features/session-tools/PlanReviewCard";
 import { usePlanReviewPending } from "../../features/panes/plan-review";
-import { readScreen, runCommand, statusReadError, waitForScreen } from "../../features/session-tools/drive";
 import { PermissionButton } from "../../features/session-tools/pickers";
 import "../../i18n";
 
@@ -52,9 +51,9 @@ const modes: SessionModes = { plan: { status: "inactive" }, goal: { status: "act
 let root: Root; let element: HTMLDivElement; let view: SessionView; let session: SessionController;
 let fontsDescriptor: PropertyDescriptor | undefined;
 const listeners = new Set<() => void>();
-function setHost(transport: HostState["transport"], mode: SessionView["mode"] = "live") {
+function setHost(mode: SessionView["mode"] = "live") {
 	// The mounted consumers need only these host fields; native and collab state are separate sources.
-	const host = { hostId: "host", generation: 1, transport, tspAvailability: { available: true, reason: null }, tui: { overlays: 1, focused: "picker", overlayKinds: ["picker"] } } as HostState;
+	const host = { hostId: "host", generation: 1, transport: "tsp", tspAvailability: { available: true, reason: null } } as HostState;
 	view = { ...view, mode, host };
 	for (const listener of listeners) listener();
 }
@@ -96,8 +95,8 @@ afterEach(async () => {
 	vi.useRealTimers();
 });
 
-	it.each(["classic", "tsp"] as const)("restores Send after the final background wait settles in %s", async transport => {
-		setHost(transport);
+	it("restores Send after the final background wait settles", async () => {
+		setHost();
 		view = { ...view, working: true, guest: {
 			phase: "live", endedReason: null, header: null, entries: [], state: null, agents: [], progress: new Map(), lifecycle: new Map(),
 			stream: null, streamDone: false, activeTools: new Map(), backgroundTools: new Map(), working: false, awaitingAsyncWork: true,
@@ -118,14 +117,13 @@ afterEach(async () => {
 	});
 
 it("mounts an idle TSP composer and shared consumers without painted screen or prediction reads, retaining native mode facts", async () => {
-	setHost("tsp"); await mount();
+	setHost(); await mount();
 	await act(async () => { await screenPoller(session).refresh(); });
 	const nativeReads = calls("native:snapshot").length;
 	await advance(60_000);
 	expect(calls("host:screen")).toHaveLength(0); expect(calls("composer:tuiPrediction")).toHaveLength(0);
 	expect(calls("native:snapshot")).toHaveLength(nativeReads);
 	expect(element.querySelector('[data-status="one"]')?.textContent).toContain('"goal":"active"');
-	expect(element.querySelector('[data-status="one"]')?.textContent).toContain('"lines":[]');
 	expect(element.querySelector('[data-plan-pending]')?.textContent).toBe("false");
 	await act(async () => { for (const listener of fake.events.get("native:changed") ?? []) listener({ hostId: "host", snapshot: { modes: { ...modes, goal: { status: "paused" } }, theme: null } }); });
 	expect(element.querySelector('[data-status="two"]')?.textContent).toContain('"goal":"paused"');
@@ -137,9 +135,8 @@ it("mounts an idle TSP composer and shared consumers without painted screen or p
 	expect(calls("host:screen")).toHaveLength(0);
 });
 
-it.each([0, 1])("starts no idle or overlay painted timer for a TSP status consumer with %s stale classic overlays", async overlays => {
-	setHost("tsp");
-	view.host!.tui = { overlays, focused: "picker", overlayKinds: ["picker"], altScreen: false };
+it("starts no idle or overlay painted timer for a status consumer", async () => {
+	setHost();
 	await act(async () => root.render(createElement(StatusConsumer, { id: "one" })));
 	expect(element.querySelector("output")?.textContent).toContain('"goal":"active"');
 	expect(vi.getTimerCount()).toBe(0);
@@ -149,29 +146,8 @@ it.each([0, 1])("starts no idle or overlay painted timer for a TSP status consum
 	expect(calls("native:snapshot")).toHaveLength(1);
 });
 
-it.each([[0, 1000], [1, 450]])("retains the classic painted cadence with %s overlays", async (overlays, interval) => {
-	setHost("classic");
-	view.host!.tui = { overlays, focused: "picker", overlayKinds: ["picker"], altScreen: false };
-	await act(async () => root.render(createElement(StatusConsumer, { id: "one" })));
-	expect(calls("host:screen")).toHaveLength(1);
-	expect(vi.getTimerCount()).toBe(1);
-	await advance(interval - 1);
-	expect(calls("host:screen")).toHaveLength(1);
-	await advance(1);
-	expect(calls("host:screen")).toHaveLength(2);
-	expect(element.querySelector("output")?.textContent).toContain("Opus 5.5");
-});
-
-it("keeps classic screen polling and next-message prediction offers while mounted", async () => {
-	setHost("classic"); await mount(); await advance(3_000);
-	expect(calls("host:screen").length).toBeGreaterThan(3);
-	expect(calls("composer:tuiPrediction").length).toBeGreaterThan(3);
-	expect(element.querySelector('[data-status="one"]')?.textContent).toContain("Opus 5.5");
-	expect(element.querySelector("[data-composer-ghost]")?.textContent).toBe("Run the tests");
-});
-
 it("shows semantic ghost text and accepts Tab without polling omp's painted editor", async () => {
-	setHost("tsp");
+	setHost();
 	view = { ...view, host: { ...view.host!, tspComposer: { sendable: true, text: "", cursor: 0, ghost: "Run the recorded tests", editorId: "e", surfaceId: "s", queued: [], blockedBy: null } } };
 	fake.invoke.mockImplementation(async (channel: string) => {
 		if (channel === "native:snapshot") return { modes, theme: null };
@@ -187,31 +163,10 @@ it("shows semantic ghost text and accepts Tab without polling omp's painted edit
 	expect(calls("host:screen")).toHaveLength(0);
 });
 
-it("cancels existing classic polling when the host becomes TSP and discards in-flight painted results", async () => {
-	const screen = Promise.withResolvers<string[]>(); const prediction = Promise.withResolvers<string>();
-	fake.invoke.mockImplementation(async (channel: string) => channel === "host:screen" ? screen.promise : channel === "composer:tuiPrediction" ? prediction.promise : channel === "native:snapshot" ? { modes, theme: null } : undefined);
-	setHost("classic"); await mount();
-	expect(calls("host:screen").length).toBeGreaterThan(0); expect(calls("composer:tuiPrediction").length).toBeGreaterThan(0);
-	await act(async () => setHost("tsp")); fake.invoke.mockClear();
-	await act(async () => { screen.resolve(["╭── π ▶ ⬢ Old model · ◕ xhigh ──╮", "╰─                          ─╯"]); prediction.resolve("Old prediction"); });
-	await advance(60_000);
-	expect(calls("host:screen")).toHaveLength(0); expect(calls("composer:tuiPrediction")).toHaveLength(0);
-	expect(element.querySelector('[data-status="one"]')?.textContent).not.toContain("Old model");
-	expect(element.querySelector("[data-composer-ghost]")).toBeNull();
-	await act(async () => element.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
-	expect(calls("composer:takePrediction")).toHaveLength(0);
-});
-
-it("starts classic polling after a subscribed TSP chat is replaced by a classic host", async () => {
-	setHost("tsp"); await mount(); await advance(3_000); expect(calls("host:screen")).toHaveLength(0);
-	await act(async () => setHost("classic")); await advance(3_000);
-	expect(calls("host:screen").length).toBeGreaterThan(3); expect(calls("composer:tuiPrediction").length).toBeGreaterThan(3);
-});
-
 it("keeps a newer native mode event when the initial TSP snapshot arrives late", async () => {
 	const initial = Promise.withResolvers<{ modes: SessionModes; theme: null }>();
 	fake.invoke.mockImplementation(async (channel: string) => channel === "native:snapshot" ? initial.promise : undefined);
-	setHost("tsp"); await mount();
+	setHost(); await mount();
 	await act(async () => {
 		for (const listener of fake.events.get("native:changed") ?? []) listener({ hostId: "host", snapshot: { modes: { ...modes, goal: { status: "paused" } }, theme: null } });
 		initial.resolve({ modes, theme: null });
@@ -220,74 +175,4 @@ it("keeps a newer native mode event when the initial TSP snapshot arrives late",
 	fake.invoke.mockRejectedValueOnce(new Error("Temporary native snapshot failure"));
 	await act(async () => { await screenPoller(session).refresh(); });
 	expect(element.querySelector('[data-status="two"]')?.textContent).toContain('"goal":"paused"');
-});
-
-it("refuses incidental painted reads locally for TSP without invoking Electron", async () => {
-	setHost("tsp");
-	await expect(readScreen(session)).rejects.toThrow("not available for an omp screen chat");
-	await expect(waitForScreen(session, () => false)).rejects.toThrow("not available for an omp screen chat");
-	expect((await statusReadError(session, ["Unusable painted status"])).message).toContain("not available for an omp screen chat");
-	expect(calls("host:screen")).toHaveLength(0);
-	expect(calls("host:statusUnreadable")).toHaveLength(0);
-});
-
-it("refuses a command when a TSP host replaces the classic host during its painted readiness read", async () => {
-	const screen = Promise.withResolvers<string[]>();
-	const reading = Promise.withResolvers<void>();
-	setHost("classic");
-	session.whenLive = async () => undefined;
-	session.command = vi.fn(async () => undefined);
-	fake.invoke.mockImplementation(async (channel: string) => {
-		if (channel === "host:screen") { reading.resolve(); return screen.promise; }
-		return undefined;
-	});
-	const running = runCommand(session, "/extension-ui-only");
-	const refused = expect(running).rejects.toThrow("The chat changed while waiting for omp's classic editor.");
-	await reading.promise;
-	setHost("tsp");
-	view.host!.hostId = "replacement-tsp";
-	screen.resolve(["╭── π ▶ ⬢ Old model · ◕ xhigh ──╮", "╰─                          ─╯"]);
-	await refused;
-	expect(session.command).not.toHaveBeenCalled();
-	expect(calls("host:tui-focus")).toHaveLength(0);
-	expect(calls("host:screen")).toEqual([["host:screen", "host"]]);
-});
-
-it.each(["reconnecting", "tsp"] as const)("keeps one screen loop after a classic %s cycle with a deferred old read", async transition => {
-	const old = Promise.withResolvers<string[]>();
-	let reads = 0;
-	fake.invoke.mockImplementation(async (channel: string) => {
-		if (channel === "native:snapshot") return { modes, theme: null };
-		if (channel === "host:screen") return ++reads === 1 ? old.promise : ["╭── π ▶ ⬢ Fresh model · ◕ xhigh ──╮", "╰─                          ─╯"];
-		return undefined;
-	});
-	setHost("classic");
-	await act(async () => root.render(createElement(StatusConsumer, { id: "one" })));
-	expect(calls("host:screen")).toHaveLength(1);
-	await act(async () => transition === "tsp" ? setHost("tsp") : setHost("classic", "reconnecting"));
-	await act(async () => setHost("classic"));
-	expect(calls("host:screen")).toHaveLength(2);
-	await act(async () => old.resolve(["╭── π ▶ ⬢ Stale model · ◕ xhigh ──╮", "╰─                          ─╯"]));
-	expect(element.querySelector('[data-status="one"]')?.textContent).toContain("Fresh model");
-	expect(element.querySelector('[data-status="one"]')?.textContent).not.toContain("Stale model");
-	expect(vi.getTimerCount()).toBe(1);
-	await advance(449); expect(calls("host:screen")).toHaveLength(2);
-	await advance(1); expect(calls("host:screen")).toHaveLength(3);
-	await advance(450); expect(calls("host:screen")).toHaveLength(4);
-	expect(vi.getTimerCount()).toBe(1);
-});
-
-it("cannot revive or Tab-capture a resolved old prediction after a classic to TSP to classic cycle", async () => {
-	setHost("classic"); await mount();
-	expect(element.querySelector("[data-composer-ghost]")?.textContent).toBe("Run the tests");
-	await act(async () => setHost("tsp"));
-	const fresh = Promise.withResolvers<string>();
-	const original = fake.invoke.getMockImplementation()!;
-	fake.invoke.mockImplementation((channel: string, ...args: unknown[]) => channel === "composer:tuiPrediction" ? fresh.promise : original(channel, ...args));
-	await act(async () => setHost("classic"));
-	expect(element.querySelector("[data-composer-ghost]")).toBeNull();
-	await act(async () => element.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
-	expect(calls("composer:takePrediction")).toHaveLength(0);
-	await act(async () => fresh.resolve("A fresh prediction"));
-	expect(element.querySelector("[data-composer-ghost]")?.textContent).toBe("A fresh prediction");
 });

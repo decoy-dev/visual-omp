@@ -26,7 +26,7 @@ import { flushDiagnostics } from "./services/diagnostics/events";
 import { startPreviewIsolationInspector } from "./services/preview-isolation-test";
 import { stopPreviewOffice } from "./services/preview-office";
 
-startDiagnostics({ classic: getPrefs().classicPresentation, hosts: () => listHosts().filter(host => host.phase !== "exited").length });
+startDiagnostics({ hosts: () => listHosts().filter(host => host.phase !== "exited").length });
 setNeutralCwd(join(app.getPath("userData"), "neutral-cwd"));
 
 registerPreviewScheme();

@@ -17,8 +17,7 @@ import "../../i18n";
 vi.mock("../../registry/lazy", async () => {
 	// Replace only chunk loading; the card, application store, Radix sheet and semantic content are real.
 	const { OmpScreenSheet } = await vi.importActual<typeof OmpScreenModule>("../tsp/OmpScreenSheet");
-	let count = 0;
-	return { lazyView: () => ++count === 1 ? () => null : OmpScreenSheet };
+	return { lazyView: () => OmpScreenSheet };
 });
 vi.mock("motion/react", () => {
 	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, variants, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);

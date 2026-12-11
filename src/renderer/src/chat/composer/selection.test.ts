@@ -22,7 +22,7 @@ describe('composer visual selection', () => {
 
 	it('preserves every native readiness, editor and room input reference', () => {
 		const before = snapshot();
-		const host: HostState = { hostId: 'test', sessionId: 'session', sessionFile: null, cwd: '/fixture', phase: 'live', transport: 'tsp', generation: 1, link: null, pid: null, exitCode: null, error: null, tui: null, cols: 80, rows: 24, tspAvailability: { available: true, reason: null } };
+		const host: HostState = { hostId: 'test', sessionId: 'session', sessionFile: null, cwd: '/fixture', phase: 'live', transport: 'tsp', generation: 1, link: null, pid: null, exitCode: null, error: null, cols: 80, rows: 24, tspAvailability: { available: true, reason: null } };
 		const view = { ...before, host };
 		const selected = composerSelection(view);
 		expect(selected.tspAvailability).toBe(host.tspAvailability);

@@ -47,7 +47,7 @@ class Replay {
 	message = 0;
 	revision = 0;
 	model = large;
-	transport: "tsp" | "classic" = "tsp";
+	transport: "tsp" = "tsp";
 	requests: CollabUiRequest[] = [];
 	thinkingSelector: string | null = null;
 	thinkingEvent: ThinkingEvent | null = null;
@@ -77,7 +77,6 @@ class Replay {
 				this.consume(event);
 			}
 			if (channel === "config:models") return [large, small];
-			if (channel === "host:screen" && this.transport === "classic") return [" π ▶ ⬢ Fixture · ◔ low ▶─0%─", "╰─ "];
 			if (channel === "host:screen" || channel === "host:keys") throw new Error("Painted-screen input is forbidden in TSP model controls");
 			return null;
 		});
@@ -889,9 +888,8 @@ describe("TSP composer model controls", () => {
 		} finally { await act(async () => root.unmount()); element.remove(); }
 	});
 
-	it.each([["tsp", "event"], ["tsp", "entry"], ["classic", "event"], ["classic", "entry"]] as const)("labels %s resolved Auto from its %s alongside Low", async (presentation, source) => {
+	it.each(["event", "entry"] as const)("labels tsp resolved Auto from its %s alongside Low", async source => {
 		const replay = new Replay("thinking-cycle");
-		replay.transport = presentation;
 		if (source === "event") replay.thinkingSelector = "auto";
 		else replay.entries = [{ type: "thinking_level_change", id: "auto", parentId: null, timestamp: "", thinkingLevel: "low", configured: "auto" } as SessionEntry];
 		replay.mutate = snapshot => {

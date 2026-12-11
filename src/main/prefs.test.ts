@@ -552,7 +552,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			projectColors: { "/saved/proj": "blue" },
 		});
 		const { getPrefs, RENDERER_PREF_KEYS, setRendererPrefs, flushPrefs } = await import("./prefs");
-		expect(RENDERER_PREF_KEYS).toHaveLength(24);
+		expect(RENDERER_PREF_KEYS).toHaveLength(23);
 		fake.realpathSync.mockClear();
 
 		setRendererPrefs({
@@ -572,7 +572,6 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			archivedSessions: ["s1"],
 			notifications: false,
 			voiceInput: true,
-			classicPresentation: true,
 			sendCrashReports: false,
 			expiredSignInsShown: ["anthropic:1:"],
 			preferredEditor: null,
@@ -604,12 +603,29 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			projectColors: {},
 			notifications: false,
 			voiceInput: true,
-			classicPresentation: true,
 			sendCrashReports: false,
 			expiredSignInsShown: ["anthropic:1:"],
 			newChatFolder: null,
 			preferredEditor: null,
 		});
+	});
+
+	it("strips retired classicPresentation from preferences.json on load and does not preserve it as an unknown future key", async () => {
+		fake.contents = JSON.stringify({
+			theme: "dark",
+			classicPresentation: true,
+			futureExperimentFlag: "keep-me",
+		});
+		const { getPrefs, setPrefs, flushPrefs } = await import("./prefs");
+		const loaded = getPrefs();
+		expect("classicPresentation" in loaded).toBe(false);
+		expect(loaded.theme).toBe("dark");
+		setPrefs({ notifications: false });
+		await flushPrefs();
+		const disk = JSON.parse(fake.contents ?? "{}") as Record<string, unknown>;
+		expect("classicPresentation" in disk).toBe(false);
+		expect(disk.futureExperimentFlag).toBe("keep-me");
+		expect(disk.notifications).toBe(false);
 	});
 });
 

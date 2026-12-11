@@ -1,17 +1,13 @@
 /**
  * What a typed slash command printed, as an ephemeral row in its chat (DESIGN §3.5 "Command results").
  *
- * `typed.ts` types the command and samples omp's painted screen; the rules here decide when the
- * printed lines have settled into a result, when watching stops without one, and where a result sits
- * in the transcript. Results live per chat in memory only: omp never saves them in the session file.
+ * Results live per chat in memory only: omp never saves them in the session file.
  */
-import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { useMemo, useSyncExternalStore } from "react";
 import type { SessionView } from "../../state/session";
 import type { CommandOutcome } from "@shared/tsp/command-result";
 import { outputLocations, type MainOutput, type OutputLocation } from "@shared/tsp/main-output";
 import type { TspHostSnapshot } from "@shared/tsp-host";
-import { messageLines } from "./screen";
 
 export type ResultTone = "info" | "warn" | "err";
 
@@ -31,37 +27,7 @@ export function linesTone(lines: readonly string[]): ResultTone {
 	return tone;
 }
 
-// ── Reading what omp printed ────────────────────────────────────────────────
-
-/**
- * Lines omp added above its editor between two screen reads, oldest first. A longest-common-subsequence
- * match, so a status line inserted above an inline report panel (omp keeps panels next to the editor)
- * is found as well as lines appended at the bottom; lines scrolled off the top simply drop out.
- */
-export function printedLines(before: readonly string[], after: readonly string[]): string[] {
-	const old = messageLines(before);
-	const next = messageLines(after);
-	const n = old.length;
-	const m = next.length;
-	// lcs[i][j]: common subsequence length of old[i..] and next[j..].
-	const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-	for (let i = n - 1; i >= 0; i--) {
-		for (let j = m - 1; j >= 0; j--) {
-			lcs[i]![j] = old[i] === next[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
-		}
-	}
-	const added: string[] = [];
-	let i = 0;
-	let j = 0;
-	while (j < m) {
-		if (i < n && old[i] === next[j]) {
-			i++;
-			j++;
-		} else if (i < n && lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++;
-		else added.push(next[j++]!);
-	}
-	return added;
-}
+// ── Shaping command output ──────────────────────────────────────────────────
 
 // omp 18.16's execution frame uses exactly three leading rule cells, single spaces
 // around its label and at least one trailing cell (tui/src/chat/execution-shared.ts).
@@ -104,130 +70,6 @@ export function presentLines(lines: readonly string[]): string[] {
 	}
 	while (out.length > 0 && !out.at(-1)!.trim()) out.pop();
 	return out;
-}
-
-// ── When a typed command is done ────────────────────────────────────────────
-
-export const WATCH = {
-	/** Printed lines unchanged this long are the result. */
-	quietMs: 600,
-	/** After a spinner (compaction, a handoff) the screen repaints more; wait longer before trusting it. */
-	afterLoaderMs: 1500,
-	/** Nothing printed by then (and no spinner): the command prints nothing. */
-	firstOutputMs: 5000,
-	/** Give up on any command after this long. */
-	maxMs: 10 * 60_000,
-	/** Polls without omp's editor before it counts as replaced, and with it before it counts as back (a repaint can drop it for a frame). */
-	replacedPolls: 2,
-} as const;
-
-/** One look at the chat while a typed command runs. */
-export interface WatchSample {
-	now: number;
-	/** Painted screen. */
-	lines: readonly string[];
-	/** omp's prompt editor is painted and no overlay covers it. */
-	editor: boolean;
-	/** omp is running a turn. */
-	working: boolean;
-	/** The running turn's reply or tools changed since the command was typed (only read when it was typed mid-turn). */
-	turnProgressed: boolean;
-	/** The chat moved to another collab room, or omp is reconnecting or stopped. */
-	roomChanged: boolean;
-	/** omp appended an entry the transcript draws (a message, a compaction or branch summary, a notice). */
-	transcriptGrew: boolean;
-}
-
-export interface WatchState {
-	startedAt: number;
-	/** The command was typed while a turn ran ("Send now"): the turn's own spinner and repaints are not the command's. */
-	duringTurn: boolean;
-	/** Printed lines so far (spinner lines excluded). */
-	output: string[];
-	/** When `output` last changed or a spinner was last seen. */
-	changedAt: number;
-	/** A spinner of the command's showed at some point. */
-	loader: boolean;
-	/** The command's spinner showed in the latest sample. */
-	spinning: boolean;
-	/** omp replaced its editor with a screen of its own; the watch now waits for the editor to come back. */
-	replaced: boolean;
-	/** Consecutive polls without the editor (or, once replaced, with it). */
-	streak: number;
-}
-
-export type WatchDecision =
-	| { kind: "wait" }
-	/** The printed lines settled. */
-	| { kind: "result"; lines: string[] }
-	/** Done without a row: a turn or session change shows elsewhere, nothing was printed, or omp's editor is back after its own screen. */
-	| { kind: "stop" }
-	/**
-	 * omp replaced its editor with a screen of its own (a dialog, picker or full-screen menu). Reported once;
-	 * the watch then waits until the editor is back (or the session changes), whatever the turn does meanwhile.
-	 */
-	| { kind: "replaced" };
-
-export function startWatch(now: number, duringTurn = false): WatchState {
-	return { startedAt: now, duringTurn, output: [], changedAt: now, loader: false, spinning: false, replaced: false, streak: 0 };
-}
-
-export function watchStep(state: WatchState, before: readonly string[], command: string, sample: WatchSample): [WatchState, WatchDecision] {
-	if (sample.roomChanged) return [state, { kind: "stop" }];
-	// omp's own screen is up: nothing can be typed until it goes, even if a turn ends or entries land behind it.
-	if (state.replaced) {
-		const streak = sample.editor ? state.streak + 1 : 0;
-		return [{ ...state, streak }, streak >= WATCH.replacedPolls ? { kind: "stop" } : { kind: "wait" }];
-	}
-	// The editor missing outranks the turn: omp's screen is up even if the turn moved on meanwhile.
-	if (!sample.editor) {
-		const streak = state.streak + 1;
-		if (streak < WATCH.replacedPolls) return [{ ...state, streak }, { kind: "wait" }];
-		return [{ ...state, streak: 0, replaced: true, spinning: false }, { kind: "replaced" }];
-	}
-	// A turn starting (or, typed mid-turn, the turn moving on or ending) repaints the area above the editor and shows in the transcript.
-	const turn = state.duringTurn ? !sample.working || sample.turnProgressed : sample.working;
-	if (turn || sample.transcriptGrew) return [state, { kind: "stop" }];
-	const printed = printedLines(before, sample.lines).filter(line => line.trim() !== command);
-	const spinning = !state.duringTurn && printed.some(isLoaderLine);
-	const output = printed.filter(line => !isLoaderLine(line) && !EXECUTION_STATUS_RULE.test(line.trim()));
-	const changed = output.join("\n") !== state.output.join("\n");
-	const next: WatchState = {
-		...state,
-		output: changed ? output : state.output,
-		changedAt: changed || spinning ? sample.now : state.changedAt,
-		loader: state.loader || spinning,
-		spinning,
-		streak: 0,
-	};
-	const elapsed = sample.now - state.startedAt;
-	if (elapsed >= WATCH.maxMs) return [next, next.output.length > 0 ? { kind: "result", lines: next.output } : { kind: "stop" }];
-	if (spinning || sample.now - next.changedAt < (next.loader ? WATCH.afterLoaderMs : WATCH.quietMs)) return [next, { kind: "wait" }];
-	if (next.output.length > 0) return [next, { kind: "result", lines: next.output }];
-	return [next, next.loader || elapsed >= WATCH.firstOutputMs ? { kind: "stop" } : { kind: "wait" }];
-}
-
-/**
- * The row a watch leaves when the next command is typed before it finished: what it printed so far,
- * unless its spinner still shows (the output is partial) or omp's own screen took over. Null: no row.
- */
-export function supersededResult(state: WatchState): string[] | null {
-	return state.replaced || state.spinning || state.output.length === 0 ? null : state.output;
-}
-
-/** Entries the transcript draws a row for, so a command that adds one is already visible there. */
-export function drawsRow(entry: SessionEntry): boolean {
-	switch (entry.type) {
-		case "message":
-			return entry.message.role === "user" || entry.message.role === "assistant";
-		case "custom_message":
-			return entry.display || entry.customType === "collab-prompt";
-		case "compaction":
-		case "branch_summary":
-			return true;
-		default:
-			return false;
-	}
 }
 
 /** The omp session a chat shows; results recorded under another session are not shown. */

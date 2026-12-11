@@ -169,7 +169,7 @@ beforeEach(() => {
 		mode: "live", readOnly: false, working: false, workingSince: null, guest: null, history: null,
 		inputHistory: [], queue: [], sendingNow: [], strandedImages: false, follow: null, ownerUnverified: false, displayLeaf: null, carryover: null, error: null,
 		host: { hostId: "host", generation: 1, transport: "tsp", tspAvailability: snapshot.availability, cwd: "/tmp/plan-test", phase: "live",
-			link: null, sessionId: null, sessionFile: null, pid: null, exitCode: null, error: null, tui: null, cols: 80, rows: 24 },
+			link: null, sessionId: null, sessionFile: null, pid: null, exitCode: null, error: null, cols: 80, rows: 24 },
 	};
 	controller = { hostId: "host", tabId: "plan-test", projectPath: "/tmp/plan-test", sessionFile: null, getSnapshot: () => view, subscribe: (listener: () => void) => { sessionListeners.add(listener); return () => sessionListeners.delete(listener); }, preserveFailedMessage: vi.fn(), btwLine: () => null } as unknown as SessionController;
 	invoke = vi.fn(async (channel: string) => channel === "host:tsp-snapshot" ? snapshot : undefined);
