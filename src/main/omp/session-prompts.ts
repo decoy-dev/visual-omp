@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 
 /**
  * When you last sent a chat a message, read from its session file. Recent activity sorts chats and projects by it, so
@@ -12,7 +12,7 @@ const LINE_HEAD = 64 * 1024;
 /** Bytes before a read's end kept to tell a later append from a rewrite of the same file. */
 const TAIL = 64;
 /** Appended bytes read forward at most; a bigger change is read back from the end instead. */
-const APPEND_LIMIT = 8 * 1024 * 1024;
+export const APPEND_LIMIT = 8 * 1024 * 1024;
 
 const NEWLINE = 0x0a;
 const ENTRY = Buffer.from('{"type":"message"');
@@ -31,6 +31,15 @@ export interface PromptScan {
 	tail: Buffer;
 }
 
+export interface AppendedTailMatch {
+	matched: true;
+	scan: PromptScan;
+	/** Complete newline-terminated bytes appended in `[previous.end, scan.end)`. */
+	complete: Buffer;
+}
+
+export type AppendedTailResult = AppendedTailMatch | { matched: false };
+
 const agentWritten = (bytes: Buffer) => AGENT_WRITTEN.some(marker => bytes.indexOf(marker) !== -1);
 
 /**
@@ -47,9 +56,32 @@ export function promptTime(line: Buffer, agent = false): number | null {
 	return Number.isFinite(time) ? time : null;
 }
 
+/** Verify `previous.tail` against `read` (starting at `previous.end - previous.tail.length`) and scan appended lines. */
+export function scanAppendedTail(read: Buffer, previous: PromptScan): AppendedTailResult {
+	if (read.length < previous.tail.length || !read.subarray(0, previous.tail.length).equals(previous.tail)) {
+		return { matched: false };
+	}
+	const appended = read.subarray(previous.tail.length);
+	const last = appended.lastIndexOf(NEWLINE);
+	if (last === -1) return { matched: true, scan: previous, complete: Buffer.alloc(0) };
+	let at = previous.at;
+	for (let start = 0; start <= last;) {
+		const newline = appended.indexOf(NEWLINE, start);
+		at = promptTime(appended.subarray(start, newline)) ?? at;
+		start = newline + 1;
+	}
+	const end = previous.end + last + 1;
+	const from = previous.end - previous.tail.length;
+	return {
+		matched: true,
+		scan: { at, end, ino: previous.ino, tail: Buffer.from(read.subarray(Math.max(0, end - from - TAIL), end - from)) },
+		complete: appended.subarray(0, last + 1),
+	};
+}
+
 /** Read back from the end of the file, as far as it takes, for the newest message you sent. */
-export async function newestPrompt(file: string, size: number, ino: number): Promise<PromptScan> {
-	const handle = await open(file, "r");
+export async function newestPrompt(file: string, size: number, ino: number, sharedHandle?: FileHandle): Promise<PromptScan> {
+	const handle = sharedHandle ?? await open(file, "r");
 	try {
 		let end: number | null = null;
 		let at: number | null = null;
@@ -93,7 +125,7 @@ export async function newestPrompt(file: string, size: number, ino: number): Pro
 		await handle.read(tail, 0, tail.length, last - tail.length);
 		return { at, end: last, ino, tail };
 	} finally {
-		await handle.close();
+		if (!sharedHandle) await handle.close();
 	}
 }
 
@@ -103,32 +135,28 @@ export async function newestPrompt(file: string, size: number, ino: number): Pro
  * bytes before `previous.end` differ, a heuristic that catches a rewrite unless it kept those last 64 bytes. A rewrite
  * that holds no message you sent keeps the earlier time.
  */
-export async function appendedPrompt(file: string, size: number, ino: number, previous: PromptScan): Promise<PromptScan> {
+export async function appendedPrompt(
+	file: string,
+	size: number,
+	ino: number,
+	previous: PromptScan,
+	sharedHandle?: FileHandle,
+): Promise<PromptScan> {
 	const again = async () => {
-		const scan = await newestPrompt(file, size, ino);
+		const scan = await newestPrompt(file, size, ino, sharedHandle);
 		return { ...scan, at: scan.at ?? previous.at };
 	};
 	if (ino !== previous.ino || size <= previous.end || size - previous.end > APPEND_LIMIT) return again();
 	const from = previous.end - previous.tail.length;
-	const handle = await open(file, "r");
+	const handle = sharedHandle ?? await open(file, "r");
 	let read: Buffer;
 	try {
 		const buffer = Buffer.alloc(size - from);
 		const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
 		read = buffer.subarray(0, bytesRead);
 	} finally {
-		await handle.close();
+		if (!sharedHandle) await handle.close();
 	}
-	if (read.length < previous.tail.length || !read.subarray(0, previous.tail.length).equals(previous.tail)) return again();
-	const appended = read.subarray(previous.tail.length);
-	const last = appended.lastIndexOf(NEWLINE);
-	if (last === -1) return previous;
-	let at = previous.at;
-	for (let start = 0; start <= last;) {
-		const newline = appended.indexOf(NEWLINE, start);
-		at = promptTime(appended.subarray(start, newline)) ?? at;
-		start = newline + 1;
-	}
-	const end = previous.end + last + 1;
-	return { at, end, ino, tail: Buffer.from(read.subarray(Math.max(0, end - from - TAIL), end - from)) };
+	const result = scanAppendedTail(read, previous);
+	return result.matched ? result.scan : again();
 }

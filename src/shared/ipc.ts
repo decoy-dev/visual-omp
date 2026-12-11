@@ -81,6 +81,13 @@ export interface SessionSummary {
 	archived: boolean;
 }
 
+/** Coalesced sidebar and project-list data returned from a single session walk. */
+export interface SessionsSnapshot {
+	projects: ProjectSummary[];
+	recent: SessionSummary[];
+	byProject: Record<string, SessionSummary[]>;
+}
+
 /** Submitted text from omp's per-session prompt history, in chronological order. */
 export interface PromptHistoryItem {
 	text: string;
@@ -339,6 +346,8 @@ export interface IpcInvokeMap {
 	"sessions:list": { args: [cwd: string]; result: SessionSummary[] };
 	/** The newest `limit` saved chats across every project, archived ones left out (one walk of the sessions folder). */
 	"sessions:recent": { args: [limit: number]; result: SessionSummary[] };
+	/** Coalesced projects, recent chats and expanded-project session lists from a single walk. */
+	"sessions:snapshot": { args: [expandedProjects?: readonly string[], recentLimit?: number]; result: SessionsSnapshot };
 	"sessions:read": { args: [file: string]; result: string };
 	/** The saved file's size in bytes, or null when it can't be read (missing, not a file). */
 	"sessions:size": { args: [file: string]; result: number | null };

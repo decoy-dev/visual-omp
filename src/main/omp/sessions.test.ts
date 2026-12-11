@@ -1,36 +1,51 @@
 import { appendFile, mkdir, mkdtemp, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	allSessions,
 	findSessionFile,
 	listProjects,
+	markSessionsDirty,
 	MAX_PLAN_READ_BYTES,
 	MAX_SESSION_READ_BYTES,
+	onSessionsChanged,
 	readPlanFile,
 	readSessionFile,
 	resolveSessionFile,
+	sessionsSnapshot,
 	sessionSummary,
+	stopWatchingSessions,
+	watchSessions,
 } from "./sessions";
 
-const mocks = vi.hoisted(() => ({ root: "" }));
+const mocks = vi.hoisted(() => ({ root: "", agent: "", broadcast: vi.fn() }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
-vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
+vi.mock("../ipc", () => ({ broadcast: mocks.broadcast }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [] }) }));
-vi.mock("./paths", () => ({ sessionsDir: () => mocks.root }));
-vi.mock("./session-pins", () => ({ loadPinnedSessionIds: async () => new Set(), migrateSessionPins: async () => {} }));
+vi.mock("./paths", () => ({ sessionsDir: () => mocks.root, agentDir: () => mocks.agent }));
+vi.mock("./session-pins", () => ({
+	invalidatePinnedSessionIdsCache: vi.fn(),
+	loadPinnedSessionIds: async () => new Set(),
+	migrateSessionPins: async () => {},
+}));
 
 let dir: string;
 let bucket: string;
 beforeEach(async () => {
+	stopWatchingSessions();
+	mocks.broadcast.mockReset();
 	dir = await mkdtemp(join(tmpdir(), "vomp-sessions-"));
-	mocks.root = join(dir, "sessions");
+	mocks.agent = join(dir, "agent");
+	mocks.root = join(mocks.agent, "sessions");
 	bucket = join(mocks.root, "project");
 	await mkdir(bucket, { recursive: true });
-	await writeFile(join(bucket, "chat.jsonl"), `${JSON.stringify({ type: "session", id: "s1", cwd: "/project" })}\n`);
+	await writeFile(join(bucket, "chat.jsonl"), `${JSON.stringify({ type: "session", id: "s1", cwd: resolve(dir, "project") })}\n`);
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+	stopWatchingSessions();
+	await rm(dir, { recursive: true, force: true });
+});
 
 describe("allSessions", () => {
 	it("lists regular project buckets once and skips symlinked buckets", async () => {
@@ -287,4 +302,112 @@ describe("readPlanFile", () => {
 		await expect(readPlanFile(hugePlan)).rejects.toThrow(/limit/);
 	});
 });
+
+describe("incremental append tracking and sessionsSnapshot (A-10)", () => {
+	it("updates byte-0 title slot and null preview on append, and falls back cleanly on truncation", async () => {
+		const projectDir = join(dir, "proj-a");
+		await mkdir(projectDir, { recursive: true });
+		const padTitle = (title: string) => {
+			const raw = JSON.stringify({ type: "title", title });
+			return `${raw}${" ".repeat(Math.max(0, 120 - raw.length))}\n`;
+		};
+		const header = `${JSON.stringify({ type: "session", version: 3, id: "inc-1", cwd: projectDir, timestamp: "2026-12-10T10:00:00.000Z" })}\n`;
+		const file = join(bucket, "inc-1.jsonl");
+		await writeFile(file, padTitle("First Title") + header, "utf8");
+
+		const initial = (await allSessions()).find(s => s.id === "inc-1");
+		expect(initial).toMatchObject({ title: "First Title", preview: null });
+
+		// Update byte-0 title in-place and append a late user message.
+		const userLine = `${JSON.stringify({
+			type: "message",
+			id: "u1",
+			timestamp: "2026-12-10T10:05:00.000Z",
+			message: { role: "user", content: "Late preview text" },
+		})}\n`;
+		await writeFile(file, padTitle("Updated Title") + header + userLine, "utf8");
+		const nextTime = new Date(Date.now() + 2000);
+		await utimes(file, nextTime, nextTime);
+
+		const updated = (await allSessions()).find(s => s.id === "inc-1");
+		expect(updated).toMatchObject({
+			title: "Updated Title",
+			preview: "Late preview text",
+			lastPromptAt: Date.parse("2026-12-10T10:05:00.000Z"),
+		});
+
+		// Truncate/rewrite back to a shorter file without the user message.
+		const shortHeader = `${JSON.stringify({ type: "session", version: 3, id: "inc-1", cwd: projectDir, title: "Fallback Header Title", timestamp: "2026-12-10T10:00:00.000Z" })}\n`;
+		await writeFile(file, shortHeader, "utf8");
+		const laterTime = new Date(Date.now() + 4000);
+		await utimes(file, laterTime, laterTime);
+
+		const truncated = (await allSessions()).find(s => s.id === "inc-1");
+		expect(truncated).toMatchObject({
+			title: "Fallback Header Title",
+			preview: null,
+		});
+	});
+
+	it("returns coalesced projects, recent chats, and requested expanded-project lists in sessionsSnapshot", async () => {
+		const projA = join(dir, "proj-snap-a");
+		const projB = join(dir, "proj-snap-b");
+		await mkdir(projA, { recursive: true });
+		await mkdir(projB, { recursive: true });
+		await writeFile(
+			join(bucket, "a.jsonl"),
+			`${JSON.stringify({ type: "session", id: "sa", cwd: projA, timestamp: "2030-12-10T11:00:00.000Z", title: "Alpha" })}\n`,
+		);
+		await writeFile(
+			join(bucket, "b.jsonl"),
+			`${JSON.stringify({ type: "session", id: "sb", cwd: projB, timestamp: "2030-12-10T12:00:00.000Z", title: "Beta" })}\n`,
+		);
+
+		const snap = await sessionsSnapshot([projA, "__proto__"], 2);
+		expect(snap.projects.some(p => p.path === projA && p.exists)).toBe(true);
+		expect(snap.projects.some(p => p.path === projB && p.exists)).toBe(true);
+		expect(snap.recent).toHaveLength(2);
+		expect(snap.recent.map(s => s.id)).toEqual(["sb", "sa"]);
+		expect(snap.byProject[projA]?.map(s => s.id)).toEqual(["sa"]);
+		expect(Object.hasOwn(snap.byProject, "__proto__")).toBe(false);
+		expect(Object.hasOwn(snap.byProject, projB)).toBe(false);
+	});
+
+	it("recovers watcher after fresh install when agent and sessions directories appear later", async () => {
+		const freshRoot = join(dir, "fresh-home");
+		await mkdir(freshRoot, { recursive: true });
+		mocks.agent = join(freshRoot, ".omp", "agent");
+		mocks.root = join(mocks.agent, "sessions");
+		expect(dirname(mocks.root)).toBe(mocks.agent);
+
+		const listener = vi.fn();
+		const unsubscribe = onSessionsChanged(listener);
+		try {
+			await watchSessions();
+			expect(await allSessions()).toEqual([]);
+
+			const newBucket = join(mocks.root, "--fresh--");
+			await mkdir(newBucket, { recursive: true });
+			const proj = join(dir, "fresh-proj");
+			await mkdir(proj, { recursive: true });
+			await writeFile(
+				join(newBucket, "fresh-1.jsonl"),
+				`${JSON.stringify({ type: "session", id: "fresh-1", cwd: proj, timestamp: "2026-12-10T12:00:00.000Z" })}\n`,
+			);
+
+			await vi.waitFor(() => {
+				expect(mocks.broadcast).toHaveBeenCalledWith("sessions:changed", { cwd: null });
+			}, { timeout: 3000 });
+			expect(listener).toHaveBeenCalled();
+
+			const found = await sessionsSnapshot([proj], 10);
+			expect(found.byProject[proj]?.map(s => s.id)).toEqual(["fresh-1"]);
+			markSessionsDirty();
+		} finally {
+			unsubscribe();
+			stopWatchingSessions();
+		}
+	});
+});
+
 

@@ -18,7 +18,7 @@ vi.mock("node:path", async importOriginal => {
 vi.mock("./host", () => ({ listHosts: () => fake.hosts }));
 vi.mock("./elsewhere", () => ({ sessionOwnership: async () => fake.owners }));
 vi.mock("./rpc", () => ({ rpcRequests: fake.rpc }));
-vi.mock("./sessions", () => ({ resolveSessionFile: async () => fake.paths.latest, sessionSummary: fake.summary }));
+vi.mock("./sessions", () => ({ markSessionsDirty: vi.fn(), resolveSessionFile: async () => fake.paths.latest, sessionSummary: fake.summary }));
 describe.each(["native", "win32"] as const)("renameSavedSession with %s paths", pathStyle => {
 	beforeEach(() => {
 		fake.windowsPaths = pathStyle === "win32";

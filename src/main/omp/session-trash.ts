@@ -3,7 +3,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { shell } from "electron";
 import { userEnv } from "../env";
 import { sessionsDir } from "./paths";
-import { sessionSummary } from "./sessions";
+import { markSessionsDirty, sessionSummary } from "./sessions";
 import { listHosts, stopHost } from "./host";
 import { sessionOwnership } from "./elsewhere";
 
@@ -103,5 +103,6 @@ export async function trashSessionConversation(file: string): Promise<void> {
 			}
 		}
 	}
+	markSessionsDirty();
 	if (failures.length) throw new Error(`Some chat files could not be moved to the system Trash. These paths remain:\n${failures.join("\n")}`);
 }

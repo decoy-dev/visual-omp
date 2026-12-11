@@ -218,6 +218,28 @@
       case 'sessions:recent':
       case 'sessions:list':
         return sessionSummaries();
+      case 'sessions:snapshot': {
+        const expanded = Array.isArray(args[0]) ? args[0] : [];
+        const limit = typeof args[1] === 'number' ? args[1] : 36;
+        const summaries = sessionSummaries();
+        const byProject = {};
+        for (const cwd of expanded) {
+          byProject[cwd] = summaries.filter(item => item.cwd === cwd);
+        }
+        return {
+          projects: [
+            {
+              path: data.projectPath,
+              name: 'Speed fixture',
+              sessionCount: (data.tabs ?? []).length,
+              lastActivity: now,
+              exists: true,
+            },
+          ],
+          recent: summaries.filter(item => !item.archived).slice(0, Math.max(0, limit)),
+          byProject,
+        };
+      }
       case 'sessions:read':
         return sessionJsonl(args[0]);
       case 'sessions:resolve':

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { listHosts } from "./host";
 import { sessionOwnership } from "./elsewhere";
 import { rpcRequests } from "./rpc";
-import { resolveSessionFile, sessionSummary } from "./sessions";
+import { markSessionsDirty, resolveSessionFile, sessionSummary } from "./sessions";
 
 /** Use omp's user-title writer, which persists the title slot and its title_change entry together. */
 export async function renameSavedSession(input: string, name: string): Promise<{ title: string; file: string; id: string; movedFrom: string | null }> {
@@ -37,6 +37,7 @@ export async function renameSavedSession(input: string, name: string): Promise<{
 	const saved = identity.extend({ sessionName: z.string().min(1) }).safeParse(state);
 	if (!saved.success) throw new Error("omp did not confirm the saved chat name and identity.");
 	const destination = resolve(saved.data.sessionFile);
+	markSessionsDirty();
 	const written = await sessionSummary(destination);
 	if (!written || written.file !== destination || written.id !== saved.data.sessionId ||
 		(destination === file && saved.data.sessionId !== summary.id)) {

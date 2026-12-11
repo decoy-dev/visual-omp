@@ -96,7 +96,8 @@ describe('main-loop-probes.ts', () => {
       expect(sessions.invariants.latePreviewRecovered).toBe(true);
       expect(sessions.invariants.pinnedCountMatches).toBe(true);
       expect(sessions.appendFanOut.fsCounts.readdir).toBeGreaterThan(0);
-      expect(sessions.appendRescanSingle.fsCounts.createReadStream).toBeGreaterThan(0);
+      expect(sessions.appendRescanSingle.fsCounts.createReadStream).toBe(0);
+      expect(sessions.appendRescanSingle.fsCounts.open).toBe(1);
 
       const recaps = report.probes.recaps!;
       expect(recaps.coldPoll.validNoticeCount).toBe(recaps.fixture.activeTabCount);

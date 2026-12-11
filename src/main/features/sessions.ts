@@ -1,5 +1,5 @@
 import { broadcast, handle } from "../ipc";
-import { resolveSessionFile, sessionFileSize, sessionSummary } from "../omp/sessions";
+import { markSessionsDirty, resolveSessionFile, sessionFileSize, sessionSummary } from "../omp/sessions";
 import { forkSavedSession } from "../omp/fork";
 import { toggleConversationPin } from "../omp/session-pins";
 import { renameSavedSession } from "../omp/session-rename";
@@ -23,9 +23,14 @@ export function register(): void {
 	handle("sessions:size", sessionFileSize);
 	handle("sessions:helperFile", helperSessionFile);
 	handle("sessions:toolOutput", (file, toolCallId, manual) => loadSavedToolOutput(file, toolCallId, manual, reportedSessionFiles));
-	handle("sessions:fork", forkSavedSession);
+	handle("sessions:fork", async (file, folder, entryId) => {
+		const result = await forkSavedSession(file, folder, entryId);
+		markSessionsDirty();
+		return result;
+	});
 	handle("sessions:handoff", async (operationId, file, folder, focus) => {
 		const result = await handoffSavedSession(operationId, file, folder, focus);
+		markSessionsDirty();
 		broadcast("sessions:changed", { cwd: null });
 		return result;
 	});
@@ -35,11 +40,13 @@ export function register(): void {
 		const session = await sessionSummary(file);
 		if (!session) throw new Error("This saved chat could not be found.");
 		const pinned = await toggleConversationPin(session);
+		markSessionsDirty();
 		broadcast("sessions:changed", { cwd: null });
 		return pinned;
 	});
 	handle("sessions:rename", async (file, title) => {
 		const name = await renameSavedSession(file, title);
+		markSessionsDirty();
 		broadcast("sessions:changed", { cwd: null });
 		return name;
 	});

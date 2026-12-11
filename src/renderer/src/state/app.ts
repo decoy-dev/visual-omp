@@ -8,7 +8,7 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AppPreferences, OmpStatus, ProjectSummary, SessionSummary } from "@shared/ipc";
+import type { AppPreferences, OmpStatus, ProjectSummary, SessionsSnapshot, SessionSummary } from "@shared/ipc";
 import { useComposerDrafts } from "../chat/composer/drafts";
 import { reconcileUnseen, type UnseenChats } from "../features/onboarding/attention";
 // Imported for use inside newChat only; that module reads useApp lazily, so the import cycle is safe.
@@ -335,6 +335,18 @@ const SHEET_SEAM = 1;
 /** How many recent chats `refreshProjects` keeps for Home: enough to fill its list after chats of missing folders drop out. */
 const RECENT_SESSIONS = 24;
 
+function isSessionsSnapshot(value: unknown): value is SessionsSnapshot {
+	if (!value || typeof value !== "object") return false;
+	const candidate = value as Partial<SessionsSnapshot>;
+	return (
+		Array.isArray(candidate.projects) &&
+		Array.isArray(candidate.recent) &&
+		candidate.byProject !== null &&
+		typeof candidate.byProject === "object" &&
+		!Array.isArray(candidate.byProject)
+	);
+}
+
 type DockSelection = Pick<AppState, "docks" | "view" | "pageReturn" | "activeTabId" | "splitTabId" | "focusedSplit">;
 
 /** Key of the side panel layout on show: the focused chat's, or the overview's (`dockScope`). */
@@ -478,8 +490,6 @@ export const useApp = create<AppState>()(
 				window.vomp.on("app:prefs", next => set({ prefs: next }));
 				window.vomp.on("sessions:changed", () => {
 					void get().refreshProjects();
-					const { activeProject } = get();
-					if (activeProject) void get().loadSessions(activeProject);
 				});
 				// Controllers for restored tabs. omp processes survive a renderer reload (and a closed
 				// macOS window): adopt the one already running for each tab instead of starting a second
@@ -501,6 +511,18 @@ export const useApp = create<AppState>()(
 			},
 
 			async refreshProjects(selectFirst = true) {
+				const { expandedProjects, activeProject } = get();
+				const requested = [...new Set([...expandedProjects, ...(activeProject ? [activeProject] : [])])];
+				const snapshot = await window.vomp.invoke("sessions:snapshot", requested, RECENT_SESSIONS).catch(() => null);
+				if (isSessionsSnapshot(snapshot)) {
+					set(state => ({
+						projects: snapshot.projects,
+						recentSessions: snapshot.recent,
+						activeProject: state.activeProject ?? (selectFirst ? snapshot.projects[0]?.path ?? null : null),
+						sessionsByProject: { ...state.sessionsByProject, ...snapshot.byProject },
+					}));
+					return;
+				}
 				const [projects, recentSessions] = await Promise.all([
 					window.vomp.invoke("sessions:projects"),
 					window.vomp.invoke("sessions:recent", RECENT_SESSIONS),

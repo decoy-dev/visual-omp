@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { SessionSummary } from "@shared/ipc";
@@ -7,15 +7,67 @@ import { finishSessionPinMigration, getPrefs } from "../prefs";
 import { agentDir } from "./paths";
 import { rpcRequest } from "./rpc";
 
+interface PinsCache {
+	file: string;
+	mtimeMs: number;
+	size: number;
+	ino: number;
+	ids: readonly string[];
+}
+
+let pinsCache: PinsCache | null = null;
+let pinsGeneration = 0;
+let inFlightPins: { file: string; gen: number; promise: Promise<readonly string[]> } | null = null;
+
+/** Clear the cached session-pins.json snapshot after a pin change or watcher notification. */
+export function invalidatePinnedSessionIdsCache(): void {
+	pinsGeneration++;
+	pinsCache = null;
+}
+
+async function readPins(file: string, expectedGen: number): Promise<readonly string[]> {
+	try {
+		const info = await stat(file);
+		if (
+			pinsCache &&
+			pinsCache.file === file &&
+			pinsCache.mtimeMs === info.mtimeMs &&
+			pinsCache.size === info.size &&
+			pinsCache.ino === info.ino
+		) {
+			return pinsCache.ids;
+		}
+		const value: unknown = JSON.parse(await readFile(file, "utf8"));
+		const ids = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+		if (pinsGeneration === expectedGen) {
+			pinsCache = { file, mtimeMs: info.mtimeMs, size: info.size, ino: info.ino, ids };
+		}
+		return ids;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			if (pinsCache?.file === file) pinsCache = null;
+			return [];
+		}
+		console.warn("Could not read omp session pins", error);
+		return [];
+	}
+}
+
 /** omp owns both the cross-process lock and atomic replacement. This app only reads its pin file. */
 export async function loadPinnedSessionIds(): Promise<Set<string>> {
-	try {
-		const value: unknown = JSON.parse(await readFile(join(agentDir(await userEnv()), "session-pins.json"), "utf8"));
-		return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Could not read omp session pins", error);
-		return new Set();
+	const file = join(agentDir(await userEnv()), "session-pins.json");
+	const gen = pinsGeneration;
+	if (!inFlightPins || inFlightPins.file !== file || inFlightPins.gen !== gen) {
+		const current = {
+			file,
+			gen,
+			promise: readPins(file, gen).finally(() => {
+				if (inFlightPins === current) inFlightPins = null;
+			}),
+		};
+		inFlightPins = current;
 	}
+	return new Set(await inFlightPins.promise);
 }
 
 /** `/pin` is a consumed builtin in RPC, so no conversation or model request is started. */
@@ -41,6 +93,7 @@ export async function toggleSessionPin(sessionId: string, cwd = tmpdir()): Promi
 		!/^Session (?:pinned to the top of the resume list\.|unpinned\.)$/.test(output)) {
 		throw new Error(output || "omp did not confirm the chat pin.");
 	}
+	invalidatePinnedSessionIdsCache();
 	return output.startsWith("Session pinned");
 }
 

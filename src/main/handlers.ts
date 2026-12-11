@@ -12,7 +12,7 @@ import { listDir, pathExists, projectFiles, usableDirectory } from "./files";
 import { handle, handleWithEvent } from "./ipc";
 import { getHost, listHosts, startHost, stopHost } from "./omp/host";
 import { ompStatus } from "./omp/locate";
-import { findSessionFile, listProjects, listSessions, readPlanFile, readSessionFile, recentSessions } from "./omp/sessions";
+import { findSessionFile, listProjects, listSessions, readPlanFile, readSessionFile, recentSessions, sessionsSnapshot } from "./omp/sessions";
 import { sessionOwnership } from "./omp/elsewhere";
 import { followSessions } from "./omp/follow";
 import { trashSessionConversation } from "./omp/session-trash";
@@ -118,6 +118,7 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("sessions:projects", () => listProjects());
 	handle("sessions:list", cwd => listSessions(cwd));
 	handle("sessions:recent", limit => recentSessions(limit));
+	handle("sessions:snapshot", (expandedProjects, recentLimit) => sessionsSnapshot(expandedProjects, recentLimit));
 	handle("sessions:read", file => readSessionFile(file));
 	handle("sessions:find", sessionId => findSessionFile(sessionId));
 	handle("sessions:trash", trashSessionConversation);
