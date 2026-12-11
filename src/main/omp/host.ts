@@ -1464,7 +1464,7 @@ export class SessionHost {
 
 	/** Closing cancels application input immediately. Only an explicit native decision can force-stop omp. */
 	stop(mode: HostStopMode = "normal"): Promise<void> {
-		const wasHidden = !this.#visible;
+		const wasHidden = !this.#visible && !this.#closing;
 		this.#closing = true;
 		clearInterval(this.#focusTimer ?? undefined);
 		this.#focusTimer = null;

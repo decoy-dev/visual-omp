@@ -1,3 +1,4 @@
+import type * as FsPromisesModule from "node:fs/promises";
 import { appendFile, mkdir, mkdtemp, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -19,7 +20,23 @@ import {
 	watchSessions,
 } from "./sessions";
 
-const mocks = vi.hoisted(() => ({ root: "", agent: "", broadcast: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	root: "",
+	agent: "",
+	broadcast: vi.fn(),
+	onStat: null as ((target: string, runActual: () => Promise<unknown>) => Promise<unknown>) | null,
+}));
+vi.mock("node:fs/promises", async importOriginal => {
+	const actual = await importOriginal<typeof FsPromisesModule>();
+	return {
+		...actual,
+		stat: (async (target: Parameters<typeof actual.stat>[0], ...rest: unknown[]) => {
+			const runActual = () => (actual.stat as (...args: unknown[]) => Promise<unknown>)(target, ...rest);
+			if (mocks.onStat) return mocks.onStat(String(target), runActual);
+			return runActual();
+		}) as typeof actual.stat,
+	};
+});
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
 vi.mock("../ipc", () => ({ broadcast: mocks.broadcast }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [] }) }));
@@ -34,6 +51,7 @@ let dir: string;
 let bucket: string;
 beforeEach(async () => {
 	stopWatchingSessions();
+	mocks.onStat = null;
 	mocks.broadcast.mockReset();
 	dir = await mkdtemp(join(tmpdir(), "vomp-sessions-"));
 	mocks.agent = join(dir, "agent");
@@ -43,6 +61,7 @@ beforeEach(async () => {
 	await writeFile(join(bucket, "chat.jsonl"), `${JSON.stringify({ type: "session", id: "s1", cwd: resolve(dir, "project") })}\n`);
 });
 afterEach(async () => {
+	mocks.onStat = null;
 	stopWatchingSessions();
 	await rm(dir, { recursive: true, force: true });
 });
@@ -408,6 +427,65 @@ describe("incremental append tracking and sessionsSnapshot (A-10)", () => {
 			stopWatchingSessions();
 		}
 	});
+
+	it("promotes directly to recursive watcher when sessions root appears between isDirectory and findNearestExistingDir", async () => {
+		const freshRoot = join(dir, "fresh-race-home");
+		await mkdir(freshRoot, { recursive: true });
+		mocks.agent = join(freshRoot, ".omp", "agent");
+		mocks.root = join(mocks.agent, "sessions");
+		const raceBucket = join(mocks.root, "--race--");
+		const proj = join(dir, "race-proj");
+		await mkdir(proj, { recursive: true });
+
+		// Deterministically create `root` right after isDirectory(root) sees ENOENT and before findNearestExistingDir(root) runs.
+		let injected = false;
+		mocks.onStat = async (target, runActual) => {
+			if (!injected && resolve(target) === resolve(mocks.root)) {
+				try {
+					return await runActual();
+				} catch (error) {
+					injected = true;
+					await mkdir(raceBucket, { recursive: true });
+					throw error;
+				}
+			}
+			return runActual();
+		};
+
+		const listener = vi.fn();
+		const unsubscribe = onSessionsChanged(listener);
+		try {
+			await watchSessions();
+			expect(injected).toBe(true);
+
+			// Promotion after the mid-check creation must emit sessions:changed on attach.
+			await vi.waitFor(() => {
+				expect(mocks.broadcast).toHaveBeenCalledWith("sessions:changed", { cwd: null });
+			}, { timeout: 3000 });
+			expect(listener).toHaveBeenCalled();
+
+			// Verify the attached watcher is recursive on `root` (not a non-recursive ancestorWatcher) by writing inside a nested bucket.
+			mocks.broadcast.mockClear();
+			listener.mockClear();
+			await writeFile(
+				join(raceBucket, "race-1.jsonl"),
+				`${JSON.stringify({ type: "session", id: "race-1", cwd: proj, timestamp: "2026-12-10T12:00:00.000Z" })}\n`,
+			);
+
+			await vi.waitFor(() => {
+				expect(mocks.broadcast).toHaveBeenCalledWith("sessions:changed", { cwd: null });
+			}, { timeout: 3000 });
+			expect(listener).toHaveBeenCalled();
+
+			const snap = await sessionsSnapshot([proj], 10);
+			expect(snap.byProject[proj]?.map(s => s.id)).toEqual(["race-1"]);
+		} finally {
+			mocks.onStat = null;
+			unsubscribe();
+			stopWatchingSessions();
+		}
+	});
 });
+
 
 

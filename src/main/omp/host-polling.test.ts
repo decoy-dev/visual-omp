@@ -220,6 +220,14 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 
 		const stopping = host.stop();
 		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 3 at shutdown"));
+		// Calling stop() again while already closing must not trigger a second hidden flush.
+		const extraDb = new DatabaseSync(dbFile);
+		extraDb.prepare("INSERT INTO session_recaps VALUES(?,?,?,?)").run(4, "s-vis", "Recap 4 after closing", 40);
+		extraDb.close();
+		const stoppingAgain = host.stop();
+		expect(stoppingAgain).toBe(stopping);
+		await new Promise(resolveWait => setTimeout(resolveWait, 20));
+		expect(host.state.notices?.[0]?.text).toBe("Recap 3 at shutdown");
 		spies.exit?.({ exitCode: 0 });
 		await stopping;
 	});

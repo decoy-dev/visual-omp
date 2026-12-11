@@ -393,8 +393,9 @@ async function scanActivityState(
 	let last: { id?: string; time: number } = { time: createdAt };
 	const ids = collectIds ? new Set<string>() : undefined;
 	let idsComplete = collectIds;
-	const handle = await open(file, "r");
+	let handle: FileHandle | undefined;
 	try {
+		handle = await open(file, "r");
 		const buf = Buffer.alloc(ENTRY_SCAN_CHUNK);
 		let offset = 0;
 		let carry: Buffer = Buffer.alloc(0);
@@ -438,15 +439,16 @@ async function scanActivityState(
 		if (carry.length > 0) processLine(carry);
 		return { last, end: completeEnd, ids, idsComplete };
 	} catch {
-		return { last: { time: Number.NEGATIVE_INFINITY }, end: completeEnd, ids: undefined, idsComplete: false };
+		return { last: { time: Number.NEGATIVE_INFINITY }, end: -1, ids: undefined, idsComplete: false };
 	} finally {
-		await handle.close();
+		await handle?.close();
 	}
 }
 
 async function scanContainsEntry(file: string, targetId: string): Promise<boolean> {
-	const handle = await open(file, "r");
+	let handle: FileHandle | undefined;
 	try {
+		handle = await open(file, "r");
 		const buf = Buffer.alloc(ENTRY_SCAN_CHUNK);
 		let offset = 0;
 		let carry: Buffer = Buffer.alloc(0);
@@ -483,7 +485,7 @@ async function scanContainsEntry(file: string, targetId: string): Promise<boolea
 	} catch {
 		return false;
 	} finally {
-		await handle.close();
+		await handle?.close();
 	}
 }
 
@@ -551,7 +553,7 @@ async function refreshCachedFile(file: string): Promise<void> {
 							};
 						});
 					}
-					const nextContains = hit.contains;
+					const nextContains = hit.contains ? new Map(hit.contains) : undefined;
 					if (nextContains && parsed.entryIds.size > 0) {
 						for (const id of parsed.entryIds) {
 							if (nextContains.has(id)) nextContains.set(id, Promise.resolve(true));
@@ -598,10 +600,15 @@ async function refreshCachedFile(file: string): Promise<void> {
 let sessionsDirtyGen = 0;
 let sessionsWatcherActive = false;
 let watchingRoot: string | null = null;
-let inFlightPhysical: { root: string; gen: number; promise: Promise<SessionSummary[]> } | null = null;
+let watchingAgent: string | null = null;
+let activePhysical: { root: string; gen: number; promise: Promise<SessionSummary[]> } | null = null;
 let cleanPhysical: { root: string; gen: number; sessions: SessionSummary[] } | null = null;
 let inFlightAll: { key: string; gen: number; promise: Promise<SessionSummary[]> } | null = null;
 let cleanAll: { key: string; gen: number; sessions: SessionSummary[] } | null = null;
+
+function canCacheAll(root: string, env: Record<string, string | undefined>): boolean {
+	return sessionsWatcherActive && watchingRoot === root && pinsWatcher !== null && watchingAgent === agentDir(env);
+}
 
 /** Mark cached session snapshots dirty after an explicit mutation or filesystem change. */
 export function markSessionsDirty(): void {
@@ -636,9 +643,11 @@ async function scanPhysicalSessions(root: string, expectedGen: number): Promise<
 	await mapLimit(files, FS_CONCURRENCY, refreshCachedFile);
 
 	for (const file of cache.keys()) if (!seen.has(file)) cache.delete(file);
-	const sessions = [...cache.values()]
-		.map(entry => entry.summary)
-		.filter((summary): summary is SessionSummary => summary !== null);
+	const sessions: SessionSummary[] = [];
+	for (const file of seen) {
+		const summary = cache.get(file)?.summary;
+		if (summary) sessions.push(summary);
+	}
 
 	if (sessionsWatcherActive && watchingRoot === root && sessionsDirtyGen === expectedGen) {
 		cleanPhysical = { root, gen: expectedGen, sessions };
@@ -653,25 +662,32 @@ async function physicalSessions(): Promise<SessionSummary[]> {
 	if (watchDesired && !sessionsWatcherActive) {
 		await tryPromoteWatcher(root, agentDir(env), watchGen, true);
 	}
-	if (sessionsWatcherActive && watchingRoot === root && cleanPhysical && cleanPhysical.root === root && cleanPhysical.gen === sessionsDirtyGen) {
-		await new Promise<void>(resolveImmediate => setImmediate(resolveImmediate));
+	for (;;) {
 		if (sessionsWatcherActive && watchingRoot === root && cleanPhysical && cleanPhysical.root === root && cleanPhysical.gen === sessionsDirtyGen) {
-			return cleanPhysical.sessions;
+			await new Promise<void>(resolveImmediate => setImmediate(resolveImmediate));
+			if (sessionsWatcherActive && watchingRoot === root && cleanPhysical && cleanPhysical.root === root && cleanPhysical.gen === sessionsDirtyGen) {
+				return cleanPhysical.sessions;
+			}
 		}
+		const gen = sessionsDirtyGen;
+		if (activePhysical) {
+			if (activePhysical.root === root && activePhysical.gen === gen) {
+				return activePhysical.promise;
+			}
+			// Serialize physical scans so at most one walk mutates `cache` and holds open FDs at a time.
+			await activePhysical.promise.catch(() => {});
+			continue;
+		}
+		const current = {
+			root,
+			gen,
+			promise: scanPhysicalSessions(root, gen).finally(() => {
+				if (activePhysical === current) activePhysical = null;
+			}),
+		};
+		activePhysical = current;
+		return current.promise;
 	}
-	const gen = sessionsDirtyGen;
-	if (inFlightPhysical && inFlightPhysical.root === root && inFlightPhysical.gen === gen) {
-		return inFlightPhysical.promise;
-	}
-	const current = {
-		root,
-		gen,
-		promise: scanPhysicalSessions(root, gen).finally(() => {
-			if (inFlightPhysical === current) inFlightPhysical = null;
-		}),
-	};
-	inFlightPhysical = current;
-	return current.promise;
 }
 
 /** omp compares conversation activity, excluding exit records and idle eval-state snapshots. */
@@ -748,7 +764,7 @@ async function continuationTargets(sessions: SessionSummary[]): Promise<Map<stri
 	return targets;
 }
 
-async function computeAllSessions(root: string, key: string, expectedGen: number): Promise<SessionSummary[]> {
+async function computeAllSessions(root: string, env: Record<string, string | undefined>, key: string, expectedGen: number): Promise<SessionSummary[]> {
 	const physical = await physicalSessions();
 	const targets = await continuationTargets(physical);
 	const archived = new Set(getPrefs().archivedSessions);
@@ -780,7 +796,7 @@ async function computeAllSessions(root: string, key: string, expectedGen: number
 		...session,
 		pinned: pinned.has(session.id) || session.previousSessionIds.some(id => pinned.has(id)),
 	}));
-	if (sessionsWatcherActive && watchingRoot === root && sessionsDirtyGen === expectedGen) {
+	if (canCacheAll(root, env) && sessionsDirtyGen === expectedGen) {
 		cleanAll = { key, gen: expectedGen, sessions: result };
 	}
 	return result;
@@ -792,9 +808,9 @@ export async function allSessions(): Promise<SessionSummary[]> {
 	const root = sessionsDir(env);
 	const prefs = getPrefs();
 	const key = `${root}\0${prefs.archivedSessions.join("\x1f")}\0${prefs.pinnedSessions?.join("\x1f") ?? ""}`;
-	if (sessionsWatcherActive && watchingRoot === root && cleanAll && cleanAll.key === key && cleanAll.gen === sessionsDirtyGen) {
+	if (canCacheAll(root, env) && cleanAll && cleanAll.key === key && cleanAll.gen === sessionsDirtyGen) {
 		await new Promise<void>(resolveImmediate => setImmediate(resolveImmediate));
-		if (sessionsWatcherActive && watchingRoot === root && cleanAll && cleanAll.key === key && cleanAll.gen === sessionsDirtyGen) {
+		if (canCacheAll(root, env) && cleanAll && cleanAll.key === key && cleanAll.gen === sessionsDirtyGen) {
 			return cleanAll.sessions;
 		}
 	}
@@ -805,7 +821,7 @@ export async function allSessions(): Promise<SessionSummary[]> {
 	const current = {
 		key,
 		gen,
-		promise: computeAllSessions(root, key, gen).finally(() => {
+		promise: computeAllSessions(root, env, key, gen).finally(() => {
 			if (inFlightAll === current) inFlightAll = null;
 		}),
 	};
@@ -1013,119 +1029,141 @@ function closeWatcher(target: FSWatcher | null): void {
 	}
 }
 
+const MAX_ATTACH_ATTEMPTS = 8;
+
 async function attachPinsWatcher(agent: string, expectedGen: number): Promise<void> {
 	if (!watchDesired || watchGen !== expectedGen || pinsWatcher) return;
 	if (!(await isDirectory(agent))) return;
 	if (!watchDesired || watchGen !== expectedGen || pinsWatcher) return;
 	try {
 		const next = watch(agent, (_event, name) => {
-			if (name?.toString() === "session-pins.json") {
-				invalidatePinnedSessionIdsCache();
-				markSessionsDirty();
-				broadcast("sessions:changed", { cwd: null });
-				for (const listener of changeListeners) listener({ hasRename: false });
-			}
+			if (name && !segmentMatches(name.toString(), "session-pins.json")) return;
+			invalidatePinnedSessionIdsCache();
+			markSessionsDirty();
+			broadcast("sessions:changed", { cwd: null });
+			for (const listener of changeListeners) listener({ hasRename: false });
 		});
 		next.on("error", error => {
 			console.warn("[visual-omp] Session pins watcher error:", error instanceof Error ? error.message : String(error));
 			if (pinsWatcher === next) {
 				pinsWatcher = null;
+				watchingAgent = null;
 				invalidatePinnedSessionIdsCache();
 				markSessionsDirty();
 			}
 			closeWatcher(next);
 		});
 		pinsWatcher = next;
+		watchingAgent = agent;
 	} catch {
 		pinsWatcher = null;
+		watchingAgent = null;
 	}
 }
 
 async function attachSessionsOrAncestor(root: string, agent: string, expectedGen: number, emitOnAttach: boolean): Promise<void> {
-	if (!watchDesired || watchGen !== expectedGen) return;
-	await attachPinsWatcher(agent, expectedGen);
-	if (!watchDesired || watchGen !== expectedGen) return;
+	const resolvedRoot = resolve(root);
+	let shouldEmit = emitOnAttach;
 
-	if (await isDirectory(root)) {
+	for (let attempt = 0; attempt < MAX_ATTACH_ATTEMPTS; attempt++) {
 		if (!watchDesired || watchGen !== expectedGen) return;
+		await attachPinsWatcher(agent, expectedGen);
+		if (!watchDesired || watchGen !== expectedGen) return;
+
+		if (await isDirectory(root)) {
+			if (!watchDesired || watchGen !== expectedGen) return;
+			closeWatcher(ancestorWatcher);
+			ancestorWatcher = null;
+			watchedAncestor = null;
+			closeWatcher(watcher);
+			watcher = null;
+			sessionsWatcherActive = false;
+			watchingRoot = null;
+			try {
+				const next = watch(root, { recursive: true }, eventType => {
+					markSessionsDirty();
+					scheduleSessionsChanged(eventType === "rename");
+				});
+				next.on("error", error => {
+					console.warn("[visual-omp] Session folder watcher error:", error instanceof Error ? error.message : String(error));
+					if (watcher === next) {
+						watcher = null;
+						sessionsWatcherActive = false;
+						watchingRoot = null;
+						markSessionsDirty();
+					}
+					closeWatcher(next);
+					if (watchDesired && watchGen === expectedGen && !isFatalWatchLimitError(error)) {
+						void tryPromoteWatcher(root, agent, expectedGen);
+					}
+				});
+				watcher = next;
+				watchingRoot = root;
+				sessionsWatcherActive = true;
+				if (shouldEmit) {
+					markSessionsDirty();
+					scheduleSessionsChanged(true);
+				}
+				return;
+			} catch (error) {
+				sessionsWatcherActive = false;
+				watchingRoot = null;
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+					console.warn("[visual-omp] Could not watch sessions folder:", error instanceof Error ? error.message : String(error));
+					return;
+				}
+			}
+		}
+
+		// Fresh-install recovery: watch the nearest existing ancestor until ~/.omp/agent/sessions appears.
+		const ancestor = await findNearestExistingDir(root);
+		if (!ancestor || !watchDesired || watchGen !== expectedGen) return;
+		// Never attach a non-recursive ancestor watcher to `root` itself; retry direct promotion instead.
+		if (ancestor === resolvedRoot) {
+			shouldEmit = true;
+			continue;
+		}
+		if (ancestorWatcher && watchedAncestor === ancestor) return;
+
+		const rel = relative(ancestor, resolvedRoot);
+		const nextSegment = rel.split(sep).filter(Boolean)[0] ?? null;
 		closeWatcher(ancestorWatcher);
 		ancestorWatcher = null;
 		watchedAncestor = null;
-		closeWatcher(watcher);
-		watcher = null;
 		try {
-			const next = watch(root, { recursive: true }, eventType => {
-				markSessionsDirty();
-				scheduleSessionsChanged(eventType === "rename");
+			const next = watch(ancestor, (_event, name) => {
+				if (name && nextSegment && !segmentMatches(name.toString(), nextSegment)) return;
+				void tryPromoteWatcher(root, agent, expectedGen, true);
 			});
 			next.on("error", error => {
-				console.warn("[visual-omp] Session folder watcher error:", error instanceof Error ? error.message : String(error));
-				if (watcher === next) {
-					watcher = null;
-					sessionsWatcherActive = false;
-					watchingRoot = null;
-					markSessionsDirty();
+				console.warn("[visual-omp] Session ancestor watcher error:", error instanceof Error ? error.message : String(error));
+				if (ancestorWatcher === next) {
+					ancestorWatcher = null;
+					watchedAncestor = null;
 				}
 				closeWatcher(next);
 				if (watchDesired && watchGen === expectedGen && !isFatalWatchLimitError(error)) {
-					void tryPromoteWatcher(root, agent, expectedGen);
+					void tryPromoteWatcher(root, agent, expectedGen, true);
 				}
 			});
-			watcher = next;
-			watchingRoot = root;
-			sessionsWatcherActive = true;
-			if (emitOnAttach) {
-				markSessionsDirty();
-				scheduleSessionsChanged(true);
-			}
-			return;
+			ancestorWatcher = next;
+			watchedAncestor = ancestor;
 		} catch (error) {
-			sessionsWatcherActive = false;
-			watchingRoot = null;
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				console.warn("[visual-omp] Could not watch sessions folder:", error instanceof Error ? error.message : String(error));
-				return;
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				continue;
 			}
+			console.warn("[visual-omp] Could not watch session ancestor folder:", error instanceof Error ? error.message : String(error));
+			return;
 		}
-	}
 
-	// Fresh-install recovery: watch the nearest existing ancestor until ~/.omp/agent/sessions appears.
-	const ancestor = await findNearestExistingDir(root);
-	if (!ancestor || !watchDesired || watchGen !== expectedGen) return;
-	if (ancestorWatcher && watchedAncestor === ancestor) return;
-
-	const rel = relative(ancestor, resolve(root));
-	const nextSegment = rel.split(sep).filter(Boolean)[0] ?? null;
-	closeWatcher(ancestorWatcher);
-	ancestorWatcher = null;
-	watchedAncestor = null;
-	try {
-		const next = watch(ancestor, (_event, name) => {
-			if (name && nextSegment && !segmentMatches(name.toString(), nextSegment)) return;
-			void tryPromoteWatcher(root, agent, expectedGen, true);
-		});
-		next.on("error", error => {
-			console.warn("[visual-omp] Session ancestor watcher error:", error instanceof Error ? error.message : String(error));
-			if (ancestorWatcher === next) {
-				ancestorWatcher = null;
-				watchedAncestor = null;
-			}
-			closeWatcher(next);
-			if (watchDesired && watchGen === expectedGen && !isFatalWatchLimitError(error)) {
-				void tryPromoteWatcher(root, agent, expectedGen, true);
-			}
-		});
-		ancestorWatcher = next;
-		watchedAncestor = ancestor;
-	} catch (error) {
-		console.warn("[visual-omp] Could not watch session ancestor folder:", error instanceof Error ? error.message : String(error));
+		// Close the race where `root` or an intermediate folder appeared before the ancestor watcher attached.
+		const latestAncestor = await findNearestExistingDir(root);
+		if (!latestAncestor || !watchDesired || watchGen !== expectedGen) return;
+		if (latestAncestor !== ancestor) {
+			shouldEmit = true;
+			continue;
+		}
 		return;
-	}
-
-	// Close the race where `root` or an intermediate folder appeared before the ancestor watcher attached.
-	const latestAncestor = await findNearestExistingDir(root);
-	if (latestAncestor && latestAncestor !== ancestor) {
-		await attachSessionsOrAncestor(root, agent, expectedGen, true);
 	}
 }
 
@@ -1171,6 +1209,7 @@ export function stopWatchingSessions(): void {
 	watchGen++;
 	sessionsWatcherActive = false;
 	watchingRoot = null;
+	watchingAgent = null;
 	pendingHasRename = false;
 	promotingWatcher = null;
 	promoteAgain = false;
