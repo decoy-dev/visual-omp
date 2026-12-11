@@ -56,7 +56,26 @@ const viteClosePromises = new WeakMap();
 let cleaningAll = null;
 let shuttingDown = false;
 let shutdownExitCode = null;
+let signalReceived = false;
+let fatalError = null;
+let fatalErrorLogged = false;
+let rejectionsSilenced = false;
 const shutdownController = new AbortController();
+
+function silenceShutdownRejections() {
+  if (rejectionsSilenced) return;
+  rejectionsSilenced = true;
+  process.on('unhandledRejection', () => {});
+}
+
+function finishShutdown(fallbackExitCode) {
+  if (!signalReceived && fatalError && !fatalErrorLogged) {
+    fatalErrorLogged = true;
+    console.error(fatalError);
+  }
+  sweepShutdownTempDirsSync();
+  process.exit(shutdownExitCode ?? fallbackExitCode);
+}
 
 function registerOwnedTempDir(dir) {
   ownedTempDirs.add(dir);
@@ -236,20 +255,51 @@ async function cleanupAll() {
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
+    signalReceived = true;
+    const signalExitCode = signal === 'SIGINT' ? 130 : 143;
+    shutdownExitCode = signalExitCode;
+    process.exitCode = signalExitCode;
     if (shuttingDown) return;
     shuttingDown = true;
     shutdownController.abort();
-    const signalExitCode = signal === 'SIGINT' ? 130 : 143;
-    shutdownExitCode = signalExitCode;
-    process.on('unhandledRejection', () => {});
-    process.on('uncaughtException', () => {});
-    process.exitCode = signalExitCode;
+    silenceShutdownRejections();
     void cleanupAll().finally(() => {
-      sweepShutdownTempDirsSync();
-      process.exit(signalExitCode);
+      finishShutdown(signalExitCode);
     });
   });
 }
+
+process.on('uncaughtException', error => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  fatalError = error;
+  shutdownExitCode ??= 1;
+  process.exitCode = shutdownExitCode;
+  shutdownController.abort();
+  silenceShutdownRejections();
+  void cleanupAll().finally(() => {
+    finishShutdown(1);
+  });
+});
+
+process.on('exit', () => {
+  try {
+    if (
+      activeResources.chrome &&
+      activeResources.chrome.exitCode === null &&
+      activeResources.chrome.signalCode === null
+    ) {
+      activeResources.chrome.kill('SIGKILL');
+    }
+  } catch {
+    // Ignore already-exited browser process.
+  }
+  try {
+    sweepShutdownTempDirsSync();
+  } catch {
+    // Ignore cleanup errors during process exit.
+  }
+});
 
 function formatConsoleArg(arg) {
   if (!arg) return '';
@@ -1412,7 +1462,6 @@ try {
 // Vite's native development tooling can retain background handles after close().
 // All owned browsers, sockets and servers have been closed before this CLI exits.
 if (shuttingDown) {
-  sweepShutdownTempDirsSync();
-  process.exit(shutdownExitCode ?? 143);
+  finishShutdown(143);
 }
 process.exit(process.exitCode ?? 0);
