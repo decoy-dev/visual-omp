@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import type { ModelInfo } from "@shared/contracts/config";
+import type { NativeContextBreakdown, NativeContextUsage, NativeServiceTierRequest } from "@shared/contracts/native";
 import { toast } from "@/ui";
 import { i18n } from "../../i18n";
 import type { SessionController } from "../../state/session";
@@ -59,15 +60,37 @@ export function thinkingChoices(model: ModelInfo | undefined): ThinkingLevel[] {
 	return ["off", "auto", ...THINKING_LEVELS.filter(level => model.thinkingLevels.some(effort => effort === level))];
 }
 
-/** Switch this chat's model; resolves true once omp confirmed it, false after telling the user why not. */
+/** Switch this chat's model; uses ExtensionAPI pi.setModel directly, keeping /switch for over-context and TSP fallback when unavailable. */
 export async function switchModel(session: SessionController, model: ModelInfo): Promise<boolean> {
 	try {
 		await session.whenLive();
 		refuseApproval(session);
-		const tokens = session.getSnapshot().guest?.state?.contextUsage?.tokens ?? 0;
+		const view = session.getSnapshot();
+		const tokens = view.guest?.state?.contextUsage?.tokens ?? 0;
 		const overContext = model.contextWindow !== null && model.contextWindow > 0 && tokens > model.contextWindow;
+		if (overContext) {
+			if (await switchModelSemantic(session, model, { skipPicker: true })) return true;
+			toast({ tone: "warn", message: i18n.t("session:model.notConfirmedLong", { name: model.name }) });
+			return false;
+		}
+		const host = view.host;
+		if (host && view.mode === "live" && !view.readOnly) {
+			const nativeResult = await window.vomp.invoke("native:setModel", host.hostId, host.generation, { provider: model.provider, id: model.id });
+			if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+				if (nativeResult.ok) return true;
+				if (nativeResult.reason === "over_context") {
+					if (await switchModelSemantic(session, model, { skipPicker: true })) return true;
+					toast({ tone: "warn", message: i18n.t("session:model.notConfirmedLong", { name: model.name }) });
+					return false;
+				}
+				if (nativeResult.reason !== "unavailable") {
+					toast({ tone: "warn", message: nativeResult.message || i18n.t("session:model.notConfirmedTsp", { name: model.name }) });
+					return false;
+				}
+			}
+		}
 		if (await switchModelSemantic(session, model)) return true;
-		toast({ tone: "warn", message: i18n.t(overContext ? "session:model.notConfirmedLong" : "session:model.notConfirmedTsp", { name: model.name }) });
+		toast({ tone: "warn", message: i18n.t("session:model.notConfirmedTsp", { name: model.name }) });
 		return false;
 	} catch (error) {
 		reportFailure(error);
@@ -75,13 +98,73 @@ export async function switchModel(session: SessionController, model: ModelInfo):
 	}
 }
 
-/** Set the configured thinking selector, using collab to distinguish Auto from its resolved effort. */
+/** Set the configured thinking selector directly via ExtensionAPI pi.setThinkingLevel, falling back to TSP when unavailable. */
 export async function setThinking(session: SessionController, target: ThinkingLevel, _choices?: readonly ThinkingLevel[]): Promise<boolean> {
 	try {
 		await session.whenLive();
+		refuseApproval(session);
+		const view = session.getSnapshot();
+		const host = view.host;
+		if (host && view.mode === "live" && !view.readOnly) {
+			const nativeResult = await window.vomp.invoke("native:setThinkingLevel", host.hostId, host.generation, target);
+			if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+				if (nativeResult.ok) return true;
+				if (nativeResult.reason !== "unavailable") {
+					toast({ tone: "warn", message: nativeResult.message || i18n.t("session:thinking.failed") });
+					return false;
+				}
+			}
+		}
 		return await setThinkingSemantic(session, target);
 	} catch (error) {
 		reportFailure(error);
 		return false;
 	}
+}
+
+/** Set a session's provider service tier directly through ExtensionAPI pi.setServiceTier. */
+export async function setServiceTier(session: SessionController, request: NativeServiceTierRequest): Promise<boolean> {
+	await session.whenLive();
+	refuseApproval(session);
+	const view = session.getSnapshot();
+	const host = view.host;
+	if (!host || view.mode !== "live" || view.readOnly) return false;
+	const result = await window.vomp.invoke("native:setServiceTier", host.hostId, host.generation, request);
+	if (!result || typeof result !== "object" || !("ok" in result)) return false;
+	if (result.ok) return true;
+	if (result.reason !== "unavailable" && result.message) throw new Error(result.message);
+	return false;
+}
+
+/** Rename a live hosted session directly through ExtensionAPI pi.setSessionName. */
+export async function setSessionName(session: SessionController, name: string): Promise<boolean> {
+	const trimmed = name.trim();
+	if (!trimmed) return false;
+	await session.whenLive();
+	const view = session.getSnapshot();
+	const host = view.host;
+	if (!host || view.mode !== "live" || view.readOnly) return false;
+	const result = await window.vomp.invoke("native:setSessionName", host.hostId, host.generation, trimmed);
+	if (!result || typeof result !== "object" || !("ok" in result)) return false;
+	if (result.ok) return true;
+	if (result.reason !== "unavailable" && result.message) throw new Error(result.message);
+	return false;
+}
+
+/** Read live context usage directly from ExtensionContext ctx.getContextUsage(). */
+export async function readContextUsage(session: SessionController): Promise<NativeContextUsage | null> {
+	const view = session.getSnapshot();
+	const host = view.host;
+	if (!host || view.mode !== "live") return null;
+	const result = await window.vomp.invoke("native:contextUsage", host.hostId, host.generation);
+	return result?.ok ? result.usage : null;
+}
+
+/** Read live `/context` breakdown directly from ExtensionContext ctx.getContextBreakdown(). */
+export async function readContextBreakdown(session: SessionController): Promise<NativeContextBreakdown | null> {
+	const view = session.getSnapshot();
+	const host = view.host;
+	if (!host || view.mode !== "live") return null;
+	const result = await window.vomp.invoke("native:contextBreakdown", host.hostId, host.generation);
+	return result?.ok ? result.breakdown : null;
 }

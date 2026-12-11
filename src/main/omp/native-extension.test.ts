@@ -22,9 +22,36 @@ function harness(options: CommandFixture = {}) {
 	const requests: { url: string; body?: string }[] = [];
 	const timers = new Map<number, { callback: () => void | Promise<void>; delay: number }>();
 	let nextTimer = 0;
-	const fetch = vi.fn(async (url: string, request?: { body: string }) => {
+	let parkedPoll: { resolve: (res: { ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }) => void } | null = null;
+	const makeResponse = (url: string, bodyItems?: unknown[]) => ({
+		ok: true,
+		headers: { get: (_name: string): string | null => options.jobsEpoch ?? null },
+		json: async (): Promise<unknown[]> => bodyItems ?? (url.split("?")[0]!.endsWith("/requests") ? options.requests ?? [] : []),
+	});
+	const fetch = vi.fn(async (url: string, request?: { body?: string; signal?: AbortSignal }) => {
 		requests.push({ url, body: request?.body });
-		return { ok: true, headers: { get: (_name: string): string | null => options.jobsEpoch ?? null }, json: async (): Promise<unknown[]> => url.endsWith("/requests") ? options.requests ?? [] : [] };
+		const parsed = new URL(url);
+		const reqEpoch = parsed.searchParams.get("epoch");
+		if (parsed.pathname.endsWith("/requests") && reqEpoch !== null) {
+			if (reqEpoch !== (options.jobsEpoch ?? null)) {
+				return makeResponse(url, []);
+			}
+			return new Promise<ReturnType<typeof makeResponse>>((resolve, reject) => {
+				const onAbort = () => {
+					if (parkedPoll?.resolve === resolve) parkedPoll = null;
+					reject(new Error("aborted"));
+				};
+				if (request?.signal?.aborted) { onAbort(); return; }
+				request?.signal?.addEventListener("abort", onAbort, { once: true });
+				parkedPoll = {
+					resolve: res => {
+						request?.signal?.removeEventListener("abort", onAbort);
+						resolve(res);
+					},
+				};
+			});
+		}
+		return makeResponse(url);
 	});
 	const theme = options.modernTheme
 		? { name: "custom", json: { statusLineBg: "#000000", text: "#ffffff" }, hex: (key: string) => key === "statusLineBg" ? "#000000" : "#ffffff", symbols: { symbol: () => "IMAGE" } }
@@ -56,11 +83,27 @@ function harness(options: CommandFixture = {}) {
 		on: (name: string, handler: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, handler),
 		getCommands: () => (options.shadowed ?? []).map(name => ({ name })),
 	});
+	const flushMicrotasks = async () => {
+		for (let i = 0; i < 12; i++) await Promise.resolve();
+	};
 	return {
 		env, requests, context, shutdown, handlers, discover, fetch,
 		tick: async () => {
-			const next = [...timers].find(([, timer]) => timer.delay === 250);
-			if (next) { timers.delete(next[0]); await next[1].callback(); }
+			const dirty = [...timers].find(([, timer]) => timer.delay === 500);
+			if (dirty) { timers.delete(dirty[0]); await dirty[1].callback(); }
+			if (parkedPoll) {
+				const waiter = parkedPoll;
+				parkedPoll = null;
+				waiter.resolve(makeResponse("http://127.0.0.1:1234/token/requests", options.requests ?? []));
+				await flushMicrotasks();
+			} else {
+				const retry = [...timers].find(([, timer]) => timer.delay === 50 || timer.delay === 250);
+				if (retry) {
+					timers.delete(retry[0]);
+					await retry[1].callback();
+					await flushMicrotasks();
+				}
+			}
 		},
 		expirePrompts: async () => {
 			for (const [id, timer] of [...timers]) if (timer.delay === 30_000) { timers.delete(id); await timer.callback(); }
@@ -207,7 +250,8 @@ describe("hosted extension lifecycle", () => {
 		expect(snapshots.at(-1).asyncJobsEpoch).toBe("current");
 	});
 	it("does not let a delayed shutdown clear a newer session's context", async () => {
-		const test = harness({ jobsEpoch: "current" });
+		const options: CommandFixture = { jobsEpoch: "current" };
+		const test = harness(options);
 		await test.handlers.get("session_start")!({}, test.context);
 		const fetch = test.fetch.getMockImplementation()!;
 		const delayed = Promise.withResolvers<void>();
@@ -216,6 +260,7 @@ describe("hosted extension lifecycle", () => {
 		const nextContext = { ...test.context, sessionManager: { ...test.context.sessionManager, getCwd: () => "/next" } };
 		await test.handlers.get("session_start")!({}, nextContext);
 		delayed.resolve(); await shutdown;
+		options.jobs = [{ id: "bg_after", caption: "Active on newer session" }];
 		await test.tick();
 		const snapshots = test.requests.filter(item => item.url.endsWith("/snapshot")).map(item => JSON.parse(item.body!));
 		expect(snapshots.at(-1)).toMatchObject({ location: { cwd: "/next" }, asyncJobsEpoch: "current" });
@@ -235,7 +280,7 @@ describe("exact native prompt observation", () => {
 		const release = Promise.withResolvers<void>();
 		test.fetch.mockImplementation(async (url, request) => {
 			const response = await fetch(url, request);
-			if (url.endsWith("/prompt/first") && JSON.parse(request!.body).state === "armed") { entered.resolve(); await release.promise; }
+			if (url.endsWith("/prompt/first") && request?.body && JSON.parse(request.body).state === "armed") { entered.resolve(); await release.promise; }
 			return response;
 		});
 		const starting = test.handlers.get("session_start")!({}, test.context);
@@ -501,5 +546,105 @@ describe("exact native prompt observation", () => {
 		expect(staticImports).toEqual(["node:fs", "node:os", "node:path"]);
 		expect(staticImports.some(spec => spec.startsWith("@oh-my-pi/"))).toBe(false);
 		expect(NATIVE_EXTENSION_SOURCE).not.toMatch(/["']@oh-my-pi\/pi-tui\/(?:theme|prompt\/magic-keywords)["']/);
+		expect(NATIVE_EXTENSION_SOURCE).not.toMatch(/setTimeout\(\s*tick\s*,\s*250\s*\)/);
+	});
+
+	it("handles reloadSettings (A-16) and all A-17 ExtensionAPI/ExtensionContext controls cleanly", async () => {
+		const sent: Array<{ url: string; body: unknown }> = [];
+		const reloadFromDisk = vi.fn(async () => {});
+		const setModel = vi.fn(async () => true);
+		const setThinkingLevel = vi.fn(async () => {});
+		const setServiceTierTwoArg = vi.fn(async (_family: string, _tier: string | undefined) => {});
+		const setSessionName = vi.fn(async () => {});
+		const compact = vi.fn(async () => {});
+		const getContextUsage = vi.fn(() => ({ tokens: 24_000, contextWindow: 200_000, percent: 12 }));
+		const getContextBreakdown = vi.fn(async () => ({ system: 6000, total: 24000 }));
+		const resolvePlanReview = vi.fn(async () => true);
+		const getPendingPlanReview = vi.fn(() => ({ reviewId: "live-review-uuid" }));
+
+		const models = [
+			{ provider: "openai", id: "gpt-5.4", contextWindow: 128_000 },
+			{ provider: "anthropic", id: "small-model", contextWindow: 10_000 },
+		];
+		let queued: unknown[] = [
+			{ id: "r1", kind: "reloadSettings" },
+			{ id: "c-model-ok", kind: "setModel", model: { provider: "openai", id: "gpt-5.4" } },
+			{ id: "c-model-missing", kind: "setModel", model: { provider: "openai", id: "missing" } },
+			{ id: "c-model-over", kind: "setModel", model: { provider: "anthropic", id: "small-model" } },
+			{ id: "c-think", kind: "setThinkingLevel", level: "auto" },
+			{ id: "c-tier", kind: "setServiceTier", tier: "priority" },
+			{ id: "c-name", kind: "setSessionName", name: "Bridge Title" },
+			{ id: "c-compact", kind: "compact", options: { instructions: "Keep tests" } },
+			{ id: "c-usage", kind: "getContextUsage" },
+			{ id: "c-breakdown", kind: "getContextBreakdown" },
+			{ id: "c-plan", kind: "resolvePlanReview", review: { reviewId: "fallback-id", choice: "execute" } },
+		];
+		const fetch = vi.fn(async (url: string, request?: { body?: string }) => {
+			if (request?.body) sent.push({ url, body: JSON.parse(request.body) });
+			const parsed = new URL(url);
+			if (parsed.pathname.endsWith("/requests")) {
+				const out = queued;
+				queued = [];
+				return { ok: true, headers: { get: () => "epoch-1" }, json: async () => out };
+			}
+			return { ok: true, headers: { get: () => "epoch-1" }, json: async () => [] };
+		});
+		const handlers = new Map<string, (event: unknown, ctx?: unknown) => Promise<void>>();
+		const body = NATIVE_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+		const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+			{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "darwin", pid: 7777 },
+			fetch, () => 1, () => {},
+			async () => ({}), { resolveVarRefs: (v: unknown) => v, ansi256ToHex: () => "#ffffff" },
+			() => false, () => "/home", posix.join, async () => [],
+			{ VERSION: "19.4.11", settings: { reloadFromDisk } },
+		);
+		factory({
+			pi: { getAgentDir: () => "/agent" },
+			on: (name: string, fn: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, fn),
+			getCommands: () => [],
+			setModel,
+			setThinkingLevel,
+			setServiceTier: setServiceTierTwoArg,
+			setSessionName,
+		});
+		const theme = { getAllThemeColorHexes: () => ["#ffffff"], getBgHex: () => "#000000", getColorHex: () => "#ffffff" };
+		const ctx = {
+			agent: { kind: "main" },
+			model: { provider: "openai", id: "gpt-5.4" },
+			modelRegistry: { find: (p: string, id: string) => models.find(m => m.provider === p && m.id === id) ?? null, getAll: () => models, getAvailable: () => models },
+			ui: { theme, getTheme: async () => theme },
+			sessionModes: { getState: () => ({ plan: { status: "inactive" }, vibe: { status: "inactive" }, goal: { status: "inactive" }, loop: { status: "inactive" } }) },
+			sessionManager: { getCwd: () => "/project", getSessionFile: () => "/session.jsonl", getSessionId: () => "sess" },
+			getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+			isIdle: () => true,
+			hasPendingMessages: () => false,
+			compact,
+			getContextUsage,
+			getContextBreakdown,
+			resolvePlanReview,
+			getPendingPlanReview,
+		};
+		await handlers.get("session_start")!({}, ctx);
+
+		const bySuffix = (suffix: string) => sent.find(item => item.url.endsWith(suffix))?.body;
+		expect(bySuffix("/snapshot")).toMatchObject({ pid: 7777, pendingPlanReviewId: "live-review-uuid" });
+		expect(reloadFromDisk).toHaveBeenCalledOnce();
+		expect(bySuffix("/reload-settings/r1")).toEqual({ ok: true });
+		expect(setModel).toHaveBeenCalledExactlyOnceWith(models[0]);
+		expect(bySuffix("/control/c-model-ok")).toEqual({ ok: true });
+		expect(bySuffix("/control/c-model-missing")).toMatchObject({ ok: false, reason: "not_found" });
+		expect(bySuffix("/control/c-model-over")).toMatchObject({ ok: false, reason: "over_context" });
+		expect(setThinkingLevel).toHaveBeenCalledExactlyOnceWith("auto");
+		expect(bySuffix("/control/c-think")).toEqual({ ok: true });
+		expect(setServiceTierTwoArg).toHaveBeenCalledExactlyOnceWith("openai", "priority");
+		expect(bySuffix("/control/c-tier")).toEqual({ ok: true });
+		expect(setSessionName).toHaveBeenCalledExactlyOnceWith("Bridge Title");
+		expect(bySuffix("/control/c-name")).toEqual({ ok: true });
+		expect(compact).toHaveBeenCalledExactlyOnceWith("Keep tests");
+		expect(bySuffix("/control/c-compact")).toEqual({ ok: true });
+		expect(bySuffix("/control/c-usage")).toEqual({ ok: true, usage: { tokens: 24_000, contextWindow: 200_000, percent: 12 } });
+		expect(bySuffix("/control/c-breakdown")).toEqual({ ok: true, breakdown: { system: 6000, total: 24000 } });
+		expect(resolvePlanReview).toHaveBeenCalledExactlyOnceWith("live-review-uuid", "execute");
+		expect(bySuffix("/control/c-plan")).toEqual({ ok: true });
 	});
 });

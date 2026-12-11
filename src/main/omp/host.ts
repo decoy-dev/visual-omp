@@ -40,6 +40,7 @@ import { getPrefs } from "../prefs";
 import { createChatCompactionStore, type ChatCompactionStore } from "../services/chat-compaction";
 import { afterOverlayReady, ChatCompactionOverlay, resumeSessionId } from "./chat-compaction-overlay";
 import { runOmpJson } from "./cli";
+import { discoverCollabRoomHost } from "./collab-registry";
 import { ompPath } from "./locate";
 import { ompStartError } from "./refused";
 import { LoopbackRelay } from "./relay";
@@ -120,9 +121,16 @@ export class SessionHost {
 	#privateDir: string | null = null;
 	#overlayPath: string | null = null;
 	/** The compaction point saved for the session this host runs, carried by its config overlay. */
-	readonly #compaction = new ChatCompactionOverlay(chatCompactionStore(), tokens => this.#writeOverlay(tokens), compactAt => this.#update({ compactAt }), error => {
-		console.warn("[visual-omp] Could not read the saved compaction points:", error instanceof Error ? error.message : String(error));
-	});
+	readonly #compaction = new ChatCompactionOverlay(
+		chatCompactionStore(),
+		tokens => this.#writeOverlay(tokens),
+		compactAt => this.#update({ compactAt }),
+		error => {
+			console.warn("[visual-omp] Could not read the saved compaction points:", error instanceof Error ? error.message : String(error));
+		},
+		() => this.#reloadCompactionOverlay(),
+	);
+	#hostEnv: NodeJS.ProcessEnv | undefined;
 	#roomId: string | null = null;
 	/** A room omp opened while the current one was still open; it is attached once the current room closes. */
 	#successorRoomId: string | null = null;
@@ -288,6 +296,7 @@ export class SessionHost {
 			if (this.#options.resumeFile) args.push(this.#options.restore ? "--restore" : "--resume", this.#options.resumeFile);
 			args.push(...(this.#options.extraArgs ?? []));
 			const childEnv: NodeJS.ProcessEnv = { ...env, OMP_SKIP_SETUP: "1", VOMP_NATIVE_BRIDGE: this.#nativeBridge.url, TERM_PROGRAM: "tern" };
+			this.#hostEnv = env;
 			delete childEnv.PI_TUI_NATIVE;
 
 			this.#tspStartup = new StartupDiagnosticCapture();
@@ -423,6 +432,16 @@ export class SessionHost {
 		const temporary = `${overlay}.${randomUUID()}.tmp`;
 		await writeFile(temporary, stringify(this.#overlayConfig(compactAt)), { mode: 0o600 });
 		await rename(temporary, overlay);
+	}
+
+	async #reloadCompactionOverlay(): Promise<boolean> {
+		const bridge = this.#nativeBridge;
+		if (!bridge || this.state.phase !== "live" || !bridge.hasExtension()) return false;
+		try {
+			return await bridge.reloadSettings(this.state.generation);
+		} catch {
+			return false;
+		}
 	}
 
 	/** Saves this chat's compaction point, null for omp's own settings, for the session it was chosen in. */
@@ -1210,7 +1229,9 @@ export class SessionHost {
 		// A submission may be awaiting a native startup decision. It rejects when that decision
 		// finishes because closing was set synchronously, before this drain.
 		if (!(await this.#drainApplicationInput(pty))) return;
-		if (this.#nativeBridge?.snapshot.shutdown === "teardown") this.#shutdownProgress("teardown");
+		if (this.#nativeBridge?.snapshot.shutdown === "teardown" && !(this.#tsp?.availability().available)) {
+			this.#shutdownProgress("teardown");
+		}
 		let prepared = true;
 		if (this.#shutdownStage === "requested" || this.#shutdownStage === "acknowledged") {
 			try { await this.#resolveWorktreeQuestion(); }
@@ -1255,7 +1276,9 @@ export class SessionHost {
 					}
 				}
 			}
-			if (this.#nativeBridge?.snapshot.shutdown === "teardown") this.#shutdownProgress("teardown");
+			if (this.#nativeBridge?.snapshot.shutdown === "teardown" && (exitSent || !(this.#tsp?.availability().available))) {
+				this.#shutdownProgress("teardown");
+			}
 			if (this.#confirmingWorktree) this.#shutdownProgressAt = Date.now();
 			const deadline = this.#shutdownStage === "requested" ? STOP_GRACE_MS : STOP_PROGRESS_MS;
 			if (!this.#confirmingWorktree && Date.now() - this.#shutdownProgressAt >= deadline) {
@@ -1340,26 +1363,45 @@ export class SessionHost {
 		this.#linkAttempts = 0;
 		const current = () => !abort.signal.aborted && !this.#ended && this.#roomId === roomId
 			&& this.#relay.hasRoom(roomId) && this.state.phase !== "exited";
-		const search = {
-			pid: this.#pty?.pid,
-			spawnedAt: this.#spawnedAt,
-			relayUrl: this.#relay.url,
-			roomId,
-			ruledOut: new Set<string>(),
-			linkFor: async (instanceId: string) => CollabLink.parse(await runOmpJson(["collab", "link", instanceId, "--json"])).url,
+		const ruledOut = new Set<string>();
+		const extraPids = (): readonly number[] | undefined => {
+			const reportedPid = this.#nativeBridge?.snapshot.pid;
+			return typeof reportedPid === "number" && reportedPid !== this.#pty?.pid ? [reportedPid] : undefined;
 		};
 		let retryMs = LINK_RETRY_SLOW_MS;
 		try {
 			while (current()) {
 				this.#linkAttempts++;
 				try {
-					const registry = CollabHosts.parse(await runOmpJson(["collab", "list", "--json"]));
-					const hosts = registry.hosts.flatMap(entry => {
-						const result = CollabHost.safeParse(entry);
-						return result.success ? [result.data] : [];
+					const knownExtraPids = extraPids();
+					// Happy path: direct two-connection NDJSON lookup against ~/.omp/run/collab-hosts (0 CLI spawns).
+					let found: { host: z.infer<typeof CollabHost>; link: string } | null = await discoverCollabRoomHost({
+						pid: this.#pty?.pid,
+						extraPids: knownExtraPids,
+						spawnedAt: this.#spawnedAt,
+						relayUrl: this.#relay.url,
+						roomId,
+						ruledOut,
+						env: this.#hostEnv,
 					});
 					if (!current()) return;
-					const found = await findRoomHost(hosts, search);
+					if (!found) {
+						const registry = CollabHosts.parse(await runOmpJson(["collab", "list", "--json"]));
+						const hosts = registry.hosts.flatMap(entry => {
+							const result = CollabHost.safeParse(entry);
+							return result.success ? [result.data] : [];
+						});
+						if (!current()) return;
+						found = await findRoomHost(hosts, {
+							pid: this.#pty?.pid,
+							extraPids: knownExtraPids,
+							spawnedAt: this.#spawnedAt,
+							relayUrl: this.#relay.url,
+							roomId,
+							ruledOut,
+							linkFor: async (instanceId: string) => CollabLink.parse(await runOmpJson(["collab", "link", instanceId, "--json"])).url,
+						});
+					}
 					if (found) {
 						const { host, link } = found;
 						if (!current()) return;

@@ -179,6 +179,78 @@ it.each([
 	expect((await sessionOwnership([file])).get(file)).toBe("unknown");
 });
 
+it("batches five macOS sidecar checks into a single lsof -w -F pn invocation", async () => {
+	Object.defineProperty(process, "platform", { value: "darwin" });
+	mocks.hosts = [{ pid: 1234, sessionId: "s-own", phase: "live" }];
+	const ids = ["s-ext-1", "s-free-2", "s-own", "s-ext-4", "s-missing-5"];
+	const files = await Promise.all(ids.map(async id => {
+		const f = join(root, `${id}.jsonl`);
+		await writeFile(f, `${JSON.stringify({ type: "session", id })}\n`);
+		if (id !== "s-missing-5") await writeFile(join(leases, `${id}.lock`), "");
+		return f;
+	}));
+	mocks.run.mockImplementation((_command, _args, _options, callback) => {
+		callback(
+			null,
+			`p93412\nn${join(leases, "s-ext-1.lock")}\np1234\nn${join(leases, "s-own.lock")}\np93413\nn${join(leases, "s-ext-4.lock")}\n`,
+			"",
+		);
+	});
+	const result = await sessionOwnership(files);
+	expect(mocks.run).toHaveBeenCalledTimes(1);
+	expect(mocks.run.mock.calls[0]?.[0]).toBe("/system-tools/lsof");
+	expect(mocks.run.mock.calls[0]?.[1]).toContain("pn");
+	expect(result.get(files[0]!)).toBe("elsewhere");
+	expect(result.get(files[1]!)).toBe("free");
+	expect(result.get(files[2]!)).toBe("free");
+	expect(result.get(files[3]!)).toBe("elsewhere");
+	expect(result.get(files[4]!)).toBe("free");
+});
+
+it("batches five Linux ownership checks into one /proc/net/unix read and at most one lsof call", async () => {
+	Object.defineProperty(process, "platform", { value: "linux" });
+	const ids = ["l-sock-1", "l-sidecar-2", "l-free-3", "l-sidecar-4", "l-free-5"];
+	const files = await Promise.all(ids.map(async id => {
+		const f = join(root, `${id}.jsonl`);
+		await writeFile(f, `${JSON.stringify({ type: "session", id })}\n`);
+		await writeFile(join(leases, `${id}.lock`), "");
+		return f;
+	}));
+	mocks.sockets = `Num RefCount Protocol Flags Type St Inode Path\n000: 2 0 0 0002 01 42 @${leaseMemoryName(join(leases, "l-sock-1.lock"))}\n`;
+	mocks.run.mockImplementation((_command, _args, _options, callback) => {
+		callback(null, `p88001\nn${join(leases, "l-sidecar-2.lock")}\np88002\nn${join(leases, "l-sidecar-4.lock")}\n`, "");
+	});
+	const result = await sessionOwnership(files);
+	expect(mocks.run).toHaveBeenCalledTimes(1);
+	expect(mocks.run.mock.calls[0]?.[0]).toBe("/system-tools/lsof");
+	expect(result.get(files[0]!)).toBe("elsewhere");
+	expect(result.get(files[1]!)).toBe("elsewhere");
+	expect(result.get(files[2]!)).toBe("free");
+	expect(result.get(files[3]!)).toBe("elsewhere");
+	expect(result.get(files[4]!)).toBe("free");
+});
+
+it("batches five Windows mutex checks into a single powershell.exe invocation", async () => {
+	Object.defineProperty(process, "platform", { value: "win32" });
+	const ids = ["w-1", "w-2", "w-3", "w-4", "w-5"];
+	const files = await Promise.all(ids.map(async id => {
+		const f = join(root, `${id}.jsonl`);
+		await writeFile(f, `${JSON.stringify({ type: "session", id })}\n`);
+		return f;
+	}));
+	mocks.run.mockImplementation((_command, _args, _options, callback) => {
+		callback(null, "held\r\nfree\r\nheld\r\nfree\r\nfree\r\n", "");
+	});
+	const result = await sessionOwnership(files);
+	expect(mocks.run).toHaveBeenCalledTimes(1);
+	const script = mocks.run.mock.calls[0]?.[1].at(-1) as string;
+	for (const id of ids) expect(script).toContain(`Global\\${leaseMemoryName(join(leases, `${id}.lock`))}`);
+	expect(script).toContain("OpenExisting");
+	expect(script).not.toContain("WaitOne");
+	expect(mocks.run.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000, windowsHide: true });
+	expect(files.map(f => result.get(f))).toEqual(["elsewhere", "free", "elsewhere", "free", "free"]);
+});
+
 // Explicit opt-in fixture: the binary and source are created outside the owner's omp directory.
 describe.skipIf(!process.env.VOMP_OWNERSHIP_FIXTURE_FILE)("omp 18.14 fixture lease", () => {
 	it("observes the live isolated process lease through the production ownership checker", async () => {

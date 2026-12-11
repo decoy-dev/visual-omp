@@ -197,4 +197,33 @@ describe("per-chat compaction points", () => {
 		scope = "2:session-b";
 		await expect(afterOverlayReady({ ready: async () => {} }, () => scope, run)).resolves.toBe("sent");
 	});
+
+	it("skips the 800 ms reload sleep when deterministic reloadSettings succeeds", async () => {
+		const file = join(await scratch(), "chat-compaction.json");
+		await writeFile(file, "{}");
+		const reload = vi.fn(async () => true);
+		const controller = new ChatCompactionOverlay(createChatCompactionStore(file), async () => {}, () => {}, () => {}, reload);
+		await controller.initial("session-a");
+		const started = Date.now();
+		await controller.set("session-a", 48_000);
+		await controller.ready();
+		expect(reload).toHaveBeenCalledOnce();
+		expect(Date.now() - started).toBeLessThan(200);
+	});
+
+	it.each([
+		{ name: "returns false", impl: async () => false },
+		{ name: "throws a strict YAML error", impl: async () => { throw new Error("YAMLParseError: duplicate key"); } },
+	])("falls back cleanly to OVERLAY_RELOAD_MS when reloadSettings $name", async ({ impl }) => {
+		const file = join(await scratch(), "chat-compaction.json");
+		await writeFile(file, "{}");
+		const reload = vi.fn(impl);
+		const controller = new ChatCompactionOverlay(createChatCompactionStore(file), async () => {}, () => {}, () => {}, reload);
+		await controller.initial("session-a");
+		const started = Date.now();
+		await controller.set("session-a", 52_000);
+		await controller.ready();
+		expect(reload).toHaveBeenCalledOnce();
+		expect(Date.now() - started).toBeGreaterThanOrEqual(OVERLAY_RELOAD_MS - 20);
+	});
 });

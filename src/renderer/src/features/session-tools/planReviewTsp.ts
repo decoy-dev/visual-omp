@@ -101,9 +101,23 @@ export function useTspPlanReview(session: SessionController | null) {
 			} catch (error) { release(); off(); offSession(); pending.current.delete(cancel); reject(error); }
 		};
 		pending.current.add(cancel);
-		off = store.subscribe(check);
-		offSession = session!.subscribe(check);
 		try {
+			// Route supported choices directly through ExtensionContext.resolvePlanReview (including default "save" path).
+			// Keep TSP fallback when the bridge/host reports unavailable, or for non-default saveCopy/discard/blank-refine flows.
+			if (action === "execute" || action === "compact" || action === "keep" || action === "save") {
+				const nativeResult = await window.vomp.invoke("native:resolvePlanReview", next.hostId, next.generation, {
+					reviewId: live.id,
+					choice: action,
+				});
+				if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+					if (nativeResult.ok) return;
+					if (nativeResult.reason !== "unavailable") {
+						throw new Error(nativeResult.message || "Plan Review is no longer available.");
+					}
+				}
+			}
+			off = store.subscribe(check);
+			offSession = session!.subscribe(check);
 			const write = event ? window.vomp.invoke("host:tsp-event", next.hostId, next.generation, event, next.epoch)
 				: window.vomp.invoke("host:keys", next.hostId, "escape", next.generation, next.epoch);
 			void write.then(() => { delivered = true; }, () => {});

@@ -53,7 +53,26 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 		submittingRef.current = true;
 		setBusy(true);
 		try {
-			const command = kind === "rename" ? `/rename ${value.trim()}` : kind === "handoff" ? `/handoff${value.trim() ? ` ${value.trim()}` : ""}` : kind === "guided" ? `/guided-goal${value.trim() ? ` ${value.trim()}` : ""}` : `/compact${value.trim() ? ` ${value.trim()}` : ""}`;
+			const trimmed = value.trim();
+			const view = session.getSnapshot();
+			const host = view.host;
+			if (host && view.mode === "live" && !view.readOnly && typeof window.vomp?.invoke === "function") {
+				if (kind === "rename" && trimmed) {
+					const nativeResult = await window.vomp.invoke("native:setSessionName", host.hostId, host.generation, trimmed);
+					if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+						if (nativeResult.ok) { close(); return; }
+						if (nativeResult.reason !== "unavailable") throw new Error(nativeResult.message || t("rename.title"));
+					}
+				}
+				if (kind === "compact" && !view.working) {
+					const nativeResult = await window.vomp.invoke("native:compact", host.hostId, host.generation, trimmed ? { instructions: trimmed } : {});
+					if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+						if (nativeResult.ok) { close(); return; }
+						if (nativeResult.reason !== "unavailable") throw new Error(nativeResult.message || t("compact.title"));
+					}
+				}
+			}
+			const command = kind === "rename" ? `/rename ${trimmed}` : kind === "handoff" ? `/handoff${trimmed ? ` ${trimmed}` : ""}` : kind === "guided" ? `/guided-goal${trimmed ? ` ${trimmed}` : ""}` : `/compact${trimmed ? ` ${trimmed}` : ""}`;
 			await runCommand(session, command, {
 				timeoutMs: 10000,
 				present: result => {

@@ -12,7 +12,7 @@ import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../ts
 import type { SessionController } from "../../state/session";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import type { CollabUiRequest, SessionEntry } from "@oh-my-pi/pi-wire";
-import { switchModel, setThinking } from "./model";
+import { readContextBreakdown, readContextUsage, setServiceTier, setSessionName, setThinking, switchModel } from "./model";
 import { semanticThinking } from "./modelTsp";
 import { ModelList, ThinkingButton } from "./pickers";
 import { TooltipProvider } from "../../ui/Tooltip";
@@ -951,5 +951,88 @@ describe("TSP composer model controls", () => {
 			await act(async () => { effort = "low"; replay.publish(); });
 			expect(element.querySelectorAll('[aria-label="Thinking level: Auto · Low"]')).toHaveLength(2);
 		} finally { await act(async () => root.unmount()); element.remove(); }
+	});
+});
+
+describe("A-17 native ExtensionAPI controls", () => {
+	it("switches in-context models via native:setModel with 0 TSP picker events and handles not_found/rejected promptly", async () => {
+		const replay = new Replay("model-switch");
+		const orig = bridge.invoke.getMockImplementation()!;
+		let mode: "ok" | "not_found" | "rejected" = "ok";
+		bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "native:setModel") {
+				if (mode === "ok") return { ok: true };
+				return { ok: false, reason: mode, message: mode === "not_found" ? "Missing model" : "No API key" };
+			}
+			return orig(channel, ...args);
+		});
+		await expect(switchModel(replay.session, small)).resolves.toBe(true);
+		expect(replay.events).toEqual([]);
+		expect(bridge.invoke).toHaveBeenCalledWith("native:setModel", "host", 1, { provider: small.provider, id: small.id });
+
+		mode = "not_found";
+		bridge.toast.mockClear();
+		await expect(switchModel(replay.session, small)).resolves.toBe(false);
+		expect(replay.events).toEqual([]);
+		expect(bridge.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "warn", message: "Missing model" }));
+
+		mode = "rejected";
+		bridge.toast.mockClear();
+		await expect(switchModel(replay.session, small)).resolves.toBe(false);
+		expect(replay.events).toEqual([]);
+		expect(bridge.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "warn", message: "No API key" }));
+	});
+
+	it("routes over-context model switches directly to /switch without calling native:setModel or TSP model picker", async () => {
+		const replay = new Replay("model-switch");
+		const orig = bridge.invoke.getMockImplementation()!;
+		const nativeCalls: unknown[] = [];
+		const commands: string[] = [];
+		const baseSession = replay.session;
+		const overSession = {
+			...baseSession,
+			getSnapshot: () => ({
+				...replay.view,
+				guest: { ...replay.view.guest, state: { model: replay.model, contextUsage: { tokens: 50_000, contextWindow: 128_000, percent: 39 } } },
+			}),
+			command: async (text: string) => {
+				commands.push(text);
+				replay.model = small;
+				replay.publish();
+			},
+		} as unknown as SessionController;
+		bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "native:setModel") {
+				nativeCalls.push(args);
+				return { ok: true };
+			}
+			return orig(channel, ...args);
+		});
+		await expect(switchModel(overSession, small)).resolves.toBe(true);
+		expect(nativeCalls).toEqual([]);
+		expect(commands).toEqual([`/switch ${small.selector}`]);
+		expect(replay.events).toEqual([]);
+	});
+
+	it("sets thinking level, service tier, session name, and reads context stats directly via native:* IPC", async () => {
+		const replay = new Replay("thinking-cycle");
+		const orig = bridge.invoke.getMockImplementation()!;
+		bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "native:setThinkingLevel") return { ok: true };
+			if (channel === "native:setServiceTier") return { ok: true };
+			if (channel === "native:setSessionName") return { ok: true };
+			if (channel === "native:contextUsage") return { ok: true, usage: { tokens: 1000, contextWindow: 10000, percent: 10 } };
+			if (channel === "native:contextBreakdown") return { ok: true, breakdown: { system: 400, total: 1000 } };
+			return orig(channel, ...args);
+		});
+		await expect(setThinking(replay.session, "auto")).resolves.toBe(true);
+		expect(replay.events).toEqual([]);
+		expect(bridge.invoke).toHaveBeenCalledWith("native:setThinkingLevel", "host", 1, "auto");
+		await expect(setServiceTier(replay.session, "priority")).resolves.toBe(true);
+		expect(bridge.invoke).toHaveBeenCalledWith("native:setServiceTier", "host", 1, "priority");
+		await expect(setSessionName(replay.session, "New Title")).resolves.toBe(true);
+		expect(bridge.invoke).toHaveBeenCalledWith("native:setSessionName", "host", 1, "New Title");
+		await expect(readContextUsage(replay.session)).resolves.toEqual({ tokens: 1000, contextWindow: 10000, percent: 10 });
+		await expect(readContextBreakdown(replay.session)).resolves.toEqual({ system: 400, total: 1000 });
 	});
 });

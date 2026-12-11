@@ -55,11 +55,80 @@ export const SessionAccountsSchema = z.object({
 	})),
 });
 export type SessionAccounts = z.infer<typeof SessionAccountsSchema>;
+export const NativeActionFailureReasonSchema = z.enum(["unavailable", "not_found", "over_context", "rejected", "error"]);
+export type NativeActionFailureReason = z.infer<typeof NativeActionFailureReasonSchema>;
+export const NativeActionResultSchema = z.union([
+	z.object({ ok: z.literal(true) }),
+	z.object({ ok: z.literal(false), reason: NativeActionFailureReasonSchema, message: z.string().optional() }),
+]);
+export type NativeActionResult = z.infer<typeof NativeActionResultSchema>;
+
+export const NativeModelTargetSchema = z.object({
+	provider: z.string().min(1).max(256),
+	id: z.string().min(1).max(256),
+});
+export type NativeModelTarget = z.infer<typeof NativeModelTargetSchema>;
+
+export const NativeThinkingLevelSchema = z.enum(["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export type NativeThinkingLevel = z.infer<typeof NativeThinkingLevelSchema>;
+
+export const NativeServiceTierRequestSchema = z.union([
+	z.string().min(1).max(64),
+	z.object({
+		tier: z.string().min(1).max(64).nullable().optional(),
+		family: z.string().min(1).max(64).optional(),
+	}),
+]);
+export type NativeServiceTierRequest = z.infer<typeof NativeServiceTierRequestSchema>;
+
+export const NativeCompactOptionsSchema = z.object({
+	instructions: z.string().max(16_384).optional(),
+	mode: z.string().min(1).max(64).optional(),
+});
+export type NativeCompactOptions = z.infer<typeof NativeCompactOptionsSchema>;
+
+export const NativeContextUsageSchema = z.object({
+	tokens: z.number().nullable().optional(),
+	contextWindow: z.number().optional(),
+	percent: z.number().nullable().optional(),
+}).passthrough().nullable();
+export type NativeContextUsage = z.infer<typeof NativeContextUsageSchema>;
+
+export const NativeContextUsageResultSchema = z.union([
+	z.object({ ok: z.literal(true), usage: NativeContextUsageSchema }),
+	z.object({ ok: z.literal(false), reason: z.enum(["unavailable", "error"]), message: z.string().optional() }),
+]);
+export type NativeContextUsageResult = z.infer<typeof NativeContextUsageResultSchema>;
+
+export const NativeContextBreakdownSchema = z.record(z.string(), z.unknown()).nullable();
+export type NativeContextBreakdown = z.infer<typeof NativeContextBreakdownSchema>;
+
+export const NativeContextBreakdownResultSchema = z.union([
+	z.object({ ok: z.literal(true), breakdown: NativeContextBreakdownSchema }),
+	z.object({ ok: z.literal(false), reason: z.enum(["unavailable", "error"]), message: z.string().optional() }),
+]);
+export type NativeContextBreakdownResult = z.infer<typeof NativeContextBreakdownResultSchema>;
+
+export const NativePlanReviewChoiceSchema = z.enum(["execute", "compact", "keep", "refine", "save"]);
+export type NativePlanReviewChoice = z.infer<typeof NativePlanReviewChoiceSchema>;
+
+export const NativePlanReviewRequestSchema = z.object({
+	reviewId: z.string().min(1).max(256).optional(),
+	choice: NativePlanReviewChoiceSchema,
+	feedback: z.string().max(16_384).optional(),
+	role: z.string().min(1).max(64).optional(),
+});
+export type NativePlanReviewRequest = z.infer<typeof NativePlanReviewRequestSchema>;
+
 export const NativeSnapshotSchema = z.object({
 	modes: SessionModesSchema.nullable(),
 	theme: ThemeIdentitySchema.nullable(),
 	/** Actual running engine, from omp's public VERSION export. */
 	ompVersion: z.string().optional(),
+	/** OS process id of the running omp engine (differs from launcher pid on Windows). */
+	pid: z.number().int().positive().optional(),
+	/** Active interactive plan review id when omp exposes one through ExtensionContext. */
+	pendingPlanReviewId: z.string().min(1).max(256).nullable().optional(),
 	location: z.object({ cwd: z.string(), sessionFile: z.string().nullable(), sessionId: z.string() }).optional(),
 	historyDbPath: z.string().min(1).optional(),
 	sessionAccounts: SessionAccountsSchema.nullable().optional(),
@@ -92,6 +161,14 @@ declare module "../ipc" {
 		/** Fresh SDK sample, requested after a collab background wait begins. Null means unavailable. */
 		"native:asyncWork": { args: [hostId: string, generation: number]; result: boolean | null };
 		"native:setMode": { args: [hostId: string, request: ModeRequest]; result: ModeResult };
+		"native:setModel": { args: [hostId: string, generation: number, model: NativeModelTarget]; result: NativeActionResult };
+		"native:setThinkingLevel": { args: [hostId: string, generation: number, level: NativeThinkingLevel]; result: NativeActionResult };
+		"native:setServiceTier": { args: [hostId: string, generation: number, request: NativeServiceTierRequest]; result: NativeActionResult };
+		"native:setSessionName": { args: [hostId: string, generation: number, name: string]; result: NativeActionResult };
+		"native:compact": { args: [hostId: string, generation: number, options?: NativeCompactOptions]; result: NativeActionResult };
+		"native:contextUsage": { args: [hostId: string, generation: number]; result: NativeContextUsageResult };
+		"native:contextBreakdown": { args: [hostId: string, generation: number]; result: NativeContextBreakdownResult };
+		"native:resolvePlanReview": { args: [hostId: string, generation: number, request: NativePlanReviewRequest]; result: NativeActionResult };
 	}
 	interface IpcEventMap { "native:changed": { hostId: string; snapshot: NativeSnapshot }; }
 }

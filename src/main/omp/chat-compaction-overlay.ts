@@ -35,6 +35,7 @@ export class ChatCompactionOverlay {
 	#sessionId: string | null = null;
 	#written: number | null = null;
 	#writtenAt = 0;
+	#reloaded = true;
 	#queue: Promise<void> = Promise.resolve();
 	/** Counts queued steps, so `ready` notices work queued while it waited. */
 	#revision = 0;
@@ -48,6 +49,8 @@ export class ChatCompactionOverlay {
 		private readonly onApplied: (tokens: number | null) => void = () => {},
 		/** A saved point could not be read; the session runs on omp's own settings. */
 		private readonly onStoreError: (error: unknown) => void = () => {},
+		/** Optional deterministic settings reload over native-bridge; returns true if reloaded, false to fall back to OVERLAY_RELOAD_MS. */
+		private readonly reload: (() => Promise<boolean>) | null = null,
 	) {}
 
 	/** The point the overlay holds now. */
@@ -59,6 +62,7 @@ export class ChatCompactionOverlay {
 	async initial(sessionId: string | null): Promise<number | null> {
 		this.#sessionId = sessionId;
 		this.#written = await this.#saved(sessionId);
+		this.#reloaded = true;
 		return this.#written;
 	}
 
@@ -88,9 +92,10 @@ export class ChatCompactionOverlay {
 	}
 
 	/**
-	 * Resolves once every queued overlay change has been written and omp's config watcher has had its poll interval
-	 * plus 200 ms quiet period (up to 700 ms on omp 19.2+) and a margin to read it. The app cannot observe omp's reload itself. After a failed overlay write
-	 * it rewrites the current session's point once more, and rejects while that still fails.
+	 * Resolves once every queued overlay change has been written and reloaded in omp (either
+	 * deterministically via native-bridge `reloadSettings`, or after omp's config watcher poll
+	 * interval plus quiet period fallback). After a failed overlay write it rewrites the current
+	 * session's point once more, and rejects while that still fails.
 	 */
 	async ready(): Promise<void> {
 		for (;;) {
@@ -98,8 +103,10 @@ export class ChatCompactionOverlay {
 			const revision = this.#revision;
 			await queue;
 			if (this.#failure) await this.identify(this.#sessionId);
-			const wait = this.#writtenAt + OVERLAY_RELOAD_MS - Date.now();
-			if (wait > 0) await sleep(wait);
+			if (!this.#reloaded) {
+				const wait = this.#writtenAt + OVERLAY_RELOAD_MS - Date.now();
+				if (wait > 0) await sleep(wait);
+			}
 			if (queue === this.#queue && revision === this.#revision && !this.#failure) return;
 		}
 	}
@@ -125,7 +132,15 @@ export class ChatCompactionOverlay {
 			}
 			this.#written = tokens;
 			this.#writtenAt = Date.now();
+			this.#reloaded = false;
 			this.onApplied(tokens);
+			if (this.reload) {
+				try {
+					if (await this.reload()) this.#reloaded = true;
+				} catch {
+					// Keep the OVERLAY_RELOAD_MS timer fallback when reloadSettings fails or is unavailable.
+				}
+			}
 		}
 		this.#failure = null;
 	}

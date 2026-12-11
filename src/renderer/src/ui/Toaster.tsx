@@ -79,6 +79,7 @@ function ToastItem({ item, ref }: { item: ToastRecord; ref?: Ref<HTMLLIElement> 
 			dragConstraints={{ left: 0, right: 0 }}
 			dragElastic={{ left: 0.05, right: 0.9 }}
 			onDragEnd={onDragEnd}
+			data-toast={item.tone}
 			className="pointer-events-auto flex w-80 max-w-[calc(100vw-32px)] touch-pan-y flex-col gap-2 rounded-lg border border-border bg-raised p-3 pr-2 shadow-(--shadow-pop)"
 			onPointerEnter={() => setPaused(true)}
 			onPointerLeave={() => setPaused(false)}
@@ -122,7 +123,7 @@ export function Toaster() {
 	const assertive = toasts.filter((t) => t.tone === "warn" || t.tone === "err");
 	return (
 		<>
-			<section aria-label="Notifications" className="pointer-events-none fixed bottom-4 right-4 z-(--z-toast)">
+			<section aria-label="Notifications" className="pointer-events-none fixed bottom-20 right-4 z-(--z-toast)">
 				<ol className="relative flex flex-col items-end gap-2">
 					<AnimatePresence initial={false} mode="popLayout">
 						{toasts.map((t) => (

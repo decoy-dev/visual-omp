@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { createServer, request as httpRequest, type ServerResponse } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createNativeBridge, type NativeBridge } from "./native-bridge";
 vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
 const modes = { plan: { status: "inactive" }, vibe: { status: "inactive" }, goal: { status: "inactive" }, loop: { status: "inactive" } } as const;
@@ -369,5 +370,207 @@ describe("native prompt observation bridge", () => {
 			expire(); await rejected;
 			expect(await (await fetch(bridge.url + "/requests")).json()).toEqual([{ id: "timeout", kind: "forgetPrompt", epoch }]);
 		} finally { timers.mockRestore(); }
+	});
+});
+
+describe("decoupled long-poll, reloadSettings, and A-17 native controls", () => {
+	it("parks GET /requests?epoch=<current> until a request arrives, beginGeneration rotates, or close runs", async () => {
+		dir = await mkdtemp(join(tmpdir(), "longpoll-bridge-"));
+		bridge = await createNativeBridge("longpoll-test", dir);
+		const snap = await fetch(bridge.url + "/snapshot", { method: "POST", body: JSON.stringify({ modes, theme: null, pid: 4321 }) });
+		const epoch1 = snap.headers.get("X-Vomp-Jobs-Epoch");
+		expect(epoch1).toBeTruthy();
+		expect(bridge.snapshot.pid).toBe(4321);
+
+		// 1. Parks when idle, wakes immediately on setMode.
+		let woke1 = false;
+		const p1 = fetch(`${bridge.url}/requests?epoch=${encodeURIComponent(epoch1!)}`).then(async r => {
+			woke1 = true;
+			return { status: r.status, epoch: r.headers.get("X-Vomp-Jobs-Epoch"), items: await r.json() as { id: string; request?: unknown }[] };
+		});
+		await new Promise(resolve => setTimeout(resolve, 150));
+		expect(woke1).toBe(false);
+		const modePromise = bridge.setMode({ mode: "plan", action: "enter" });
+		const r1 = await p1;
+		expect(r1.status).toBe(200);
+		expect(r1.items[0]?.request).toEqual({ mode: "plan", action: "enter" });
+		await fetch(`${bridge.url}/result/${r1.items[0]!.id}`, { method: "POST", body: JSON.stringify({ ok: true, changed: true, state: modes }) });
+		await expect(modePromise).resolves.toMatchObject({ ok: true });
+
+		// 2. Parks again, wakes immediately on beginGeneration() with new epoch2.
+		let woke2 = false;
+		const p2 = fetch(`${bridge.url}/requests?epoch=${encodeURIComponent(epoch1!)}`).then(async r => {
+			woke2 = true;
+			return { status: r.status, epoch: r.headers.get("X-Vomp-Jobs-Epoch"), items: await r.json() as unknown[] };
+		});
+		await new Promise(resolve => setTimeout(resolve, 120));
+		expect(woke2).toBe(false);
+		bridge.beginGeneration(2);
+		const r2 = await p2;
+		expect(r2.status).toBe(200);
+		expect(r2.items).toEqual([]);
+		expect(r2.epoch).toBeTruthy();
+		expect(r2.epoch).not.toBe(epoch1);
+
+		// 3. Stale epoch returns immediately instead of parking.
+		const stale = await fetch(`${bridge.url}/requests?epoch=${encodeURIComponent(epoch1!)}`);
+		expect(stale.headers.get("X-Vomp-Jobs-Epoch")).toBe(r2.epoch);
+
+		// 4. Parks on epoch2, wakes cleanly on close().
+		let woke3 = false;
+		const p3 = fetch(`${bridge.url}/requests?epoch=${encodeURIComponent(r2.epoch!)}`).then(async r => {
+			woke3 = true;
+			return { status: r.status, items: await r.json() as unknown[] };
+		});
+		await new Promise(resolve => setTimeout(resolve, 120));
+		expect(woke3).toBe(false);
+		await bridge.close();
+		const r3 = await p3;
+		expect(r3.status).toBe(200);
+		expect(r3.items).toEqual([]);
+	});
+
+	it("delivers reloadSettings (A-16) and all A-17 controls with room-generation scoping", async () => {
+		dir = await mkdtemp(join(tmpdir(), "a16-a17-bridge-"));
+		bridge = await createNativeBridge("controls-test", dir);
+		bridge.beginGeneration(1);
+
+		const reloadOk = bridge.reloadSettings(1);
+		const [reloadItem] = await (await fetch(bridge.url + "/requests")).json() as { id: string; kind: string }[];
+		expect(reloadItem?.kind).toBe("reloadSettings");
+		await fetch(`${bridge.url}/reload-settings/${reloadItem!.id}`, { method: "POST", body: JSON.stringify({ ok: true }) });
+		await expect(reloadOk).resolves.toBe(true);
+
+		const reloadErr = bridge.reloadSettings(1);
+		const [reloadErrItem] = await (await fetch(bridge.url + "/requests")).json() as { id: string; kind: string }[];
+		await fetch(`${bridge.url}/reload-settings/${reloadErrItem!.id}`, { method: "POST", body: JSON.stringify({ ok: false, error: "YAMLParseError" }) });
+		await expect(reloadErr).resolves.toBe(false);
+
+		const modelP = bridge.setModel(1, { provider: "openai", id: "gpt-5.4" });
+		const thinkP = bridge.setThinkingLevel(1, "auto");
+		const tierP = bridge.setServiceTier(1, "priority");
+		const nameP = bridge.setSessionName(1, "Renamed Chat");
+		const compactP = bridge.compact(1, { instructions: "Focus on tests" });
+		const usageP = bridge.getContextUsage(1);
+		const breakdownP = bridge.getContextBreakdown(1);
+		const planP = bridge.resolvePlanReview(1, { reviewId: "rev-1", choice: "execute" });
+
+		const queued = await (await fetch(bridge.url + "/requests")).json() as Array<{ id: string; kind: string }>;
+		expect(queued.map(item => item.kind)).toEqual([
+			"setModel", "setThinkingLevel", "setServiceTier", "setSessionName",
+			"compact", "getContextUsage", "getContextBreakdown", "resolvePlanReview",
+		]);
+		for (const item of queued) {
+			const reply = item.kind === "getContextUsage"
+				? { ok: true, usage: { tokens: 1200, contextWindow: 128000, percent: 1 } }
+				: item.kind === "getContextBreakdown"
+					? { ok: true, breakdown: { system: 500, total: 1200 } }
+					: { ok: true };
+			await fetch(`${bridge.url}/control/${item.id}`, { method: "POST", body: JSON.stringify(reply) });
+		}
+		await expect(modelP).resolves.toEqual({ ok: true });
+		await expect(thinkP).resolves.toEqual({ ok: true });
+		await expect(tierP).resolves.toEqual({ ok: true });
+		await expect(nameP).resolves.toEqual({ ok: true });
+		await expect(compactP).resolves.toEqual({ ok: true });
+		await expect(usageP).resolves.toEqual({ ok: true, usage: { tokens: 1200, contextWindow: 128000, percent: 1 } });
+		await expect(breakdownP).resolves.toEqual({ ok: true, breakdown: { system: 500, total: 1200 } });
+		await expect(planP).resolves.toEqual({ ok: true });
+
+		// Generation rotation rejects stale callers and in-flight requests.
+		const inflight = bridge.setThinkingLevel(1, "high");
+		const rejected = expect(inflight).rejects.toThrow("changed rooms");
+		bridge.beginGeneration(2);
+		await rejected;
+		await expect(bridge.setThinkingLevel(1, "high")).rejects.toThrow("room changed");
+	});
+
+	it("real generated visual-omp-native.mjs clears promptWatches and republishes unchanged snapshot on epoch rotation", async () => {
+		dir = await mkdtemp(join(tmpdir(), "ext-epoch-rot-"));
+		bridge = await createNativeBridge("ext-rot", dir);
+		const extPath = bridge.extensionPath;
+		await bridge.close();
+
+		let mockEpoch = "epoch-alpha";
+		const snapshotPosts: Array<{ epoch: string; body: Record<string, unknown> }> = [];
+		const promptPosts: Array<{ path: string; body: Record<string, unknown> }> = [];
+		let deliveredWatch = false;
+		const waiters: ServerResponse[] = [];
+		const server = createServer((req, res) => {
+			const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+			res.setHeader("Content-Type", "application/json");
+			res.setHeader("X-Vomp-Jobs-Epoch", mockEpoch);
+			if (req.method === "GET" && parsed.pathname === "/tok/requests") {
+				if (!deliveredWatch) {
+					deliveredWatch = true;
+					res.end(JSON.stringify([{ id: "pw-1", kind: "watchPrompt", epoch: mockEpoch, prompt: { id: "pw-1", sessionId: "s-ext", text: "guarded prompt" } }]));
+					return;
+				}
+				const reqEpoch = parsed.searchParams.get("epoch");
+				if (reqEpoch && reqEpoch !== mockEpoch) { res.end("[]"); return; }
+				waiters.push(res);
+				return;
+			}
+			const chunks: Buffer[] = [];
+			req.on("data", c => chunks.push(Buffer.from(c)));
+			req.on("end", () => {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+				if (parsed.pathname === "/tok/snapshot") snapshotPosts.push({ epoch: mockEpoch, body });
+				if (parsed.pathname.startsWith("/tok/prompt/")) promptPosts.push({ path: parsed.pathname, body });
+				res.end("{}");
+			});
+		});
+		await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+		const port = (server.address() as { port: number }).port;
+		const prevEnv = process.env.VOMP_NATIVE_BRIDGE;
+		process.env.VOMP_NATIVE_BRIDGE = `http://127.0.0.1:${port}/tok`;
+		const listeners = new Map<string, Array<(ev: unknown, ctx?: unknown) => unknown>>();
+		try {
+			const mod = await import(`${pathToFileURL(extPath).href}?t=${Date.now()}`) as { default: (api: unknown) => void };
+			mod.default({
+				pi: { getAgentDir: () => dir },
+				on(name: string, fn: (ev: unknown, ctx?: unknown) => unknown) {
+					const list = listeners.get(name) ?? [];
+					list.push(fn);
+					listeners.set(name, list);
+				},
+				getCommands: () => [],
+			});
+			const ctx = {
+				agent: { kind: "main" },
+				ui: { theme: { name: "default", getBgHex: () => "#111111", getColorHex: () => "#eeeeee" }, addAutocompleteProvider() {} },
+				sessionManager: { getCwd: () => "/proj", getSessionFile: () => null, getSessionId: () => "s-ext", getBranch: () => [] },
+				sessionModes: { getState: () => modes },
+				getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+				isIdle: () => true,
+				hasPendingMessages: () => false,
+			};
+			for (const fn of listeners.get("session_start") ?? []) await fn({}, ctx);
+			await vi.waitFor(() => {
+				expect(promptPosts.some(p => p.body.state === "armed")).toBe(true);
+				expect(waiters.length).toBeGreaterThanOrEqual(1);
+			}, { timeout: 3000 });
+
+			const beforeCount = snapshotPosts.length;
+			mockEpoch = "epoch-beta";
+			for (const waiter of waiters.splice(0)) {
+				waiter.setHeader("X-Vomp-Jobs-Epoch", mockEpoch);
+				waiter.end("[]");
+			}
+			await vi.waitFor(() => {
+				expect(snapshotPosts.slice(beforeCount).some(p => p.body.asyncJobsEpoch === "epoch-beta")).toBe(true);
+			}, { timeout: 3000 });
+
+			for (const fn of listeners.get("input") ?? []) fn({ source: "interactive", text: "guarded prompt" }, ctx);
+			await new Promise(resolve => setTimeout(resolve, 100));
+			expect(promptPosts.filter(p => p.body.state === "input")).toEqual([]);
+
+			for (const fn of listeners.get("session_shutdown") ?? []) await fn({}, ctx);
+		} finally {
+			if (prevEnv === undefined) delete process.env.VOMP_NATIVE_BRIDGE;
+			else process.env.VOMP_NATIVE_BRIDGE = prevEnv;
+			for (const waiter of waiters.splice(0)) { try { waiter.end("[]"); } catch {} }
+			await new Promise<void>(resolve => server.close(() => resolve()));
+		}
 	});
 });

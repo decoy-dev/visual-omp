@@ -76,6 +76,7 @@ vi.mock("./cli", () => ({
 		return { url: `ws://localhost:9999/r/${pty.room}.key`, generation: 1 };
 	},
 }));
+vi.mock("./collab-registry", () => ({ discoverCollabRoomHost: async () => null }));
 vi.mock("./locate", () => ({ ompPath: async () => "/omp" }));
 vi.mock("./refused", () => ({ ompStartError: (error: unknown) => error }));
 vi.mock("./paths", () => ({ sessionsDir: () => pty.root, agentDir: () => pty.root }));

@@ -93,8 +93,8 @@ const MODEL_PICKER_READY_MS = 30_000;
  */
 const TASK_MODE_ACTION = "task";
 
-/** A missing picker route falls back to omp's documented session-only slash command. */
-export async function switchModelSemantic(session: SessionController, model: ModelInfo): Promise<boolean> {
+/** A missing picker route (or over-context switch) falls back to omp's documented session-only slash command. */
+export async function switchModelSemantic(session: SessionController, model: ModelInfo, options?: { skipPicker?: boolean }): Promise<boolean> {
 	const watch = new TspEditorWatch(session);
 	let releaseDrive: (() => void) | undefined;
 	let offOutcome = () => {};
@@ -143,7 +143,7 @@ export async function switchModelSemantic(session: SessionController, model: Mod
 		let pickerId: string | null = null;
 		let pickerSurfaceId: string | null = null;
 		let usedPicker = false;
-		if (modelNode && composer) {
+		if (!options?.skipPicker && modelNode && composer) {
 			releaseDrive = screenActivity.hold(watch.snapshot!, "drive");
 			openedPickerAction = true;
 			await send(watch, { ev: "action", sf: composer.sf, id: modelNode.id, act: TSP_ACTIONS.model });

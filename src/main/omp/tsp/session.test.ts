@@ -54,6 +54,7 @@ describe("TSP session", () => {
 		h.hello();
 		await h.flush();
 		expect(h.bodies()[0]).toEqual({ r: "hello", v: 1, term: "visual-omp", kinds: [...TSP_ADVERTISED_KINDS], features: [], apc: 65536, credits: 2, cols: 110, dark: true, reduceMotion: true });
+		expect(h.bodies()[1]).toEqual({ ev: "checkout", shown: true });
 		expect(TSP_KINDS).toHaveLength(52);
 		expect(TSP_KINDS).toContain("button");
 		expect(TSP_KINDS).toContain("menu");

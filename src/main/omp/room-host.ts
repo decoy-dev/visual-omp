@@ -19,6 +19,8 @@ export interface RegisteredHost {
 export interface RoomHostSearch {
 	/** pid of the process the app spawned. */
 	pid: number | undefined;
+	/** Additional known pids for this host (for example, the engine pid reported by native-extension on Windows). */
+	extraPids?: readonly number[];
 	/** Epoch milliseconds just before the spawn. */
 	spawnedAt: number;
 	/** The chat's private relay (`ws://localhost:<port>`), which only the spawned omp connects to. */
@@ -26,13 +28,18 @@ export interface RoomHostSearch {
 	roomId: string;
 	/** Instance ids whose links name another relay; the search adds to it so retries skip them. */
 	ruledOut: Set<string>;
-	/** The host's control link (`omp collab link <instanceId> --json`). */
+	/** The host's control link (`omp collab link <instanceId> --json` or direct registry exchange). */
 	linkFor(instanceId: string): Promise<string>;
 }
 
 export async function findRoomHost<T extends RegisteredHost>(hosts: readonly T[], search: RoomHostSearch): Promise<{ host: T; link: string } | null> {
-	const spawned = hosts.filter(host => host.pid === search.pid);
-	const later = hosts.filter(host => host.pid !== search.pid && host.startedAt >= search.spawnedAt);
+	const knownPids = new Set<number>();
+	if (typeof search.pid === "number") knownPids.add(search.pid);
+	for (const extra of search.extraPids ?? []) {
+		if (typeof extra === "number" && extra > 0) knownPids.add(extra);
+	}
+	const spawned = hosts.filter(host => knownPids.has(host.pid));
+	const later = hosts.filter(host => !knownPids.has(host.pid) && host.startedAt >= search.spawnedAt);
 	for (const host of [...spawned, ...later]) {
 		if (search.ruledOut.has(host.instanceId)) continue;
 		let link: string;

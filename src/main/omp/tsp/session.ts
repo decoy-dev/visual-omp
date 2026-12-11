@@ -287,11 +287,14 @@ export class TspSession {
 				this.#refreshingInline = null;
 				this.#programFeatures = new Set(query.data.features);
 				// First reply precedes every event, including acks for optimistic native frames.
-				this.#internal(this.#enqueue(() => this.#write(encodeTspJson("r", {
-					r: "hello", v: TSP_VERSION, term: "visual-omp", kinds: TSP_ADVERTISED_KINDS, features: [],
-					apc: TSP_DEFAULT_APC_LIMIT, credits: TSP_DEFAULT_CREDITS, cols: this.#cols,
-					dark: this.#dark, reduceMotion: this.#reduceMotion,
-				}))));
+				// Notify omp that visual-omp owns checkout/git/PR display so hosted omp skips redundant VCS polling.
+				this.#internal(this.#enqueue(() => this.#write(
+					encodeTspJson("r", {
+						r: "hello", v: TSP_VERSION, term: "visual-omp", kinds: TSP_ADVERTISED_KINDS, features: [],
+						apc: TSP_DEFAULT_APC_LIMIT, credits: TSP_DEFAULT_CREDITS, cols: this.#cols,
+						dark: this.#dark, reduceMotion: this.#reduceMotion,
+					}) + encodeTspJson("e", { ev: "checkout", shown: true }),
+				)));
 				this.#negotiated = true;
 				this.#updated("hello");
 				return;

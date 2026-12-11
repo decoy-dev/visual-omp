@@ -10,7 +10,7 @@
  * as a conservative fallback. An unreadable fallback keeps the answer unknown.
  */
 import { execFile } from "node:child_process";
-import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { SessionOwnership } from "@shared/ipc";
@@ -109,78 +109,221 @@ async function ownersDir(env: NodeJS.ProcessEnv): Promise<string | null> {
 	return join(homedir(), env.PI_CONFIG_DIR || ".omp", "run", "session-owners");
 }
 
-/** Check a POSIX lock sidecar (`flock` on macOS, `F_OFD_SETLK` on Linux) without acquiring or modifying it; null requests fallback. */
-async function sidecarOwnership(dir: string, sidecar: string, env: NodeJS.ProcessEnv, ours: ReadonlySet<number>): Promise<SessionOwnership | null> {
+/**
+ * Check a batch of POSIX lock sidecars (`flock` on macOS, `F_OFD_SETLK` on Linux) in a single
+ * `lsof` invocation without acquiring or modifying any lease. Entries mapped to `null` request fallback.
+ */
+async function sidecarOwnershipBatch(
+	dir: string,
+	sidecars: readonly string[],
+	env: NodeJS.ProcessEnv,
+	ours: ReadonlySet<number>,
+): Promise<Map<string, SessionOwnership | null>> {
+	const states = new Map<string, SessionOwnership | null>();
+	if (sidecars.length === 0) return states;
 	try {
 		const parent = await lstat(dir);
-		if (!parent.isDirectory() || (process.getuid && parent.uid !== process.getuid()) || (parent.mode & 0o077) !== 0) return null;
-		await stat(sidecar);
+		if (!parent.isDirectory() || (process.getuid && parent.uid !== process.getuid()) || (parent.mode & 0o077) !== 0) {
+			for (const sidecar of sidecars) states.set(sidecar, null);
+			return states;
+		}
 	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") return "free";
-		return null;
+		const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+		for (const sidecar of sidecars) states.set(sidecar, missing ? "free" : null);
+		return states;
 	}
+
+	const existing: string[] = [];
+	await Promise.all(sidecars.map(async sidecar => {
+		try {
+			await stat(sidecar);
+			existing.push(sidecar);
+		} catch (error) {
+			if (error instanceof Error && "code" in error && error.code === "ENOENT") states.set(sidecar, "free");
+			else states.set(sidecar, null);
+		}
+	}));
+	if (existing.length === 0) return states;
+
 	// Darwin's lsof does not expose flock state and Linux OFD record locks are per-open-file-description.
 	// omp retains this descriptor only while holding the lease; failed contenders immediately close theirs.
-	const reply = await run("lsof", ["-w", "-F", "p", "--", sidecar], env);
-	if ((reply.code !== 0 && reply.code !== 1) || reply.stderr.trim()) return null;
-	return reply.stdout.split("\n").some(line => /^p\d+$/.test(line) && !ours.has(Number(line.slice(1)))) ? "elsewhere" : "free";
+	if (existing.length === 1) {
+		const sidecar = existing[0]!;
+		const reply = await run("lsof", ["-w", "-F", "p", "--", sidecar], env);
+		if ((reply.code !== 0 && reply.code !== 1) || reply.stderr.trim()) {
+			states.set(sidecar, null);
+		} else {
+			const held = reply.stdout.split("\n").some(line => /^p\d+$/.test(line) && !ours.has(Number(line.slice(1))));
+			states.set(sidecar, held ? "elsewhere" : "free");
+		}
+		return states;
+	}
+
+	const realDir = await realpath(dir).catch(() => null);
+	const aliasToSidecar = new Map<string, string>();
+	for (const sidecar of existing) {
+		aliasToSidecar.set(sidecar, sidecar);
+		if (realDir) aliasToSidecar.set(join(realDir, basename(sidecar)), sidecar);
+	}
+	const reply = await run("lsof", ["-w", "-F", "pn", "--", ...existing], env);
+	if ((reply.code !== 0 && reply.code !== 1) || reply.stderr.trim()) {
+		for (const sidecar of existing) states.set(sidecar, null);
+		return states;
+	}
+	const held = new Set<string>();
+	let pid = 0;
+	for (const line of reply.stdout.split("\n")) {
+		if (/^p\d+$/.test(line)) {
+			pid = Number(line.slice(1));
+		} else if (line.startsWith("n") && pid > 0 && !ours.has(pid)) {
+			const pathText = line.slice(1);
+			const matched = aliasToSidecar.get(pathText) ?? aliasToSidecar.get(resolve(pathText));
+			if (matched) held.add(matched);
+		}
+	}
+	for (const sidecar of existing) {
+		states.set(sidecar, held.has(sidecar) ? "elsewhere" : "free");
+	}
+	return states;
 }
 
-/** null requests the descriptor/breadcrumb fallback, without acquiring or modifying any lease. */
-async function leaseOwnership(file: string, dir: string, env: NodeJS.ProcessEnv, ours: ReadonlySet<number>): Promise<SessionOwnership | null> {
+/** Read Linux `/proc/net/unix` once for a batch of leases. */
+async function readLinuxAbstractSockets(): Promise<{ ok: boolean; sockets: Set<string> }> {
+	const sockets = new Set<string>();
 	try {
-		const id = await headerId(file);
-		// omp hashes non-token ids with Bun.wyhash; these unusual headers use the fallback.
-		if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
-		const sidecar = resolve(dir, `${id}.lock`);
-		if (process.platform === "linux") {
-			// Check legacy abstract sockets (omp 18.14 through 19.0.0) and sidecar lock files (omp 19.0.1+) independently,
-			// so an unreadable /proc/net/unix does not mask an active sidecar holder, while "free" requires both checks.
-			let unixOk = false;
-			try {
-				const sockets = await readFile("/proc/net/unix", "utf8");
-				if (/^\s*Num\s+RefCount\s+Protocol\s+Flags\s+Type\s+St\s+Inode\s+Path/.test(sockets)) {
-					unixOk = true;
-					const name = `@${leaseMemoryName(sidecar)}`;
-					if (sockets.split("\n").some(line => line.trim().split(/\s+/).at(7) === name)) return "elsewhere";
-				}
-			} catch {
-				unixOk = false;
-			}
-			const sidecarState = await sidecarOwnership(dir, sidecar, env, ours);
-			if (sidecarState === "elsewhere") return "elsewhere";
-			return unixOk && sidecarState === "free" ? "free" : null;
+		const raw = await readFile("/proc/net/unix", "utf8");
+		if (!/^\s*Num\s+RefCount\s+Protocol\s+Flags\s+Type\s+St\s+Inode\s+Path/.test(raw)) {
+			return { ok: false, sockets };
 		}
-		if (process.platform === "win32") {
-			// omp's mutex is held by object lifetime, without thread-affine mutex ownership.
-			// OpenExisting only observes the object and never creates or waits on it.
-			const name = `Global\\${leaseMemoryName(sidecar)}`;
-			const script = `$ErrorActionPreference='Stop'; try { $m=[System.Threading.Mutex]::OpenExisting('${name}',[System.Security.AccessControl.MutexRights]::Synchronize); $m.Dispose(); 'held' } catch [System.Threading.WaitHandleCannotBeOpenedException] { 'free' }`;
-			const reply = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], env);
-			if (reply.code !== 0 || reply.stderr.trim()) return null;
-			return reply.stdout.trim() === "held" ? "elsewhere" : reply.stdout.trim() === "free" ? "free" : null;
+		for (const line of raw.split("\n")) {
+			const pathField = line.trim().split(/\s+/).at(7);
+			if (pathField?.startsWith("@")) sockets.add(pathField);
 		}
-		return sidecarOwnership(dir, sidecar, env, ours);
+		return { ok: true, sockets };
 	} catch {
-		return null;
+		return { ok: false, sockets };
 	}
 }
 
-/** Prefer the session-id lease, falling back only for files whose lease could not be read. */
+const SAFE_WINDOWS_MUTEX_RE = /^Global\\[A-Za-z0-9._-]+$/;
+
+/** Observe a batch of Windows global mutex leases in a single `powershell.exe` invocation. */
+async function windowsMutexOwnershipBatch(
+	sidecars: readonly string[],
+	env: NodeJS.ProcessEnv,
+): Promise<Map<string, SessionOwnership | null>> {
+	const states = new Map<string, SessionOwnership | null>();
+	if (sidecars.length === 0) return states;
+	const entries: { sidecar: string; name: string }[] = [];
+	for (const sidecar of sidecars) {
+		const name = `Global\\${leaseMemoryName(sidecar)}`;
+		if (!SAFE_WINDOWS_MUTEX_RE.test(name)) {
+			states.set(sidecar, null);
+			continue;
+		}
+		entries.push({ sidecar, name });
+	}
+	if (entries.length === 0) return states;
+	// omp's mutex is held by object lifetime, without thread-affine mutex ownership.
+	// OpenExisting only observes each object and never creates or waits on it.
+	const literalList = entries.map(entry => `'${entry.name}'`).join(",");
+	const script = `$ErrorActionPreference='Stop'; @(${literalList}) | ForEach-Object { try { $m=[System.Threading.Mutex]::OpenExisting($_,[System.Security.AccessControl.MutexRights]::Synchronize); $m.Dispose(); 'held' } catch [System.Threading.WaitHandleCannotBeOpenedException] { 'free' } }`;
+	const reply = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], env);
+	if (reply.code !== 0 || reply.stderr.trim()) {
+		for (const entry of entries) states.set(entry.sidecar, null);
+		return states;
+	}
+	const lines = reply.stdout.trim() ? reply.stdout.trim().split(/\r?\n/).map(line => line.trim()) : [];
+	if (lines.length !== entries.length) {
+		for (const entry of entries) states.set(entry.sidecar, null);
+		return states;
+	}
+	for (let index = 0; index < entries.length; index++) {
+		const entry = entries[index]!;
+		const token = lines[index];
+		states.set(entry.sidecar, token === "held" ? "elsewhere" : token === "free" ? "free" : null);
+	}
+	return states;
+}
+
+/** Prefer the session-id lease (batched per poll), falling back only for files whose lease could not be read. */
 export async function sessionOwnership(files: readonly string[]): Promise<Map<string, SessionOwnership>> {
 	const result = new Map<string, SessionOwnership>();
 	if (!files.length) return result;
+	const uniqueFiles = [...new Set(files)];
 	const env = await userEnv();
 	const dir = await ownersDir(env);
 	const ours = new Set(listHosts().flatMap(host => (host.pid ? [host.pid] : [])));
 	ours.add(process.pid);
+
 	const fallback: string[] = [];
-	await Promise.all(files.map(async file => {
-		const ownership = dir ? await leaseOwnership(file, dir, env, ours) : null;
-		if (ownership) result.set(file, ownership);
-		else fallback.push(file);
-	}));
-	if (fallback.length) for (const [file, ownership] of await fallbackOwnership(fallback, env, ours)) result.set(file, ownership);
+	if (!dir) {
+		fallback.push(...uniqueFiles);
+	} else {
+		const fileSidecar = new Map<string, string>();
+		const uniqueSidecars = new Set<string>();
+		const resolvedIds = await Promise.all(uniqueFiles.map(async file => {
+			try {
+				const id = await headerId(file);
+				// omp hashes non-token ids with Bun.wyhash; these unusual headers use the fallback.
+				if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+				return id;
+			} catch {
+				return null;
+			}
+		}));
+		for (let index = 0; index < uniqueFiles.length; index++) {
+			const file = uniqueFiles[index]!;
+			const id = resolvedIds[index];
+			if (!id) {
+				fallback.push(file);
+				continue;
+			}
+			const sidecar = resolve(dir, `${id}.lock`);
+			fileSidecar.set(file, sidecar);
+			uniqueSidecars.add(sidecar);
+		}
+
+		const sidecarStates = new Map<string, SessionOwnership | null>();
+		if (uniqueSidecars.size > 0) {
+			const sidecarList = [...uniqueSidecars];
+			if (process.platform === "linux") {
+				// Read /proc/net/unix once for legacy abstract sockets (omp 18.14 through 19.0.0)
+				// and batch all remaining sidecar locks (omp 19.0.1+) in one lsof call.
+				const unix = await readLinuxAbstractSockets();
+				const remaining: string[] = [];
+				for (const sidecar of sidecarList) {
+					if (unix.ok && unix.sockets.has(`@${leaseMemoryName(sidecar)}`)) {
+						sidecarStates.set(sidecar, "elsewhere");
+					} else {
+						remaining.push(sidecar);
+					}
+				}
+				const batched = await sidecarOwnershipBatch(dir, remaining, env, ours);
+				for (const sidecar of remaining) {
+					const state = batched.get(sidecar) ?? null;
+					if (state === "elsewhere") sidecarStates.set(sidecar, "elsewhere");
+					else sidecarStates.set(sidecar, unix.ok && state === "free" ? "free" : null);
+				}
+			} else if (process.platform === "win32") {
+				const batched = await windowsMutexOwnershipBatch(sidecarList, env);
+				for (const [sidecar, state] of batched) sidecarStates.set(sidecar, state);
+			} else {
+				const batched = await sidecarOwnershipBatch(dir, sidecarList, env, ours);
+				for (const [sidecar, state] of batched) sidecarStates.set(sidecar, state);
+			}
+		}
+
+		for (const [file, sidecar] of fileSidecar) {
+			const ownership = sidecarStates.get(sidecar) ?? null;
+			if (ownership) result.set(file, ownership);
+			else fallback.push(file);
+		}
+	}
+
+	if (fallback.length) {
+		for (const [file, ownership] of await fallbackOwnership(fallback, env, ours)) result.set(file, ownership);
+	}
 	return result;
 }
 

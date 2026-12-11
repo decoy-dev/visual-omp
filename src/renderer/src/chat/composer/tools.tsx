@@ -39,6 +39,9 @@ function ContextTool({ session }: ChatSlotProps) {
 			tokens: usage?.tokens ?? null,
 			contextWindow: usage?.contextWindow ?? null,
 			working: view.working,
+			mode: view.mode,
+			hostId: view.host?.hostId ?? null,
+			generation: view.host?.generation ?? null,
 			...handoffViewInputs(session, view),
 		};
 	}, [session]);
@@ -60,6 +63,23 @@ function ContextTool({ session }: ChatSlotProps) {
 				: reason === "empty"
 					? t("context.handoffNewEmpty")
 					: t("context.handoffNewTip");
+	const compactNow = async () => {
+		try {
+			if (!state.working && state.mode === "live" && state.hostId !== null && state.generation !== null && typeof window.vomp?.invoke === "function") {
+				const nativeResult = await window.vomp.invoke("native:compact", state.hostId, state.generation);
+				if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+					if (nativeResult.ok) return;
+					if (nativeResult.reason !== "unavailable") {
+						toast({ tone: "err", message: t("context.compactFailed"), description: nativeResult.message ?? "" });
+						return;
+					}
+				}
+			}
+			await session.send("/compact");
+		} catch (error: unknown) {
+			if (!isResumeDeclined(error)) toast({ tone: "err", message: t("context.compactFailed"), description: String(error) });
+		}
+	};
 	return (
 		<Popover>
 			<Tooltip content={t("context.tip", { percent })}>
@@ -97,7 +117,7 @@ function ContextTool({ session }: ChatSlotProps) {
 					className="mt-3 w-full"
 					disabled={state.readOnly}
 					title={t(state.working ? "context.compactBusy" : "context.compactTip")}
-					onClick={() => void session.send("/compact").catch((error: unknown) => { if (!isResumeDeclined(error)) toast({ tone: "err", message: t("context.compactFailed"), description: String(error) }); })}
+					onClick={() => void compactNow()}
 				>
 					{t(state.working ? "context.queueCompact" : "context.compact")}
 				</Button>

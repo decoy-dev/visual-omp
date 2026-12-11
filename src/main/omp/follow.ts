@@ -134,6 +134,7 @@ class Follower {
 const followers = new Map<string, Follower>();
 let checkTimer: NodeJS.Timeout | undefined;
 let checking = false;
+let checkAgain = false;
 
 /** Current opened read-only session files; closing a view immediately removes its report. */
 export function followedSessionFiles(): readonly string[] {
@@ -157,26 +158,34 @@ export function followSessions(files: readonly string[]): void {
 	if (followers.size === 0) {
 		clearInterval(checkTimer);
 		checkTimer = undefined;
+		checkAgain = false;
 		return;
 	}
 	checkTimer ??= setInterval(() => void check(), CHECK_MS);
 	checkTimer.unref();
-	if (added) void check();
+	if (added) {
+		if (checking) checkAgain = true;
+		else void check();
+	}
 }
 
-/** Re-read every followed file and observe its ownership once. */
+/** Re-read every followed file and observe its ownership once in one batched pass. */
 async function check(): Promise<void> {
 	if (checking) return;
 	checking = true;
 	try {
-		const current = [...followers.values()];
-		await Promise.all(current.map(follower => follower.flush()));
-		const ownership = await sessionOwnership(current.map(follower => follower.tail.file));
-		await Promise.all(
-			current
-				.filter(follower => followers.get(follower.tail.file) === follower)
-				.map(follower => follower.observe(ownership.get(follower.tail.file) ?? "unknown")),
-		);
+		do {
+			checkAgain = false;
+			const current = [...followers.values()];
+			if (current.length === 0) return;
+			await Promise.all(current.map(follower => follower.flush()));
+			const ownership = await sessionOwnership(current.map(follower => follower.tail.file));
+			await Promise.all(
+				current
+					.filter(follower => followers.get(follower.tail.file) === follower)
+					.map(follower => follower.observe(ownership.get(follower.tail.file) ?? "unknown")),
+			);
+		} while (checkAgain && followers.size > 0);
 	} catch {
 		for (const follower of followers.values()) await follower.observe("unknown");
 	} finally {
