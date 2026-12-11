@@ -3,10 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../transcript/render";
 // Preload the chart module during collection so cold loading does not consume vi.waitFor's timeout.
 import "./charts/table-chart";
-import { hydrateRichContent } from "./rich-content";
+import { invalidateFigurePalette } from "./diagram-source";
+import { createRichContentHydrator, hydrateRichContent } from "./rich-content";
 
 const cleanups: (() => void)[] = [];
-afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); document.body.replaceChildren(); });
+afterEach(() => {
+	for (const cleanup of cleanups.splice(0)) cleanup();
+	invalidateFigurePalette();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	document.body.replaceChildren();
+	document.documentElement.removeAttribute("data-theme");
+});
 const table = "| Model | Tokens |\n| --- | ---: |\n| Alpha | 10 |\n| Beta | 20 |\n| Gamma | 50 |\n| Delta | 80 |";
 const WEBP_DATA_URL = "data:image/webp;base64,UklGRoIAAABXRUJQVlA4IHYAAABQDACdASrIAMgAPm02mUmkIyKhIEgAgA2JaW7hdrEbQBPa9FXCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20WcAAD+/9GgAAAAAAAA";
 function mount(source: string, streaming = false, base: string | null = null): HTMLElement {
@@ -278,5 +286,125 @@ describe("rich Markdown rendering", () => {
 		cleanups.pop()?.();
 		cleanups.push(hydrateRichContent(root));
 		await vi.waitFor(() => expect(root.querySelector(".vomp-chart svg")).not.toBeNull());
+	});
+
+	it("skips figurePalette and MutationObserver on plain text, tables, links, and open Mermaid fences", () => {
+		const computedSpy = vi.spyOn(window, "getComputedStyle");
+		const observerSpy = vi.fn();
+		class TrackingObserver {
+			observe = vi.fn();
+			disconnect = vi.fn();
+			constructor() { observerSpy(); }
+		}
+		vi.stubGlobal("MutationObserver", TrackingObserver);
+
+		mount("Just plain text with **bold** and `code`.", true);
+		mount("| A | B |\n| --- | --- |\n| 1 | 2 |", true);
+		mount("```mermaid\nflowchart LR\nA -->", true);
+
+		expect(computedSpy).not.toHaveBeenCalled();
+		expect(observerSpy).not.toHaveBeenCalled();
+	});
+
+	it("shares one MutationObserver across diagram roots, refreshes once on theme flip, and disconnects on cleanup", () => {
+		const callbacks: MutationCallback[] = [];
+		const disconnects: ReturnType<typeof vi.fn>[] = [];
+		class TrackingObserver {
+			observe = vi.fn();
+			disconnect = vi.fn();
+			constructor(cb: MutationCallback) {
+				callbacks.push(cb);
+				disconnects.push(this.disconnect);
+			}
+		}
+		vi.stubGlobal("MutationObserver", TrackingObserver);
+		const computedSpy = vi.spyOn(window, "getComputedStyle");
+
+		const svgSource = '```svg\n<svg viewBox="0 0 100 50"><rect fill="var(--fg)"/></svg>\n```';
+		const first = document.createElement("div");
+		first.innerHTML = renderMarkdown(svgSource);
+		const second = document.createElement("div");
+		second.innerHTML = renderMarkdown(svgSource);
+		document.body.append(first, second);
+		document.documentElement.style.setProperty("--fg", "rgb(11, 22, 33)");
+
+		const cleanFirst = hydrateRichContent(first);
+		const cleanSecond = hydrateRichContent(second);
+		cleanups.push(cleanFirst, cleanSecond);
+
+		expect(callbacks).toHaveLength(1);
+		expect(computedSpy).toHaveBeenCalledTimes(1);
+		expect(decodeURIComponent(first.querySelector("img")!.src)).toContain("rgb(11, 22, 33)");
+		expect(decodeURIComponent(second.querySelector("img")!.src)).toContain("rgb(11, 22, 33)");
+
+		document.documentElement.dataset.theme = "dark";
+		document.documentElement.style.setProperty("--fg", "rgb(220, 230, 240)");
+		callbacks[0]!([], {} as MutationObserver);
+
+		expect(computedSpy).toHaveBeenCalledTimes(2);
+		expect(decodeURIComponent(first.querySelector("img")!.src)).toContain("rgb(220, 230, 240)");
+		expect(decodeURIComponent(second.querySelector("img")!.src)).toContain("rgb(220, 230, 240)");
+
+		cleanFirst();
+		expect(disconnects[0]).not.toHaveBeenCalled();
+		cleanSecond();
+		expect(disconnects[0]).toHaveBeenCalledTimes(1);
+		cleanups.length = 0;
+		document.documentElement.removeAttribute("style");
+	});
+
+	it.each([
+		"null",
+		"",
+		"{bad",
+		"{}",
+		'{"header":1,"rows":[]}',
+		'{"header":["A"],"rows":[1]}',
+	])("clears data-pending and skips invalid table-chart payload %j without retrying", payload => {
+		const root = document.createElement("div");
+		const slot = document.createElement("div");
+		slot.className = "vomp-chart";
+		slot.dataset.tableChart = payload;
+		slot.dataset.pending = "";
+		const trailing = document.createElement("p");
+		trailing.textContent = "Done";
+		root.append(slot, trailing);
+		document.body.append(root);
+
+		const hydrator = createRichContentHydrator(root, { streaming: true });
+		cleanups.push(() => hydrator.dispose());
+
+		expect(() => hydrator.hydrate({ streaming: true })).not.toThrow();
+		expect(slot.hasAttribute("data-pending")).toBe(false);
+		expect(slot.hasAttribute("data-drawn")).toBe(true);
+		expect(slot.querySelector("svg")).toBeNull();
+
+		expect(() => hydrator.hydrate({ streaming: true })).not.toThrow();
+		expect(slot.hasAttribute("data-pending")).toBe(false);
+		expect(slot.hasAttribute("data-drawn")).toBe(true);
+		expect(slot.querySelector("svg")).toBeNull();
+	});
+
+	it("clears both data-pending and data-drawn when table-chart import rejects", async () => {
+		vi.resetModules();
+		vi.doMock("./charts/table-chart", () => {
+			throw new Error("chunk load failure");
+		});
+		try {
+			const fresh = await import("./rich-content");
+			const root = document.createElement("div");
+			root.innerHTML = renderMarkdown(table);
+			document.body.append(root);
+			const slot = root.querySelector<HTMLElement>("[data-table-chart]")!;
+			const cleanup = fresh.hydrateRichContent(root, false);
+			cleanups.push(cleanup);
+			await vi.waitFor(() => {
+				expect(slot.hasAttribute("data-pending")).toBe(false);
+				expect(slot.hasAttribute("data-drawn")).toBe(false);
+			});
+		} finally {
+			vi.doUnmock("./charts/table-chart");
+			vi.resetModules();
+		}
 	});
 });

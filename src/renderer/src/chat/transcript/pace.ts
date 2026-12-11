@@ -371,9 +371,20 @@ export function usePlayout(key: number | string, blocks: readonly PlayoutBlock[]
 	const reduced = useMotionReduced();
 	const visible = useSyncExternalStore(registry && !reduced ? subscribeVisibility : noSubscription, readVisibility, readVisibility);
 	const lastResume = useRef(visible.resume);
+	const activeStream = useRef<{ key: number | string; playout: Playout } | null>(null);
 	const paused = contextPaused || visible.hidden;
 	const [, rerender] = useState(0);
 	let playout = registry?.get(key) ?? null;
+	if (registry && !reduced && !playout && pending && activeStream.current && !activeStream.current.playout.finished) {
+		let nextReceived = 0;
+		for (const block of blocks) if (block.timed) nextReceived += block.length;
+		if (nextReceived >= activeStream.current.playout.received) {
+			playout = activeStream.current.playout;
+			if (registry.get(activeStream.current.key) === playout) registry.delete(activeStream.current.key);
+			registry.set(key, playout);
+			activeStream.current.key = key;
+		}
+	}
 	if (registry && reduced && playout) {
 		registry.delete(key);
 		playout = null;
@@ -386,6 +397,7 @@ export function usePlayout(key: number | string, blocks: readonly PlayoutBlock[]
 		registry.delete(key);
 		playout = null;
 	}
+	activeStream.current = pending && playout ? { key, playout } : null;
 	const signature = blocks.map(block => `${block.length}${block.timed ? "t" : "i"}`).join(",");
 
 	useLayoutEffect(() => {

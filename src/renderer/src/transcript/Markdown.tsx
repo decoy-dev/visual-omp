@@ -3,7 +3,7 @@ import { memo, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { i18n } from "../i18n";
 import { toast } from "../ui/toast";
 import { blockIn, useMotionReduced } from "../ui/motion";
-import { hydrateRichContent, useRichContent } from "../ui/rich-content";
+import { createRichContentHydrator, type RichContentHydrator, useRichContent } from "../ui/rich-content";
 import { MATH_PENDING, useMathReady } from "./math";
 import { MarkdownBlocks, renderMarkdown } from "./render";
 import { FileRefContext } from "../chat/transcript/fileRefScope";
@@ -45,6 +45,7 @@ const FRESH_TEXT = 120;
 
 interface MountedBlock {
 	key: string;
+	html: string;
 	nodes: ChildNode[];
 	/** `performance.now()` when this block's entrance began, while it still plays; null otherwise. */
 	enteredAt: number | null;
@@ -69,6 +70,17 @@ export function StreamingMarkdown({ text, blockIn: enter = false }: { text: stri
 	const ref = useRef<HTMLDivElement | null>(null);
 	const renderer = useRef<MarkdownBlocks | null>(null);
 	const mounted = useRef<MountedBlock[] | null>(null);
+	const hydrator = useRef<RichContentHydrator | null>(null);
+	useLayoutEffect(() => {
+		const root = ref.current;
+		if (!root) return;
+		const instance = createRichContentHydrator(root, { streaming: true });
+		hydrator.current = instance;
+		return () => {
+			instance.dispose();
+			if (hydrator.current === instance) hydrator.current = null;
+		};
+	}, []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `math` re-renders blocks that showed math as source.
 	useLayoutEffect(() => {
 		const root = ref.current;
@@ -78,9 +90,25 @@ export function StreamingMarkdown({ text, blockIn: enter = false }: { text: stri
 		const first = mounted.current === null;
 		const previous = mounted.current ?? [];
 		let kept = 0;
-		while (kept < previous.length && kept < blocks.length && previous[kept]?.key === blocks[kept]?.key) kept++;
+		while (kept < previous.length && kept < blocks.length) {
+			const prevBlock = previous[kept]!;
+			const nextBlock = blocks[kept]!;
+			if (prevBlock.key === nextBlock.key) {
+				kept++;
+				continue;
+			}
+			// Marked absorbs trailing blank lines into a closed fence or block's `raw`; keep the DOM when HTML is unchanged.
+			if (prevBlock.html === nextBlock.html) {
+				prevBlock.key = nextBlock.key;
+				kept++;
+				continue;
+			}
+			break;
+		}
+		const removed = kept < previous.length;
 		for (const block of previous.slice(kept)) for (const node of block.nodes) node.remove();
 		const next = previous.slice(0, kept);
+		const inserted: Node[] = [];
 		const now = performance.now();
 		const template = document.createElement("template");
 		for (const [offset, block] of blocks.slice(kept).entries()) {
@@ -95,11 +123,12 @@ export function StreamingMarkdown({ text, blockIn: enter = false }: { text: stri
 				for (const node of nodes) if (node instanceof Element && blockIn(node, reduced, now - enteredAt)) playing = true;
 				if (!playing) enteredAt = null;
 			}
-			next.push({ key: block.key, nodes, enteredAt });
+			next.push({ key: block.key, html: block.html, nodes, enteredAt });
+			inserted.push(...nodes);
 			root.append(template.content);
 		}
 		mounted.current = next;
-		return hydrateRichContent(root, true, base);
+		hydrator.current?.hydrate({ nodes: inserted, removed, base, streaming: true });
 	}, [text, enter, reduced, math, base]);
 	// Only the chat transcript streams; its click handler runs `copyCode` for these blocks and for saved replies.
 	return <div ref={ref} className="tr-md" />;

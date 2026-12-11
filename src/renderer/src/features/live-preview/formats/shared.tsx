@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { figurePalette } from "../../../ui/diagram-source";
+import { figurePalette, subscribeFigureTheme } from "../../../ui/diagram-source";
 import type { LiveFrameProps, LiveSubject } from "../types";
 import { FIT_MARGIN } from "../../panes/zoom";
 
@@ -62,9 +62,7 @@ export function useFigurePalette() {
 			}
 		};
 		update();
-		const observer = new MutationObserver(update);
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-palette"] });
-		return () => observer.disconnect();
+		return subscribeFigureTheme(update);
 	}, []);
 	return { ref, palette };
 }

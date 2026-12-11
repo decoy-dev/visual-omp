@@ -10,7 +10,31 @@ export const FIGURE_TOKENS: Readonly<Record<string, string>> = {
 	c3: "--syn-number", c4: "--syn-type", c5: "--syn-string", c6: "--syn-operator",
 };
 
-export function figurePalette(element: Element): Record<string, string> {
+const THEME_ATTRIBUTES = ["data-theme", "data-palette", "class", "style"];
+
+type ThemeListener = () => void;
+
+const themeListeners = new Set<ThemeListener>();
+let themeObserver: MutationObserver | null = null;
+let cachedThemeKey: string | null = null;
+let cachedThemePalette: Record<string, string> | null = null;
+
+function documentThemeKey(): string {
+	const html = document.documentElement;
+	return `${html.dataset.theme ?? ""}\0${html.dataset.palette ?? ""}\0${html.className}\0${html.getAttribute("style") ?? ""}`;
+}
+
+function usesDocumentTheme(element: Element): boolean {
+	if (typeof document === "undefined") return false;
+	if (element === document.documentElement) return true;
+	if (!element.isConnected) return false;
+	const inlineStyle = element.getAttribute("style");
+	if (inlineStyle && inlineStyle.includes("--")) return false;
+	const scoped = element.closest('[data-theme], [data-theme-preview], [data-region="chrome"]');
+	return scoped === null || scoped === document.documentElement;
+}
+
+function computeFigurePalette(element: Element): Record<string, string> {
 	const style = getComputedStyle(element);
 	const canvas = document.createElement("canvas");
 	canvas.width = canvas.height = 1;
@@ -25,6 +49,49 @@ export function figurePalette(element: Element): Record<string, string> {
 		const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
 		return [name, `rgba(${r}, ${g}, ${b}, ${a / 255})`];
 	}));
+}
+
+export function invalidateFigurePalette(): void {
+	cachedThemeKey = null;
+	cachedThemePalette = null;
+}
+
+function handleThemeMutation(): void {
+	invalidateFigurePalette();
+	for (const listener of [...themeListeners]) {
+		if (themeListeners.has(listener)) listener();
+	}
+}
+
+export function subscribeFigureTheme(listener: ThemeListener): () => void {
+	themeListeners.add(listener);
+	if (!themeObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+		themeObserver = new MutationObserver(handleThemeMutation);
+		themeObserver.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: THEME_ATTRIBUTES,
+		});
+	}
+	return () => {
+		themeListeners.delete(listener);
+		if (themeListeners.size === 0 && themeObserver) {
+			themeObserver.disconnect();
+			themeObserver = null;
+			invalidateFigurePalette();
+		}
+	};
+}
+
+export function figurePalette(element: Element): Record<string, string> {
+	if (usesDocumentTheme(element)) {
+		const key = documentThemeKey();
+		if (cachedThemePalette && cachedThemeKey === key) return cachedThemePalette;
+		const palette = computeFigurePalette(document.documentElement);
+		cachedThemeKey = key;
+		cachedThemePalette = palette;
+		return palette;
+	}
+	return computeFigurePalette(element);
 }
 
 /** Reject CSS escapes, imports and every non-local URL, including font and image fetches. */
