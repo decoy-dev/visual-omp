@@ -357,6 +357,13 @@ const knownRoles: ReadonlySet<string> = new Set([
 	"omp.hud.jobs", "omp.hud.job", "omp.hud.job.dot", "omp.hud.job.dot.queued", "omp.hud.job.hook",
 	"omp.hud.job.more", "omp.hud.job.name", "omp.hud.job.tail", "omp.hud.job.time",
 	"omp.usage.step",
+	// omp 19.5.0-19.5.1 additions: side-by-side picture row, rewind fork marker, earlier eval status count, subagent shared
+	// context, and live /tan tangent cards. omp 19.5 no longer sends omp.rewind.map, which stays listed for 19.4.5-19.4.11.
+	"omp.embeds", "omp.rewind.fork", "omp.run.status.earlier", "omp.task.context",
+	"omp.tan.notes", "omp.tan.note", "omp.tan.note.active", "omp.tan.note.acts", "omp.tan.note.call", "omp.tan.note.call.detail",
+	"omp.tan.note.call.tool", "omp.tan.note.error", "omp.tan.note.facts", "omp.tan.note.folded", "omp.tan.note.head",
+	"omp.tan.note.line", "omp.tan.note.name", "omp.tan.note.phase", "omp.tan.note.pulse", "omp.tan.note.report",
+	"omp.tan.note.stream", "omp.tan.note.tail", "omp.tan.note.tool", "omp.tan.note.tools", "omp.tan.note.window", "omp.tan.note.work",
 ]);
 export function isKnownRole(role?: string): boolean {
 	return !role || knownRoles.has(role) || role.startsWith(`${TSP_ROLES.planToc}.`) || isReplicatedRole(role) || isHookDialog(role) || hookPartPrefixes.some(prefix => role === prefix || role.startsWith(`${prefix}.`));

@@ -10,7 +10,8 @@ import { leaseMemoryName } from "./lease-name";
 
 const mocks = vi.hoisted(() => ({
 	env: {} as NodeJS.ProcessEnv,
-	hosts: [] as { pid: number; sessionId: string; phase: string }[],
+	hosts: [] as { pid: number; sessionId: string; phase: string; sessionFile?: string }[],
+	omp: { found: true, path: null as string | null, version: "19.4.11" as string | null },
 	run: vi.fn(),
 	sockets: null as string | Error | null,
 	leases: "",
@@ -41,6 +42,7 @@ vi.mock("../services/executable", async importOriginal => {
 		mocks.actualExecutableSearch ? actual.resolveExecutable(command, env) : Promise.resolve(`/system-tools/${command}`) };
 });
 vi.mock("./host", () => ({ listHosts: () => mocks.hosts }));
+vi.mock("./locate", () => ({ ompStatus: async () => mocks.omp }));
 
 let root: string;
 let file: string;
@@ -56,6 +58,7 @@ beforeEach(async () => {
 	await writeFile(file, `${JSON.stringify({ type: "title", title: "Chat" })}\n${JSON.stringify({ type: "session", id: "source-id" })}\n`);
 	mocks.env = { PI_CODING_AGENT_DIR: root, PI_TEST_SESSION_OWNERS_DIR: leases };
 	mocks.hosts = [];
+	mocks.omp = { found: true, path: join(root, "omp"), version: "19.4.11" };
 	mocks.sockets = null;
 	mocks.actualExecutableSearch = false;
 	mocks.run.mockReset();
@@ -175,6 +178,89 @@ it.each([
 	mocks.run.mockImplementation((_command, _args, _options, callback) =>
 		callback(code ? Object.assign(new Error(stderr), { code }) : null, stdout, stderr));
 	expect((await sessionOwnership([file])).get(file)).toBe("unknown");
+});
+
+describe("omp 19.5 brokered leases", () => {
+	/** Answer `omp session lease` with `lease`, `powershell.exe` with `mutex`, and `lsof` with `lsof`. */
+	const answer = (lease: { code?: number; stdout: string }, lsof = "", mutex = "free\r\n") =>
+		mocks.run.mockImplementation((command: string, args: string[], _options, callback) => {
+			if (args[0] === "session") return callback(lease.code ? Object.assign(new Error("failed"), { code: lease.code }) : null, lease.stdout, "");
+			if (command.endsWith("powershell.exe")) return callback(null, mutex, "");
+			return callback(null, command.endsWith("lsof") ? lsof : "", "");
+		});
+	const leaseCalls = () => mocks.run.mock.calls.filter(call => call[1]?.[0] === "session");
+
+	beforeEach(() => {
+		mocks.omp = { found: true, path: join(root, "omp"), version: "19.5.1" };
+	});
+
+	it("asks omp's broker without taking the lease and reports a held session as elsewhere", async () => {
+		answer({ stdout: `${JSON.stringify({ held: ["source-id"], unknown: [] })}\n` });
+		expect((await sessionOwnership([file])).get(file)).toBe("elsewhere");
+		expect(leaseCalls().map(call => call[1])).toEqual([["session", "lease", "--json", "--", "source-id"]]);
+	});
+
+	it("treats a broker lease as this app's own when a live app host writes the same file", async () => {
+		mocks.hosts = [{ pid: 1234, sessionId: "source-id", phase: "live", sessionFile: file }];
+		answer({ stdout: JSON.stringify({ held: ["source-id"], unknown: [] }) });
+		expect((await sessionOwnership([file])).get(file)).toBe("free");
+	});
+
+	it("matches a live app host's sessionFile case-insensitively on Windows", async () => {
+		Object.defineProperty(process, "platform", { value: "win32" });
+		mocks.hosts = [{ pid: 1234, sessionId: "source-id", phase: "live", sessionFile: file.toUpperCase() }];
+		answer({ stdout: JSON.stringify({ held: ["source-id"], unknown: [] }) });
+		expect((await sessionOwnership([file])).get(file)).toBe("free");
+	});
+
+	it("reports a broker lease as elsewhere when an app host resumed the id into another file", async () => {
+		mocks.hosts = [{ pid: 1234, sessionId: "source-id", phase: "live", sessionFile: join(root, "sibling.jsonl") }];
+		answer({ stdout: JSON.stringify({ held: ["source-id"], unknown: [] }) });
+		expect((await sessionOwnership([file])).get(file)).toBe("elsewhere");
+	});
+
+	it("still reads the OS lease of an older omp when the broker reports the id free", async () => {
+		await writeFile(join(leases, "source-id.lock"), "");
+		answer({ stdout: JSON.stringify({ held: [], unknown: [] }) }, "p93412\n");
+		expect((await sessionOwnership([file])).get(file)).toBe("elsewhere");
+	});
+
+	it("reports a free id with no OS lease as free", async () => {
+		answer({ stdout: JSON.stringify({ held: [], unknown: [] }) });
+		expect((await sessionOwnership([file])).get(file)).toBe("free");
+	});
+
+	it("uses the conservative fallback for ids the broker could not check", async () => {
+		answer({ stdout: JSON.stringify({ held: [], unknown: ["source-id"] }) });
+		const ownership = (await sessionOwnership([file])).get(file);
+		expect(mocks.run.mock.calls.some(call => String(call[0]).endsWith("ps"))).toBe(true);
+		expect(ownership).not.toBe("elsewhere");
+	});
+
+	it("keeps the OS lease checks when omp's broker does not answer", async () => {
+		await writeFile(join(leases, "source-id.lock"), "");
+		answer({ code: 1, stdout: "" }, "p93412\n");
+		expect((await sessionOwnership([file])).get(file)).toBe("elsewhere");
+	});
+
+	it("falls back instead of reporting free when omp 19.5's broker fails with no OS lock on POSIX", async () => {
+		answer({ code: 1, stdout: "" });
+		await sessionOwnership([file]);
+		expect(mocks.run.mock.calls.some(call => String(call[0]).endsWith("ps"))).toBe(true);
+	});
+
+	it("reports unknown when omp 19.5's broker fails with no Windows mutex held", async () => {
+		Object.defineProperty(process, "platform", { value: "win32" });
+		answer({ code: 1, stdout: "" });
+		expect((await sessionOwnership([file])).get(file)).toBe("unknown");
+	});
+
+	it("does not ask omp before 19.5.0", async () => {
+		mocks.omp = { found: true, path: join(root, "omp"), version: "19.4.11" };
+		answer({ stdout: JSON.stringify({ held: ["source-id"], unknown: [] }) });
+		expect((await sessionOwnership([file])).get(file)).toBe("free");
+		expect(leaseCalls()).toEqual([]);
+	});
 });
 
 // Explicit opt-in fixture: the binary and source are created outside the owner's omp directory.

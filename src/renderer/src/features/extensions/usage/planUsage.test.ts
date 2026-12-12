@@ -547,6 +547,7 @@ describe("providerSummary", () => {
 		expect(providerName("kimi-code-global")).toBe("Kimi Global");
 		expect(providerName("arkanecloud")).toBe("ArkaneCloud");
 		expect(providerName("umans")).toBe("Umans AI");
+		expect(providerName("coralbricks-subscription")).toBe("CoralBricks");
 		expect(providerName("opencode-zen")).toBe("OpenCode Console");
 		expect(providerName("opencode-go")).toBe("OpenCode Go");
 		expect(providerName("minimax")).toBe("MiniMax");

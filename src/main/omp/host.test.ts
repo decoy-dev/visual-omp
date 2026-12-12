@@ -67,7 +67,8 @@ vi.mock("node-pty", () => ({
 	}),
 }));
 vi.mock("./windows-pty-cleanup", () => ({ releaseWindowsConpty: (...args: unknown[]) => pty.release(...args) }));
-vi.mock("../env", () => ({ userEnv: async () => ({}), ptyEnv: (env: unknown) => env }));
+const inheritedEnv = vi.hoisted(() => ({ value: {} as NodeJS.ProcessEnv }));
+vi.mock("../env", () => ({ userEnv: async () => ({ ...inheritedEnv.value }), ptyEnv: (env: unknown) => env }));
 vi.mock("../ipc", () => ({ broadcast: vi.fn() }));
 const prefs = vi.hoisted(() => ({ classicPresentation: false }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ archivedSessions: [], extraProjects: [], classicPresentation: prefs.classicPresentation }) }));
@@ -1806,6 +1807,29 @@ describe("semantic transport", () => {
 		expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"text":"/btw"'));
 		await expect(host.tspEvent(0, { ev: "send", sf: "s:1", id: "editor", text: "/btw" })).rejects.toThrow("session changed");
 		await expect(host.tspEvent(1, { ev: "ack", sf: "s:1", s: 99 })).rejects.toThrow("main-owned");
+	});
+
+	it("drops an inherited TERN_TSP (case-insensitively) from both Tern and classic launches", async () => {
+		inheritedEnv.value = { TERN_TSP: "0", tern_tsp: "0", PI_TUI_NATIVE: "1" };
+		try {
+			await launchTsp();
+			expect(pty.spawnOptions?.env).toMatchObject({ TERM_PROGRAM: "tern" });
+			expect(pty.spawnOptions?.env).not.toHaveProperty("TERN_TSP");
+			expect(pty.spawnOptions?.env).not.toHaveProperty("tern_tsp");
+			expect(pty.spawnOptions?.env).not.toHaveProperty("PI_TUI_NATIVE");
+
+			await exit(0);
+			inheritedEnv.value = { TERN_TSP: "1", tern_tsp: "1", TERM_PROGRAM: "tern" };
+			vi.stubEnv("VOMP_TSP", "0");
+			host = new SessionHost({ cwd: tmpdir() });
+			await host.start();
+			expect(pty.spawnOptions?.env).toMatchObject({ PI_TUI_NATIVE: "0" });
+			expect(pty.spawnOptions?.env).not.toHaveProperty("TERN_TSP");
+			expect(pty.spawnOptions?.env).not.toHaveProperty("tern_tsp");
+			expect(pty.spawnOptions?.env).not.toHaveProperty("TERM_PROGRAM");
+		} finally {
+			inheritedEnv.value = {};
+		}
 	});
 
 	it("publishes streamed frames once per screen refresh as a patch of the changed nodes", async () => {

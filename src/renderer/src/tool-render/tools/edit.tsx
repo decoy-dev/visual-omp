@@ -5,6 +5,7 @@ import { Badge, DiffBlock, InvalidArg, Kv, KvGrid, Note, Output, PathText, Resul
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
 import { isMagicInput, mergeMagicSections, splitMagicSections } from "./magicSections";
+import { sloppyInputPaths } from "./patchInput";
 
 /** Path from a hashline `[path#TAG]` / `[path]` header line, or null. */
 function headerPath(line: string): string | null {
@@ -22,9 +23,11 @@ function headerPath(line: string): string | null {
 
 const APPLY_PATCH_HEADER_RE = /^\*{3} (?:Update|Add|Delete) File:\s*(.+)$/;
 
-/** File paths named by hashline, apply_patch, or omp 19.1 magic section headers, in order. */
+/** File paths named by sloppy, hashline, apply_patch, or omp 19.1 magic section headers, in order. */
 function inputPaths(input: string): string[] {
 	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
+	const sloppy = sloppyInputPaths(stripped);
+	if (sloppy) return sloppy;
 	const paths: string[] = [];
 	for (const rawLine of stripped.split("\n")) {
 		const line = rawLine.replace(/\r$/, "");
@@ -46,8 +49,9 @@ function inputPaths(input: string): string[] {
 
 const OP_HEADER_RE = /^(?:replace|insert|delete)\b/;
 
+/** Hashline operation headers; sloppy and magic inputs have none. */
 function countOps(input: string): number {
-	if (isMagicInput(input)) return 0;
+	if (isMagicInput(input) || sloppyInputPaths(input)) return 0;
 	let count = 0;
 	for (const line of input.split("\n")) if (OP_HEADER_RE.test(line)) count++;
 	return count;

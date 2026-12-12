@@ -189,8 +189,15 @@ export interface CompactionEntry extends EntryBase {
 	shortSummary?: string;
 	firstKeptEntryId: string;
 	tokensBefore: number;
-	/** Method that produced the entry, such as "handoff" for /handoff; absent on older sessions and extension compactions. */
+	/** Context size after compaction; absent before omp 19.5.0. */
+	tokensAfter?: number;
+	/**
+	 * Method that produced the entry, such as "handoff" for /handoff, or "spotlight" and "shake" for omp 19.5's
+	 * idle compaction; absent on older sessions and extension compactions.
+	 */
 	method?: string;
+	/** Warning omp recorded with the compaction; absent before omp 19.5.0. */
+	warning?: string;
 }
 
 export interface BranchSummaryEntry extends EntryBase {
@@ -254,7 +261,17 @@ export type AgentEvent =
 	| { type: "tool_execution_end"; toolCallId: string; toolName: string; result: unknown; isError?: boolean }
 	| { type: "notice"; level: "info" | "warning" | "error"; message: string; source?: string }
 	| { type: "auto_compaction_start"; reason: string; action: string }
-	| { type: "auto_compaction_end"; aborted: boolean; willRetry: boolean; errorMessage?: string; skipped?: boolean }
+	| {
+			type: "auto_compaction_end";
+			/** omp 19.5.0+: the compaction action, such as "context-full", "spotlight" or "handoff". */
+			action?: string;
+			/** omp 19.5.0+: the committed compaction, when one was made. */
+			result?: Pick<CompactionEntry, "summary" | "firstKeptEntryId" | "tokensBefore"> & { details?: unknown };
+			aborted: boolean;
+			willRetry: boolean;
+			errorMessage?: string;
+			skipped?: boolean;
+	  }
 	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
 	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
 	| { type: "thinking_level_changed"; thinkingLevel?: string; configured?: string; resolved?: string };

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { COLLAB_PROTO } from "../../renderer/src/collab/wire";
 import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
-import { OMP_BUILTIN_COMMANDS } from "../services/omp-builtin-commands";
+import { builtinCommandsFor, OMP_BUILTIN_COMMANDS } from "../services/omp-builtin-commands";
 import { parseConfigList, parseModels } from "../services/omp-config";
 import { parseOmpUpdateCheck } from "../services/updates";
 import { compareSemver } from "@shared/semver";
@@ -32,7 +32,7 @@ const RPC_BUILTINS_18201 = ["commit"];
 const RPC_BUILTINS_1930 = ["ultrafast"];
 const RPC_BUILTINS_1942 = ["sampling"];
 const RPC_BUILTINS_19410 = ["perf"];
-const CommandsSchema = z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), source: z.string() })) });
+const CommandsSchema = z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), input: z.object({ hint: z.string() }).optional(), source: z.string() })) });
 const evidence: Record<string, unknown> = {};
 let root = "";
 let version: string | undefined;
@@ -125,7 +125,8 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 			messages: { timeout: "RPC command listing timed out", exited: "RPC exited before listing commands", failed: "RPC command listing failed" },
 			onMessage: message => frames.push(message),
 		});
-		const builtin = CommandsSchema.parse(data).commands.filter(command => command.source === "builtin").map(command => command.name).sort();
+		const listed = CommandsSchema.parse(data).commands.filter(command => command.source === "builtin");
+		const builtin = listed.map(command => command.name).sort();
 		const appNames = new Set(OMP_BUILTIN_COMMANDS.map(command => command.name));
 		const expected = [
 			...RPC_BUILTINS_1814,
@@ -143,6 +144,12 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 		const ready = frames.find(frame => typeof frame === "object" && frame !== null && "type" in frame && frame.type === "ready");
 		expect(ready, "The app expects RPC protocol 1 JSON lines").toMatchObject({ protocolVersion: 1 });
 		expect({ added, removed, missingFromApp }, "Review new, removed or uncatalogued RPC commands").toEqual({ added: [], removed: [], missingFromApp: [] });
+		// omp gives /handoff no separate RPC wording on any supported version, so its RPC text must equal the
+		// catalog entry gated to this version (19.0.0 and 19.5.0 changed it).
+		const rpcHandoff = listed.find(command => command.name === "handoff");
+		const appHandoff = builtinCommandsFor(version ?? null).find(command => command.name === "handoff");
+		evidence.handoffText = { rpc: rpcHandoff, app: appHandoff && { description: appHandoff.description, hint: appHandoff.hint } };
+		expect({ description: rpcHandoff?.description, hint: rpcHandoff?.input?.hint ?? null }).toEqual({ description: appHandoff?.description, hint: appHandoff?.hint });
 		return { commands: builtin.length, ready };
 	});
 

@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.4.11 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.5.1 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -10,14 +10,17 @@
  * `/ultrafast` in omp 19.3.0, `/schedule` in omp 19.4.0, `/sampling` and `/secrets` in omp 19.4.2,
  * `/session unpin` in omp 19.4.3, `/cd` (alias of `/move`) and `/loop` steer/replace text in omp
  * 19.4.7, `/debug` subcommands, `/secrets rm #<n>` and updated `/branch` wording in omp 19.4.9,
- * `/perf` and expanded `/compact` modes in omp 19.4.10, and `/resume @agy` in omp 19.4.11. omp
+ * `/perf` and expanded `/compact` modes in omp 19.4.10, `/resume @agy` in omp 19.4.11, and `/handoff --local`
+ * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0). omp
  * 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added `[model]` to `/model`,
  * and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and
  * `usageSince` keep commands, aliases, subcommands, hints and descriptions matched to the omp
  * version (`builtinCommandsFor`).
  *
  * When omp is asked, known builtins keep this catalog's terminal UI entry while unknown newer
- * builtins and dynamic commands are appended (`mergeSlashCommands`).
+ * builtins and dynamic commands are appended (`mergeSlashCommands`). omp 19.5.0 marks some commands
+ * and subcommands `inline` so its own editor can run them without sending the draft; RPC strips that
+ * flag (subcommands carry only name, description and usage), and this catalog does not record it.
  */
 import type { SlashCommandInfo } from "@shared/contracts/composer";
 import { compareSemver } from "@shared/semver";
@@ -473,7 +476,16 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "thinking", description: "Drop all thinking blocks" },
 		],
 	},
-	{ name: "handoff", description: "Compact the session with a handoff summary", hint: "[focus instructions]" },
+	{
+		name: "handoff",
+		description: "Summarize the session into a handoff document and compact in place",
+		descriptionSince: [
+			{ version: "19.0.0", description: "Compact in the background with a handoff summary (alias for /compact handoff)" },
+			{ version: "19.5.0", description: "Compact with a handoff summary, or export a model-free continuation brief with --local" },
+		],
+		hint: "[focus instructions]",
+		hintSince: [{ version: "19.5.0", hint: "[--local | focus instructions]" }],
+	},
 	{ name: "seance", description: "Consult a saved session without resuming it", hint: "[session id|path] [--model selector]", removedIn: "18.20.3" },
 	{
 		name: "resume",

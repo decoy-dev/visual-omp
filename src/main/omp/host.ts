@@ -306,6 +306,8 @@ export class SessionHost {
 			args.push(...(this.#options.extraArgs ?? []));
 			const childEnv: NodeJS.ProcessEnv = { ...env, OMP_SKIP_SETUP: "1", ...(debugPath ? { OMP_TUI_DEBUG: debugPath } : {}) };
 			childEnv.VOMP_NATIVE_BRIDGE = this.#nativeBridge.url;
+			// omp 19.5.1 lets TERN_TSP override TERM_PROGRAM and PI_TUI_NATIVE in both directions.
+			for (const key of Object.keys(childEnv)) if (key.toLowerCase() === "tern_tsp") delete childEnv[key];
 			if (useTsp) {
 				this.#tspStartup = new StartupDiagnosticCapture();
 				childEnv.TERM_PROGRAM = "tern";
