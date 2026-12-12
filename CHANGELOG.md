@@ -4,6 +4,34 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.8.16] - 2026-12-11
+
+visual-omp 0.8.16 adds support for omp 19.5.0 and 19.5.1, including omp's daemon-held session leases, the `sloppy` edit format, `/handoff --local` and updated slash commands. It supports omp 18.15.0 through 19.5.1.
+
+### Highlights
+
+- **Changed:** **Support updated for omp 19.5.1.** Built-in slash commands, Usage & limits provider names, TSP and wire contracts, and the in-app omp update ceiling now cover omp 19.5.0 and 19.5.1 while keeping compatibility back to omp 18.15.0.
+- **Fixed:** **Session ownership with omp 19.5.** omp 19.5.0 holds session leases in its daemon and keeps no OS lock for a session, so the app asks `omp session lease` before it opens a saved chat for writing, renames it or moves it to the trash.
+- **Fixed:** Edit cards and chat summaries list the files changed by omp 19.5.0's default `sloppy` edit format.
+
+### Detailed changes
+
+#### Improved
+
+- Built-in slash command completion adds `/handoff --local` and its `[--local | focus instructions]` hint (`19.5.0+`) and uses omp's own `/handoff` description for each supported version. A `/handoff --local` command shows a Result with the path of the continuation brief that omp writes.
+- Usage & limits displays **CoralBricks** for `coralbricks-subscription` plans.
+
+#### Changed
+
+- visual-omp raises the supported in-app omp update ceiling (`MAX_SUPPORTED_OMP_VERSION`) to `19.5.1` and updates vendored TSP and wire types for `TspOpen.inline`, compaction `tokensAfter` and `warning`, `auto_compaction_end` `action` and `result`, and 26 `omp.*` roles.
+- Host launches remove any inherited `TERN_TSP` environment variable (case-insensitively), because omp 19.5.1 honors `TERN_TSP` over `TERM_PROGRAM=tern` and `PI_TUI_NATIVE` in both Tern and classic modes.
+- The `/compact` and `/handoff` command outcome patterns accept omp 19.5 compaction labels such as `Smolscanned` and `Handed off`, with or without a leading icon, and the `Compacted` label from earlier versions.
+
+#### Fixed
+
+- With omp 19.5.0 or later installed, the session ownership check runs `omp session lease --json` first. A session that another omp process holds is reported as open elsewhere unless one of the app's own chats is writing that file, sessions that omp cannot check or whose broker lookup fails fall back to descriptor and terminal-breadcrumb checks instead of reporting free, and the OS lease checks still detect an older omp.
+- Edit cards and chat summaries read file paths from `sloppy` edit headers (`@@:open <path>`) and the historical `*** Edit File:` form, and the magic-section renderer leaves those inputs to the edit card.
+
 ## [0.8.15] - 2026-12-10
 
 visual-omp 0.8.15 adds support for omp 19.4.9 through 19.4.11, including published background bash jobs, live `/compact` mode completion, `ask` result images, `enabledExtensions` settings and updated slash commands. It supports omp 18.15.0 through 19.4.11.
