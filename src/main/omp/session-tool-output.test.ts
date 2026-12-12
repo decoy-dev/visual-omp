@@ -453,6 +453,7 @@ describe("loadSavedToolOutput", () => {
 		expect(mocks.openedFiles).toEqual([file]);
 	});
 
+	// Writing and scanning 64 MiB twice took over five seconds on a Windows CI runner, so this test has its own budget.
 	it("bounds the scan without reading into another session or past its byte window", async () => {
 		// Use full JSONL records rather than millions of empty lines, so this checks the byte boundary.
 		const padding = { type: "custom_message", content: "" };
@@ -474,7 +475,7 @@ describe("loadSavedToolOutput", () => {
 		await appendFile(file, paddingText);
 		expect((await loadSavedToolOutput(file, "wanted")).status).toBe("ready");
 		expect(mocks.readSizes.reduce((total, bytes) => total + bytes, 0)).toBeLessThan(128 * 1024);
-	});
+	}, 30_000);
 
 	it.each([
 		[null, "wanted"], [23, "wanted"], ["relative.jsonl", "wanted"], ["/session\0.jsonl", "wanted"],
