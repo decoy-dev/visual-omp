@@ -143,6 +143,17 @@ describe("Electron diagnostics wiring", () => {
 		expect(text).toContain('"reload":false');
 		expect(window.webContents.reload).toHaveBeenCalledOnce();
 	});
+	it("handles single-argument and missing details payloads in render-process-gone", async () => {
+		const runtime = await load();
+		const window = windowFixture();
+		runtime.attachWindowDiagnostics(window as unknown as BrowserWindow);
+		expect(() => window.webContents.emit("render-process-gone", { reason: "crashed", exitCode: 139 })).not.toThrow();
+		expect(() => window.webContents.emit("render-process-gone")).not.toThrow();
+		const { initializeDiagnosticsLog } = await import("./events");
+		const text = await initializeDiagnosticsLog(join(fake.folder, "logs", "diagnostics.log")).recent();
+		expect(text).toContain('"reason":"crashed","exitCode":139');
+		expect(text).toContain('"reason":"unknown","exitCode":-1');
+	});
 	it("records unresponsive memory, recovery duration, child crashes and exceptions without exiting", async () => {
 		const runtime = await load();
 		fake.metrics.mockReturnValue([{ pid: 42, type: "GPU", memory: { workingSetSize: 512 } }]);

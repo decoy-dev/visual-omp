@@ -125,9 +125,13 @@ export function attachWindowDiagnostics(window: BrowserWindow): void {
 		hang.clear();
 	});
 	window.once("closed", () => clearTimeout(hangTimer ?? undefined));
-	window.webContents.on("render-process-gone", (_event, details) => {
-		const reload = recovery.shouldReload(details.reason) && !window.isDestroyed();
-		writeDiagnostic({ event: "renderer-gone", windowId: window.id, reason: diagnosticReason(details.reason), exitCode: details.exitCode, reload });
+	window.webContents.on("render-process-gone", (event: unknown, details?: unknown) => {
+		const raw = details ?? event;
+		const info = raw && typeof raw === "object" ? raw as { reason?: unknown; exitCode?: unknown } : null;
+		const reason = typeof info?.reason === "string" ? info.reason : "unknown";
+		const exitCode = typeof info?.exitCode === "number" ? info.exitCode : -1;
+		const reload = recovery.shouldReload(reason) && !window.isDestroyed();
+		writeDiagnostic({ event: "renderer-gone", windowId: window.id, reason: diagnosticReason(reason), exitCode, reload });
 		if (reload) setImmediate(() => {
 			if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.reload();
 		});

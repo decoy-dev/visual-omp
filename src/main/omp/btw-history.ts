@@ -216,11 +216,12 @@ export function watchBtwHistory(
 		entry.watcher?.close();
 		entry.watcher = null;
 		try {
-			entry.watcher = watch(path, { persistent: false }, eventType => {
+			const watcher = watch(path, { persistent: false }, eventType => {
+				if (closed || watched.get(path) !== entry || entry.watcher !== watcher) return;
 				if (eventType === "rename") {
 					void lstat(path).then(
 						info => {
-							if (closed) return;
+							if (closed || watched.get(path) !== entry || entry.watcher !== watcher) return;
 							if (!info.isDirectory()) {
 								entry.watcher?.close();
 								entry.watcher = null;
@@ -228,7 +229,7 @@ export function watchBtwHistory(
 							}
 						},
 						() => {
-							if (closed) return;
+							if (closed || watched.get(path) !== entry || entry.watcher !== watcher) return;
 							entry.watcher?.close();
 							entry.watcher = null;
 							enablePoll(path, entry.changed);
@@ -237,15 +238,17 @@ export function watchBtwHistory(
 				}
 				schedule();
 			});
+			entry.watcher = watcher;
 			disablePoll(path, entry.changed);
-			entry.watcher.on("error", () => {
+			watcher.on("error", () => {
+				if (closed || watched.get(path) !== entry || entry.watcher !== watcher) return;
 				entry.watcher?.close();
 				entry.watcher = null;
 				enablePoll(path, entry.changed);
 				schedule();
 			});
 		} catch {
-			enablePoll(path, entry.changed);
+			if (!closed && watched.get(path) === entry) enablePoll(path, entry.changed);
 		}
 	};
 	const reconcile = async (): Promise<void> => {
@@ -259,6 +262,7 @@ export function watchBtwHistory(
 		for (const [path, entry] of watched) {
 			if (wanted.has(path)) continue;
 			entry.watcher?.close();
+			entry.watcher = null;
 			disablePoll(path, entry.changed);
 			watched.delete(path);
 		}

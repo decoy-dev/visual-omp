@@ -1,10 +1,32 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beginAdvisorApply, finishAdvisorApply, readAdvisorFile, saveAdvisorFile } from "./advisor";
-vi.mock("../ipc", () => ({ handle: vi.fn(), handleWithEvent: vi.fn() }));
-vi.mock("../omp/config-file", () => ({ ompAgentDir: vi.fn() }));
+import { beginAdvisorApply, finishAdvisorApply, readAdvisorFile, register, saveAdvisorFile } from "./advisor";
+
+const mocks = vi.hoisted(() => ({
+	eventHandlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
+	handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
+	agentDir: vi.fn(),
+}));
+
+vi.mock("../ipc", () => ({
+	handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => mocks.handlers.set(channel, handler),
+	handleWithEvent: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => mocks.eventHandlers.set(channel, handler),
+}));
+vi.mock("../omp/config-file", () => ({ ompAgentDir: () => mocks.agentDir() }));
+
+class FakeSender extends EventEmitter {
+	readonly id: number;
+	constructor(id: number) {
+		super();
+		this.id = id;
+	}
+	isDestroyed(): boolean {
+		return false;
+	}
+}
 
 describe("Advisor save and apply preservation", () => {
 	it("supports save, omp apply, edit and save in .yaml without losing comments or unknown fields", async () => {
@@ -75,5 +97,45 @@ describe("Advisor save and apply preservation", () => {
 			await expect(finishAdvisorApply(token)).rejects.toThrow("current file was retained");
 			expect(await readFile(file, "utf8")).toBe(external);
 		} finally { await rm(dir, { recursive: true, force: true }); }
+	});
+
+	it("preserves a sibling in-flight beginApply when another fails on the same sender and releases on reset", async () => {
+		mocks.eventHandlers.clear();
+		mocks.handlers.clear();
+		mocks.agentDir.mockReset();
+		register();
+		const beginHandler = mocks.eventHandlers.get("advisor:beginApply")!;
+		const finishHandler = mocks.handlers.get("advisor:finishApply")!;
+
+		const dir = await mkdtemp(join(tmpdir(), "misc-apply-conc-"));
+		try {
+			await writeFile(join(dir, "WATCHDOG.yml"), "advisors:\n  - name: Reviewer\n", "utf8");
+			const firstDir = Promise.withResolvers<string>();
+			const secondDir = Promise.withResolvers<string>();
+			mocks.agentDir.mockReturnValueOnce(firstDir.promise).mockReturnValueOnce(secondDir.promise);
+
+			const sender = new FakeSender(41);
+			const p1 = beginHandler({ sender }, dir, "user");
+			const p2 = beginHandler({ sender }, dir, "user");
+
+			firstDir.reject(new Error("transient config lookup error"));
+			await expect(p1).rejects.toThrow("transient config lookup error");
+
+			secondDir.resolve(dir);
+			const token = await p2 as string;
+			expect(typeof token).toBe("string");
+			expect(sender.listenerCount("did-start-navigation")).toBe(1);
+
+			sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+			expect(sender.listenerCount("did-start-navigation")).toBe(0);
+			await expect(finishHandler(token)).rejects.toThrow("unavailable");
+
+			mocks.agentDir.mockResolvedValueOnce(dir);
+			const tokenAfterReset = await beginHandler({ sender }, dir, "user") as string;
+			await finishHandler(tokenAfterReset);
+			expect(sender.listenerCount("did-start-navigation")).toBe(0);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });

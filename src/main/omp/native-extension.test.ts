@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { posix } from "node:path";
+import { posix, resolve } from "node:path";
+import { build } from "esbuild";
 import { NATIVE_EXTENSION_SOURCE } from "./native-extension";
 
 interface CommandFixture {
@@ -870,5 +871,41 @@ describe("exact native prompt observation", () => {
 		expect(sent.find(item => item.url.endsWith("/prompt/w-new") && (item.body as { state?: string }).state === "input")).toBeTruthy();
 		if (parkedResolve) (parkedResolve as (res: { ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }) => void)({ ok: true, headers: makeHeaderGetter("epoch-2", "seq:2"), json: async () => [] });
 		await handlers.get("session_shutdown")!({}, ctx);
+	});
+
+	it("evaluates NATIVE_EXTENSION_SOURCE extracted from a minified esbuild bundle without missing symbols (A-19)", async () => {
+		const result = await build({
+			entryPoints: [resolve(process.cwd(), "src/main/omp/native-extension.ts")],
+			bundle: true,
+			minify: true,
+			write: false,
+			format: "cjs",
+			platform: "node",
+			alias: { "@shared": resolve(process.cwd(), "src/shared") },
+			external: ["@oh-my-pi/pi-tui/prompt/magic-keywords"],
+		});
+		const compiled = result.outputFiles[0]?.text ?? "";
+		const module = { exports: {} as { NATIVE_EXTENSION_SOURCE?: string } };
+		new Function("exports", "require", "module", compiled)(module.exports, () => ({}), module);
+		const source = module.exports.NATIVE_EXTENSION_SOURCE;
+		expect(typeof source).toBe("string");
+		const body = source!.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+		const handlers = new Map<string, (event: unknown, ctx?: unknown) => unknown>();
+		const factory = new Function(
+			"process", "existsSync", "homedir", "join", "ompSdk",
+			body,
+		)(
+			{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "linux", pid: 1001 },
+			() => false,
+			() => resolve("/home"),
+			posix.join,
+			{ VERSION: "19.4.11" },
+		);
+		expect(() => factory({
+			pi: { getAgentDir: () => "/agent" },
+			on: (name: string, fn: (event: unknown, ctx?: unknown) => unknown) => handlers.set(name, fn),
+			getCommands: () => [],
+		})).not.toThrow();
+		expect(handlers.has("session_start")).toBe(true);
 	});
 });

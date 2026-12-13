@@ -80,7 +80,16 @@ export function register(): void {
 	handle("git:commitCancel", cwd => cancelCommit(cwd));
 	handle("git:commit", (cwd, options) => commit(cwd, options));
 	handle("git:push", cwd => pushBranch(cwd));
-	const senderWatches = new Map<number, { counts: Map<string, number>; off: () => void }>();
+	const senderWatches = new Map<number, { counts: Map<string, number>; inFlight: number; off: () => void }>();
+	const cleanupSenderWatch = (
+		senderId: number,
+		state: { counts: Map<string, number>; inFlight: number; off: () => void },
+	): void => {
+		if (state.counts.size === 0 && state.inFlight === 0 && senderWatches.get(senderId) === state) {
+			senderWatches.delete(senderId);
+			state.off();
+		}
+	};
 	const releaseSenderWatches = (senderId: number): void => {
 		const state = senderWatches.get(senderId);
 		if (!state) return;
@@ -89,6 +98,7 @@ export function register(): void {
 		for (const [watchedCwd, count] of state.counts) {
 			for (let i = 0; i < count; i++) void unwatchRepo(watchedCwd).catch(() => {});
 		}
+		state.counts.clear();
 	};
 	handleWithEvent("git:watch", async (event, cwd) => {
 		const sender = event.sender;
@@ -96,19 +106,20 @@ export function register(): void {
 		let state = senderWatches.get(sender.id);
 		if (!state) {
 			const off = onSenderReset(sender, () => releaseSenderWatches(sender.id));
-			state = { counts: new Map(), off };
+			state = { counts: new Map(), inFlight: 0, off };
 			senderWatches.set(sender.id, state);
 		}
+		state.inFlight++;
 		try {
 			await watchRepo(cwd, (watched, root) => broadcast("git:changed", { cwd: watched, root }));
 		} catch (error) {
-			if (state.counts.size === 0 && senderWatches.get(sender.id) === state) {
-				senderWatches.delete(sender.id);
-				state.off();
-			}
+			state.inFlight--;
+			cleanupSenderWatch(sender.id, state);
 			throw error;
 		}
+		state.inFlight--;
 		if (senderResetGeneration(sender) !== gen || senderWatches.get(sender.id) !== state) {
+			cleanupSenderWatch(sender.id, state);
 			await unwatchRepo(cwd).catch(() => {});
 			return;
 		}
@@ -116,15 +127,12 @@ export function register(): void {
 	});
 	handleWithEvent("git:unwatch", async (event, cwd) => {
 		const state = senderWatches.get(event.sender.id);
-		if (state) {
-			const prev = state.counts.get(cwd) ?? 0;
-			if (prev <= 1) state.counts.delete(cwd);
-			else state.counts.set(cwd, prev - 1);
-			if (state.counts.size === 0) {
-				senderWatches.delete(event.sender.id);
-				state.off();
-			}
-		}
+		if (!state) return;
+		const prev = state.counts.get(cwd) ?? 0;
+		if (prev <= 0) return;
+		if (prev === 1) state.counts.delete(cwd);
+		else state.counts.set(cwd, prev - 1);
+		cleanupSenderWatch(event.sender.id, state);
 		await unwatchRepo(cwd);
 	});
 

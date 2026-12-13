@@ -81,6 +81,7 @@ async function isDirectory(path: string): Promise<boolean> {
 }
 
 const SKILLS_LIST_TTL_MS = 15_000;
+const SKILLS_LIST_CACHE_MAX = 32;
 
 export class SkillService {
 	readonly #omp: OmpRunner;
@@ -134,6 +135,10 @@ export class SkillService {
 		if (cached && Date.now() - cached.at < SKILLS_LIST_TTL_MS) return cached.listing;
 		const listing = this.#loadList(cwd);
 		const entry = { at: Date.now(), listing };
+		if (!this.#listCache.has(key) && this.#listCache.size >= SKILLS_LIST_CACHE_MAX) {
+			const oldest = this.#listCache.keys().next().value;
+			if (oldest !== undefined) this.#listCache.delete(oldest);
+		}
 		this.#listCache.set(key, entry);
 		listing.catch(() => {
 			if (this.#listCache.get(key) === entry) this.#listCache.delete(key);

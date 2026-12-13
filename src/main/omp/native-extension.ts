@@ -1,4 +1,4 @@
-import { resolveAgentDataDir, resolveHistoryDbPath } from "./history-path";
+import { resolveAgentDataDir } from "./history-path";
 import { exactEditorDraft } from "./native-editor";
 import { expandedPromptTextMatches } from "../../shared/prompt-input";
 import { sessionAccountSnapshot } from "./native-accounts";
@@ -13,8 +13,10 @@ export const NATIVE_EXTENSION_SOURCE = String.raw`
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+// Every .toString()-embedded helper must be self-contained without module-scope symbol references,
+// because production out/main minification renames module bindings.
 const resolveAgentDataDir = ${resolveAgentDataDir.toString()};
-const resolveHistoryDbPath = ${resolveHistoryDbPath.toString()};
+const resolveHistoryDbPath = input => input.join(resolveAgentDataDir(input), "history.db");
 const exactEditorDraft = ${exactEditorDraft.toString()};
 const expandedPromptTextMatches = ${expandedPromptTextMatches.toString()};
 const sessionAccountSnapshot = ${sessionAccountSnapshot.toString()};

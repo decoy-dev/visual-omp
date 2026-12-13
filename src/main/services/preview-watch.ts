@@ -467,6 +467,7 @@ export class PreviewWatchService {
 		const first = await Promise.all(candidates.map(path => lstat(path).catch(() => null)));
 		if (state.closed) return;
 		if (candidates.length) await delay(STABLE_MS);
+		if (state.closed) return;
 		const second = await Promise.all(candidates.map(path => lstat(path).catch(() => null)));
 		if (state.closed) return;
 		const groups = new Map<Sequence, { count: number; latest?: { path: string; size: number; mtimeMs: number } }>(sequences.map(sequence => [sequence, { count: 0 }]));

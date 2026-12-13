@@ -91,7 +91,17 @@ export async function beginAdvisorApply(file: string): Promise<string> {
 }
 
 const txSender = new Map<string, number>();
-const senderApplies = new Map<number, { tokens: Set<string>; off: () => void }>();
+const senderApplies = new Map<number, { tokens: Set<string>; inFlight: number; off: () => void }>();
+
+function cleanupSenderApply(
+	senderId: number,
+	state: { tokens: Set<string>; inFlight: number; off: () => void },
+): void {
+	if (state.tokens.size === 0 && state.inFlight === 0 && senderApplies.get(senderId) === state) {
+		senderApplies.delete(senderId);
+		state.off();
+	}
+}
 
 function detachSenderApply(token: string): void {
 	const senderId = txSender.get(token);
@@ -100,10 +110,7 @@ function detachSenderApply(token: string): void {
 	const state = senderApplies.get(senderId);
 	if (!state) return;
 	state.tokens.delete(token);
-	if (state.tokens.size === 0) {
-		senderApplies.delete(senderId);
-		state.off();
-	}
+	cleanupSenderApply(senderId, state);
 }
 
 function releaseAdvisorAppliesForSender(senderId: number): void {
@@ -119,6 +126,7 @@ function releaseAdvisorAppliesForSender(senderId: number): void {
 			applyingTargets.delete(tx.target);
 		}
 	}
+	state.tokens.clear();
 }
 
 /** Restore preserved bytes only when omp's known serialization explains the complete intervening document. */
@@ -196,20 +204,21 @@ export function register(): void {
 		let state = senderApplies.get(sender.id);
 		if (!state) {
 			const off = onSenderReset(sender, () => releaseAdvisorAppliesForSender(sender.id));
-			state = { tokens: new Set(), off };
+			state = { tokens: new Set(), inFlight: 0, off };
 			senderApplies.set(sender.id, state);
 		}
+		state.inFlight++;
 		let token: string;
 		try {
 			token = await beginAdvisorApply(await advisorPath(cwd, scope));
 		} catch (error) {
-			if (state.tokens.size === 0 && senderApplies.get(sender.id) === state) {
-				senderApplies.delete(sender.id);
-				state.off();
-			}
+			state.inFlight--;
+			cleanupSenderApply(sender.id, state);
 			throw error;
 		}
+		state.inFlight--;
 		if (senderResetGeneration(sender) !== gen || senderApplies.get(sender.id) !== state) {
+			cleanupSenderApply(sender.id, state);
 			const tx = applications.get(token);
 			if (tx) {
 				applications.delete(token);

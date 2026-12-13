@@ -506,6 +506,7 @@ async function savePreset(name: string, cwd: string | undefined): Promise<ModelP
 	const modelRoles = stringRecord(listed.get("modelRoles")?.value);
 	const defaultThinkingLevel = DefaultThinkingSchema.parse(listed.get("defaultThinkingLevel")?.value);
 	await setConfigPath("global", cwd, ["modelPresets", name], { modelRoles, defaultThinkingLevel });
+	configWritten();
 	return { name, source: "global", modelRoles, defaultThinkingLevel, problem: null };
 }
 
@@ -561,6 +562,7 @@ async function deletePreset(name: string, cwd: string | undefined): Promise<Pres
 	const layers = await readLayers(cwd);
 	const inProject = layerValue(layers.project, `modelPresets.${name}`) !== undefined;
 	if (await deleteConfigPath("global", cwd, ["modelPresets", name])) {
+		configWritten();
 		return inProject ? "project" : "deleted";
 	}
 	return inProject ? "project" : "missing";
@@ -723,7 +725,16 @@ export function register(): void {
 	handle("config:get", (key, cwd) => getSetting(key, cwd));
 	handle("config:set", (key, value, scope, cwd) => setSetting(key, value, ScopeSchema.parse(scope), cwd));
 	handle("config:reset", (key, scope, cwd) => resetSetting(key, ScopeSchema.parse(scope), cwd));
-	const senderConfigWatches = new Map<number, { counts: Map<string, number>; off: () => void }>();
+	const senderConfigWatches = new Map<number, { counts: Map<string, number>; inFlight: number; off: () => void }>();
+	const cleanupSenderConfigWatch = (
+		senderId: number,
+		state: { counts: Map<string, number>; inFlight: number; off: () => void },
+	): void => {
+		if (state.counts.size === 0 && state.inFlight === 0 && senderConfigWatches.get(senderId) === state) {
+			senderConfigWatches.delete(senderId);
+			state.off();
+		}
+	};
 	const releaseSenderConfigWatches = (senderId: number): void => {
 		const state = senderConfigWatches.get(senderId);
 		if (!state) return;
@@ -732,6 +743,7 @@ export function register(): void {
 		for (const [file, count] of state.counts) {
 			for (let i = 0; i < count; i++) releaseConfigFile(file);
 		}
+		state.counts.clear();
 	};
 	handleWithEvent("config:watch", async (event, cwd) => {
 		const sender = event.sender;
@@ -739,15 +751,21 @@ export function register(): void {
 		let state = senderConfigWatches.get(sender.id);
 		if (!state) {
 			const off = onSenderReset(sender, () => releaseSenderConfigWatches(sender.id));
-			state = { counts: new Map(), off };
+			state = { counts: new Map(), inFlight: 0, off };
 			senderConfigWatches.set(sender.id, state);
 		}
-		const files = await watchedFiles(cwd);
+		state.inFlight++;
+		let files: Awaited<ReturnType<typeof watchedFiles>>;
+		try {
+			files = await watchedFiles(cwd);
+		} catch (error) {
+			state.inFlight--;
+			cleanupSenderConfigWatch(sender.id, state);
+			throw error;
+		}
+		state.inFlight--;
 		if (senderResetGeneration(sender) !== gen || senderConfigWatches.get(sender.id) !== state) {
-			if (state.counts.size === 0 && senderConfigWatches.get(sender.id) === state) {
-				senderConfigWatches.delete(sender.id);
-				state.off();
-			}
+			cleanupSenderConfigWatch(sender.id, state);
 			return;
 		}
 		for (const { file, scope, cwd: owner } of files) {
@@ -756,20 +774,22 @@ export function register(): void {
 		}
 	});
 	handleWithEvent("config:unwatch", async (event, cwd) => {
+		const sender = event.sender;
+		const gen = senderResetGeneration(sender);
+		const initialState = senderConfigWatches.get(sender.id);
+		if (!initialState) return;
 		const files = await watchedFiles(cwd);
-		const state = senderConfigWatches.get(event.sender.id);
+		if (senderResetGeneration(sender) !== gen) return;
+		const state = senderConfigWatches.get(sender.id);
+		if (!state || state !== initialState) return;
 		for (const { file } of files) {
-			if (state) {
-				const prev = state.counts.get(file) ?? 0;
-				if (prev <= 1) state.counts.delete(file);
-				else state.counts.set(file, prev - 1);
-			}
+			const prev = state.counts.get(file) ?? 0;
+			if (prev <= 0) continue;
+			if (prev === 1) state.counts.delete(file);
+			else state.counts.set(file, prev - 1);
 			releaseConfigFile(file);
 		}
-		if (state && state.counts.size === 0) {
-			senderConfigWatches.delete(event.sender.id);
-			state.off();
-		}
+		cleanupSenderConfigWatch(sender.id, state);
 	});
 
 	handle("config:models", (cwd, includeWindows) => listModels(cwd, false, includeWindows));
