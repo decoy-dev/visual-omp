@@ -214,7 +214,7 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("btw:close", (hostId, topic, scope) => getHost(hostId).btwAction("close", "", BtwTopic.nullable().parse(topic), BtwScope.parse(scope)));
 	handle("btw:inject", (hostId, topic, scope) => getHost(hostId).btwAction("inject", "", BtwTopic.parse(topic), BtwScope.parse(scope)));
 
-	handle("term:start", options => startTerminal(options));
+	handleWithEvent("term:start", (event, options) => startTerminal(options, event.sender));
 	handle("term:write", (termId, data) => writeTerminal(termId, data));
 	handle("term:resize", (termId, cols, rows) => resizeTerminal(termId, cols, rows));
 	handle("term:kill", termId => killTerminal(termId));

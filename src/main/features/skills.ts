@@ -1,4 +1,4 @@
-import { broadcast, handle } from "../ipc";
+import { broadcast, handle, onBroadcast } from "../ipc";
 import { editConfig } from "../omp/config-file";
 import { getPrefs, setPrefs } from "../prefs";
 import { VisualProofsService } from "../services/visual-proofs";
@@ -54,4 +54,9 @@ export function register(): void {
 		changed(request.global ? null : request.cwd, skills.uninstall(request)),
 	);
 	handle("skills:cancel", opId => cancelOperation(opId));
+	if (typeof onBroadcast === "function") {
+		onBroadcast("config:changed", () => skills.clearCache());
+		onBroadcast("skills:changed", () => skills.clearCache());
+		onBroadcast("omp:status", () => skills.clearCache());
+	}
 }

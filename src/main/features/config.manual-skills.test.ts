@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { register } from "./config";
 
 const fake = vi.hoisted(() => ({ handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(), value: null as string[] | null, write: vi.fn(), broadcast: vi.fn() }));
-vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: fake.broadcast }));
+vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), handleWithEvent: vi.fn(), broadcast: fake.broadcast, onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done" }), setPrefs: vi.fn() }));
 vi.mock("../omp/rpc", () => ({ rpcRequest: vi.fn() }));
 vi.mock("../omp/cli", () => ({ runOmp: async (args: string[]) => {

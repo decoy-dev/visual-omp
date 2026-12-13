@@ -7,7 +7,7 @@ const fake = vi.hoisted(() => ({
 	project: null as string[] | null,
 	write: vi.fn(),
 }));
-vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn() }));
+vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), handleWithEvent: vi.fn(), broadcast: vi.fn(), onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done" }), setPrefs: vi.fn() }));
 vi.mock("../omp/rpc", () => ({ rpcRequest: vi.fn() }));
 vi.mock("../omp/cli", () => ({ runOmp: async (args: string[]) => {

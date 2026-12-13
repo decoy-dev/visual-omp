@@ -39,10 +39,17 @@ beforeEach(async () => {
 		return child;
 	});
 	fake.execFile.mockImplementation((_bin, _args, _options, callback) => callback(null, "a.txt\n", ""));
-	fake.ptySpawn.mockReturnValue({ onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() });
+	fake.ptySpawn.mockImplementation(() => {
+		let exitCb: ((event: { exitCode: number }) => void) | null = null;
+		return {
+			onData: vi.fn(),
+			onExit: vi.fn((cb: (event: { exitCode: number }) => void) => { exitCb = cb; }),
+			kill: vi.fn(() => { exitCb?.({ exitCode: 0 }); }),
+		};
+	});
 });
 afterEach(async () => {
-	killAllTerminals();
+	await killAllTerminals();
 	vi.restoreAllMocks();
 	await rm(root, { recursive: true, force: true });
 });

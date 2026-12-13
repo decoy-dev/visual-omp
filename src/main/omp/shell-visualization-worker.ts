@@ -11,7 +11,7 @@ import { OMP_DISCOVERY_ISOLATION } from "./discovery-isolation";
 import { createWindowsShellJob, type WindowsShellJob } from "./shell-visualization-windows";
 import { SHELL_WINDOWS_MONITOR } from "./shell-visualization-windows-source";
 
-export const SHELL_WORKER_LIMITS = { startupMs: 15_000, requestMs: 2_000, rssBytes: 1024 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, sampleMs: 100, responseBytes: 2 * 1024 * 1024 } as const;
+export const SHELL_WORKER_LIMITS = { startupMs: 15_000, requestMs: 2_000, rssBytes: 1024 * 1024 * 1024, monitorRssBytes: 160 * 1024 * 1024, sampleMs: 100, idleSampleMs: 3_000, responseBytes: 2 * 1024 * 1024 } as const;
 export class ShellWorkerFailure extends Error {
 	constructor(readonly reason: ShellFailureReason) { super(`Shell presentation ${reason}`); }
 }
@@ -57,6 +57,7 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 	let exited = false;
 	let loss: ShellFailureReason | undefined;
 	let sample: NodeJS.Timeout | undefined;
+	let sampleMs: number | undefined;
 	let sampling = false;
 	let cancelSample: (() => void) | undefined;
 	let startup: NodeJS.Timeout | undefined;
@@ -90,11 +91,16 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 			if (!value || typeof value !== "object") throw new Error();
 			if (path === "/ready") {
 				if (!("capable" in value) || value.capable !== true) fail("unavailable");
-				else { clearTimeout(startup); ready.resolve(); }
+				else {
+					clearTimeout(startup);
+					ready.resolve();
+					if (!pending) setSampleCadence(SHELL_WORKER_LIMITS.idleSampleMs);
+				}
 			} else if ("id" in value && value.id === pending?.id) {
 				const item = pending!;
 				pending = undefined;
 				clearTimeout(item.timer);
+				setSampleCadence(SHELL_WORKER_LIMITS.idleSampleMs);
 				if ("failure" in value && (value.failure === "too-large" || value.failure === "unavailable")) item.reject(new ShellWorkerRefusal(value.failure));
 				else if (!("failure" in value) && "data" in value) item.resolve(value.data);
 				else { item.reject(new ShellWorkerFailure("unavailable")); fail("unavailable"); }
@@ -112,6 +118,69 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 		outgoing = undefined;
 		response.end(json);
 	}
+	function sampleProcessMemory(): void {
+		if (sampling || closed || !child?.pid || exited) return;
+		sampling = true;
+		const pid = child.pid;
+		const observed = (bytes: number | undefined): void => {
+			sampling = false;
+			if (closed || exited) return;
+			if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) fail("unavailable");
+			else if (bytes > SHELL_WORKER_LIMITS.rssBytes) fail("memory");
+		};
+		if (process.platform === "linux" || process.platform === "darwin") {
+			// A POSIX executable may be a launcher. Count the private process group, including its native child.
+			const observeGroup = (fallback: boolean): void => {
+				let finished = false;
+				let query: ChildProcess | undefined;
+				const finish = (error: Error | null, stdout: string): void => {
+					if (finished) return;
+					finished = true;
+					clearTimeout(deadline);
+					cancelSample = undefined;
+					if (closed || exited) { sampling = false; return; }
+					let bytes = 0;
+					if (!error) for (const row of stdout.matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)) if (Number(row[1]) === pid) bytes += Number(row[2]) * 1024;
+					const known = !error && Number.isFinite(bytes) && bytes > 0;
+					// Empty/error observations are unknown, never zero RSS. Require one
+					// fresh OS snapshot before failing closed, without overlapping samples.
+					if (!known && !fallback) observeGroup(true);
+					else observed(known ? bytes : undefined);
+				};
+				const stop = (): void => {
+					try { query?.kill("SIGKILL"); } catch {}
+				};
+				const deadline = setTimeout(() => {
+					stop();
+					finish(new Error("Process sampling timed out"), "");
+				}, 1000);
+				cancelSample = () => { finished = true; clearTimeout(deadline); stop(); sampling = false; };
+				try {
+					query = execFile("/bin/ps", ["-axo", "pgid=,rss="], { timeout: 1000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, finish);
+				} catch { finish(new Error("Process sampling failed"), ""); }
+			};
+			observeGroup(false);
+		} else if (process.platform === "win32" && windowsJob) {
+			const job = windowsJob;
+			cancelSample = () => { job.cancelSample(); sampling = false; };
+			void job.sample().then(memory => {
+				cancelSample = undefined;
+				if (closed || exited) { sampling = false; return; }
+				if (memory.monitorRssBytes > SHELL_WORKER_LIMITS.monitorRssBytes) { sampling = false; fail("memory"); }
+				else observed(memory.jobRssBytes);
+			}, () => {
+				cancelSample = undefined;
+				observed(undefined);
+			});
+		} else observed(undefined);
+	}
+	function setSampleCadence(nextMs: number): void {
+		if (closed || exited || sampleMs === nextMs) return;
+		sampleMs = nextMs;
+		clearInterval(sample);
+		sample = setInterval(sampleProcessMemory, nextMs);
+		sample.unref();
+	}
 	function terminate(): Promise<void> {
 		if (terminationPromise) return terminationPromise;
 		const stopped = Promise.withResolvers<void>();
@@ -119,6 +188,8 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 		// Failure can precede the caller's awaited cleanup, including during startup.
 		void terminationPromise.catch(() => {});
 		clearInterval(sample);
+		sample = undefined;
+		sampleMs = undefined;
 		cancelSample?.();
 		cancelSample = undefined;
 		if (!child?.pid) { stopped.resolve(); return terminationPromise; }
@@ -136,6 +207,8 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 		cleanupPromise ??= (async () => {
 			clearTimeout(startup);
 			clearInterval(sample);
+			sample = undefined;
+			sampleMs = undefined;
 			cancelSample?.();
 			cancelSample = undefined;
 			next?.end();
@@ -204,68 +277,13 @@ export async function createInstalledShellWorker(options: InstalledShellWorkerOp
 			child.once("exit", () => { exited = true; childExit.resolve(); fail("crash"); });
 		}
 		// Sample outside the native event loop, so a synchronous native stall cannot defeat the watchdog.
-		sample = setInterval(() => {
-			if (sampling || closed || !child?.pid || exited) return;
-			sampling = true;
-			const pid = child.pid;
-			const observed = (bytes: number | undefined): void => {
-				sampling = false;
-				if (closed || exited) return;
-				if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) fail("unavailable");
-				else if (bytes > SHELL_WORKER_LIMITS.rssBytes) fail("memory");
-			};
-			if (process.platform === "linux" || process.platform === "darwin") {
-				// A POSIX executable may be a launcher. Count the private process group, including its native child.
-				const observeGroup = (fallback: boolean): void => {
-					let finished = false;
-					let query: ChildProcess | undefined;
-					const finish = (error: Error | null, stdout: string): void => {
-						if (finished) return;
-						finished = true;
-						clearTimeout(deadline);
-						cancelSample = undefined;
-						if (closed || exited) { sampling = false; return; }
-						let bytes = 0;
-						if (!error) for (const row of stdout.matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)) if (Number(row[1]) === pid) bytes += Number(row[2]) * 1024;
-						const known = !error && Number.isFinite(bytes) && bytes > 0;
-						// Empty/error observations are unknown, never zero RSS. Require one
-						// fresh OS snapshot before failing closed, without overlapping samples.
-						if (!known && !fallback) observeGroup(true);
-						else observed(known ? bytes : undefined);
-					};
-					const stop = (): void => {
-						try { query?.kill("SIGKILL"); } catch {}
-					};
-					const deadline = setTimeout(() => {
-						stop();
-						finish(new Error("Process sampling timed out"), "");
-					}, 1000);
-					cancelSample = () => { finished = true; clearTimeout(deadline); stop(); sampling = false; };
-					try {
-						query = execFile("/bin/ps", ["-axo", "pgid=,rss="], { timeout: 1000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, finish);
-					} catch { finish(new Error("Process sampling failed"), ""); }
-				};
-				observeGroup(false);
-			} else if (process.platform === "win32" && windowsJob) {
-				const job = windowsJob;
-				cancelSample = () => { job.cancelSample(); sampling = false; };
-				void job.sample().then(memory => {
-					cancelSample = undefined;
-					if (closed || exited) { sampling = false; return; }
-					if (memory.monitorRssBytes > SHELL_WORKER_LIMITS.monitorRssBytes) { sampling = false; fail("memory"); }
-					else observed(memory.jobRssBytes);
-				}, () => {
-					cancelSample = undefined;
-					observed(undefined);
-				});
-			} else observed(undefined);
-		}, SHELL_WORKER_LIMITS.sampleMs);
-		sample.unref();
+		setSampleCadence(SHELL_WORKER_LIMITS.sampleMs);
 		await ready.promise;
 		return {
 			async request(request) {
 				if (closed) throw new ShellWorkerFailure(loss ?? "crash");
 				if (pending) throw new ShellWorkerFailure("unavailable");
+				setSampleCadence(SHELL_WORKER_LIMITS.sampleMs);
 				const item = Promise.withResolvers<unknown>();
 				const id = randomUUID();
 				pending = { id, resolve: item.resolve, reject: item.reject, timer: setTimeout(() => fail("timeout"), SHELL_WORKER_LIMITS.requestMs) };

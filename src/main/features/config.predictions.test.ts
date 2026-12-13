@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => ({
 	write: vi.fn(), broadcast: vi.fn(), failures: new Map<string, Error>(), reads: [] as { args: string[]; cwd: string }[],
 	source: null as string | null, effective: undefined as boolean | undefined,
 }));
-vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: fake.broadcast }));
+vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), handleWithEvent: vi.fn(), broadcast: fake.broadcast, onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done" }), setPrefs: vi.fn() }));
 vi.mock("../omp/rpc", () => ({ rpcRequest: vi.fn() }));
 vi.mock("../omp/cli", () => ({ runOmp: async (args: string[], { cwd }: { cwd: string }) => {

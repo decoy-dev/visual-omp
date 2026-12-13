@@ -830,3 +830,32 @@ it("watches Office saves without admitting macro-enabled extensions", { timeout:
 	await eventually(3);
 	expect(changes.map(change => basename(change.path)).sort()).toEqual(["office.docx", "office.pptx", "office.xlsx"]);
 });
+
+it("avoids re-walking sibling directories or spawning git check-ignore on Linux file renames (A-26)", { timeout: TEST_LIMIT_MS }, async () => {
+	const renders = join(dir, "renders");
+	const other = join(dir, "other");
+	await mkdir(renders, { recursive: true });
+	await mkdir(other, { recursive: true });
+	await writeFile(join(other, "keep.txt"), "keep\n");
+
+	const controlled = controlledWatch();
+	await start(dir, [], { platform: "linux", watch: controlled.watch });
+	fsCalls.readdir.mockClear();
+	gitCalls.run.mockClear();
+
+	const png = join(renders, "output.png");
+	await writeFile(png, "png-bytes");
+	controlled.notify(renders, "output.png");
+	await eventually(1);
+
+	expect(changes.map(c => c.path)).toContain(png);
+	expect(fsCalls.readdir).not.toHaveBeenCalled();
+	expect(gitCalls.run).toHaveBeenCalledTimes(1);
+	expect(gitCalls.run.mock.calls[0]?.[1]?.input).toBe(`${png}\0`);
+
+	// Creating a new subdirectory triggers targeted attachment for that subdirectory only.
+	const nested = join(renders, "nested");
+	await mkdir(nested, { recursive: true });
+	controlled.notify(renders, "nested");
+	await vi.waitFor(() => expect(controlled.watching(nested)).toBe(true));
+});

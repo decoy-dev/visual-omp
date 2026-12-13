@@ -157,7 +157,7 @@ function createWindow(): void {
 		// A window reopened to ask that closes before it loaded asks nothing; the next quit reopens it again.
 		askOnLoad = false;
 		followSessions([]);
-		revokeAllPreviews();
+		void revokeAllPreviews();
 	});
 	if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
 	else void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
@@ -173,7 +173,8 @@ async function shutdown(): Promise<void> {
 		await stopPreviewOffice();
 		stopWatchingSessions();
 		followSessions([]);
-		killAllTerminals();
+		await revokeAllPreviews();
+		await killAllTerminals();
 		if (!await visualizationsStopped) console.warn("[visual-omp] Bash visualization cleanup could not be confirmed before quitting.");
 		await flushDiagnostics();
 		shutdownComplete = true;

@@ -21,7 +21,7 @@ vi.mock("node:path", async importOriginal => {
 	};
 });
 vi.mock("electron", () => ({ app: { getVersion: () => "0.7.0" }, BrowserWindow: { getFocusedWindow: () => null }, dialog: { showMessageBox: (...args: unknown[]) => fake.prompt(...args) } }));
-vi.mock("../../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn() }));
+vi.mock("../../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn(), onBroadcast: vi.fn() }));
 vi.mock("../../env", () => ({ userEnv: async () => ({ API_TOKEN: "fixture-secret", PI_CODING_AGENT_DIR: fake.paths.agent }) }));
 vi.mock("../../omp/paths", () => ({ agentDir: () => fake.paths.agent }));
 vi.mock("../../omp/config-file", () => ({ get NEUTRAL_CWD() { return fake.paths.neutral; } }));

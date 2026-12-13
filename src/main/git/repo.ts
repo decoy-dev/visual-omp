@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readlink, realpath } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
 	GitBranches,
@@ -46,6 +46,10 @@ const MAX_UNTRACKED_READ_BYTES = 8 * 1024 * 1024;
 /** Cap on untracked files read per status/diff so a huge unignored build dir stays responsive. */
 const MAX_UNTRACKED_FILES = 2000;
 const READ_CONCURRENCY = 32;
+const REPO_PATHS_TTL_MS = 10_000;
+const REPO_PATHS_CACHE_MAX = 64;
+const UNTRACKED_STREAM_CHUNK_BYTES = 64 * 1024;
+const BINARY_CHECK_BYTES = 8000;
 
 const STATUS_ARGS = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--find-renames"];
 const DIFF_FLAGS = ["-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
@@ -62,15 +66,31 @@ interface RepoPaths {
 	commonDir: string;
 }
 
+const repoPathsCache = new Map<string, { at: number; paths: RepoPaths }>();
+
+/** Drop cached `git rev-parse` repo path lookups (for mutations or isolated tests). */
+export function clearRepoPathsCache(): void {
+	repoPathsCache.clear();
+}
+
 /** Work-tree root and git dirs for `cwd`; null when `cwd` is not inside a work tree. */
 export async function repoPaths(cwd: string): Promise<RepoPaths | null> {
+	const cached = repoPathsCache.get(cwd);
+	if (cached && Date.now() - cached.at < REPO_PATHS_TTL_MS) return cached.paths;
 	const result = await runGit(
 		["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
 		{ cwd },
 	);
 	if (result.code !== 0) return null;
 	const [root, gitDir, commonDir] = result.stdout.split("\n");
-	return root && gitDir && commonDir ? { root, gitDir, commonDir } : null;
+	if (!root || !gitDir || !commonDir) return null;
+	const paths = { root, gitDir, commonDir };
+	if (repoPathsCache.size >= REPO_PATHS_CACHE_MAX && !repoPathsCache.has(cwd)) {
+		const oldest = repoPathsCache.keys().next().value;
+		if (oldest !== undefined) repoPathsCache.delete(oldest);
+	}
+	repoPathsCache.set(cwd, { at: Date.now(), paths });
+	return paths;
 }
 
 export async function requireRepo(cwd: string): Promise<RepoPaths> {
@@ -167,6 +187,42 @@ async function readUntracked(root: string, path: string): Promise<UntrackedConte
 	return { mode, text: isBinary(bytes) ? null : bytes.toString("utf8"), skipped: false };
 }
 
+async function inspectUntrackedForStatus(root: string, path: string): Promise<{ lines: number | null; binary: boolean } | null> {
+	const full = join(root, path);
+	const info = await lstat(full).catch(() => null);
+	if (!info || info.isDirectory()) return null;
+	if (info.isSymbolicLink()) return { lines: countLines(await readlink(full)), binary: false };
+	if (info.size > MAX_UNTRACKED_READ_BYTES) return null;
+	if (info.size === 0) return { lines: 0, binary: false };
+
+	const handle = await open(full, "r");
+	const chunk = Buffer.allocUnsafe(Math.min(UNTRACKED_STREAM_CHUNK_BYTES, info.size));
+	let totalBytes = 0;
+	let newlines = 0;
+	let lastByte = 0;
+	try {
+		for (;;) {
+			const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+			if (bytesRead === 0) break;
+			if (totalBytes < BINARY_CHECK_BYTES) {
+				const checkLen = Math.min(bytesRead, BINARY_CHECK_BYTES - totalBytes);
+				if (chunk.subarray(0, checkLen).includes(0)) return { lines: null, binary: true };
+			}
+			const slice = chunk.subarray(0, bytesRead);
+			let pos = 0;
+			while ((pos = slice.indexOf(10, pos)) !== -1) {
+				newlines++;
+				pos++;
+			}
+			lastByte = slice[bytesRead - 1]!;
+			totalBytes += bytesRead;
+		}
+	} finally {
+		await handle.close();
+	}
+	return { lines: totalBytes === 0 ? 0 : lastByte === 10 ? newlines : newlines + 1, binary: false };
+}
+
 export async function status(cwd: string): Promise<GitStatus> {
 	const { root, gitDir } = await requireRepo(cwd);
 	const [raw, operation] = await Promise.all([git(STATUS_ARGS, { cwd: root }), operationInProgress(gitDir)]);
@@ -178,12 +234,9 @@ export async function status(cwd: string): Promise<GitStatus> {
 	const untracked = parsed.entries.filter(entry => entry.kind === "untracked").slice(0, MAX_UNTRACKED_FILES);
 	const untrackedCounts = new Map<string, { lines: number | null; binary: boolean }>();
 	await mapLimit(untracked, READ_CONCURRENCY, async entry => {
-		const content = await readUntracked(root, entry.path).catch(() => null);
-		if (!content || content.skipped) return;
-		untrackedCounts.set(entry.path, {
-			lines: content.text === null ? null : countLines(content.text),
-			binary: content.text === null,
-		});
+		const inspected = await inspectUntrackedForStatus(root, entry.path).catch(() => null);
+		if (!inspected) return;
+		untrackedCounts.set(entry.path, inspected);
 	});
 
 	const files: GitFileStatus[] = parsed.entries.map(entry => {
@@ -342,6 +395,7 @@ export async function init(dir: string, options: { initialBranch?: string } = {}
 	await git(["init", ...(options.initialBranch ? [`--initial-branch=${options.initialBranch}`] : []), "--", dir], {
 		cwd: dir,
 	});
+	clearRepoPathsCache();
 	return repoInfo(dir);
 }
 
@@ -385,6 +439,7 @@ export async function worktreeAdd(cwd: string, options: GitWorktreeAddOptions): 
 	if (options.base) argv.push(options.base);
 	const result = await runOmp(argv, { cwd: root, timeoutMs: 10 * 60_000 });
 	if (result.code !== 0) throw failure("omp worktree add", result);
+	clearRepoPathsCache();
 	const real = await realpath(target);
 	const list = await worktrees(root);
 	const matches = await Promise.all(list.map(entry => realpath(entry.path).then(path => path === real, () => false)));
@@ -447,6 +502,7 @@ export async function worktreeRemove(
 		suspended = await suspendWatch?.(entry.path, reservation.keys, reservation.token);
 		await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", entry.path], { cwd: runCwd });
 		removed = true;
+		clearRepoPathsCache();
 		suspended?.discard();
 	} finally {
 		// Hold the reservation until suspended watchers finish restoring (exempting only our own token)

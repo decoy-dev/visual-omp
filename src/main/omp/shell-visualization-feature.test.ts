@@ -201,4 +201,15 @@ describe("shell visualization feature ownership", () => {
 		expect(await feature.stopShellVisualizations()).toBe(false);
 		expect(await invoke("shellviz:open", source, {})).toEqual({ status: "unavailable", reason: "cancelled" });
 	});
+
+	it("disposes cleanly on modern Electron did-start-navigation details object (A-27)", async () => {
+		const source = sender(7);
+		invoke("shellviz:open", source, {});
+		source.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true, url: "http://127.0.0.1/#stay" });
+		expect(state.services[0]!.close).not.toHaveBeenCalled();
+
+		source.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "http://127.0.0.1/" });
+		expect(state.services[0]!.close).toHaveBeenCalledOnce();
+		expect(source.listenerCount("did-start-navigation")).toBe(0);
+	});
 });

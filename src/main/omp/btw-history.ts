@@ -186,6 +186,7 @@ export function watchBtwHistory(
 	options: BtwHistoryOptions = {},
 ): BtwHistoryWatcher {
 	const watched = new Map<string, { watcher: FSWatcher | null; changed: () => void }>();
+	const pollingPaths = new Set<string>();
 	let closed = false;
 	let timer: NodeJS.Timeout | undefined;
 	let pending: Promise<BtwTopic[]> = Promise.resolve([]);
@@ -199,20 +200,52 @@ export function watchBtwHistory(
 		}, 120);
 		timer.unref();
 	};
+	const enablePoll = (path: string, changed: () => void): void => {
+		if (closed || pollingPaths.has(path)) return;
+		pollingPaths.add(path);
+		watchFile(path, { persistent: false, interval: 500 }, changed);
+	};
+	const disablePoll = (path: string, changed: () => void): void => {
+		if (!pollingPaths.has(path)) return;
+		pollingPaths.delete(path);
+		unwatchFile(path, changed);
+	};
 	const attach = (path: string): void => {
 		const entry = watched.get(path);
 		if (!entry || closed) return;
 		entry.watcher?.close();
 		entry.watcher = null;
 		try {
-			entry.watcher = watch(path, { persistent: false }, schedule);
+			entry.watcher = watch(path, { persistent: false }, eventType => {
+				if (eventType === "rename") {
+					void lstat(path).then(
+						info => {
+							if (closed) return;
+							if (!info.isDirectory()) {
+								entry.watcher?.close();
+								entry.watcher = null;
+								enablePoll(path, entry.changed);
+							}
+						},
+						() => {
+							if (closed) return;
+							entry.watcher?.close();
+							entry.watcher = null;
+							enablePoll(path, entry.changed);
+						},
+					);
+				}
+				schedule();
+			});
+			disablePoll(path, entry.changed);
 			entry.watcher.on("error", () => {
 				entry.watcher?.close();
 				entry.watcher = null;
+				enablePoll(path, entry.changed);
 				schedule();
 			});
 		} catch {
-			// Stat polling below remains registered while this directory is absent.
+			enablePoll(path, entry.changed);
 		}
 	};
 	const reconcile = async (): Promise<void> => {
@@ -226,14 +259,17 @@ export function watchBtwHistory(
 		for (const [path, entry] of watched) {
 			if (wanted.has(path)) continue;
 			entry.watcher?.close();
-			unwatchFile(path, entry.changed);
+			disablePoll(path, entry.changed);
 			watched.delete(path);
 		}
 		for (const path of wanted) {
-			if (watched.has(path)) continue;
+			const existing = watched.get(path);
+			if (existing) {
+				if (!existing.watcher) attach(path);
+				continue;
+			}
 			const changed = (): void => { attach(path); schedule(); };
 			watched.set(path, { watcher: null, changed });
-			watchFile(path, { persistent: false, interval: 500 }, changed);
 			attach(path);
 		}
 	};
@@ -263,9 +299,10 @@ export function watchBtwHistory(
 			clearTimeout(timer);
 			for (const [path, entry] of watched) {
 				entry.watcher?.close();
-				unwatchFile(path, entry.changed);
+				disablePoll(path, entry.changed);
 			}
 			watched.clear();
+			pollingPaths.clear();
 		},
 	};
 }

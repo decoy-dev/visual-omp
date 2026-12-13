@@ -1,6 +1,7 @@
 import "@shared/contracts/shell-visualization";
 import type { WebContents } from "electron";
 import { handleWithEvent, onBroadcast } from "../ipc";
+import { isMainFrameCrossDocumentNavigation } from "../services/sender-reset";
 import { userEnv } from "../env";
 import { ompPath } from "../omp/locate";
 import { loadSavedShellTrace } from "../omp/session-tool-output";
@@ -66,7 +67,7 @@ export function register(): void {
 				// A failed tree close retains ownership and blocks every replacement for this sender.
 			});
 		};
-		const navigate = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean): void => { if (mainFrame && !inPlace) dispose(); };
+		const navigate = (...args: unknown[]): void => { if (isMainFrameCrossDocumentNavigation(...args)) dispose(); };
 		disposers.set(sender.id, dispose);
 		sender.on("did-start-navigation", navigate);
 		sender.once("destroyed", dispose);

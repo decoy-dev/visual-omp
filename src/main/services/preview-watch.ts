@@ -467,12 +467,12 @@ export class PreviewWatchService {
 		const first = await Promise.all(candidates.map(path => lstat(path).catch(() => null)));
 		if (state.closed) return;
 		if (candidates.length) await delay(STABLE_MS);
+		const second = await Promise.all(candidates.map(path => lstat(path).catch(() => null)));
+		if (state.closed) return;
 		const groups = new Map<Sequence, { count: number; latest?: { path: string; size: number; mtimeMs: number } }>(sequences.map(sequence => [sequence, { count: 0 }]));
 		for (const [index, path] of candidates.entries()) {
-			if (state.closed) return;
 			const before = first[index];
-			const after = await lstat(path).catch(() => null);
-			if (state.closed) return;
+			const after = second[index];
 			const matchingGroups = sequences.filter(sequence => matches(sequence, path)).map(sequence => groups.get(sequence)!);
 			if (after?.isFile()) for (const group of matchingGroups) group.count++;
 			const growing = VIDEO_EXT.test(path);
@@ -555,6 +555,88 @@ export class PreviewWatchService {
 		return [...kept].map(path => ({ path, recursive: false }));
 	}
 
+	private attachSubscription(state: Watch, root: Root): boolean {
+		const key = rootKey(root);
+		if (state.subscriptions.has(key)) return false;
+		let subscription = this.subscriptions.get(key);
+		if (!subscription) {
+			try {
+				const watcher = this.fsWatch(root.path, { recursive: root.recursive, persistent: false }, (_event, filename) => {
+					const current = this.subscriptions.get(key);
+					if (!current) return;
+					for (const user of current.users) {
+						if (user.closed) continue;
+						if (!user.ending) this.touch(user);
+						if (filename !== null) {
+							const path = resolve(root.path, filename.toString());
+							if (inside(root.path, path)) this.queue(user, path);
+							const followsMissing = [...user.missingNamed, ...user.missingSequences].some(named => inside(path, named) || inside(named, path));
+							if (!excluded(path)) {
+								if (followsMissing) user.updating = user.updating.then(() => this.refreshMissing(user)).catch(() => {});
+								else if (this.platform === "linux" && _event === "rename") user.updating = user.updating.then(() => this.refreshRenamedPath(user, path)).catch(() => {});
+							}
+						} else {
+							for (const path of user.namedFiles) this.queue(user, path);
+							void this.scanSequences(user);
+							if (user.missingNamed.size || user.missingSequences.size) user.updating = user.updating.then(() => this.refreshMissing(user)).catch(() => {});
+						}
+					}
+				});
+				subscription = { watcher, users: new Set() };
+				watcher.on("error", () => {
+					watcher.close();
+					for (const user of this.subscriptions.get(key)?.users ?? []) user.subscriptions.delete(key);
+					this.subscriptions.delete(key);
+				});
+				this.subscriptions.set(key, subscription);
+			} catch {
+				return false;
+			}
+		}
+		subscription.users.add(state);
+		state.subscriptions.add(key);
+		return true;
+	}
+
+	private async refreshRenamedPath(state: Watch, target: string): Promise<void> {
+		if (state.closed || state.ending || excluded(target)) return;
+		const info = await lstat(target).catch(() => null);
+		if (state.closed || state.ending) return;
+		if (!info) {
+			for (const key of [...state.subscriptions]) {
+				if (!key.startsWith("f:")) continue;
+				const watchedDir = key.slice(2);
+				if (inside(target, watchedDir)) this.release(state, key);
+			}
+			return;
+		}
+		if (!info.isDirectory() || info.isSymbolicLink() || basename(target) === "partial_movie_files") return;
+		if (state.subscriptions.has(`f:${target}`)) return;
+		const covered = state.roots.some(root => root.recursive && inside(root.path, target));
+		if (!covered) return;
+		if (!this.named(state, target)) {
+			const ignored = await ignoredPaths(dirname(target), [target]);
+			if (state.closed || state.ending || ignored.has(target)) return;
+		}
+		const pending = [target];
+		const visited = new Set<string>();
+		while (pending.length) {
+			if (state.closed || state.ending) return;
+			const dir = pending.pop()!;
+			if (visited.has(dir) || state.subscriptions.has(`f:${dir}`)) continue;
+			if (state.subscriptions.size >= this.maxDirectories) return;
+			visited.add(dir);
+			if (!this.attachSubscription(state, { path: dir, recursive: false })) continue;
+			const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+			if (state.closed || state.ending) return;
+			for (const entry of entries) if (entry.isFile()) this.queue(state, join(dir, entry.name), true);
+			const dirs = entries.filter(entry => entry.isDirectory() && entry.name !== "partial_movie_files").map(entry => join(dir, entry.name)).filter(path => !excluded(path));
+			const ignored = await ignoredPaths(dir, dirs.filter(path => !this.named(state, path)));
+			if (state.closed || state.ending) return;
+			pending.push(...dirs.filter(path => !ignored.has(path)));
+		}
+	}
+
 	private async subscribe(state: Watch): Promise<void> {
 		if (state.closed || state.ending) return;
 		let roots = this.platform === "linux" ? state.roots : state.roots.filter((root, index, all) => !all.some((other, otherIndex) => otherIndex !== index && other.recursive && inside(other.path, root.path) && (other.path !== root.path || otherIndex < index)));
@@ -581,42 +663,7 @@ export class PreviewWatchService {
 		for (const [key, root] of desired) {
 			if (state.subscriptions.has(key)) continue;
 			if (!root.recursive) added.push(root.path);
-			let subscription = this.subscriptions.get(key);
-			if (!subscription) {
-				try {
-					const watcher = this.fsWatch(root.path, { recursive: root.recursive, persistent: false }, (_event, filename) => {
-						const current = this.subscriptions.get(key);
-						if (!current) return;
-						for (const user of current.users) {
-							if (user.closed) continue;
-							if (!user.ending) this.touch(user);
-							if (filename !== null) {
-								const path = resolve(root.path, filename.toString());
-								if (inside(root.path, path)) this.queue(user, path);
-								const followsMissing = [...user.missingNamed, ...user.missingSequences].some(named => inside(path, named) || inside(named, path));
-								if (!excluded(path) && (followsMissing || (this.platform === "linux" && _event === "rename"))) {
-									user.updating = user.updating.then(() => this.refreshMissing(user)).catch(() => {});
-								}
-							} else {
-								for (const path of user.namedFiles) this.queue(user, path);
-								void this.scanSequences(user);
-								if (user.missingNamed.size || user.missingSequences.size) user.updating = user.updating.then(() => this.refreshMissing(user)).catch(() => {});
-							}
-						}
-					});
-					subscription = { watcher, users: new Set() };
-					watcher.on("error", () => {
-						watcher.close();
-						for (const user of this.subscriptions.get(key)?.users ?? []) user.subscriptions.delete(key);
-						this.subscriptions.delete(key);
-					});
-					this.subscriptions.set(key, subscription);
-				} catch {
-					continue;
-				}
-			}
-			subscription.users.add(state);
-			state.subscriptions.add(key);
+			this.attachSubscription(state, root);
 		}
 		if (!resubscribing || this.platform !== "linux") return;
 		for (const dir of added) {

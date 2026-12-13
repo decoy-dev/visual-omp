@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, type FileHandle, mkdir, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { access, chmod, type FileHandle, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
@@ -76,6 +76,7 @@ const PROGRESS_INTERVAL_MS = 100;
 const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const cacheFile = join(app.getPath("userData"), "update-check.json");
+const etagFile = join(app.getPath("userData"), "update-check.etag");
 const stagedUpdatesDir = join(app.getPath("userData"), "updates");
 const installOperation = new InstallOperation(operation => broadcast("updates:app:operation", operation));
 const pendingFile = join(app.getPath("userData"), "update-pending.json");
@@ -132,6 +133,8 @@ async function exists(path: string): Promise<boolean> {
 
 let appStatus: AppUpdateStatus | null = null;
 let appCheckInFlight: Promise<AppUpdateStatus> | null = null;
+let appReleasesEtag: string | null = null;
+let installedOmpStat: { override: string | null; path: string; mtimeMs: number; size: number; version: string } | null = null;
 
 /** Older preferences may omit this key or contain a value written by a future app version. */
 function updateSkip(): string | null {
@@ -161,44 +164,102 @@ async function resumeUpdates(): Promise<void> {
 async function loadAppCache(): Promise<AppUpdateStatus | null> {
 	if (devFeedFile) return null;
 	try {
-		return trustedCachedStatus(JSON.parse(await readFile(cacheFile, "utf8")), app.getVersion(), trust, updateSkip());
+		const status = trustedCachedStatus(JSON.parse(await readFile(cacheFile, "utf8")), app.getVersion(), trust, updateSkip());
+		if (!status) {
+			appReleasesEtag = null;
+			return null;
+		}
+		appReleasesEtag = await readFile(etagFile, "utf8").then(text => text.trim() || null, () => null);
+		return status;
 	} catch {
+		appReleasesEtag = null;
 		return null;
 	}
 }
 
-async function fetchReleases(currentVersion: string): Promise<GitHubRelease[]> {
+class ReleasesNotModifiedError extends Error {
+	constructor(readonly etag: string | null) {
+		super("Releases not modified");
+	}
+}
+
+type FetchReleasesResult =
+	| { notModified: true; etag: string | null }
+	| { notModified: false; releases: GitHubRelease[]; etag: string | null };
+
+async function fetchReleasesWithEtag(currentVersion: string, etag: string | null): Promise<FetchReleasesResult> {
 	const feed = await devFeed();
-	if (feed) return feed.releases;
+	if (feed) return { notModified: false, releases: feed.releases, etag: null };
 	const env = await userEnv();
 	const token = env.GITHUB_TOKEN || env.GH_TOKEN;
-	return fetchReleaseHistory(async page => {
-		const response = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=${RELEASES_PAGE_SIZE}&page=${page}`, {
-			headers: {
-				Accept: "application/vnd.github+json",
-				"User-Agent": `visual-omp/${currentVersion}`,
-				"X-GitHub-Api-Version": "2022-11-28",
-				...(token ? { Authorization: `Bearer ${token}` } : {}),
-			},
-			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+	let page1Etag: string | null = null;
+	try {
+		const releases = await fetchReleaseHistory(async page => {
+			const response = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=${RELEASES_PAGE_SIZE}&page=${page}`, {
+				headers: {
+					Accept: "application/vnd.github+json",
+					"User-Agent": `visual-omp/${currentVersion}`,
+					"X-GitHub-Api-Version": "2022-11-28",
+					...(page === 1 && etag ? { "If-None-Match": etag } : {}),
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
+				},
+				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			});
+			if (page === 1 && response.status === 304) {
+				throw new ReleasesNotModifiedError(response.headers.get("etag") ?? etag);
+			}
+			if (!response.ok) {
+				const limited = response.status === 403 || response.status === 429;
+				throw new Error(
+					limited ? "GitHub rate limit reached. Try again later." : `GitHub answered ${response.status} ${response.statusText}`.trim(),
+				);
+			}
+			if (page === 1) page1Etag = response.headers.get("etag");
+			const parsed = GitHubReleaseList.safeParse(await response.json());
+			if (!parsed.success) throw new Error("GitHub sent release data in a format visual-omp can't read.");
+			return parsed.data;
 		});
-		if (!response.ok) {
-			const limited = response.status === 403 || response.status === 429;
-			throw new Error(
-				limited ? "GitHub rate limit reached. Try again later." : `GitHub answered ${response.status} ${response.statusText}`.trim(),
-			);
+		return { notModified: false, releases, etag: page1Etag };
+	} catch (error) {
+		if (error instanceof ReleasesNotModifiedError) {
+			return { notModified: true, etag: error.etag };
 		}
-		const parsed = GitHubReleaseList.safeParse(await response.json());
-		if (!parsed.success) throw new Error("GitHub sent release data in a format visual-omp can't read.");
-		return parsed.data;
-	});
+		throw error;
+	}
+}
+
+async function fetchReleases(currentVersion: string): Promise<GitHubRelease[]> {
+	const result = await fetchReleasesWithEtag(currentVersion, null);
+	if (result.notModified) return [];
+	return result.releases;
+}
+
+async function persistAppCache(status: AppUpdateStatus): Promise<void> {
+	if (devFeedFile) return;
+	await writeText(cacheFile, JSON.stringify(status, null, 2));
+	if (appReleasesEtag) await writeText(etagFile, `${appReleasesEtag}\n`);
+	else await rm(etagFile, { force: true }).catch(() => {});
 }
 
 async function fetchAppStatus(previous: AppUpdateStatus | null): Promise<AppUpdateStatus> {
 	const currentVersion = app.getVersion();
 	try {
 		recordUpdateCheck(currentVersion, app.isPackaged);
-		const releases = await fetchReleases(currentVersion);
+		const fetched = await fetchReleasesWithEtag(currentVersion, previous ? appReleasesEtag : null);
+		if (fetched.notModified) {
+			if (!previous) throw new Error("GitHub returned 304 Not Modified without a prior release cache.");
+			appReleasesEtag = fetched.etag;
+			const status: AppUpdateStatus = applyUpdateSkip({
+				...previous,
+				checkedAt: Date.now(),
+				fromCache: false,
+				error: null,
+			});
+			await persistAppCache(status);
+			return status;
+		}
+		const { releases } = fetched;
+		appReleasesEtag = fetched.etag;
 		const release = selectLatestRelease(releases, currentVersion);
 		const assets = release ? toAssets(release) : [];
 		const latestVersion = release ? release.tag_name.replace(/^v/, "") : null;
@@ -219,7 +280,7 @@ async function fetchAppStatus(previous: AppUpdateStatus | null): Promise<AppUpda
 			fromCache: false,
 			error: null,
 		});
-		if (!devFeedFile) await writeText(cacheFile, JSON.stringify(status, null, 2));
+		await persistAppCache(status);
 		return status;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
@@ -755,8 +816,24 @@ function publishInstalledOmp(version: string | null): void {
 }
 
 /** Separate from network checks: auto-update and external installers replace omp too. */
-async function refreshInstalledOmp(): Promise<string | null> {
+async function refreshInstalledOmp(force = false): Promise<string | null> {
+	const override = getPrefs().ompPath;
+	if (!force && installedOmpStat && installedOmpStat.override === override) {
+		const info = await stat(installedOmpStat.path).catch(() => null);
+		if (info?.isFile() && info.mtimeMs === installedOmpStat.mtimeMs && info.size === installedOmpStat.size) {
+			publishInstalledOmp(installedOmpStat.version);
+			return installedOmpStat.version;
+		}
+	}
 	const status = await ompStatus(true);
+	if (status.found && status.path && status.version) {
+		const info = await stat(status.path).catch(() => null);
+		installedOmpStat = info?.isFile()
+			? { override, path: status.path, mtimeMs: info.mtimeMs, size: info.size, version: status.version }
+			: null;
+	} else {
+		installedOmpStat = null;
+	}
 	publishInstalledOmp(status.version);
 	return status.version;
 }
@@ -764,7 +841,7 @@ async function refreshInstalledOmp(): Promise<string | null> {
 async function runOmpCheck(): Promise<OmpUpdateStatus> {
 	const checkedAt = Date.now();
 	try {
-		const installed = await refreshInstalledOmp();
+		const installed = await refreshInstalledOmp(true);
 		const simulated: CliResult | undefined = (await devFeed().catch(() => null))?.ompCheck;
 		const parsed = parseOmpUpdateCheck(simulated ?? (await runOmp(["update", "--check"], { timeoutMs: 60_000, allowUnsupported: true })));
 		const eligibility = ompUpdateEligibility({
@@ -925,6 +1002,7 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 			run.output += extra;
 			broadcast("updates:omp:output", { runId: run.runId, stream: "stderr", data: extra });
 		}
+		installedOmpStat = null;
 		const status = await ompStatus(true);
 		ompCheck = null;
 		run.exitCode = code;
@@ -981,7 +1059,7 @@ export function register(): void {
 	handle("updates:omp:check", force => checkOmp(force === true));
 	handle("updates:omp:run", options => startOmpUpdate(options));
 	handle("updates:omp:lastRun", () => (lastRun ? { ...lastRun } : null));
-	handle("updates:omp:installed", refreshInstalledOmp);
+	handle("updates:omp:installed", () => refreshInstalledOmp());
 	handle("updates:omp:notice", async staleVersion => {
 		let notice = ompNotice();
 		if (staleVersion && staleVersion === installedOmpVersion && notice.acknowledgedVersion !== staleVersion && notice.pendingVersion !== staleVersion) {

@@ -22,7 +22,7 @@ vi.mock("node:path", async importOriginal => {
 	};
 });
 vi.mock("electron", () => ({ app: { getVersion: () => "0.7.0" }, BrowserWindow: { getFocusedWindow: () => null }, dialog: { showMessageBox: (...args: unknown[]) => fake.prompt(...args) } }));
-vi.mock("../../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn() }));
+vi.mock("../../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn(), onBroadcast: vi.fn() }));
 vi.mock("../../env", () => ({ userEnv: async () => ({ PI_CODING_AGENT_DIR: fake.paths.agent }) }));
 vi.mock("../../omp/paths", () => ({ agentDir: () => fake.paths.agent }));
 vi.mock("../../omp/cli", () => ({ runOmp: (...args: unknown[]) => fake.run(...args), runOmpJson: (...args: unknown[]) => fake.json(...args) }));

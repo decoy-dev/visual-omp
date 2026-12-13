@@ -4,7 +4,9 @@ import type { TerminalStartOptions } from "@shared/ipc";
 import { ptyEnv, userEnv } from "./env";
 import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys } from "./git/worktree-guard";
 import { broadcast } from "./ipc";
+import { releaseWindowsConpty } from "./omp/windows-pty-cleanup";
 import { requireExecutable } from "./services/executable";
+import { onSenderReset, senderResetGeneration, type ResettableSender } from "./services/sender-reset";
 
 const KILL_GRACE_MS = 1_500;
 const KILL_TIMEOUT_MS = 4_000;
@@ -13,6 +15,7 @@ const TERM_DATA_MAX_BYTES = 64 * 1024;
 
 interface TerminalEntry {
 	readonly cwd: string;
+	readonly ownerSenderId: number | null;
 	pty: IPty | null;
 	aborted: boolean;
 	exited: boolean;
@@ -25,6 +28,18 @@ interface TerminalEntry {
 }
 
 const terminals = new Map<string, TerminalEntry>();
+const senderCleanups = new Map<number, () => void>();
+
+function detachSenderCleanupIfIdle(senderId: number | null): void {
+	if (senderId === null) return;
+	for (const entry of terminals.values()) {
+		if (!entry.exited && entry.ownerSenderId === senderId) return;
+	}
+	const off = senderCleanups.get(senderId);
+	if (!off) return;
+	senderCleanups.delete(senderId);
+	off();
+}
 
 function flushTerminalOutput(termId: string, entry: TerminalEntry): void {
 	if (entry.flushTimer) {
@@ -70,16 +85,24 @@ export function listActiveTerminalCwds(): string[] {
 }
 
 /** Start an interactive shell (or a one-off command) in a PTY for the Terminal pane. */
-export async function startTerminal(options: TerminalStartOptions): Promise<string> {
+export async function startTerminal(options: TerminalStartOptions, sender?: ResettableSender): Promise<string> {
+	if (sender?.isDestroyed?.()) throw new Error("Terminal window was closed before starting.");
+	const ownerSenderId = typeof sender?.id === "number" ? sender.id : null;
+	const startGen = sender ? senderResetGeneration(sender) : 0;
+
 	if (hasActiveWorktreeRemovals()) {
 		const cwdKeys = await resolveWorktreeKeys(options.cwd);
 		assertWorktreeNotRemoving(cwdKeys);
+	}
+	if (sender && senderResetGeneration(sender) !== startGen) {
+		throw new Error("Terminal was stopped before starting.");
 	}
 
 	const termId = randomUUID();
 	const { promise: exitPromise, resolve: resolveExit } = Promise.withResolvers<void>();
 	const entry: TerminalEntry = {
 		cwd: options.cwd,
+		ownerSenderId,
 		pty: null,
 		aborted: false,
 		exited: false,
@@ -92,17 +115,27 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 	};
 	// Register synchronously right after the reservation check so concurrent worktree removal sees starting shells.
 	terminals.set(termId, entry);
+	if (sender && ownerSenderId !== null && !senderCleanups.has(ownerSenderId)) {
+		const off = onSenderReset(sender, () => {
+			senderCleanups.delete(ownerSenderId);
+			void killTerminalsForSender(ownerSenderId);
+		});
+		senderCleanups.set(ownerSenderId, off);
+	}
 
 	try {
 		const env = await userEnv();
 		const { file, args } = await shellCommand(env, options.command);
-		if (entry.aborted) throw new Error("Terminal was stopped before starting.");
+		if (entry.aborted || (sender && senderResetGeneration(sender) !== startGen)) {
+			throw new Error("Terminal was stopped before starting.");
+		}
 		const pty = spawn(file, args, {
 			name: "xterm-256color",
 			cols: options.cols ?? 100,
 			rows: options.rows ?? 30,
 			cwd: options.cwd,
 			env: ptyEnv(env),
+			...(process.platform === "win32" ? { useConptyDll: true } : {}),
 		});
 		entry.pty = pty;
 		pty.onData(data => queueTerminalOutput(termId, entry, data));
@@ -111,8 +144,13 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 			flushTerminalOutput(termId, entry);
 			entry.exited = true;
 			terminals.delete(termId);
-			entry.resolveExit();
+			detachSenderCleanupIfIdle(entry.ownerSenderId);
 			broadcast("term:exit", { termId, code: exitCode });
+			if (process.platform === "win32") {
+				void releaseWindowsConpty(pty).catch(() => {}).finally(() => entry.resolveExit());
+			} else {
+				entry.resolveExit();
+			}
 		});
 		return termId;
 	} catch (error) {
@@ -123,6 +161,7 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 		if (!entry.exited) {
 			entry.exited = true;
 			terminals.delete(termId);
+			detachSenderCleanupIfIdle(entry.ownerSenderId);
 			entry.resolveExit();
 		}
 		throw error;
@@ -151,6 +190,7 @@ export async function killTerminal(
 		entry.aborted = true;
 		entry.exited = true;
 		terminals.delete(termId);
+		detachSenderCleanupIfIdle(entry.ownerSenderId);
 		entry.resolveExit();
 		return;
 	}
@@ -209,7 +249,17 @@ export async function killTerminal(
 	}
 }
 
-export function killAllTerminals(): void {
+export async function killTerminalsForSender(senderId: number): Promise<void> {
+	const ids = [...terminals.entries()]
+		.filter(([, entry]) => entry.ownerSenderId === senderId)
+		.map(([id]) => id);
+	if (ids.length === 0) return;
+	await Promise.allSettled(ids.map(id => killTerminal(id)));
+}
+
+export async function killAllTerminals(): Promise<void> {
+	for (const off of senderCleanups.values()) off();
+	senderCleanups.clear();
 	for (const entry of terminals.values()) {
 		if (entry.flushTimer) {
 			clearTimeout(entry.flushTimer);
@@ -218,11 +268,9 @@ export function killAllTerminals(): void {
 		entry.pendingData = [];
 		entry.pendingBytes = 0;
 		entry.aborted = true;
-		try {
-			entry.pty?.kill();
-		} catch {
-			// Best-effort teardown during app exit.
-		}
 	}
+	await Promise.allSettled(
+		[...terminals.keys()].map(id => killTerminal(id, { graceMs: 1_000, timeoutMs: 2_500 })),
+	);
 	terminals.clear();
 }

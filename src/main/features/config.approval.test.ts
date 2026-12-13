@@ -13,7 +13,9 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("../ipc", () => ({
 	handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler),
+	handleWithEvent: vi.fn(),
 	broadcast: vi.fn(),
+	onBroadcast: vi.fn(),
 }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done" }), setPrefs: vi.fn() }));
 vi.mock("../omp/cli", () => ({

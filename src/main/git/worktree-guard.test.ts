@@ -51,7 +51,14 @@ beforeEach(() => {
 		SHELL: join(trustedDir, nativeName("shell")),
 	};
 	fake.ptySpawn.mockReset();
-	fake.ptySpawn.mockReturnValue({ onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() });
+	fake.ptySpawn.mockImplementation(() => {
+		let exitCb: ((event: { exitCode: number }) => void) | null = null;
+		return {
+			onData: vi.fn(),
+			onExit: vi.fn((cb: (event: { exitCode: number }) => void) => { exitCb = cb; }),
+			kill: vi.fn(() => { exitCb?.({ exitCode: 0 }); }),
+		};
+	});
 
 	execFileSync("git", ["init", "-q", "--initial-branch=main", repoDir], { encoding: "utf8" });
 	sh(repoDir, "config", "user.email", "t@example.com");
@@ -61,8 +68,8 @@ beforeEach(() => {
 	sh(repoDir, "commit", "-qm", "initial");
 });
 
-afterEach(() => {
-	killAllTerminals();
+afterEach(async () => {
+	await killAllTerminals();
 	vi.restoreAllMocks();
 	rmSync(rootDir, { recursive: true, force: true });
 });

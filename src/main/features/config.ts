@@ -27,7 +27,7 @@ import {
 	type SettingSource,
 	type SettingWriteResult,
 } from "@shared/contracts/config";
-import { broadcast, handle } from "../ipc";
+import { broadcast, handle, handleWithEvent, onBroadcast } from "../ipc";
 import { getPrefs, setPrefs } from "../prefs";
 import { runOmp } from "../omp/cli";
 import { onOmpStatusChange } from "../omp/locate";
@@ -43,6 +43,7 @@ import {
 } from "../omp/config-file";
 import { newUserApprovalRunner, writeApprovalDefaultIfUnset } from "../services/approval-default";
 import { instructionCandidates } from "../services/project";
+import { onSenderReset, senderResetGeneration } from "../services/sender-reset";
 import {
 	deepMerge,
 	deleteDocumentPath,
@@ -161,7 +162,28 @@ function settingInfo(
 
 // ─── Settings ──────────────────────────────────────────────────────────────
 
-async function listSettings(cwd: string | undefined): Promise<ConfigSnapshot> {
+const SETTINGS_TTL_MS = 15_000;
+const SETTINGS_CACHE_MAX = 32;
+const settingsCache = new Map<string, { at: number; snapshot: Promise<ConfigSnapshot> }>();
+
+function listSettings(cwd: string | undefined): Promise<ConfigSnapshot> {
+	const cacheKey = cwd ?? "";
+	const cached = settingsCache.get(cacheKey);
+	if (cached && Date.now() - cached.at < SETTINGS_TTL_MS) return cached.snapshot;
+	const snapshot = loadSettings(cwd);
+	if (settingsCache.size >= SETTINGS_CACHE_MAX && !settingsCache.has(cacheKey)) {
+		const oldest = settingsCache.keys().next().value;
+		if (oldest !== undefined) settingsCache.delete(oldest);
+	}
+	const entry = { at: Date.now(), snapshot };
+	settingsCache.set(cacheKey, entry);
+	snapshot.catch(() => {
+		if (settingsCache.get(cacheKey) === entry) settingsCache.delete(cacheKey);
+	});
+	return snapshot;
+}
+
+async function loadSettings(cwd: string | undefined): Promise<ConfigSnapshot> {
 	const [listJson, treeText, layers, agentDir] = await Promise.all([
 		ompJson(["config", "list", "--json"], cwd),
 		ompText(["read", "cfg://"], cwd),
@@ -301,6 +323,7 @@ export function listModels(cwd: string | undefined, refresh = false, includeWind
 /** Config or credentials changed: project settings and sign-ins can enable/disable providers. */
 export function configWritten(): void {
 	modelsCache.clear();
+	settingsCache.clear();
 }
 
 // ─── Model roles ───────────────────────────────────────────────────────────
@@ -693,15 +716,60 @@ export function register(): void {
 		configWritten();
 		broadcast("omp:status", status);
 	});
+	if (typeof onBroadcast === "function") {
+		onBroadcast("config:changed", () => settingsCache.clear());
+	}
 	handle("config:list", cwd => listSettings(cwd));
 	handle("config:get", (key, cwd) => getSetting(key, cwd));
 	handle("config:set", (key, value, scope, cwd) => setSetting(key, value, ScopeSchema.parse(scope), cwd));
 	handle("config:reset", (key, scope, cwd) => resetSetting(key, ScopeSchema.parse(scope), cwd));
-	handle("config:watch", async cwd => {
-		for (const { file, scope, cwd: owner } of await watchedFiles(cwd)) watchConfigFile(file, scope, owner);
+	const senderConfigWatches = new Map<number, { counts: Map<string, number>; off: () => void }>();
+	const releaseSenderConfigWatches = (senderId: number): void => {
+		const state = senderConfigWatches.get(senderId);
+		if (!state) return;
+		senderConfigWatches.delete(senderId);
+		state.off();
+		for (const [file, count] of state.counts) {
+			for (let i = 0; i < count; i++) releaseConfigFile(file);
+		}
+	};
+	handleWithEvent("config:watch", async (event, cwd) => {
+		const sender = event.sender;
+		const gen = senderResetGeneration(sender);
+		let state = senderConfigWatches.get(sender.id);
+		if (!state) {
+			const off = onSenderReset(sender, () => releaseSenderConfigWatches(sender.id));
+			state = { counts: new Map(), off };
+			senderConfigWatches.set(sender.id, state);
+		}
+		const files = await watchedFiles(cwd);
+		if (senderResetGeneration(sender) !== gen || senderConfigWatches.get(sender.id) !== state) {
+			if (state.counts.size === 0 && senderConfigWatches.get(sender.id) === state) {
+				senderConfigWatches.delete(sender.id);
+				state.off();
+			}
+			return;
+		}
+		for (const { file, scope, cwd: owner } of files) {
+			watchConfigFile(file, scope, owner);
+			state.counts.set(file, (state.counts.get(file) ?? 0) + 1);
+		}
 	});
-	handle("config:unwatch", async cwd => {
-		for (const { file } of await watchedFiles(cwd)) releaseConfigFile(file);
+	handleWithEvent("config:unwatch", async (event, cwd) => {
+		const files = await watchedFiles(cwd);
+		const state = senderConfigWatches.get(event.sender.id);
+		for (const { file } of files) {
+			if (state) {
+				const prev = state.counts.get(file) ?? 0;
+				if (prev <= 1) state.counts.delete(file);
+				else state.counts.set(file, prev - 1);
+			}
+			releaseConfigFile(file);
+		}
+		if (state && state.counts.size === 0) {
+			senderConfigWatches.delete(event.sender.id);
+			state.off();
+		}
 	});
 
 	handle("config:models", (cwd, includeWindows) => listModels(cwd, false, includeWindows));

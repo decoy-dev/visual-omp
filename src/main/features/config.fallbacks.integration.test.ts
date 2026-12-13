@@ -12,7 +12,7 @@ const fake = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
 	agent: "", project: "",
 }));
-vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), broadcast: vi.fn() }));
+vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler), handleWithEvent: vi.fn(), broadcast: vi.fn(), onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done" }), setPrefs: vi.fn() }));
 vi.mock("../omp/rpc", () => ({ rpcRequest: vi.fn() }));
 // Only CLI reads are substituted. editConfig, its queue, atomic writes and YAML edits are production code.

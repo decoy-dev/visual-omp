@@ -14,6 +14,7 @@ import { isIsolationTestDocument, type IsolationReadIdentity } from "./preview-i
 import type { PreviewBinary } from "@shared/contracts/preview";
 import { OFFICE_LIMITS, validateOfficeZip } from "@shared/preview-office-zip";
 import { markHtmlChange } from "./preview-html-follow";
+import { onSenderReset, senderResetGeneration } from "./sender-reset";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const VIDEO_BUFFER_SIZE = 64 * 1024;
@@ -224,14 +225,15 @@ export function savePreview(token: string, owner: number | null = null): void {
 	if (grant?.owner === owner) { grant.live = null; grant.saved = true; }
 }
 
-export function revokePreview(token: string, owner: number | null = null): void {
+export async function revokePreview(token: string, owner: number | null = null): Promise<void> {
 	const grant = grants.get(token);
 	if (!grant || grant.owner !== owner) return;
 	grants.delete(token);
 	grant.pdfPreparation?.abort.abort();
 	grant.pdfPending?.resolve({ ok: false, reason: "revoked" });
 	grant.pdfPending = undefined;
-	for (const child of grant.pdfRevisions.values()) revokePreview(child.token, owner);
+	const removals: Promise<void>[] = [];
+	for (const child of grant.pdfRevisions.values()) removals.push(revokePreview(child.token, owner));
 	if (grant.parentToken) {
 		const parent = grants.get(grant.parentToken);
 		for (const [revision, child] of parent?.pdfRevisions ?? []) {
@@ -243,11 +245,22 @@ export function revokePreview(token: string, owner: number | null = null): void 
 	}
 	for (const stream of grant.streams) stream.destroy(new Error("The preview was revoked."));
 	for (const listener of revokeListeners) listener(token);
-	if (grant.privateDirectory) void rm(grant.privateDirectory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }).catch(error => console.warn("Could not remove a PDF preview revision.", error));
+	if (grant.privateDirectory) {
+		removals.push(
+			rm(grant.privateDirectory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
+				.catch(error => console.warn("Could not remove a PDF preview revision.", error)),
+		);
+	}
+	await Promise.all(removals);
 }
-export function revokeAllPreviews(): void {
+export async function revokePreviewsForOwner(owner: number): Promise<void> {
+	const owned = [...grants.entries()].filter(([, grant]) => grant.owner === owner);
+	await Promise.all(owned.map(([token]) => revokePreview(token, owner)));
+}
+export async function revokeAllPreviews(): Promise<void> {
 	epoch++;
-	for (const [token, grant] of grants) revokePreview(token, grant.owner);
+	const entries = [...grants.entries()];
+	await Promise.all(entries.map(([token, grant]) => revokePreview(token, grant.owner)));
 }
 
 function previewAddress(raw: string): { token: string; path: string; segments: string[]; url: URL } | null {
@@ -640,7 +653,24 @@ export function previewNavigationRule(input: PreviewNavigationInput): { cancel: 
 export function registerPreviewProtocol(): void {
 	if (registered) return;
 	registered = true;
-	handleWithEvent("preview:grant", (event, request) => grantPreview(request, event.sender.id));
+	const registeredSenders = new WeakSet<object>();
+	handleWithEvent("preview:grant", async (event, request) => {
+		const sender = event.sender;
+		const gen = senderResetGeneration(sender);
+		if (!registeredSenders.has(sender)) {
+			registeredSenders.add(sender);
+			onSenderReset(sender, () => {
+				registeredSenders.delete(sender);
+				void revokePreviewsForOwner(sender.id);
+			});
+		}
+		const granted = await grantPreview(request, sender.id);
+		if (senderResetGeneration(sender) !== gen) {
+			await revokePreview(granted.token, sender.id);
+			throw new Error("Preview window reloaded before the grant completed.");
+		}
+		return granted;
+	});
 	handleWithEvent("preview:live", (event, token, revision, text) => setPreviewLive(token, revision, text, event.sender.id));
 	handleWithEvent("preview:saved", (event, token) => savePreview(token, event.sender.id));
 	handleWithEvent("preview:prepare", (event, token, revision, completePdf) => preparePreview(token, revision, event.sender.id, completePdf));

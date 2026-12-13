@@ -5,7 +5,7 @@ import { configWritten, listModels, register } from "./config";
 import { ompStatus } from "../omp/locate";
 
 const fake = vi.hoisted(() => ({ calls: [] as string[][], overlays: [] as string[], version: "18.18.3", path: "/fixture/omp", fresh: false, broadcast: vi.fn() }));
-vi.mock("../ipc", () => ({ handle: vi.fn(), broadcast: fake.broadcast }));
+vi.mock("../ipc", () => ({ handle: vi.fn(), handleWithEvent: vi.fn(), broadcast: fake.broadcast, onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ newUserApproval: "done", ompPath: fake.path }), setPrefs: vi.fn() }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
 vi.mock("node:child_process", () => ({

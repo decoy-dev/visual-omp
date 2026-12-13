@@ -18,7 +18,7 @@ vi.mock("electron", () => ({
 }));
 vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler) }));
 vi.mock("../omp/cli", () => ({ runOmp: (...args: unknown[]) => fake.run(...args) }));
-vi.mock("../omp/sessions", () => ({ allSessions: async () => [], resolveSessionFile: (file: string) => fake.resolveSession(file) }));
+vi.mock("../omp/sessions", () => ({ readSessionSummary: async () => null, resolveSessionFile: (file: string) => fake.resolveSession(file) }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
 
 register();

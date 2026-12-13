@@ -2,7 +2,7 @@ import type { HostStartOptions } from "@shared/ipc";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ enabled: false, sync: vi.fn(), handlers: new Map<string, unknown>() }));
-vi.mock("../ipc", () => ({ broadcast: vi.fn(), handle: (channel: string, handler: unknown) => env.handlers.set(channel, handler) }));
+vi.mock("../ipc", () => ({ broadcast: vi.fn(), handle: (channel: string, handler: unknown) => env.handlers.set(channel, handler), onBroadcast: vi.fn() }));
 vi.mock("../prefs", () => ({ getPrefs: () => ({ visualProofs: env.enabled }), setPrefs: vi.fn() }));
 vi.mock("../omp/config-file", () => ({ editConfig: vi.fn() }));
 vi.mock("./plugins/runner", () => ({ appRunner: {} }));

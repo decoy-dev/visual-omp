@@ -1,5 +1,6 @@
 import { type FSWatcher, watch as fsWatch } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { readdir, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { repoPaths } from "./repo";
 import { runGit } from "./run";
 import {
@@ -14,6 +15,8 @@ import {
 const DEBOUNCE_MS = 300;
 /** Upper bound on how long continuous writes (a build, an install) can postpone the event. */
 const MAX_WAIT_MS = 2000;
+/** Upper bound on Linux per-directory watchers per repo to avoid INotify FD exhaustion. */
+const MAX_LINUX_WATCH_DIRS = 512;
 
 /** Files inside a git dir whose change means status/branches changed. Objects, logs and locks are noise. */
 const GIT_DIR_FILE_RE =
@@ -133,18 +136,112 @@ async function watchRepoInternal(
 		}
 		const workRel = inside(paths.root, absolute);
 		if (!workRel || workRel === ".git" || workRel.split("/").includes("node_modules")) return;
+		if (process.platform === "linux" && _event === "rename") void maybeWatchNewLinuxSubdir(absolute);
 		repo.paths.add(workRel);
 		schedule();
 	};
+	let maybeWatchNewLinuxSubdir: (dir: string) => Promise<void> = async () => {};
 
-	const add = (dir: string, recursive: boolean) => {
-		const watcher = fsWatch(dir, { recursive, persistent: false }, onEvent(dir));
-		watcher.on("error", () => watcher.close());
-		repo.watchers.push(watcher);
+	const add = (dir: string, recursive: boolean): FSWatcher | null => {
+		if (repos.get(paths.root) !== repo) return null;
+		try {
+			const watcher = fsWatch(dir, { recursive, persistent: false }, onEvent(dir));
+			watcher.on("error", () => watcher.close());
+			if (repos.get(paths.root) !== repo) {
+				watcher.close();
+				return null;
+			}
+			repo.watchers.push(watcher);
+			return watcher;
+		} catch {
+			return null;
+		}
 	};
-	add(paths.root, true);
-	// Linked worktrees keep their git dir (and the shared refs) outside the work tree.
-	if (inside(paths.root, paths.commonDir) === null) add(paths.commonDir, true);
+
+	if (process.platform !== "linux") {
+		add(paths.root, true);
+		// Linked worktrees keep their git dir (and the shared refs) outside the work tree.
+		if (inside(paths.root, paths.commonDir) === null) add(paths.commonDir, true);
+		return;
+	}
+
+	const watched = new Set<string>();
+	const addLinux = (dir: string): boolean => {
+		if (watched.has(dir) || watched.size >= MAX_LINUX_WATCH_DIRS || repos.get(paths.root) !== repo) return false;
+		const watcher = add(dir, false);
+		if (!watcher) return false;
+		watched.add(dir);
+		return true;
+	};
+
+	// Always attach the repo root synchronously so non-existent fixture roots in tests retain a root watcher.
+	addLinux(paths.root);
+	maybeWatchNewLinuxSubdir = async (dir: string): Promise<void> => {
+		if (watched.has(dir) || watched.size >= MAX_LINUX_WATCH_DIRS || repos.get(paths.root) !== repo) return;
+		const info = await stat(dir).catch(() => null);
+		if (repos.get(paths.root) !== repo || !info?.isDirectory()) return;
+		const rel = inside(paths.root, dir);
+		if (!rel || rel === ".git" || rel.split("/").includes("node_modules")) return;
+		const ignored = await runGit(["--no-literal-pathspecs", "check-ignore", "--no-index", "-z", "--stdin"], {
+			cwd: paths.root,
+			input: `${rel}\0`,
+		}).catch(() => null);
+		if (repos.get(paths.root) !== repo) return;
+		if (ignored?.code === 0 && ignored.stdout.split("\0").includes(rel)) return;
+		addLinux(dir);
+	};
+
+	const refsRoot = join(paths.commonDir, "refs");
+	const logsRoot = join(paths.commonDir, "logs");
+	const metaQueue = [paths.gitDir, refsRoot, logsRoot];
+	const seenMeta = new Set<string>();
+	while (metaQueue.length > 0 && watched.size < MAX_LINUX_WATCH_DIRS) {
+		if (repos.get(paths.root) !== repo) return;
+		const metaDir = metaQueue.shift()!;
+		if (seenMeta.has(metaDir)) continue;
+		seenMeta.add(metaDir);
+		const info = await stat(metaDir).catch(() => null);
+		if (repos.get(paths.root) !== repo) return;
+		if (!info?.isDirectory()) continue;
+		addLinux(metaDir);
+		if (inside(refsRoot, metaDir) !== null || inside(logsRoot, metaDir) !== null) {
+			const entries = await readdir(metaDir, { withFileTypes: true }).catch(() => null);
+			if (repos.get(paths.root) !== repo) return;
+			for (const entry of entries ?? []) {
+				if (entry.isDirectory()) metaQueue.push(join(metaDir, entry.name));
+			}
+		}
+	}
+
+	const workQueue = [paths.root];
+	while (workQueue.length > 0 && watched.size < MAX_LINUX_WATCH_DIRS) {
+		if (repos.get(paths.root) !== repo) return;
+		const dir = workQueue.shift()!;
+		const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+		if (repos.get(paths.root) !== repo) return;
+		if (!entries) continue;
+		const candidates = entries
+			.filter(entry => entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules")
+			.map(entry => join(dir, entry.name));
+		const byRel = new Map<string, string>();
+		for (const candidate of candidates) {
+			const rel = inside(paths.root, candidate);
+			if (rel) byRel.set(rel, candidate);
+		}
+		if (byRel.size > 0) {
+			const result = await runGit(["--no-literal-pathspecs", "check-ignore", "--no-index", "-z", "--stdin"], {
+				cwd: paths.root,
+				input: `${[...byRel.keys()].join("\0")}\0`,
+			}).catch(() => null);
+			if (repos.get(paths.root) !== repo) return;
+			const ignored = new Set(result?.code === 0 ? result.stdout.split("\0") : []);
+			for (const [rel, candidate] of byRel) {
+				if (ignored.has(rel)) continue;
+				if (watched.size >= MAX_LINUX_WATCH_DIRS) break;
+				if (addLinux(candidate)) workQueue.push(candidate);
+			}
+		}
+	}
 }
 
 /**

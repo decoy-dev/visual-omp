@@ -12,7 +12,7 @@ import type {
 	McpToggleResult,
 } from "@shared/contracts/mcp";
 import { userEnv } from "../env";
-import { broadcast, handle } from "../ipc";
+import { broadcast, handle, onBroadcast } from "../ipc";
 import { runOmpJson } from "../omp/cli";
 import { NEUTRAL_CWD } from "../omp/config-file";
 import { agentDir } from "../omp/paths";
@@ -26,18 +26,44 @@ import { DEFAULT_MCP_DISCOVERY_SETTINGS, parseMcpDiscoverySettings } from "./mcp
 import { confirmServerExecution } from "./mcp/trust";
 
 const DEFAULT_TEST_TIMEOUT_MS = 20_000;
+const DISCOVERY_SETTINGS_TTL_MS = 15_000;
+
+interface DiscoverySettingsResult {
+	settings: McpDiscoverySettings;
+	warning: string | null;
+}
+
+let cachedDiscoverySettings: { cwd: string; at: number; promise: Promise<DiscoverySettingsResult> } | null = null;
+
+function clearDiscoverySettingsCache(): void {
+	cachedDiscoverySettings = null;
+}
 
 /** Background discovery reads global settings, without initializing the selected project's config. */
-async function discoverySettings(): Promise<{ settings: McpDiscoverySettings; warning: string | null }> {
-	try {
-		const settings = parseMcpDiscoverySettings(
-			await runOmpJson(["config", "list", "--json"], { cwd: NEUTRAL_CWD, timeoutMs: 20_000 }),
-		);
-		return { settings, warning: null };
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		return { settings: DEFAULT_MCP_DISCOVERY_SETTINGS, warning: `Could not read omp settings (${reason}); assuming defaults` };
+function discoverySettings(): Promise<DiscoverySettingsResult> {
+	const cwd = NEUTRAL_CWD;
+	if (cachedDiscoverySettings && cachedDiscoverySettings.cwd === cwd && Date.now() - cachedDiscoverySettings.at < DISCOVERY_SETTINGS_TTL_MS) {
+		return cachedDiscoverySettings.promise;
 	}
+	let entry: { cwd: string; at: number; promise: Promise<DiscoverySettingsResult> } | null = null;
+	const promise = (async (): Promise<DiscoverySettingsResult> => {
+		try {
+			const settings = parseMcpDiscoverySettings(
+				await runOmpJson(["config", "list", "--json"], { cwd, timeoutMs: 20_000 }),
+			);
+			return { settings, warning: null };
+		} catch (error) {
+			if (entry && cachedDiscoverySettings === entry) cachedDiscoverySettings = null;
+			const reason = error instanceof Error ? error.message : String(error);
+			return { settings: DEFAULT_MCP_DISCOVERY_SETTINGS, warning: `Could not read omp settings (${reason}); assuming defaults` };
+		}
+	})();
+	entry = { cwd, at: Date.now(), promise };
+	cachedDiscoverySettings = entry;
+	promise.catch(() => {
+		if (cachedDiscoverySettings === entry) cachedDiscoverySettings = null;
+	});
+	return promise;
 }
 
 async function paths(): Promise<{ env: NodeJS.ProcessEnv; agentDir: string; userPath: string }> {
@@ -162,4 +188,9 @@ export function register(): void {
 		if (!preset) throw new Error(`Unknown MCP preset: ${presetId}`);
 		return buildPresetConfig(preset, values);
 	});
+	if (typeof onBroadcast === "function") {
+		onBroadcast("config:changed", clearDiscoverySettingsCache);
+		onBroadcast("mcp:changed", clearDiscoverySettingsCache);
+		onBroadcast("omp:status", clearDiscoverySettingsCache);
+	}
 }

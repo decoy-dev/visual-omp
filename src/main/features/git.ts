@@ -18,9 +18,10 @@ import {
 } from "../git/repo";
 import { suspendWatchingRoot, unwatchRepo, watchRepo } from "../git/watch";
 import { pathInsideWorktreeKeys, resolveWorktreeKeys, type WorktreePathOptions } from "../git/worktree-guard";
-import { broadcast, handle } from "../ipc";
+import { broadcast, handle, handleWithEvent } from "../ipc";
 import { listHosts } from "../omp/host";
 import { activeHandoffFolders } from "../omp/session-handoff";
+import { onSenderReset, senderResetGeneration } from "../services/sender-reset";
 import { listActiveTerminalCwds } from "../terminals";
 
 export interface WorktreeIdleDeps extends WorktreePathOptions {
@@ -79,8 +80,53 @@ export function register(): void {
 	handle("git:commitCancel", cwd => cancelCommit(cwd));
 	handle("git:commit", (cwd, options) => commit(cwd, options));
 	handle("git:push", cwd => pushBranch(cwd));
-	handle("git:watch", cwd => watchRepo(cwd, (watched, root) => broadcast("git:changed", { cwd: watched, root })));
-	handle("git:unwatch", cwd => unwatchRepo(cwd));
+	const senderWatches = new Map<number, { counts: Map<string, number>; off: () => void }>();
+	const releaseSenderWatches = (senderId: number): void => {
+		const state = senderWatches.get(senderId);
+		if (!state) return;
+		senderWatches.delete(senderId);
+		state.off();
+		for (const [watchedCwd, count] of state.counts) {
+			for (let i = 0; i < count; i++) void unwatchRepo(watchedCwd).catch(() => {});
+		}
+	};
+	handleWithEvent("git:watch", async (event, cwd) => {
+		const sender = event.sender;
+		const gen = senderResetGeneration(sender);
+		let state = senderWatches.get(sender.id);
+		if (!state) {
+			const off = onSenderReset(sender, () => releaseSenderWatches(sender.id));
+			state = { counts: new Map(), off };
+			senderWatches.set(sender.id, state);
+		}
+		try {
+			await watchRepo(cwd, (watched, root) => broadcast("git:changed", { cwd: watched, root }));
+		} catch (error) {
+			if (state.counts.size === 0 && senderWatches.get(sender.id) === state) {
+				senderWatches.delete(sender.id);
+				state.off();
+			}
+			throw error;
+		}
+		if (senderResetGeneration(sender) !== gen || senderWatches.get(sender.id) !== state) {
+			await unwatchRepo(cwd).catch(() => {});
+			return;
+		}
+		state.counts.set(cwd, (state.counts.get(cwd) ?? 0) + 1);
+	});
+	handleWithEvent("git:unwatch", async (event, cwd) => {
+		const state = senderWatches.get(event.sender.id);
+		if (state) {
+			const prev = state.counts.get(cwd) ?? 0;
+			if (prev <= 1) state.counts.delete(cwd);
+			else state.counts.set(cwd, prev - 1);
+			if (state.counts.size === 0) {
+				senderWatches.delete(event.sender.id);
+				state.off();
+			}
+		}
+		await unwatchRepo(cwd);
+	});
 
 	handle("gh:auth", () => authStatus());
 	handle("gh:prCreate", (cwd, options) => createPr(cwd, options));

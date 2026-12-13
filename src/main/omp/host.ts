@@ -1656,7 +1656,10 @@ export class SessionHost {
 		}) : undefined;
 		this.#markExited();
 		try { await this.#cleanup(); }
-		finally { await released; }
+		finally {
+			await released;
+			if (hosts.get(this.id) === this) scheduleExitedHostEviction(this.id);
+		}
 	}
 
 	#finishStartup(): void {
@@ -1748,10 +1751,34 @@ function chatCompactionStore(): ChatCompactionStore {
 	return compactionStore;
 }
 
+const EXITED_HOST_EVICT_MS = 60_000;
 const hosts = new Map<string, SessionHost>();
+const exitedHostTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const hostStateListeners = new Set<(state: HostState) => void>();
 const resyncListeners = new Set<(hostId: string) => void>();
 let hostsVisible = true;
+
+function evictHost(hostId: string): void {
+	const timer = exitedHostTimers.get(hostId);
+	if (timer) {
+		clearTimeout(timer);
+		exitedHostTimers.delete(hostId);
+	}
+	hosts.delete(hostId);
+}
+
+function scheduleExitedHostEviction(hostId: string): void {
+	const existing = exitedHostTimers.get(hostId);
+	if (existing) clearTimeout(existing);
+	const timer = setTimeout(() => {
+		exitedHostTimers.delete(hostId);
+		if (hosts.get(hostId)?.state.phase === "exited") {
+			hosts.delete(hostId);
+		}
+	}, EXITED_HOST_EVICT_MS);
+	timer.unref?.();
+	exitedHostTimers.set(hostId, timer);
+}
 
 /** Adjust focus polling across all running hosts when the app window hides or becomes visible. */
 export function setHostsVisible(visible: boolean): void {
@@ -1796,9 +1823,24 @@ export async function startHost(options: HostStartOptions): Promise<HostState> {
 		const cwdKeys = await resolveWorktreeKeys(options.cwd);
 		assertWorktreeNotRemoving(cwdKeys);
 	}
+	if (options.resumeFile) {
+		for (const [id, existing] of hosts) {
+			if (existing.state.phase === "exited" && existing.state.sessionFile === options.resumeFile) {
+				evictHost(id);
+			}
+		}
+	}
 	const host = new SessionHost(options);
 	hosts.set(host.id, host);
-	await host.start();
+	try {
+		await host.start();
+	} catch (error) {
+		evictHost(host.id);
+		throw error;
+	}
+	if (host.state.phase === "exited") {
+		evictHost(host.id);
+	}
 	return host.state;
 }
 
@@ -1813,10 +1855,15 @@ export function listHosts(): HostState[] {
 }
 
 export async function stopHost(hostId: string, mode?: HostStopMode): Promise<void> {
+	const timer = exitedHostTimers.get(hostId);
+	if (timer) {
+		clearTimeout(timer);
+		exitedHostTimers.delete(hostId);
+	}
 	const host = hosts.get(hostId);
 	if (!host) return;
 	await host.stop(mode);
-	hosts.delete(hostId);
+	evictHost(hostId);
 }
 
 export async function stopAllHosts(): Promise<void> {

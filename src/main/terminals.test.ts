@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -63,7 +64,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	killAllTerminals();
+	await killAllTerminals();
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	await rm(root, { recursive: true, force: true });
@@ -180,5 +181,27 @@ describe("terminals confirmed shutdown and worktree reservation", () => {
 		expect(termId).toBeTruthy();
 		expect(fake.ptySpawn).toHaveBeenCalledOnce();
 		expect(listActiveTerminalCwds()).toEqual([sub]);
+		pty.emitExit(0);
+	});
+
+	it("kills only terminals owned by a resetting sender on cross-document navigation (A-28)", async () => {
+		const ptyA = makeFakePty();
+		const ptyB = makeFakePty();
+		ptyA.kill.mockImplementation(() => ptyA.emitExit(15));
+		ptyB.kill.mockImplementation(() => ptyB.emitExit(15));
+		fake.ptySpawn.mockReturnValueOnce(ptyA).mockReturnValueOnce(ptyB);
+
+		const senderA = Object.assign(new EventEmitter(), { id: 101 });
+		const senderB = Object.assign(new EventEmitter(), { id: 102 });
+		const termA = await startTerminal({ cwd: project }, senderA);
+		const termB = await startTerminal({ cwd: project }, senderB);
+
+		senderA.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "http://127.0.0.1/" });
+		await vi.waitFor(() => expect(ptyA.kill).toHaveBeenCalledOnce());
+		expect(ptyB.kill).not.toHaveBeenCalled();
+		expect(fake.broadcast).toHaveBeenCalledWith("term:exit", { termId: termA, code: 15 });
+		expect(fake.broadcast).not.toHaveBeenCalledWith("term:exit", { termId: termB, code: 15 });
+
+		ptyB.emitExit(0);
 	});
 });

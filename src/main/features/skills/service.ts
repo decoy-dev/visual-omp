@@ -80,15 +80,22 @@ async function isDirectory(path: string): Promise<boolean> {
 	}
 }
 
+const SKILLS_LIST_TTL_MS = 15_000;
+
 export class SkillService {
 	readonly #omp: OmpRunner;
 	readonly #progress: SkillProgressSink;
 	readonly #editGlobalConfig: GlobalConfigEditor;
+	readonly #listCache = new Map<string, { at: number; listing: Promise<SkillsListing> }>();
 
 	constructor(omp: OmpRunner, progress: SkillProgressSink, editGlobalConfig: GlobalConfigEditor) {
 		this.#omp = omp;
 		this.#progress = progress;
 		this.#editGlobalConfig = editGlobalConfig;
+	}
+
+	clearCache(): void {
+		this.#listCache.clear();
 	}
 
 	async #query(argv: string[], cwd?: string, env?: Record<string, string>): Promise<string> {
@@ -121,7 +128,20 @@ export class SkillService {
 		}
 	}
 
-	async list(cwd: string): Promise<SkillsListing> {
+	list(cwd: string): Promise<SkillsListing> {
+		const key = cwd ?? "";
+		const cached = this.#listCache.get(key);
+		if (cached && Date.now() - cached.at < SKILLS_LIST_TTL_MS) return cached.listing;
+		const listing = this.#loadList(cwd);
+		const entry = { at: Date.now(), listing };
+		this.#listCache.set(key, entry);
+		listing.catch(() => {
+			if (this.#listCache.get(key) === entry) this.#listCache.delete(key);
+		});
+		return listing;
+	}
+
+	async #loadList(cwd: string): Promise<SkillsListing> {
 		const config = await this.#config(cwd);
 		const { effective, all, env } = await this.#listings(cwd, config);
 		const home = env.HOME || homedir();
@@ -263,6 +283,7 @@ export class SkillService {
 	/** Toggle `skill:<name>` in the global config's `disabledExtensions` (read-modify-write inside one locked edit). */
 	async setEnabled(name: string, enabled: boolean): Promise<SkillsSettings> {
 		await this.#editGlobalConfig(doc => setSkillEnabledInDocument(doc, name, enabled));
+		this.clearCache();
 		return this.settings();
 	}
 
@@ -271,6 +292,7 @@ export class SkillService {
 		const parsed = SkillsSettingsPatchSchema.safeParse(patch);
 		if (!parsed.success) throw new Error(`Invalid skills settings: ${z.prettifyError(parsed.error)}`);
 		await this.#editGlobalConfig(doc => applySkillSettingsToDocument(doc, parsed.data));
+		this.clearCache();
 		return this.settings();
 	}
 
@@ -365,19 +387,31 @@ export class SkillService {
 		const argv = ["skill", "install", ...request.specs];
 		if (request.global) argv.push("-g");
 		if (request.yes) argv.push("-y");
-		return this.#registryOperation(argv, request.cwd, request.opId);
+		try {
+			return await this.#registryOperation(argv, request.cwd, request.opId);
+		} finally {
+			this.clearCache();
+		}
 	}
 
-	update(request: SkillUpdateRequest): Promise<SkillRegistryResult> {
+	async update(request: SkillUpdateRequest): Promise<SkillRegistryResult> {
 		const argv = ["skill", "update", ...request.names];
 		if (request.global) argv.push("-g");
 		if (request.yes) argv.push("-y");
-		return this.#registryOperation(argv, request.cwd, request.opId);
+		try {
+			return await this.#registryOperation(argv, request.cwd, request.opId);
+		} finally {
+			this.clearCache();
+		}
 	}
 
-	uninstall(request: SkillUninstallRequest): Promise<SkillRegistryResult> {
+	async uninstall(request: SkillUninstallRequest): Promise<SkillRegistryResult> {
 		const argv = ["skill", "uninstall", ...request.names];
 		if (request.global) argv.push("-g");
-		return this.#registryOperation(argv, request.cwd, request.opId);
+		try {
+			return await this.#registryOperation(argv, request.cwd, request.opId);
+		} finally {
+			this.clearCache();
+		}
 	}
 }

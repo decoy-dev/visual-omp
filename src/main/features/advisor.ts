@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { isCollection, parseDocument, visit } from "yaml";
 import { AdvisorDocSchema, AdvisorScopeSchema, type AdvisorDoc, type AdvisorFile, type AdvisorScope } from "@shared/contracts/advisor";
-import { handle } from "../ipc";
+import { handle, handleWithEvent } from "../ipc";
 import { pathExists, writeText } from "../files";
 import { runGit } from "../git/run";
 import { ompAgentDir } from "../omp/config-file";
+import { onSenderReset, senderResetGeneration } from "../services/sender-reset";
 
 /** Mirrors omp's configure editor: repo root for project scope, active agent dir for user scope. */
 async function advisorPath(cwd: string, scope: AdvisorScope): Promise<string> {
@@ -89,6 +90,37 @@ export async function beginAdvisorApply(file: string): Promise<string> {
 	} catch (error) { applyingTargets.delete(target); throw error; }
 }
 
+const txSender = new Map<string, number>();
+const senderApplies = new Map<number, { tokens: Set<string>; off: () => void }>();
+
+function detachSenderApply(token: string): void {
+	const senderId = txSender.get(token);
+	if (senderId === undefined) return;
+	txSender.delete(token);
+	const state = senderApplies.get(senderId);
+	if (!state) return;
+	state.tokens.delete(token);
+	if (state.tokens.size === 0) {
+		senderApplies.delete(senderId);
+		state.off();
+	}
+}
+
+function releaseAdvisorAppliesForSender(senderId: number): void {
+	const state = senderApplies.get(senderId);
+	if (!state) return;
+	senderApplies.delete(senderId);
+	state.off();
+	for (const token of state.tokens) {
+		txSender.delete(token);
+		const tx = applications.get(token);
+		if (tx) {
+			applications.delete(token);
+			applyingTargets.delete(tx.target);
+		}
+	}
+}
+
 /** Restore preserved bytes only when omp's known serialization explains the complete intervening document. */
 export async function finishAdvisorApply(token: string): Promise<AdvisorFile> {
 	const transaction = applications.get(token);
@@ -110,7 +142,11 @@ export async function finishAdvisorApply(token: string): Promise<AdvisorFile> {
 			else await rm(transaction.target, { force: true });
 		}
 		return readAdvisorFile(transaction.file.file);
-	} finally { applications.delete(token); applyingTargets.delete(transaction.target); }
+	} finally {
+		applications.delete(token);
+		applyingTargets.delete(transaction.target);
+		detachSenderApply(token);
+	}
 }
 const edits = new Map<string, Promise<unknown>>();
 export async function saveAdvisorFile(file: string, original: string, input: AdvisorDoc): Promise<AdvisorFile> {
@@ -154,6 +190,36 @@ export async function saveAdvisorFile(file: string, original: string, input: Adv
 export function register(): void {
 	handle("advisor:read", async (cwd, scope) => readAdvisorFile(await advisorPath(cwd, scope)));
 	handle("advisor:save", async (cwd, scope, original, doc) => saveAdvisorFile(await advisorPath(cwd, scope), original, doc));
-	handle("advisor:beginApply", async (cwd, scope) => beginAdvisorApply(await advisorPath(cwd, scope)));
+	handleWithEvent("advisor:beginApply", async (event, cwd, scope) => {
+		const sender = event.sender;
+		const gen = senderResetGeneration(sender);
+		let state = senderApplies.get(sender.id);
+		if (!state) {
+			const off = onSenderReset(sender, () => releaseAdvisorAppliesForSender(sender.id));
+			state = { tokens: new Set(), off };
+			senderApplies.set(sender.id, state);
+		}
+		let token: string;
+		try {
+			token = await beginAdvisorApply(await advisorPath(cwd, scope));
+		} catch (error) {
+			if (state.tokens.size === 0 && senderApplies.get(sender.id) === state) {
+				senderApplies.delete(sender.id);
+				state.off();
+			}
+			throw error;
+		}
+		if (senderResetGeneration(sender) !== gen || senderApplies.get(sender.id) !== state) {
+			const tx = applications.get(token);
+			if (tx) {
+				applications.delete(token);
+				applyingTargets.delete(tx.target);
+			}
+			throw new Error("Window reloaded while preparing advisor configuration.");
+		}
+		state.tokens.add(token);
+		txSender.set(token, sender.id);
+		return token;
+	});
 	handle("advisor:finishApply", finishAdvisorApply);
 }

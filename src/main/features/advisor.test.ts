@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseAdvisorDocument, readAdvisorFile, saveAdvisorFile } from "./advisor";
-vi.mock("../ipc", () => ({ handle: vi.fn() }));
+vi.mock("../ipc", () => ({ handle: vi.fn(), handleWithEvent: vi.fn() }));
 
 vi.mock("../omp/config-file", () => ({ ompAgentDir: vi.fn() }));
 describe("advisor configuration storage", () => {

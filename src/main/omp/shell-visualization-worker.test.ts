@@ -604,4 +604,18 @@ describe("Windows native-tree and fixed-monitor watchdogs", () => {
 		expect(SHELL_WORKER_LIMITS.rssBytes).toBe(1024 * 1024 ** 2);
 		expect(SHELL_WORKER_LIMITS.monitorRssBytes).toBe(160 * 1024 ** 2);
 	});
+
+	it("backs off sampling cadence to idleSampleMs after ready and resumes sampleMs on active requests (A-27)", async () => {
+		const intervals = vi.spyOn(globalThis, "setInterval");
+		const worker = await start(vi.fn());
+		const startMs = intervals.mock.calls.map(([, ms]) => ms);
+		expect(startMs).toContain(SHELL_WORKER_LIMITS.sampleMs);
+		expect(startMs.at(-1)).toBe(SHELL_WORKER_LIMITS.idleSampleMs);
+		intervals.mockClear();
+
+		await worker.request({ op: "release", handle: "cadence-check" });
+		const requestMs = intervals.mock.calls.map(([, ms]) => ms);
+		expect(requestMs).toEqual([SHELL_WORKER_LIMITS.sampleMs, SHELL_WORKER_LIMITS.idleSampleMs]);
+		await worker.close();
+	});
 });

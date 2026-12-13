@@ -6,7 +6,7 @@ import type { AnonymizedCopyResult, ImportSource, ShareFileResult, ShareLinkOpti
 import { userEnv } from "../env";
 import { handle } from "../ipc";
 import { runOmp } from "../omp/cli";
-import { allSessions, resolveSessionFile } from "../omp/sessions";
+import { readSessionSummary, resolveSessionFile } from "../omp/sessions";
 import { defaultExportPlan, exportFileName, parseAnonymizeOutput, parseExportOutput, parseShareOutput, parseTransferOutput } from "../services/share";
 
 const SHARE_TIMEOUT_MS = 180_000;
@@ -26,7 +26,7 @@ async function shareLink(sessionFile: string, options: ShareLinkOptions = {}): P
 }
 
 async function askExportPath(sessionFile: string): Promise<string | null> {
-	const session = (await allSessions()).find(summary => summary.file === sessionFile);
+	const session = await readSessionSummary(sessionFile);
 	const defaultPath = join(
 		app.getPath("downloads"),
 		exportFileName(session?.title ?? session?.preview ?? null, session?.id ?? basename(sessionFile, ".jsonl")),

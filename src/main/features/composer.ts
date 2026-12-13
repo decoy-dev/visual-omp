@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, nativeImage } from "electron";
 import { z } from "zod";
-import { broadcast, handle, onBroadcast } from "../ipc";
+import { broadcast, handle, handleWithEvent, onBroadcast } from "../ipc";
 import type { SlashCommandInfo, SlashCommandListing } from "@shared/contracts/composer";
 import { ompAgentDir } from "../omp/config-file";
 import { getHost } from "../omp/host";
@@ -18,6 +18,7 @@ import { agentDataDir } from "../omp/paths";
 import { closePredictions, predictFeedback, predictWord, releasePredictionFolder, retainPredictionFolder } from "../omp/predict";
 import { closeDictation, startDictation, stopDictation } from "../omp/dictation";
 import { nativeBridge } from "../omp/native-bridge";
+import { onSenderReset } from "../services/sender-reset";
 import { PredictionTransfers } from "../omp/tsp/prediction-transfer";
 
 const THUMB_EDGE = 96;
@@ -132,7 +133,29 @@ async function thumbnail(path: string): Promise<string | null> {
 
 
 
+const PASTED_IMAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+async function pruneStalePastedImages(now = Date.now()): Promise<void> {
+	const dir = join(tmpdir(), "visual-omp", "pasted");
+	let names: string[];
+	try {
+		names = await readdir(dir);
+	} catch {
+		return;
+	}
+	await Promise.allSettled(
+		names.map(async name => {
+			const file = join(dir, name);
+			const info = await stat(file).catch(() => null);
+			if (info?.isFile() && now - info.mtimeMs > PASTED_IMAGE_MAX_AGE_MS) {
+				await rm(file, { force: true });
+			}
+		}),
+	);
+}
+
 export function register(): void {
+	void pruneStalePastedImages().catch(() => {});
 	handle("sessions:promptHistory", async sessionId => readPromptHistory(join(agentDataDir(await userEnv()), "history.db"), sessionId));
 	handle("composer:assist", (hostId, generation, request) => nativeBridge(hostId).composerAssist(generation, request));
 	handle("composer:cancelAssist", (hostId, generation, id) => nativeBridge(hostId).cancelComposerAssist(generation, id));
@@ -142,8 +165,41 @@ export function register(): void {
 	handle("composer:commands", async cwd => discoverCommands(cwd, await ompAgentDir()));
 	handle("composer:voiceStart", (cwd, id) => startDictation(cwd, id, update => broadcast("composer:dictation", update)));
 	handle("composer:voiceStop", id => stopDictation(id));
-	handle("composer:retainPredictions", (cwd, owner) => retainPredictionFolder(cwd, owner));
-	handle("composer:releasePredictions", (cwd, owner) => releasePredictionFolder(cwd, owner));
+	const senderPredictions = new Map<number, { entries: Map<string, { cwd: string; owner: string }>; off: () => void }>();
+	const releaseSenderPredictions = (senderId: number): void => {
+		const state = senderPredictions.get(senderId);
+		if (!state) return;
+		senderPredictions.delete(senderId);
+		state.off();
+		for (const { cwd, owner } of state.entries.values()) {
+			releasePredictionFolder(cwd, owner);
+		}
+	};
+	handleWithEvent("composer:retainPredictions", (event, cwd, owner) => {
+		const effectiveOwner = owner && owner.length > 0 ? owner : `sender:${event.sender.id}`;
+		const key = `${cwd}\0${effectiveOwner}`;
+		let state = senderPredictions.get(event.sender.id);
+		if (!state) {
+			const off = onSenderReset(event.sender, () => releaseSenderPredictions(event.sender.id));
+			state = { entries: new Map(), off };
+			senderPredictions.set(event.sender.id, state);
+		}
+		state.entries.set(key, { cwd, owner: effectiveOwner });
+		retainPredictionFolder(cwd, effectiveOwner);
+	});
+	handleWithEvent("composer:releasePredictions", (event, cwd, owner) => {
+		const effectiveOwner = owner && owner.length > 0 ? owner : `sender:${event.sender.id}`;
+		const key = `${cwd}\0${effectiveOwner}`;
+		const state = senderPredictions.get(event.sender.id);
+		if (state) {
+			state.entries.delete(key);
+			if (state.entries.size === 0) {
+				senderPredictions.delete(event.sender.id);
+				state.off();
+			}
+		}
+		releasePredictionFolder(cwd, effectiveOwner);
+	});
 	handle("composer:predictWord", (cwd, text, cursor) => predictWord(cwd, text, cursor));
 	handle("composer:predictFeedback", (cwd, text, cursor, suggestion, accepted) => predictFeedback(cwd, text, cursor, suggestion, accepted));
 	handle("composer:takePrediction", request => predictionTransfers.take(request));

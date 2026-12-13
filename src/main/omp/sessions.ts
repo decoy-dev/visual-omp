@@ -829,9 +829,29 @@ export async function allSessions(): Promise<SessionSummary[]> {
 	return current.promise;
 }
 
+/** Read or refresh metadata for a single session file without scanning other project buckets. */
+export async function readSessionSummary(file: string): Promise<SessionSummary | null> {
+	await refreshCachedFile(file);
+	return cache.get(file)?.summary ?? null;
+}
+
 /** Resolve an old saved copy before history, navigation or export reads it. */
 export async function resolveSessionFile(file: string): Promise<string> {
-	const sessions = await physicalSessions();
+	const dir = dirname(file);
+	let names: string[];
+	try {
+		names = await readdir(dir);
+	} catch {
+		return file;
+	}
+	const files = names.filter(name => name.endsWith(".jsonl")).map(name => join(dir, name));
+	if (!files.includes(file)) files.push(file);
+	await mapLimit(files, FS_CONCURRENCY, refreshCachedFile);
+	const sessions: SessionSummary[] = [];
+	for (const candidate of files) {
+		const summary = cache.get(candidate)?.summary;
+		if (summary) sessions.push(summary);
+	}
 	return (await continuationTargets(sessions)).get(file)?.file ?? file;
 }
 
