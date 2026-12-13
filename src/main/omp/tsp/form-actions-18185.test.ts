@@ -15,8 +15,8 @@ async function replay(version: string, name: string, stageName: string) {
 	const decoder = new TspStream({ onData: () => {}, onMessage: message => {
 		if (message.verb !== "e") return;
 		const event = JSON.parse(message.body);
-		// Cumulative acknowledgments are protocol housekeeping, not user input.
-		if (event.ev !== "ack") events.push(event);
+		// Cumulative acknowledgments and checkout hints are protocol housekeeping, not user input.
+		if (event.ev !== "ack" && event.ev !== "checkout") events.push(event);
 	} });
 	const session = new TspSession({ cols: 110, dark: false, reduceMotion: true, write: data => decoder.push(Buffer.from(data)) });
 	const messages = readFileSync(new URL(`${name}.messages.jsonl`, directory), "utf8").trim().split("\n").map(line => JSON.parse(line));

@@ -9,7 +9,7 @@ import { TspStream } from "./stream";
 
 function harness() {
 	const events: object[] = []; const writes: string[] = [];
-	const stream = new TspStream({ onData: () => {}, onMessage: message => { const event = JSON.parse(message.body); if (message.verb === "e" && event.ev !== "ack") events.push(event); } });
+	const stream = new TspStream({ onData: () => {}, onMessage: message => { const event = JSON.parse(message.body); if (message.verb === "e" && event.ev !== "ack" && event.ev !== "checkout") events.push(event); } });
 	const session = new TspSession({ cols: 110, dark: false, reduceMotion: true, write: data => { writes.push(data); stream.push(Buffer.from(data)); } });
 	const receive = (verb: string, body: unknown) => session.receive({ verb, body: JSON.stringify(body), params: {} });
 	return { session, receive, events, writes };

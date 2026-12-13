@@ -118,7 +118,7 @@ async function replay(name: string, version = "18.15.0") {
 	};
 	const output = new TspStream({ onData: () => {}, onMessage: message => {
 		const body = JSON.parse(message.body);
-		if (message.verb === "e" && body.ev !== "ack") consumed({ body });
+		if (message.verb === "e" && body.ev !== "ack" && body.ev !== "checkout") consumed({ body });
 	} });
 	const session = new TspSession({ cols: 110, dark: false, reduceMotion: true, write: data => { output.push(Buffer.from(data)); },
 		onUpdate: () => history.update(snapshot(), sessionFile, 0), onError: error => errors.push(error) });

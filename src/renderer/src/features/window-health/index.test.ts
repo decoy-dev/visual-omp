@@ -1,5 +1,5 @@
 import type { WindowHealthIncident } from "@shared/contracts/window-health";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => {
 	const listeners = new Map<string, (payload: unknown) => void>();
@@ -28,6 +28,10 @@ import "./index";
 
 const incident = (patch: Partial<WindowHealthIncident>): WindowHealthIncident => ({ id: 1, slow: false, delayed: [], resyncing: [], ...patch });
 const health = (value: WindowHealthIncident | null) => env.listeners.get("window:health")!(value);
+
+beforeAll(async () => {
+	await vi.waitFor(() => expect(env.invoked).toContainEqual(["window:ready"]));
+});
 
 beforeEach(() => {
 	env.toasts.length = 0;

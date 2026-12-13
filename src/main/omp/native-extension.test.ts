@@ -625,6 +625,7 @@ describe("exact native prompt observation", () => {
 			getPendingPlanReview,
 		};
 		await handlers.get("session_start")!({}, ctx);
+		for (let i = 0; i < 8; i++) await Promise.resolve();
 
 		const bySuffix = (suffix: string) => sent.find(item => item.url.endsWith(suffix))?.body;
 		expect(bySuffix("/snapshot")).toMatchObject({ pid: 7777, pendingPlanReviewId: "live-review-uuid" });
@@ -646,5 +647,228 @@ describe("exact native prompt observation", () => {
 		expect(bySuffix("/control/c-breakdown")).toEqual({ ok: true, breakdown: { system: 6000, total: 24000 } });
 		expect(resolvePlanReview).toHaveBeenCalledExactlyOnceWith("live-review-uuid", "execute");
 		expect(bySuffix("/control/c-plan")).toEqual({ ok: true });
+	});
+
+	it("does not fall back across providers when resolving models in setModel", async () => {
+		const sent: Array<{ url: string; body: unknown }> = [];
+		const setModel = vi.fn(async () => true);
+		const models = [{ provider: "openrouter", id: "shared-id", contextWindow: 128_000 }];
+		let queued: unknown[] = [{ id: "c-wrong-provider", kind: "setModel", model: { provider: "anthropic", id: "shared-id" } }];
+		const fetch = vi.fn(async (url: string, request?: { body?: string }) => {
+			if (request?.body) sent.push({ url, body: JSON.parse(request.body) });
+			if (new URL(url).pathname.endsWith("/requests")) {
+				const out = queued;
+				queued = [];
+				return { ok: true, headers: { get: () => "epoch-1" }, json: async () => out };
+			}
+			return { ok: true, headers: { get: () => "epoch-1" }, json: async () => [] };
+		});
+		const handlers = new Map<string, (event: unknown, ctx?: unknown) => Promise<void>>();
+		const body = NATIVE_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+		const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+			{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "darwin", pid: 7777 },
+			fetch, () => 1, () => {},
+			async () => ({}), { resolveVarRefs: (v: unknown) => v, ansi256ToHex: () => "#ffffff" },
+			() => false, () => "/home", posix.join, async () => [],
+			{ VERSION: "19.4.11" },
+		);
+		factory({
+			pi: { getAgentDir: () => "/agent" },
+			on: (name: string, fn: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, fn),
+			getCommands: () => [],
+			setModel,
+		});
+		const theme = { getAllThemeColorHexes: () => ["#ffffff"], getBgHex: () => "#000000", getColorHex: () => "#ffffff" };
+		await handlers.get("session_start")!({}, {
+			agent: { kind: "main" },
+			modelRegistry: { find: () => null, getAll: () => models, getAvailable: () => models },
+			ui: { theme, getTheme: async () => theme },
+			sessionModes: { getState: () => ({ plan: { status: "inactive" }, vibe: { status: "inactive" }, goal: { status: "inactive" }, loop: { status: "inactive" } }) },
+			sessionManager: { getCwd: () => "/project", getSessionFile: () => "/session.jsonl", getSessionId: () => "sess" },
+			getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+			isIdle: () => true,
+			hasPendingMessages: () => false,
+		});
+		expect(setModel).not.toHaveBeenCalled();
+		expect(sent.find(item => item.url.endsWith("/control/c-wrong-provider"))?.body).toMatchObject({ ok: false, reason: "not_found" });
+	});
+
+	it("keeps polling and answering concurrent requests while compact is pending", async () => {
+		const sent: Array<{ url: string; body: unknown }> = [];
+		const compactDeferred = Promise.withResolvers<void>();
+		const reloadFromDisk = vi.fn(async () => {});
+		const setModel = vi.fn(async () => true);
+		const model = { provider: "openai", id: "gpt-5.4", contextWindow: 128_000 };
+		let initialDelivered = false;
+		let parkedResolve: ((res: { ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }) => void) | null = null;
+		const makeHeaderGetter = (epoch: string, seq: string) => ({
+			get: (name: string) => name.toLowerCase() === "x-vomp-jobs-epoch" ? epoch : name.toLowerCase() === "x-vomp-jobs-epoch-seq" ? seq : null,
+		});
+		const fetch = vi.fn(async (url: string, request?: { body?: string; signal?: AbortSignal }) => {
+			if (request?.body) sent.push({ url, body: JSON.parse(request.body) });
+			const parsed = new URL(url);
+			if (parsed.pathname.endsWith("/requests")) {
+				if (!initialDelivered) {
+					initialDelivered = true;
+					return { ok: true, headers: makeHeaderGetter("epoch-1", "seq:1"), json: async () => [{ id: "c-compact", kind: "compact", options: {} }] };
+				}
+				return new Promise<{ ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }>((resolve, reject) => {
+					const onAbort = () => reject(new Error("aborted"));
+					if (request?.signal?.aborted) { onAbort(); return; }
+					request?.signal?.addEventListener("abort", onAbort, { once: true });
+					parkedResolve = res => {
+						request?.signal?.removeEventListener("abort", onAbort);
+						resolve(res);
+					};
+				});
+			}
+			return { ok: true, headers: makeHeaderGetter("epoch-1", "seq:1"), json: async () => [] };
+		});
+		const handlers = new Map<string, (event: unknown, ctx?: unknown) => Promise<void>>();
+		const body = NATIVE_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+		const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+			{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "darwin", pid: 7777 },
+			fetch, () => 1, () => {},
+			async () => ({}), { resolveVarRefs: (v: unknown) => v, ansi256ToHex: () => "#ffffff" },
+			() => false, () => "/home", posix.join, async () => [],
+			{ VERSION: "19.4.11", settings: { reloadFromDisk } },
+		);
+		factory({
+			pi: { getAgentDir: () => "/agent" },
+			on: (name: string, fn: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, fn),
+			getCommands: () => [],
+			setModel,
+		});
+		const theme = { getAllThemeColorHexes: () => ["#ffffff"], getBgHex: () => "#000000", getColorHex: () => "#ffffff" };
+		const ctx = {
+			agent: { kind: "main" },
+			model,
+			modelRegistry: { find: () => model, getAll: () => [model], getAvailable: () => [model] },
+			ui: { theme, getTheme: async () => theme },
+			sessionModes: { getState: () => ({ plan: { status: "inactive" }, vibe: { status: "inactive" }, goal: { status: "inactive" }, loop: { status: "inactive" } }) },
+			sessionManager: { getCwd: () => "/project", getSessionFile: () => "/session.jsonl", getSessionId: () => "sess" },
+			getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+			isIdle: () => true,
+			hasPendingMessages: () => false,
+			compact: vi.fn(() => compactDeferred.promise),
+		};
+
+		await handlers.get("session_start")!({}, ctx);
+		for (let i = 0; i < 8; i++) await Promise.resolve();
+		expect(parkedResolve).not.toBeNull();
+		expect(sent.some(item => item.url.endsWith("/control/c-compact"))).toBe(false);
+
+		parkedResolve!({
+			ok: true,
+			headers: makeHeaderGetter("epoch-1", "seq:1"),
+			json: async () => [
+				{ id: "r-concurrent", kind: "reloadSettings" },
+				{ id: "w-concurrent", kind: "watchPrompt", epoch: "epoch-1", prompt: { id: "w-concurrent", sessionId: "sess", text: "still fast" } },
+				{ id: "m-concurrent", kind: "setModel", model: { provider: "openai", id: "gpt-5.4" } },
+			],
+		});
+		await vi.waitFor(() => {
+			expect(sent.find(item => item.url.endsWith("/reload-settings/r-concurrent"))?.body).toEqual({ ok: true });
+			expect(sent.find(item => item.url.endsWith("/prompt/w-concurrent"))?.body).toMatchObject({ state: "armed", epoch: "epoch-1" });
+			expect(sent.find(item => item.url.endsWith("/control/m-concurrent"))?.body).toEqual({ ok: true });
+		});
+		expect(sent.some(item => item.url.endsWith("/control/c-compact"))).toBe(false);
+
+		compactDeferred.resolve();
+		await vi.waitFor(() => {
+			expect(sent.find(item => item.url.endsWith("/control/c-compact"))?.body).toEqual({ ok: true });
+		});
+		await handlers.get("session_shutdown")!({}, ctx);
+	});
+
+	it("ignores out-of-order snapshot responses carrying an older epoch sequence without clearing current watches", async () => {
+		const sent: Array<{ url: string; body: unknown }> = [];
+		const delayedSnapStarted = Promise.withResolvers<void>();
+		const delayedSnap = Promise.withResolvers<{ ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }>();
+		let snapshotCall = 0;
+		let reqCall = 0;
+		let modeState = "inactive";
+		const makeHeaderGetter = (epoch: string, seq: string) => ({
+			get: (name: string) => name.toLowerCase() === "x-vomp-jobs-epoch" ? epoch : name.toLowerCase() === "x-vomp-jobs-epoch-seq" ? seq : null,
+		});
+		let parkedResolve: ((res: { ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }) => void) | null = null;
+		const fetch = vi.fn(async (url: string, request?: { body?: string; signal?: AbortSignal }) => {
+			if (request?.body) sent.push({ url, body: JSON.parse(request.body) });
+			const parsed = new URL(url);
+			if (parsed.pathname.endsWith("/snapshot")) {
+				snapshotCall++;
+				if (snapshotCall <= 2) return { ok: true, headers: makeHeaderGetter("epoch-1", "seq:1"), json: async () => [] };
+				if (snapshotCall === 3) {
+					delayedSnapStarted.resolve();
+					return delayedSnap.promise;
+				}
+				return { ok: true, headers: makeHeaderGetter("epoch-2", "seq:2"), json: async () => [] };
+			}
+			if (parsed.pathname.endsWith("/requests")) {
+				reqCall++;
+				if (reqCall === 1) return { ok: true, headers: makeHeaderGetter("epoch-1", "seq:1"), json: async () => [] };
+				return new Promise<{ ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }>((resolve, reject) => {
+					const onAbort = () => reject(new Error("aborted"));
+					if (request?.signal?.aborted) { onAbort(); return; }
+					request?.signal?.addEventListener("abort", onAbort, { once: true });
+					parkedResolve = res => {
+						request?.signal?.removeEventListener("abort", onAbort);
+						resolve(res);
+					};
+				});
+			}
+			return { ok: true, headers: makeHeaderGetter("epoch-2", "seq:2"), json: async () => [] };
+		});
+		const handlers = new Map<string, (event: unknown, ctx?: unknown) => Promise<void>>();
+		const body = NATIVE_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+		const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+			{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "darwin", pid: 7777 },
+			fetch, () => 1, () => {},
+			async () => ({}), { resolveVarRefs: (v: unknown) => v, ansi256ToHex: () => "#ffffff" },
+			() => false, () => "/home", posix.join, async () => [],
+			{ VERSION: "19.4.11" },
+		);
+		factory({
+			pi: { getAgentDir: () => "/agent" },
+			on: (name: string, fn: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, fn),
+			getCommands: () => [],
+		});
+		const theme = { getAllThemeColorHexes: () => ["#ffffff"], getBgHex: () => "#000000", getColorHex: () => "#ffffff" };
+		const ctx = {
+			agent: { kind: "main" },
+			ui: { theme, getTheme: async () => theme },
+			sessionModes: { getState: () => ({ plan: { status: modeState }, vibe: { status: "inactive" }, goal: { status: "inactive" }, loop: { status: "inactive" } }) },
+			sessionManager: { getCwd: () => "/project", getSessionFile: () => "/session.jsonl", getSessionId: () => "sess" },
+			getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+			isIdle: () => true,
+			hasPendingMessages: () => false,
+		};
+
+		await handlers.get("session_start")!({}, ctx);
+		await vi.waitFor(() => expect(parkedResolve).not.toBeNull());
+
+		modeState = "active";
+		const pendingPublish = handlers.get("mode_changed")!({}, ctx);
+		await delayedSnapStarted.promise;
+
+		const pollWaiter = parkedResolve!;
+		parkedResolve = null;
+		pollWaiter({
+			ok: true,
+			headers: makeHeaderGetter("epoch-2", "seq:2"),
+			json: async () => [{ id: "w-new", kind: "watchPrompt", epoch: "epoch-2", prompt: { id: "w-new", sessionId: "sess", text: "watch on epoch 2" } }],
+		});
+		await vi.waitFor(() => {
+			expect(sent.some(item => item.url.endsWith("/prompt/w-new") && (item.body as { state?: string }).state === "armed")).toBe(true);
+		});
+
+		// Resolve the older epoch-1 snapshot POST out of order AFTER pollOnce already moved to epoch-2.
+		delayedSnap.resolve({ ok: true, headers: makeHeaderGetter("epoch-1", "seq:1"), json: async () => [] });
+		await pendingPublish;
+
+		handlers.get("input")!({ source: "interactive", text: "watch on epoch 2" }, ctx);
+		expect(sent.find(item => item.url.endsWith("/prompt/w-new") && (item.body as { state?: string }).state === "input")).toBeTruthy();
+		if (parkedResolve) (parkedResolve as (res: { ok: boolean; headers: { get(name: string): string | null }; json(): Promise<unknown[]> }) => void)({ ok: true, headers: makeHeaderGetter("epoch-2", "seq:2"), json: async () => [] });
+		await handlers.get("session_shutdown")!({}, ctx);
 	});
 });

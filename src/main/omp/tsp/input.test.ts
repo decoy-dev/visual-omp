@@ -50,7 +50,7 @@ function replay(name: string, version = "18.15.0") {
 	};
 	const output = new TspStream({ onData: bytes => consumed({ keys: bytes.toString() }), onMessage: message => {
 		const body = JSON.parse(message.body);
-		if (message.verb === "e" && body.ev !== "ack") consumed({ body });
+		if (message.verb === "e" && body.ev !== "ack" && body.ev !== "checkout") consumed({ body });
 	} });
 	const session = new TspSession({ cols: 110, dark: false, reduceMotion: true, write: data => { writes.push(data); if (data === "\x1b") consumed({ keys: data }); else output.push(Buffer.from(data)); }, onError: error => errors.push(error) });
 	advance();
@@ -117,7 +117,7 @@ describe("recorded TSP composer input", () => {
 			onData: bytes => application.push({ keys: bytes.toString(), afterMessage: 0 }),
 			onMessage: message => {
 				const body = JSON.parse(message.body);
-				if (message.verb === "e" && body.ev !== "ack") application.push({ body, afterMessage: 0 });
+				if (message.verb === "e" && body.ev !== "ack" && body.ev !== "checkout") application.push({ body, afterMessage: 0 });
 			},
 		});
 		for (const write of h.writes) output.push(Buffer.from(write));

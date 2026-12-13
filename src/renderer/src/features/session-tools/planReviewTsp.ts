@@ -77,30 +77,17 @@ export function useTspPlanReview(session: SessionController | null) {
 		const approval = action === "execute" || action === "compact" || action === "keep";
 		const keepsReview = action === "saveCopy";
 		let handoff = false;
-		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		const release = screenActivity.hold(next, action === "save" ? "request" : "drive");
 		let off = () => {};
 		let offSession = () => {};
-		// An accepted approval can start omp's next context before the review leaves the document.
-		let delivered = false;
-		const cancel = () => {
-			release(); off(); offSession(); pending.current.delete(cancel);
-			if (delivered && approval) resolve();
-			else reject(new Error("The plan review view closed."));
+		let cancelled = false;
+		let cancelFallback: (() => void) | undefined;
+		const cancelNative = () => {
+			cancelled = true;
+			release();
+			pending.current.delete(cancelNative);
 		};
-		const check = () => {
-			try {
-				const latest = assertCurrent();
-				const surface = latest.surfaces.find(surface => surface.open.id === live.sf && surface.documentGeneration === latest.generation);
-				if (!surface || surface.closed || surface.suspended) throw new Error("The plan review surface changed while applying the choice.");
-				if (!physicalNodePresent(surface.document, live.id)) resolve();
-				else if (keepsReview) {
-					const surfaces = latest.surfaces.filter(item => item.documentGeneration === latest.generation);
-					if (planReview(surfaces)?.id !== live.id) { handoff = planSavePrompt(surfaces)?.review.id !== live.id; resolve(); }
-				}
-			} catch (error) { release(); off(); offSession(); pending.current.delete(cancel); reject(error); }
-		};
-		pending.current.add(cancel);
+		pending.current.add(cancelNative);
 		try {
 			// Route supported choices directly through ExtensionContext.resolvePlanReview (including default "save" path).
 			// Keep TSP fallback when the bridge/host reports unavailable, or for non-default saveCopy/discard/blank-refine flows.
@@ -109,13 +96,39 @@ export function useTspPlanReview(session: SessionController | null) {
 					reviewId: live.id,
 					choice: action,
 				});
+				pending.current.delete(cancelNative);
 				if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
 					if (nativeResult.ok) return;
 					if (nativeResult.reason !== "unavailable") {
 						throw new Error(nativeResult.message || "Plan Review is no longer available.");
 					}
 				}
+			} else {
+				pending.current.delete(cancelNative);
 			}
+			if (cancelled) throw new Error("The plan review view closed.");
+			const { promise, resolve, reject } = Promise.withResolvers<void>();
+			// An accepted approval can start omp's next context before the review leaves the document.
+			let delivered = false;
+			const cancel = () => {
+				release(); off(); offSession(); pending.current.delete(cancel);
+				if (delivered && approval) resolve();
+				else reject(new Error("The plan review view closed."));
+			};
+			cancelFallback = cancel;
+			const check = () => {
+				try {
+					const latest = assertCurrent();
+					const surface = latest.surfaces.find(surface => surface.open.id === live.sf && surface.documentGeneration === latest.generation);
+					if (!surface || surface.closed || surface.suspended) throw new Error("The plan review surface changed while applying the choice.");
+					if (!physicalNodePresent(surface.document, live.id)) resolve();
+					else if (keepsReview) {
+						const surfaces = latest.surfaces.filter(item => item.documentGeneration === latest.generation);
+						if (planReview(surfaces)?.id !== live.id) { handoff = planSavePrompt(surfaces)?.review.id !== live.id; resolve(); }
+					}
+				} catch (error) { release(); off(); offSession(); pending.current.delete(cancel); reject(error); }
+			};
+			pending.current.add(cancel);
 			off = store.subscribe(check);
 			offSession = session!.subscribe(check);
 			const write = event ? window.vomp.invoke("host:tsp-event", next.hostId, next.generation, event, next.epoch)
@@ -125,7 +138,11 @@ export function useTspPlanReview(session: SessionController | null) {
 			await Promise.all([write, promise]);
 			// Queue only after the physical review has left, or once an unrecognized prompt covers it; the watcher owns the post-layout opening.
 			if ((action === "save" || handoff) && session) openRequestedScreen(session, assertCurrent());
-		} finally { release(); off(); offSession(); pending.current.delete(cancel); }
+		} finally {
+			release(); off(); offSession();
+			pending.current.delete(cancelNative);
+			if (cancelFallback) pending.current.delete(cancelFallback);
+		}
 	};
 	/**
 	 * Answers omp's "Save plan" prompt: an empty path keeps omp's default name. Every write first reads the prompt

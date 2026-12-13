@@ -680,3 +680,49 @@ it("renders model detail beside tier switcher and dispatches menu action events 
 		["host:tsp-event", "host", 1, { ev: "action", sf: "s:1", id: "more", act: "execute" }, snapshot.epoch],
 	]);
 });
+
+it("releases screenActivity without unhandled rejections or stale TSP fallback when unmounted during in-flight native:resolvePlanReview", async () => {
+	const unhandled: unknown[] = [];
+	const onNodeUnhandled = (reason: unknown) => unhandled.push(reason);
+	const onWindowUnhandled = (event: PromiseRejectionEvent) => unhandled.push(event.reason);
+	const nodeProcess = Reflect.get(globalThis, "process") as {
+		on?: (event: string, listener: (reason: unknown) => void) => void;
+		off?: (event: string, listener: (reason: unknown) => void) => void;
+	} | undefined;
+	nodeProcess?.on?.("unhandledRejection", onNodeUnhandled);
+	window.addEventListener("unhandledrejection", onWindowUnhandled);
+	try {
+		for (const outcome of [{ ok: true }, { ok: false, reason: "unavailable" }] as const) {
+			snapshot = planSnapshot("plan-review-execute");
+			view = { ...view, host: { ...view.host!, tspAvailability: snapshot.availability } };
+			await render();
+			const scope = snapshot;
+			const deferred = Promise.withResolvers<typeof outcome>();
+			const tspEvents: unknown[][] = [];
+			invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+				if (channel === "host:tsp-snapshot") return snapshot;
+				if (channel === "native:resolvePlanReview") return deferred.promise;
+				if (channel === "host:tsp-event") tspEvents.push(args);
+				return undefined;
+			});
+
+			await click("Approve and run");
+			expect(screenActivity.has(scope, "drive")).toBe(true);
+
+			await act(async () => root.render(null));
+			expect(screenActivity.has(scope, "drive")).toBe(false);
+
+			await act(async () => {
+				deferred.resolve(outcome);
+				await Promise.resolve();
+				await Promise.resolve();
+			});
+			expect(tspEvents).toEqual([]);
+			expect(screenActivity.has(scope, "drive")).toBe(false);
+		}
+		expect(unhandled).toEqual([]);
+	} finally {
+		window.removeEventListener("unhandledrejection", onWindowUnhandled);
+		nodeProcess?.off?.("unhandledRejection", onNodeUnhandled);
+	}
+});

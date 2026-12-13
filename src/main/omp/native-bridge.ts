@@ -101,6 +101,7 @@ export class NativeBridge {
 	readonly #server: Server;
 	snapshot: NativeSnapshot = { modes: null, theme: null };
 	#jobsEpoch = randomUUID();
+	#jobsEpochSeq = 1;
 	#generation = 0;
 	#hasCurrentJobs = false;
 	#shutdownRequest: "pending" | "delivered" | null = null;
@@ -115,6 +116,7 @@ export class NativeBridge {
 			response.setHeader("Content-Type", "application/json");
 			response.setHeader("Cache-Control", "no-store");
 			response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
+			response.setHeader("X-Vomp-Jobs-Epoch-Seq", `seq:${this.#jobsEpochSeq}`);
 			const route = path.slice(this.#token.length + 1);
 			try {
 				if (request.method === "GET" && route === "/requests") {
@@ -124,6 +126,7 @@ export class NativeBridge {
 					// Unparameterized probes and stale-epoch polls reply immediately so startup and epoch rotation never stall.
 					if (this.#closed || clientEpoch === null || clientEpoch !== this.#jobsEpoch || this.#hasQueuedRequests()) {
 						response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
+						response.setHeader("X-Vomp-Jobs-Epoch-Seq", `seq:${this.#jobsEpochSeq}`);
 						response.end(JSON.stringify(this.#drainRequests()));
 						return;
 					}
@@ -143,7 +146,10 @@ export class NativeBridge {
 							request.off("close", onAbort);
 							response.off("close", onAbort);
 							if (!response.writableEnded) {
-								if (!response.headersSent) response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
+								if (!response.headersSent) {
+									response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
+									response.setHeader("X-Vomp-Jobs-Epoch-Seq", `seq:${this.#jobsEpochSeq}`);
+								}
 								response.end(JSON.stringify(items));
 							}
 						},
@@ -197,6 +203,7 @@ export class NativeBridge {
 					if (incoming.shutdown) {
 						this.beginGeneration(this.#generation);
 						response.setHeader("X-Vomp-Jobs-Epoch", this.#jobsEpoch);
+						response.setHeader("X-Vomp-Jobs-Epoch-Seq", `seq:${this.#jobsEpochSeq}`);
 					}
 					const nextScheduled = incoming.shutdown ? [] : current ? incoming.scheduledPrompts ?? [] : this.snapshot.scheduledPrompts ?? [];
 					const nextScheduledTotal = incoming.shutdown
@@ -352,6 +359,7 @@ export class NativeBridge {
 		this.#shutdownRequest = null;
 		this.#generation = generation;
 		this.#jobsEpoch = randomUUID();
+		this.#jobsEpochSeq += 1;
 		this.#hasCurrentJobs = false;
 		this.snapshot = {
 			...this.snapshot,

@@ -66,15 +66,19 @@ describe("hosted native mode bridge", () => {
 	it("resets same-session generations and rejects old jobs, locations and teardown POSTs", async () => {
 		dir = await mkdtemp(join(tmpdir(), "jobs-generation-")); bridge = await createNativeBridge("jobs-test", dir);
 		const url = bridge.url;
-		const firstEpoch = (await fetch(url + "/requests")).headers.get("X-Vomp-Jobs-Epoch");
+		const firstReq = await fetch(url + "/requests");
+		const firstEpoch = firstReq.headers.get("X-Vomp-Jobs-Epoch");
+		expect(firstReq.headers.get("X-Vomp-Jobs-Epoch-Seq")).toBe("seq:1");
 		const oldSnapshot = { modes, theme: null, location: { cwd: "/old", sessionId: "same-session", sessionFile: null }, asyncJobsEpoch: firstEpoch, asyncJobs: [{ id: "bg_1", intent: null, caption: "Previous process" }] };
 		await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify(oldSnapshot) });
 		bridge.beginGeneration(2);
 		expect(bridge.snapshot).toMatchObject({ asyncJobs: [], asyncJobsGeneration: 2 });
 		await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify(oldSnapshot) });
 		expect(bridge.snapshot.asyncJobs).toEqual([]);
-		const nextEpoch = (await fetch(url + "/requests")).headers.get("X-Vomp-Jobs-Epoch");
+		const nextReq = await fetch(url + "/requests");
+		const nextEpoch = nextReq.headers.get("X-Vomp-Jobs-Epoch");
 		expect(nextEpoch).not.toBe(firstEpoch);
+		expect(nextReq.headers.get("X-Vomp-Jobs-Epoch-Seq")).toBe("seq:2");
 		const currentSnapshot = { ...oldSnapshot, asyncJobsEpoch: nextEpoch, location: { ...oldSnapshot.location, cwd: "/new" }, asyncJobs: [{ id: "bg_1", intent: null, caption: "Current process" }] };
 		await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify(currentSnapshot) });
 		for (const stale of [oldSnapshot, { ...oldSnapshot, asyncJobsEpoch: null }, { ...oldSnapshot, shutdown: "teardown" }]) {
@@ -82,11 +86,14 @@ describe("hosted native mode bridge", () => {
 			expect(bridge.snapshot).toMatchObject({ location: currentSnapshot.location, asyncJobs: currentSnapshot.asyncJobs, asyncJobsGeneration: 2 });
 		}
 		expect((await fetch(url + "/requests")).headers.get("X-Vomp-Jobs-Epoch")).toBe(nextEpoch);
-		await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify({ ...currentSnapshot, shutdown: "teardown" }) });
+		const teardownRes = await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify({ ...currentSnapshot, shutdown: "teardown" }) });
+		expect(teardownRes.headers.get("X-Vomp-Jobs-Epoch-Seq")).toBe("seq:3");
 		expect(bridge.snapshot.asyncJobs).toEqual([]);
 		await fetch(url + "/snapshot", { method: "POST", body: JSON.stringify(currentSnapshot) });
 		expect(bridge.snapshot.asyncJobs).toEqual([]);
-		expect((await fetch(url + "/requests")).headers.get("X-Vomp-Jobs-Epoch")).not.toBe(nextEpoch);
+		const afterTeardownReq = await fetch(url + "/requests");
+		expect(afterTeardownReq.headers.get("X-Vomp-Jobs-Epoch")).not.toBe(nextEpoch);
+		expect(afterTeardownReq.headers.get("X-Vomp-Jobs-Epoch-Seq")).toBe("seq:3");
 	});
 	it("invalidates in-flight async checks at a room transition and refuses old-generation callers", async () => {
 		dir = await mkdtemp(join(tmpdir(), "wait-bridge-")); bridge = await createNativeBridge("wait-test", dir);

@@ -38,6 +38,9 @@ export default function visualOmpNative(pi) {
 	let pollAbort;
 	let last = "";
 	let jobsEpoch = null;
+	let jobsEpochSeq = 0;
+	let epochRevision = 0;
+	let retiredEpochs = new Set();
 	let lastPlanReviewId = null;
 	let publishing = false;
 	let publishAgain = false;
@@ -127,9 +130,32 @@ export default function visualOmpNative(pi) {
 		try { pollAbort?.abort(); } catch {}
 		pollAbort = undefined;
 	}
-	function syncEpoch(nextEpoch) {
-		if (!nextEpoch || nextEpoch === jobsEpoch) return false;
+	function parseEpochSeq(headers) {
+		const raw = headers?.get("X-Vomp-Jobs-Epoch-Seq");
+		if (typeof raw !== "string") return null;
+		const match = /^seq:(\d+)$/.exec(raw.trim());
+		if (!match) return null;
+		const parsed = Number(match[1]);
+		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+	}
+	function syncEpoch(nextEpoch, nextSeq = null) {
+		if (!nextEpoch) return false;
+		if (nextEpoch === jobsEpoch) {
+			if (nextSeq !== null && nextSeq > jobsEpochSeq) jobsEpochSeq = nextSeq;
+			return false;
+		}
+		if (nextSeq !== null && jobsEpochSeq > 0 && nextSeq < jobsEpochSeq) return false;
+		if (nextSeq === null && retiredEpochs.has(nextEpoch)) return false;
+		if (jobsEpoch) {
+			retiredEpochs.add(jobsEpoch);
+			if (retiredEpochs.size > 64) {
+				const oldest = retiredEpochs.values().next().value;
+				if (oldest !== undefined) retiredEpochs.delete(oldest);
+			}
+		}
 		jobsEpoch = nextEpoch;
+		if (nextSeq !== null) jobsEpochSeq = nextSeq;
+		epochRevision++;
 		clearPromptWatches();
 		last = "";
 		return true;
@@ -165,11 +191,6 @@ export default function visualOmpNative(pi) {
 			if (!Array.isArray(list)) continue;
 			const exact = list.find(entry => entry && entry.provider === target.provider && entry.id === target.id);
 			if (exact) return exact;
-		}
-		for (const list of lists) {
-			if (!Array.isArray(list)) continue;
-			const byId = list.find(entry => entry && entry.id === target.id);
-			if (byId) return byId;
 		}
 		return null;
 	}
@@ -314,11 +335,14 @@ export default function visualOmpNative(pi) {
 		};
 		const encoded = JSON.stringify(snapshot);
 		if (encoded === last) return false;
+		const revisionBefore = epochRevision;
 		const response = await fetch(url + "/snapshot", { method: "POST", body: encoded, signal: AbortSignal.timeout(2000) });
 		if (stopped || current !== lifecycle) return false;
 		const headerEpoch = response.headers?.get("X-Vomp-Jobs-Epoch") ?? null;
-		if (syncEpoch(headerEpoch)) return true;
-		if (response.ok) last = encoded;
+		const headerSeq = parseEpochSeq(response.headers);
+		if (headerSeq === null && epochRevision !== revisionBefore && headerEpoch !== jobsEpoch) return false;
+		if (syncEpoch(headerEpoch, headerSeq)) return true;
+		if (response.ok && epochRevision === revisionBefore) last = encoded;
 		return false;
 	}
 	async function publish() {
@@ -631,7 +655,8 @@ export default function visualOmpNative(pi) {
 		const response = await fetch(requestUrl, { signal });
 		if (stopped || current !== lifecycle) return { ok: false, hadItems: false, epochChanged: false };
 		const epoch = response.headers?.get("X-Vomp-Jobs-Epoch") ?? null;
-		const epochChanged = syncEpoch(epoch);
+		const epochSeq = parseEpochSeq(response.headers);
+		const epochChanged = syncEpoch(epoch, epochSeq);
 		if (epochChanged) void publish().catch(() => undefined);
 		currentPromptSession();
 		if (!response.ok) return { ok: false, hadItems: false, epochChanged };
@@ -640,6 +665,10 @@ export default function visualOmpNative(pi) {
 		const items = Array.isArray(requests) ? requests : [];
 		for (const item of items) {
 			if (stopped || current !== lifecycle) return { ok: false, hadItems: items.length > 0, epochChanged };
+			if (item.kind === "compact" || (!item.kind && item.request)) {
+				void handleRequestItem(item, current).catch(() => undefined);
+				continue;
+			}
 			await handleRequestItem(item, current);
 		}
 		return { ok: true, hadItems: items.length > 0, epochChanged };
@@ -681,7 +710,7 @@ export default function visualOmpNative(pi) {
 		clearPromptWatches(); promptSessionId = ctx.sessionManager.getSessionId();
 		ctx.ui.addAutocompleteProvider?.(current => { autocomplete = current; return current; });
 		clearTimers();
-		context = ctx; stopped = false; last = ""; jobsEpoch = null; lastPlanReviewId = null;
+		context = ctx; stopped = false; last = ""; jobsEpoch = null; jobsEpochSeq = 0; epochRevision = 0; retiredEpochs = new Set(); lastPlanReviewId = null;
 		const current = ++lifecycle;
 		pollAbort = typeof AbortController === "function" ? new AbortController() : undefined;
 		await publish().catch(() => undefined);

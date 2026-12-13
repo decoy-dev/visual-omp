@@ -13,7 +13,7 @@ describe("TSP restart preparation", () => {
 		const parser = new TspStream({ onData: () => {}, onMessage: message => {
 			if (message.verb !== "e") return;
 			const event = JSON.parse(message.body) as TspEvent;
-			if (event.ev === "ack") return;
+			if (event.ev === "ack" || event.ev === "checkout") return;
 			events.push(event);
 			if (event.ev === "action" && event.act === "close") {
 				const closed = modelPicker[5]!;

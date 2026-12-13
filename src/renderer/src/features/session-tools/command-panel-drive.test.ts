@@ -51,10 +51,10 @@ it("collects bare native cleanse through its question without a second toast out
 	const pending = runCommand(chat, "/cleanse", { present });
 	await vi.advanceTimersByTimeAsync(10);
 	publish(frames.at(-1)!); await vi.advanceTimersByTimeAsync(650);
-	expect(await pending).toEqual({ output: [], screen: [] });
+	expect(await pending).toEqual({ output: [] });
 	expect(chat.tspNotices.beginCommand).not.toHaveBeenCalled();
 	expect(commandResults(chat)).toMatchObject([{ command: "/cleanse", tone: "warn", lines: ["No runnable checker", "No supported checker with an available executable was found."] }]);
-	expect(present).toHaveBeenCalledExactlyOnceWith({ output: [], screen: [] });
+	expect(present).toHaveBeenCalledExactlyOnceWith({ output: [] });
 });
 it("stops native report collection when its submission rejects", async () => {
 	const frames = commandPanelFrames("advisor-status"); fake.snapshot = frames[0]!;
@@ -71,7 +71,7 @@ it("excludes a report published by an earlier serialized write before this comma
 	const chat = session(async () => {}, () => { publish(frames.at(-1)!); publish(frames[0]!); });
 	const pending = runCommand(chat, "/advisor status");
 	await vi.advanceTimersByTimeAsync(650);
-	expect(await pending).toEqual({ output: [], screen: [] });
+	expect(await pending).toEqual({ output: [] });
 	expect(commandResults(chat)).toEqual([]);
 });
 
