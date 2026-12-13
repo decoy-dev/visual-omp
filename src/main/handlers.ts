@@ -9,7 +9,7 @@ import { compactAtValue } from "@shared/compaction";
 import fileLabels from "../shared/i18n/en/fileActions.json";
 import { registerAttention } from "./attention";
 import { listDir, pathExists, projectFiles, usableDirectory } from "./files";
-import { handle, handleWithEvent } from "./ipc";
+import { handle, handleLazy, handleWithEvent } from "./ipc";
 import { getHost, listHosts, setHostsVisible, startHost, stopHost } from "./omp/host";
 import { ompStatus } from "./omp/locate";
 import { findSessionFile, listProjects, listSessions, readPlanFile, readSessionFile, recentSessions, sessionsSnapshot } from "./omp/sessions";
@@ -37,11 +37,46 @@ interface FeatureModule {
 	register(): void;
 }
 
-/** Feature handler modules (`src/main/features/*.ts`), each registering its own IPC channels. Tests beside them stay out of the bundle. */
-const features = import.meta.glob<FeatureModule>(["./features/*.ts", "!./features/*.test.ts"], { eager: true });
+/** Eager feature modules with startup hooks, listeners, or hot paths. */
+const features = import.meta.glob<FeatureModule>(
+	[
+		"./features/*.ts",
+		"!./features/*.test.ts",
+		"!./features/advisor.ts",
+		"!./features/agents.ts",
+		"!./features/mcp.ts",
+		"!./features/memory.ts",
+		"!./features/plugins.ts",
+		"!./features/share.ts",
+		"!./features/usage.ts",
+		"!./features/workspace.ts",
+	],
+	{ eager: true },
+);
+
+const lazyFeatureModules: Array<{ channels: Parameters<typeof handleLazy>[0]; load: Parameters<typeof handleLazy>[1] }> = [
+	{ channels: ["advisor:read", "advisor:save", "advisor:beginApply", "advisor:finishApply"], load: () => import("./features/advisor") },
+	{
+		channels: ["agents:list", "agents:read", "agents:validate", "agents:create", "agents:update", "agents:writeRaw", "agents:delete", "agents:customize", "agents:setEnabled", "agents:setModelOverride"],
+		load: () => import("./features/agents"),
+	},
+	{
+		channels: ["mcp:list", "mcp:file:read", "mcp:file:write", "mcp:add", "mcp:update", "mcp:remove", "mcp:enable", "mcp:disable", "mcp:reauth", "mcp:test", "mcp:presets", "mcp:preset:build"],
+		load: () => import("./features/mcp"),
+	},
+	{ channels: ["memory:status", "memory:scopes", "memory:forProject", "memory:list", "memory:read", "memory:delete"], load: () => import("./features/memory") },
+	{
+		channels: ["plugins:list", "plugins:install", "plugins:uninstall", "plugins:upgrade", "plugins:setEnabled", "plugins:features:get", "plugins:features:set", "plugins:config:get", "plugins:config:set", "plugins:config:delete", "plugins:config:validate", "plugins:doctor", "plugins:marketplace:list", "plugins:marketplace:add", "plugins:marketplace:remove", "plugins:marketplace:update", "plugins:discover", "plugins:cancel"],
+		load: () => import("./features/plugins"),
+	},
+	{ channels: ["share:link", "share:exportHtml", "share:defaultExport", "share:pack", "share:unpack", "share:anonymize", "share:importSources"], load: () => import("./features/share") },
+	{ channels: ["usage:limits", "usage:history", "usage:clients", "usage:stats", "usage:resetAccounts", "usage:spendReset"], load: () => import("./features/usage") },
+	{ channels: ["workspace:checkRemote"], load: () => import("./features/workspace") },
+];
 
 export function registerHandlers(onQuitDecision: (allow: boolean) => void): void {
 	for (const feature of Object.values(features)) feature.register();
+	for (const entry of lazyFeatureModules) handleLazy(entry.channels, entry.load);
 	handle("app:info", () => ({
 		version: app.getVersion(),
 		platform: process.platform as Platform,

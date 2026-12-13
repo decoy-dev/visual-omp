@@ -240,6 +240,9 @@ let closedChats: ClosedChat[] = [];
 let hostsAdopted = false;
 const adoption = Promise.withResolvers<void>();
 
+let startupListenersAttached = false;
+let ompStatusSeq = 0;
+
 /** Resolves once init() has adopted running omp hosts, so a quit asked as the window opens sees every running chat. */
 export function whenHostsAdopted(): Promise<void> {
 	return adoption.promise;
@@ -454,12 +457,34 @@ export const useApp = create<AppState>()(
 			chatOverDock: false,
 
 			async init() {
-				const [prefs, omp, info] = await Promise.all([
+				const initial = get();
+				const initialPaths = [...new Set([
+					...initial.tabs.map(tab => tab.projectPath), ...initial.expandedProjects,
+					...(initial.activeProject ? [initial.activeProject] : []),
+				])];
+				if (!startupListenersAttached) {
+					startupListenersAttached = true;
+					window.vomp.on("omp:status", next => {
+						ompStatusSeq++;
+						set({ omp: next });
+					});
+					window.vomp.on("app:prefs", next => set({ prefs: next }));
+					window.vomp.on("sessions:changed", () => {
+						void get().refreshProjects();
+					});
+				}
+				const initialOmpSeq = ompStatusSeq;
+				void window.vomp.invoke("omp:status").then(omp => {
+					if (initialOmpSeq === ompStatusSeq) set({ omp });
+				}).catch(() => {});
+
+				const [prefs, info, running, initialCanonical] = await Promise.all([
 					window.vomp.invoke("app:prefs:get"),
-					window.vomp.invoke("omp:status"),
 					window.vomp.invoke("app:info"),
+					window.vomp.invoke("host:list"),
+					initialPaths.length ? window.vomp.invoke("project:paths", initialPaths) : Promise.resolve([] as string[]),
 				]);
-				set({ prefs, omp, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
+				set({ prefs, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
 				if (info.tourLayout) {
 					const layout = readSavedLayout(info.tourLayout);
 					for (const tab of layout.tabs ?? []) ensureController(tab);
@@ -468,33 +493,34 @@ export const useApp = create<AppState>()(
 				// localStorage restores synchronously, but only main can match omp's filesystem spelling.
 				// Resolve saved references before discovery or host adoption can group their chats.
 				const restored = get();
-				const paths = [...new Set([
+				const afterTourPaths = [...new Set([
 					...restored.tabs.map(tab => tab.projectPath), ...restored.expandedProjects,
 					...(restored.activeProject ? [restored.activeProject] : []),
 				])];
-				if (paths.length) {
-					const canonical = await window.vomp.invoke("project:paths", paths);
-					const byPath = new Map(paths.map((path, index) => [path, canonical[index]!]));
+				const resolvedPaths = new Map(initialPaths.map((path, index) => [path, initialCanonical[index] ?? path]));
+				const extraPaths = afterTourPaths.filter(path => !resolvedPaths.has(path));
+				if (extraPaths.length) {
+					const extraCanonical = await window.vomp.invoke("project:paths", extraPaths);
+					for (let i = 0; i < extraPaths.length; i++) {
+						resolvedPaths.set(extraPaths[i]!, extraCanonical[i] ?? extraPaths[i]!);
+					}
+				}
+				if (afterTourPaths.length) {
 					const tabs = get().tabs.map(tab => {
-						const path = byPath.get(tab.projectPath) ?? tab.projectPath;
+						const path = resolvedPaths.get(tab.projectPath) ?? tab.projectPath;
 						if (path === tab.projectPath) return tab;
 						controllers.get(tab.id)?.restoreProjectPath(path);
 						return { ...tab, projectPath: path };
 					});
 					set(state => ({
 						tabs: tabs.every((tab, index) => tab === state.tabs[index]) ? state.tabs : tabs,
-						activeProject: state.activeProject ? byPath.get(state.activeProject) ?? state.activeProject : null,
-						expandedProjects: [...new Set(state.expandedProjects.map(path => byPath.get(path) ?? path))],
+						activeProject: state.activeProject ? resolvedPaths.get(state.activeProject) ?? state.activeProject : null,
+						expandedProjects: [...new Set(state.expandedProjects.map(path => resolvedPaths.get(path) ?? path))],
 					}));
 				}
-				window.vomp.on("app:prefs", next => set({ prefs: next }));
-				window.vomp.on("sessions:changed", () => {
-					void get().refreshProjects();
-				});
 				// Controllers for restored tabs. omp processes survive a renderer reload (and a closed
 				// macOS window): adopt the one already running for each tab instead of starting a second
 				// writer on the same session, and stop hosts no tab owns any more.
-				const running = await window.vomp.invoke("host:list");
 				const adopted = new Set<string>();
 				for (const tab of get().tabs) {
 					const controller = ensureController(tab);
@@ -542,7 +568,9 @@ export const useApp = create<AppState>()(
 			},
 
 			async refreshOmp() {
-				set({ omp: await window.vomp.invoke("omp:status", true) });
+				const seq = ++ompStatusSeq;
+				const omp = await window.vomp.invoke("omp:status", true);
+				if (seq === ompStatusSeq) set({ omp });
 			},
 
 			openProject(path) {

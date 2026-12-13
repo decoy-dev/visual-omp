@@ -6,6 +6,10 @@ type Handler<C extends InvokeChannel> = (
 	...args: IpcInvokeMap[C]["args"]
 ) => IpcInvokeMap[C]["result"] | Promise<IpcInvokeMap[C]["result"]>;
 
+type AnyIpcHandler = (event: IpcMainInvokeEvent, ...args: never[]) => unknown;
+const activeHandlers = new Map<string, AnyIpcHandler>();
+const lazyChannels = new Set<string>();
+
 /** Register a typed `ipcMain.handle` for a channel in {@link IpcInvokeMap}. */
 export function handle<C extends InvokeChannel>(channel: C, handler: Handler<C>): void {
 	handleWithEvent(channel, (_event, ...args) => handler(...args));
@@ -19,12 +23,51 @@ export function handleWithEvent<C extends InvokeChannel>(
 	channel: C,
 	handler: (event: IpcMainInvokeEvent, ...args: IpcInvokeMap[C]["args"]) => IpcInvokeMap[C]["result"] | Promise<IpcInvokeMap[C]["result"]>,
 ): void {
+	const replacingLazy = lazyChannels.has(channel);
+	lazyChannels.delete(channel);
+	activeHandlers.set(channel, handler as unknown as AnyIpcHandler);
+	if (replacingLazy) return;
 	ipcMain.handle(channel, (event, ...args) => {
 		if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame.url)) {
 			throw new Error("This request must come from the visual-omp window.");
 		}
-		return handler(event, ...(args as IpcInvokeMap[C]["args"]));
+		const current = activeHandlers.get(channel);
+		if (!current) throw new Error(`No handler registered for ${channel}.`);
+		return current(event, ...(args as never[]));
 	});
+}
+
+/** Synchronously expose optional IPC channels while deferring feature module load until first valid invocation. */
+export function handleLazy(channels: readonly InvokeChannel[], load: () => Promise<{ register(): void }>): void {
+	let loading: Promise<void> | null = null;
+	const ensureLoaded = async (): Promise<void> => {
+		loading ??= load().then(mod => {
+			mod.register();
+		}).catch(error => {
+			loading = null;
+			throw error;
+		});
+		await loading;
+	};
+	for (const channel of channels) {
+		lazyChannels.add(channel);
+		activeHandlers.set(channel, (async (event: IpcMainInvokeEvent, ...args: never[]) => {
+			await ensureLoaded();
+			const current = activeHandlers.get(channel);
+			if (!current || lazyChannels.has(channel)) {
+				throw new Error(`Lazy handler for ${channel} did not register.`);
+			}
+			return current(event, ...args);
+		}) as AnyIpcHandler);
+		ipcMain.handle(channel, (event, ...args) => {
+			if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame.url)) {
+				throw new Error("This request must come from the visual-omp window.");
+			}
+			const current = activeHandlers.get(channel);
+			if (!current) throw new Error(`No handler registered for ${channel}.`);
+			return current(event, ...(args as never[]));
+		});
+	}
 }
 
 const mainListeners = new Map<EventChannel, Set<(payload: never) => void>>();

@@ -21,7 +21,13 @@ export class BtwHistoryState {
 	#sessionFile: string | null = null;
 	#state: BtwState | null = null;
 	#signature = "";
+	#fastSkipKey = "";
+	#hadProjection = false;
+	#lastNoProjKey = "";
+	#persistedVersion = 0;
 	#revision = 0;
+	readonly #docIds = new WeakMap<object, number>();
+	#nextDocId = 0;
 	constructor(publish: (state: BtwState) => void) { this.#publish = publish; }
 	get state(): BtwState | null { return this.#state; }
 	resolveTopicRef(topic: BtwTopicRef): BtwTopicRef { return this.#aliases.get(btwTopicKey(topic)) ?? topic; }
@@ -36,12 +42,16 @@ export class BtwHistoryState {
 			this.#persisted = [];
 			this.#recovered.clear();
 			this.#initialRead = true;
-			if (!sameSession) { this.#liveKey = ""; this.#resolvedRef = null; this.#aliases.clear(); this.#liveViews.clear(); this.#state = null; }
+			this.#persistedVersion++;
+			this.#fastSkipKey = "";
+			if (!sameSession) { this.#liveKey = ""; this.#resolvedRef = null; this.#aliases.clear(); this.#liveViews.clear(); this.#state = null; this.#signature = ""; this.#hadProjection = false; this.#lastNoProjKey = ""; }
 			this.#watcher = sessionFile ? watchBtwHistory(sessionFile, topics => {
 				if (scope !== this.#scope) return;
 				if (this.#initialRead) for (const topic of topics) if (topic.turns.some(turn => turn.status === "running" && (turn.updatedAt ?? turn.createdAt) < processStartedAt)) this.#recovered.add(btwTopicKey(topic));
 				this.#initialRead = false;
 				this.#persisted = topics;
+				this.#persistedVersion++;
+				this.#fastSkipKey = "";
 				this.#reconcile();
 			}, { includeScopes: true }) : null;
 		}
@@ -49,6 +59,8 @@ export class BtwHistoryState {
 	}
 	async refresh(): Promise<BtwState> {
 		await this.#watcher?.refresh();
+		this.#fastSkipKey = "";
+		this.#lastNoProjKey = "";
 		this.#reconcile();
 		if (!this.#state) throw new Error("The side-question history is unavailable.");
 		return this.#state;
@@ -56,8 +68,25 @@ export class BtwHistoryState {
 	#reconcile(): void {
 		const snapshot = this.#snapshot;
 		if (!snapshot) return;
-		const surfaces = snapshot.lifecycle === "live" ? snapshot.surfaces.filter(surface => surface.documentGeneration === snapshot.generation) : [];
+		let surfaceSig = "";
+		const surfaces = snapshot.lifecycle === "live"
+			? snapshot.surfaces.filter(surface => {
+				if (surface.documentGeneration !== snapshot.generation) return false;
+				let docId = this.#docIds.get(surface.document);
+				if (docId === undefined) {
+					docId = ++this.#nextDocId;
+					this.#docIds.set(surface.document, docId);
+				}
+				surfaceSig += `${surface.open.id}@${surface.sequence}:${docId}:${surface.closed ? 1 : 0}:${surface.suspended ? 1 : 0};`;
+				return true;
+			})
+			: [];
+		const fastKey = `${snapshot.hostId}\0${snapshot.generation}\0${snapshot.epoch}\0${snapshot.lifecycle}\0${this.#persistedVersion}\0${surfaceSig}`;
+		if (this.#state !== null && fastKey === this.#fastSkipKey) return;
+		this.#fastSkipKey = fastKey;
 		const projection = projectBtw(surfaces);
+		const noProjKey = `${snapshot.hostId}\0${snapshot.generation}\0${snapshot.epoch}\0${this.#persistedVersion}`;
+		if (projection === null && !this.#hadProjection && this.#state !== null && noProjKey === this.#lastNoProjKey) return;
 		const resolved = projection ? resolveBtwTopic(projection, this.#persisted) : null;
 		const key = projection?.turns.length ? JSON.stringify([projection.surfaceId, projection.nodeId, projection.selectedId, projection.focused, projection.turns[0]?.question]) : "";
 		if (key && (key !== this.#liveKey || !!resolved && !!this.#resolvedRef && !sameBtwTopic(resolved, this.#resolvedRef))) {
@@ -86,11 +115,13 @@ export class BtwHistoryState {
 			topics: btwOverlayTopics(projection, this.#persisted, selectedTopic), actions: Object.keys(projection.actions), followUp: !!projection.field,
 			draft: projection.field?.text ?? null, supported: projection.supported, notice: projection.notice } : null;
 		const next = { hostId: snapshot.hostId, generation: snapshot.generation, epoch: snapshot.epoch, topics, overlay };
+		this.#hadProjection = projection !== null;
+		this.#lastNoProjKey = projection === null ? noProjKey : "";
 		const signature = JSON.stringify(next);
 		if (signature === this.#signature) return;
 		this.#signature = signature;
 		this.#state = { ...next, revision: ++this.#revision };
 		this.#publish(this.#state);
 	}
-	close(): void { this.#watcher?.close(); this.#watcher = null; this.#scope = ""; }
+	close(): void { this.#watcher?.close(); this.#watcher = null; this.#scope = ""; this.#fastSkipKey = ""; this.#hadProjection = false; this.#lastNoProjKey = ""; }
 }

@@ -17,7 +17,7 @@ import { type IPty, spawn } from "node-pty";
 import { stringify } from "yaml";
 import { z } from "zod";
 import type { HostNotice, HostStartOptions, HostState, HostStopMode, PromptSubmissionFailure } from "@shared/ipc";
-import { TSP_CLASSIC_ACTION_UNAVAILABLE, type TspEditorRestore, type TspHostSnapshot } from "@shared/tsp-host";
+import { TSP_CLASSIC_ACTION_UNAVAILABLE, type TspComposerFacts, type TspEditorRestore, type TspHostSnapshot, type TspSurfaceSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { composer, openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
 import { TSP_ROLES, TSP_STATUS } from "@shared/tsp/roles";
@@ -179,6 +179,18 @@ export class SessionHost {
 	#tspShutdownScope: { generation: number; epoch: number } | null = null;
 	#tspFirstBytes = Buffer.alloc(0);
 	#tspQuestions = new QuestionArbitrator();
+	#surfaceHookCache = new Map<string, { sequence: number; closed: boolean; suspended: boolean; questions: ReturnType<typeof hookQuestions> }>();
+	#tspFactCache: {
+		key: string;
+		composer: TspComposerFacts;
+		surfaces: Array<TspSurfaceSnapshot & { documentGeneration: number | null }>;
+		current: boolean;
+		currentQuestions: ReturnType<typeof hookQuestions>;
+		allQuestions: ReturnType<typeof hookQuestions>;
+		sessionAvailability: TspHostSnapshot["availability"];
+		overlay: ReturnType<typeof openOverlay>;
+		hasScreen: boolean;
+	} | null = null;
 	#editorRestore: EditorRestoreCapture | null = null;
 	#tspPastesPending = 0;
 	#btwHistory: BtwHistoryState | null = null;
@@ -334,18 +346,14 @@ export class SessionHost {
 					this.#promptRevision++;
 					this.#queuePromptRejectionCheck();
 				},
-				onError: error => {
-					if (this.state.phase === "exited") return;
-					this.#cancelTspRecovery();
-					this.#tspFailure = `omp screen: ${error.message}. Restart omp to try again.`;
-					this.#publishTsp();
-				},
+				onError: error => this.#handleTspError(error),
 				cols: this.#cols,
 				...appearance,
 			});
 			this.#tspStream = new TspStream({
 				onMessage: message => this.#tsp!.receive(message),
 				onData: data => this.#terminalOutput(data),
+				onError: error => this.#handleTspError(error),
 			});
 			nativeTheme.on("updated", this.#tspAppearanceChanged);
 
@@ -513,6 +521,69 @@ export class SessionHost {
 			node.k === "toast" && node.p?.role === TSP_ROLES.toastStatus && typeof node.p.text === "string" && node.p.text.startsWith(TSP_STATUS.closing))) ?? false;
 	}
 
+	#handleTspError(error: Error): void {
+		if (this.state.phase === "exited") return;
+		this.#cancelTspRecovery();
+		this.#tspFailure = `omp screen: ${error.message}. Restart omp to try again.`;
+		this.#publishTsp();
+	}
+
+	#cachedSurfaceHookQuestions(surface: TspSurfaceSnapshot): ReturnType<typeof hookQuestions> {
+		const id = surface.open.id;
+		const cached = this.#surfaceHookCache.get(id);
+		if (cached && cached.sequence === surface.sequence && cached.closed === surface.closed && cached.suspended === surface.suspended) {
+			return cached.questions;
+		}
+		const questions = hookQuestions([surface], 0);
+		this.#surfaceHookCache.set(id, { sequence: surface.sequence, closed: surface.closed, suspended: surface.suspended, questions });
+		return questions;
+	}
+
+	#tspFacts(protocol: ReturnType<TspSession["snapshot"]>) {
+		const gen = this.state.generation;
+		let key = `${protocol.epoch}:${gen}:${protocol.negotiated ? 1 : 0}`;
+		for (const surface of protocol.surfaces) {
+			const surfaceGen = this.#tspSurfaceGenerations.get(surface.open.id);
+			key += `|${surface.open.id}@${surface.sequence}:${surface.closed ? 1 : 0}:${surface.suspended ? 1 : 0}:${surface.focus ?? ""}:${surfaceGen ?? "n"}`;
+		}
+		if (this.#tspFactCache?.key === key) return this.#tspFactCache;
+
+		const activeIds = new Set(protocol.surfaces.map(surface => surface.open.id));
+		for (const id of this.#surfaceHookCache.keys()) if (!activeIds.has(id)) this.#surfaceHookCache.delete(id);
+
+		const surfaces = protocol.surfaces.map(surface => ({ ...surface, documentGeneration: this.#tspSurfaceGenerations.get(surface.open.id) ?? null }));
+		const scoped: TspSurfaceSnapshot[] = [];
+		const currentQuestions: ReturnType<typeof hookQuestions> = [];
+		const allQuestions: ReturnType<typeof hookQuestions> = [];
+		let current = false;
+
+		for (let i = 0; i < protocol.surfaces.length; i++) {
+			const rawSurface = protocol.surfaces[i]!;
+			const surface = surfaces[i]!;
+			const questions = this.#cachedSurfaceHookQuestions(rawSurface);
+			allQuestions.push(...questions);
+			if (surface.documentGeneration === gen) {
+				scoped.push(rawSurface);
+				if (!surface.closed) current = true;
+				currentQuestions.push(...questions);
+			}
+		}
+
+		const next = {
+			key,
+			composer: readComposerFacts(scoped),
+			surfaces,
+			current,
+			currentQuestions,
+			allQuestions,
+			sessionAvailability: this.#tsp!.availability(surface => this.#tspSurfaceGenerations.get(surface) === gen),
+			overlay: openOverlay(surfaces, true),
+			hasScreen: Boolean(screenSurface(surfaces)),
+		};
+		this.#tspFactCache = next;
+		return next;
+	}
+
 	tspQuestions(input: unknown): void {
 		if (!this.#tsp) return;
 		const scope = { hostId: this.id, generation: this.state.generation, epoch: this.#tsp.snapshot().epoch };
@@ -520,28 +591,27 @@ export class SessionHost {
 	}
 
 	composerFacts() {
-		return readComposerFacts(this.#tsp?.snapshot().surfaces.filter(surface => this.#tspSurfaceGenerations.get(surface.open.id) === this.state.generation) ?? []);
+		if (!this.#tsp) return readComposerFacts([]);
+		return this.#tspFacts(this.#tsp.snapshot()).composer;
 	}
 
 	tspSnapshot(): TspHostSnapshot | null {
 		if (!this.#tsp) return null;
 		const protocol = this.#tsp.snapshot();
-		const surfaces = protocol.surfaces.map(surface => ({ ...surface, documentGeneration: this.#tspSurfaceGenerations.get(surface.open.id) ?? null }));
-		const current = surfaces.some(surface => !surface.closed && surface.documentGeneration === this.state.generation);
+		const facts = this.#tspFacts(protocol);
 		// Non-hook startup menus can precede the first collab room. Once any room
 		// opens, link resolution and later rotations keep the normal authority gate.
-		const lifecycle = this.state.phase === "exited" ? "exited" : this.#tspFailure ? "failed" : current && (this.state.phase === "live" || !this.#hadCollabRoom) ? "live" : "transitioning";
+		const lifecycle = this.state.phase === "exited" ? "exited" : this.#tspFailure ? "failed" : facts.current && (this.state.phase === "live" || !this.#hadCollabRoom) ? "live" : "transitioning";
 		const reason = this.#closing ? "This chat is closing." : this.#tspFailure ?? (lifecycle !== "live" ? "Waiting for omp to open its semantic screen." : this.#editorTransferBlocked);
 		const questionMatches = this.#tspQuestions.matches(
 			{ hostId: this.id, generation: this.state.generation, epoch: protocol.epoch },
-			hookQuestions(surfaces, this.state.generation), hookQuestions(protocol.surfaces, this.state.generation),
+			facts.currentQuestions, facts.allQuestions,
 		);
-		const overlay = openOverlay(surfaces, true);
-		const matchedQuestion = overlay && questionMatches.find(match => match.surfaceId === overlay.surface.open.id && match.nodeId === overlay.node.id && match.status === "matched");
+		const matchedQuestion = facts.overlay && questionMatches.find(match => match.surfaceId === facts.overlay!.surface.open.id && match.nodeId === facts.overlay!.node.id && match.status === "matched");
 		const availability = reason ? { available: false, reason }
-			: matchedQuestion && !screenSurface(surfaces) ? { available: false, reason: hostLabels.matchedQuestion, reasonCode: "matched-question" as const, questionReqId: matchedQuestion.reqId }
-			: this.#tsp.availability(surface => this.#tspSurfaceGenerations.get(surface) === this.state.generation);
-		return { hostId: this.id, generation: this.state.generation, revision: this.#tspRevision, epoch: protocol.epoch, closing: this.#closing, availability, composer: this.composerFacts(), editorRestore: this.#editorRestore?.view ?? null, negotiated: protocol.negotiated, lifecycle, documentGeneration: current ? this.state.generation : null, failure: this.#tspFailure, surfaces, questionMatches };
+			: matchedQuestion && !facts.hasScreen ? { available: false, reason: hostLabels.matchedQuestion, reasonCode: "matched-question" as const, questionReqId: matchedQuestion.reqId }
+			: facts.sessionAvailability;
+		return { hostId: this.id, generation: this.state.generation, revision: this.#tspRevision, epoch: protocol.epoch, closing: this.#closing, availability, composer: facts.composer, editorRestore: this.#editorRestore?.view ?? null, negotiated: protocol.negotiated, lifecycle, documentGeneration: facts.current ? this.state.generation : null, failure: this.#tspFailure, surfaces: facts.surfaces, questionMatches };
 	}
 
 	async btwList(): Promise<BtwState> {
@@ -1617,6 +1687,8 @@ export class SessionHost {
 		this.#focusTimer = null;
 		this.#verifiedSessionFile = null;
 		this.#terminalScanner.reset();
+		this.#surfaceHookCache.clear();
+		this.#tspFactCache = null;
 		this.#btwHistory?.close();
 		if (this.#tsp) nativeTheme.removeListener("updated", this.#tspAppearanceChanged);
 		this.#relay.stop();

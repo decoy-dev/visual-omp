@@ -47,6 +47,7 @@ vi.mock("./services/preview-isolation-test", () => ({ startPreviewIsolationInspe
 vi.mock("./services/preview-office", () => ({ stopPreviewOffice: fake.stopOffice }));
 vi.mock("./omp/session-handoff", () => ({ stopSavedSessionHandoffs: fake.stopHandoffs }));
 vi.mock("./omp/config-file", () => ({ setNeutralCwd: vi.fn() }));
+vi.mock("./env", () => ({ userEnv: vi.fn().mockResolvedValue({}) }));
 
 beforeEach(async () => {
 	vi.clearAllMocks(); vi.resetModules(); fake.events.clear(); fake.windowEvents.clear(); fake.windowOpenHandler = null;

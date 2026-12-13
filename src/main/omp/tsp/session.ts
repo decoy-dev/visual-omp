@@ -659,17 +659,19 @@ export class TspSession {
 		const surfaces = this.snapshot().surfaces;
 		if (!this.#negotiated) return { available: false, reason: "Waiting for omp to start its semantic screen." };
 		if (!this.#programFeatures.has("send")) return { available: false, reason: "omp does not accept send events." };
-		const facts = composerFacts(surfaces.filter(surface => surfaceAllowed(surface.open.id)));
+		const live = liveSurfaces(surfaces);
+		const scoped = surfaces.filter(surface => surfaceAllowed(surface.open.id));
+		const facts = composerFacts(scoped);
 		if (screenSurface(surfaces)) return { available: false, reason: "Close the omp screen before sending a message." };
 		if (facts.blockedBy === "approval" && facts.sendable) return { available: true, reason: null };
+		const hasHook = live.some(surface => [...walkNodes(surface.document)].some(isHookNode));
 		if (facts.blockedBy === "panel" || openOverlay(surfaces, true)) {
 			if (projectBtw(surfaces)) return { available: false, reason: BTW_SEND_BLOCKED_REASON, reasonCode: "btw" };
-			if (this.hasHookDialog()) return { available: false, reason: "Answer omp's question before sending a message." };
+			if (hasHook) return { available: false, reason: "Answer omp's question before sending a message." };
 			if (planReview(surfaces)) return { available: false, reason: "Choose how to continue with the plan before sending a message." };
 			return { available: false, reason: "Close the open omp menu before sending a message." };
 		}
-		const scoped = surfaces.filter(surface => surfaceAllowed(surface.open.id));
-		if (!this.hasHookDialog() && (askEditorOwnsDock(scoped) || askCardWaits(scoped))) {
+		if (!hasHook && (askEditorOwnsDock(scoped) || askCardWaits(scoped))) {
 			return { available: false, reason: "Answer the question card before sending a message.", reasonCode: "ask-editor" };
 		}
 		if (!facts.editorId) return { available: false, reason: "Wait for omp to finish opening its main editor." };

@@ -18,7 +18,7 @@ export function projectPath(input: string): string {
 	if (process.platform === "darwin" && resolved.startsWith("/private/")) {
 		const stripped = resolved.slice("/private".length);
 		try {
-			if (realpathSync(resolved) === realpathSync(stripped)) return stripped;
+			if (resolved === realpathSync(stripped)) return stripped;
 		} catch {}
 	}
 	return resolved;

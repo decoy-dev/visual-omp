@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { diagnosticInstallId, SENTRY_DSN, SentrySender } from "./sentry";
 import { settleWithin } from "./deadline";
 
 const folder = join(app.getPath("userData"), "logs");
+const crashesDir = join(folder, "crashes");
 const log = initializeDiagnosticsLog(join(folder, "diagnostics.log"));
 const recovery = new RendererRecovery();
 const hang = new PendingHang(join(folder, "pending-hang.json"));
@@ -27,13 +29,8 @@ setDiagnosticReporter(event => sender.capture(event));
 let countHosts = () => 0;
 let reporterStarted = false;
 
-// Imported immediately after profile identity, before feature modules and app readiness.
-export const crashReportingReady = settleWithin(mkdir(join(folder, "crashes"), { recursive: true }), 1500).then(result => {
-	if (!result.completed) {
-		writeDiagnostic({ event: "crash-reporter", started: false });
-		return;
-	}
-	app.setPath("crashDumps", join(folder, "crashes"));
+function startCrashReporter(dir: string): void {
+	app.setPath("crashDumps", dir);
 	crashReporter.start({
 		...(sender.endpoints ? { submitURL: sender.endpoints.minidump } : {}), uploadToServer: sender.enabled, compress: true, rateLimit: true,
 		globalExtra: {
@@ -46,7 +43,25 @@ export const crashReportingReady = settleWithin(mkdir(join(folder, "crashes"), {
 	});
 	reporterStarted = true;
 	writeDiagnostic({ event: "crash-reporter", started: true });
-}).catch(() => writeDiagnostic({ event: "crash-reporter", started: false }));
+}
+
+// Imported immediately after profile identity, before feature modules and app readiness.
+export const crashReportingReady: Promise<void> = existsSync(crashesDir)
+	? (() => {
+		try {
+			startCrashReporter(crashesDir);
+		} catch {
+			writeDiagnostic({ event: "crash-reporter", started: false });
+		}
+		return Promise.resolve();
+	})()
+	: settleWithin(mkdir(crashesDir, { recursive: true }), 1500).then(result => {
+		if (!result.completed) {
+			writeDiagnostic({ event: "crash-reporter", started: false });
+			return;
+		}
+		startCrashReporter(crashesDir);
+	}).catch(() => writeDiagnostic({ event: "crash-reporter", started: false }));
 
 onBroadcast("app:prefs", prefs => {
 	sender.setEnabled(prefs.sendCrashReports !== false);

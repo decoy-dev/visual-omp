@@ -94,6 +94,14 @@ describe("Electron diagnostics wiring", () => {
 		fake.preferences?.({ sendCrashReports: true });
 		expect(fake.setUpload).toHaveBeenLastCalledWith(true);
 	});
+	it("fast-paths crashReporter startup synchronously when logs/crashes already exists", async () => {
+		const { mkdir } = await import("node:fs/promises");
+		await mkdir(join(fake.folder, "logs", "crashes"), { recursive: true });
+		const runtime = await import("./runtime");
+		expect(fake.setPath).toHaveBeenCalledWith("crashDumps", join(fake.folder, "logs", "crashes"));
+		expect(fake.start).toHaveBeenCalledOnce();
+		await expect(runtime.crashReportingReady).resolves.toBeUndefined();
+	});
 	it("abandons native startup after 1.5 seconds and cannot start it after late directory preparation", async () => {
 		vi.useFakeTimers();
 		const { promise, resolve } = Promise.withResolvers<void>();

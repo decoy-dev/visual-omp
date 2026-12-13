@@ -1,5 +1,6 @@
 import "./profile";
 import { attachWindowDiagnostics, crashReportingReady, startDiagnostics } from "./services/diagnostics/runtime";
+import { userEnv } from "./env";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, shell } from "electron";
@@ -28,6 +29,7 @@ import { stopPreviewOffice } from "./services/preview-office";
 
 startDiagnostics({ hosts: () => listHosts().filter(host => host.phase !== "exited").length });
 setNeutralCwd(join(app.getPath("userData"), "neutral-cwd"));
+void userEnv();
 
 registerPreviewScheme();
 startPreviewIsolationInspector();

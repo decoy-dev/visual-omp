@@ -8,6 +8,8 @@ import { requireExecutable } from "./services/executable";
 
 const KILL_GRACE_MS = 1_500;
 const KILL_TIMEOUT_MS = 4_000;
+const TERM_DATA_COALESCE_MS = 12;
+const TERM_DATA_MAX_BYTES = 64 * 1024;
 
 interface TerminalEntry {
 	readonly cwd: string;
@@ -17,9 +19,38 @@ interface TerminalEntry {
 	readonly exitPromise: Promise<void>;
 	readonly resolveExit: () => void;
 	killPromise: Promise<void> | null;
+	pendingData: string[];
+	pendingBytes: number;
+	flushTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const terminals = new Map<string, TerminalEntry>();
+
+function flushTerminalOutput(termId: string, entry: TerminalEntry): void {
+	if (entry.flushTimer) {
+		clearTimeout(entry.flushTimer);
+		entry.flushTimer = null;
+	}
+	if (entry.pendingData.length === 0) return;
+	const data = entry.pendingData.length === 1 ? entry.pendingData[0]! : entry.pendingData.join("");
+	entry.pendingData = [];
+	entry.pendingBytes = 0;
+	broadcast("term:data", { termId, data });
+}
+
+function queueTerminalOutput(termId: string, entry: TerminalEntry, chunk: string): void {
+	if (!chunk || entry.exited) return;
+	entry.pendingData.push(chunk);
+	entry.pendingBytes += chunk.length;
+	if (entry.pendingBytes >= TERM_DATA_MAX_BYTES) {
+		flushTerminalOutput(termId, entry);
+		return;
+	}
+	if (!entry.flushTimer) {
+		entry.flushTimer = setTimeout(() => flushTerminalOutput(termId, entry), TERM_DATA_COALESCE_MS);
+		entry.flushTimer.unref?.();
+	}
+}
 
 async function shellCommand(env: NodeJS.ProcessEnv, command: string | undefined): Promise<{ file: string; args: string[] }> {
 	if (process.platform === "win32") {
@@ -55,6 +86,9 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 		exitPromise,
 		resolveExit,
 		killPromise: null,
+		pendingData: [],
+		pendingBytes: 0,
+		flushTimer: null,
 	};
 	// Register synchronously right after the reservation check so concurrent worktree removal sees starting shells.
 	terminals.set(termId, entry);
@@ -71,9 +105,10 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 			env: ptyEnv(env),
 		});
 		entry.pty = pty;
-		pty.onData(data => broadcast("term:data", { termId, data }));
+		pty.onData(data => queueTerminalOutput(termId, entry, data));
 		pty.onExit(({ exitCode }) => {
 			if (entry.exited) return;
+			flushTerminalOutput(termId, entry);
 			entry.exited = true;
 			terminals.delete(termId);
 			entry.resolveExit();
@@ -81,6 +116,10 @@ export async function startTerminal(options: TerminalStartOptions): Promise<stri
 		});
 		return termId;
 	} catch (error) {
+		if (entry.flushTimer) {
+			clearTimeout(entry.flushTimer);
+			entry.flushTimer = null;
+		}
 		if (!entry.exited) {
 			entry.exited = true;
 			terminals.delete(termId);
@@ -172,6 +211,12 @@ export async function killTerminal(
 
 export function killAllTerminals(): void {
 	for (const entry of terminals.values()) {
+		if (entry.flushTimer) {
+			clearTimeout(entry.flushTimer);
+			entry.flushTimer = null;
+		}
+		entry.pendingData = [];
+		entry.pendingBytes = 0;
 		entry.aborted = true;
 		try {
 			entry.pty?.kill();

@@ -141,23 +141,38 @@ function nonEmptyStrings(value: unknown, fallback: string[]): string[] {
 		: fallback;
 }
 
-function projectList(value: unknown, fallback: string[]): string[] {
+function pathMemo(): (input: string) => string {
+	const seen = new Map<string, string>();
+	return input => {
+		const hit = seen.get(input);
+		if (hit !== undefined) return hit;
+		const resolved = projectPath(input);
+		seen.set(input, resolved);
+		return resolved;
+	};
+}
+
+function projectList(value: unknown, fallback: string[], normalizePath: (path: string) => string = projectPath): string[] {
 	return Array.isArray(value)
-		? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0).map(projectPath))]
+		? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0).map(normalizePath))]
 		: fallback;
 }
 
-function normalizeNewChatFolder(value: unknown): string | null {
-	return typeof value === "string" && value.length > 0 ? projectPath(value) : null;
+function normalizeNewChatFolder(value: unknown, normalizePath: (path: string) => string = projectPath): string | null {
+	return typeof value === "string" && value.length > 0 ? normalizePath(value) : null;
 }
 
 /** Preserve list order; canonical color entries win conflicts, then the first saved alias. */
-function normalizeProjectColors(value: unknown, fallback: AppPreferences["projectColors"]): AppPreferences["projectColors"] {
+function normalizeProjectColors(
+	value: unknown,
+	fallback: AppPreferences["projectColors"],
+	normalizePath: (path: string) => string = projectPath,
+): AppPreferences["projectColors"] {
 	if (!isPlainObject(value)) return fallback;
 	const colors: AppPreferences["projectColors"] = {};
 	for (const [path, color] of Object.entries(value)) {
 		if (!path || FORBIDDEN_KEYS.has(path) || !isProjectColor(color)) continue;
-		const canonical = projectPath(path);
+		const canonical = normalizePath(path);
 		if (!canonical || FORBIDDEN_KEYS.has(canonical)) continue;
 		if (!Object.hasOwn(colors, canonical) || path === canonical) colors[canonical] = color;
 	}
@@ -271,10 +286,11 @@ function load(): StoredPreferences {
 	}
 
 	// Preserve exact projectPath() call order: extraProjects, newChatFolder, pinnedProjects, projectColors.
-	const extraProjects = projectList(parsed.extraProjects, []);
-	const newChatFolder = normalizeNewChatFolder(parsed.newChatFolder);
-	const pinnedProjects = projectList(parsed.pinnedProjects, []);
-	const projectColors = normalizeProjectColors(parsed.projectColors, {});
+	const normalize = pathMemo();
+	const extraProjects = projectList(parsed.extraProjects, [], normalize);
+	const newChatFolder = normalizeNewChatFolder(parsed.newChatFolder, normalize);
+	const pinnedProjects = projectList(parsed.pinnedProjects, [], normalize);
+	const projectColors = normalizeProjectColors(parsed.projectColors, {}, normalize);
 
 	const loaded: StoredPreferences = {
 		...extractFutureKeys(parsed),
@@ -356,10 +372,13 @@ export function setPrefs(patch: Partial<StoredPreferences>): StoredPreferences {
 	};
 
 	// Lazily normalize project fields only when present and defined, keeping existing references and avoiding path lookups.
-	if (raw.extraProjects !== undefined) next.extraProjects = projectList(raw.extraProjects, current.extraProjects);
-	if (raw.newChatFolder !== undefined) next.newChatFolder = normalizeNewChatFolder(raw.newChatFolder);
-	if (raw.pinnedProjects !== undefined) next.pinnedProjects = projectList(raw.pinnedProjects, current.pinnedProjects);
-	if (raw.projectColors !== undefined) next.projectColors = normalizeProjectColors(raw.projectColors, current.projectColors);
+	if (raw.extraProjects !== undefined || raw.newChatFolder !== undefined || raw.pinnedProjects !== undefined || raw.projectColors !== undefined) {
+		const normalize = pathMemo();
+		if (raw.extraProjects !== undefined) next.extraProjects = projectList(raw.extraProjects, current.extraProjects, normalize);
+		if (raw.newChatFolder !== undefined) next.newChatFolder = normalizeNewChatFolder(raw.newChatFolder, normalize);
+		if (raw.pinnedProjects !== undefined) next.pinnedProjects = projectList(raw.pinnedProjects, current.pinnedProjects, normalize);
+		if (raw.projectColors !== undefined) next.projectColors = normalizeProjectColors(raw.projectColors, current.projectColors, normalize);
+	}
 
 	// Main-only internal fields (check Object.hasOwn so explicit undefined clears optional keys like pinnedSessions).
 	if (Object.hasOwn(raw, "appUpdateSkipThrough")) {

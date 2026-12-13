@@ -9,6 +9,7 @@ interface FakePty {
 	onData: ReturnType<typeof vi.fn>;
 	onExit: ReturnType<typeof vi.fn>;
 	kill: ReturnType<typeof vi.fn>;
+	emitData: (chunk: string) => void;
 	emitExit: (exitCode?: number) => void;
 }
 
@@ -23,13 +24,19 @@ vi.mock("./env", () => ({ userEnv: async () => fake.env, ptyEnv: (env: NodeJS.Pr
 vi.mock("./ipc", () => ({ broadcast: (...args: unknown[]) => fake.broadcast(...args) }));
 
 function makeFakePty(): FakePty {
+	let dataListener: ((chunk: string) => void) | null = null;
 	let exitListener: ((event: { exitCode: number }) => void) | null = null;
 	return {
-		onData: vi.fn(),
+		onData: vi.fn((cb: (chunk: string) => void) => {
+			dataListener = cb;
+		}),
 		onExit: vi.fn((cb: (event: { exitCode: number }) => void) => {
 			exitListener = cb;
 		}),
 		kill: vi.fn(),
+		emitData(chunk: string) {
+			dataListener?.(chunk);
+		},
 		emitExit(exitCode = 0) {
 			exitListener?.({ exitCode });
 		},
@@ -86,6 +93,29 @@ describe("terminals confirmed shutdown and worktree reservation", () => {
 		expect(settled).toBe(true);
 		expect(listActiveTerminalCwds()).toEqual([]);
 		expect(fake.broadcast).toHaveBeenCalledWith("term:exit", { termId, code: 0 });
+	});
+
+	it("coalesces bursty term:data chunks and flushes buffered output before term:exit", async () => {
+		vi.useFakeTimers();
+		const pty = makeFakePty();
+		fake.ptySpawn.mockReturnValue(pty);
+
+		const termId = await startTerminal({ cwd: project });
+		pty.emitData("hello ");
+		pty.emitData("world");
+		expect(fake.broadcast).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(20);
+		expect(fake.broadcast).toHaveBeenCalledTimes(1);
+		expect(fake.broadcast).toHaveBeenCalledWith("term:data", { termId, data: "hello world" });
+
+		// Unflushed trailing chunk must be emitted before term:exit when the process terminates.
+		pty.emitData("goodbye");
+		pty.emitExit(0);
+		expect(fake.broadcast.mock.calls.slice(1)).toEqual([
+			["term:data", { termId, data: "goodbye" }],
+			["term:exit", { termId, code: 0 }],
+		]);
 	});
 
 	it("rejects and retains tracking when pty.kill throws, allowing a later confirmed retry", async () => {

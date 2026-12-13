@@ -399,7 +399,16 @@ async function deleteRule(input: string, ruleName: string): Promise<ProjectRule[
 }
 
 export function register(): void {
-	handle("project:paths", paths => paths.map(projectPath));
+	handle("project:paths", paths => {
+		const seen = new Map<string, string>();
+		return paths.map(input => {
+			const hit = seen.get(input);
+			if (hit !== undefined) return hit;
+			const resolved = projectPath(input);
+			seen.set(input, resolved);
+			return resolved;
+		});
+	});
 	handle("project:defaults", () => ({ parentDir: join(homedir(), "Projects") }));
 	handle("project:checkName", (name, parentDir) => checkName(name, parentDir));
 	handle("project:create", options => createProject(options.name, options.parentDir));

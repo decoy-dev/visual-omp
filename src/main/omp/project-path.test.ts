@@ -11,6 +11,7 @@ describe("omp project cwd spelling", () => {
 		platform("darwin");
 		fake.realpath.mockImplementation((path: string) => path === "/tmp/project" ? "/private/tmp/project" : path);
 		expect(projectPath("/private/tmp/project")).toBe("/tmp/project");
+		expect(fake.realpath).toHaveBeenCalledTimes(2);
 		fake.realpath.mockImplementation((path: string) => path);
 		expect(projectPath("/private/tmp/project")).toBe("/private/tmp/project");
 	});

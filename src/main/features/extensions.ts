@@ -17,6 +17,8 @@ const MAX_DAYS = 371;
 /** Subagents can spawn subagents; their transcripts nest one folder per level. */
 const MAX_SUBAGENT_DEPTH = 4;
 const STATS_START_TIMEOUT_MS = 60_000;
+const SPEND_READ_CONCURRENCY = 8;
+const TRANSCRIPT_CACHE_MAX = 2_000;
 
 interface CachedTranscript {
 	mtimeMs: number;
@@ -25,6 +27,50 @@ interface CachedTranscript {
 }
 
 const transcriptCache = new Map<string, CachedTranscript>();
+
+function touchTranscriptCache(file: string, entry: CachedTranscript): void {
+	transcriptCache.delete(file);
+	transcriptCache.set(file, entry);
+	while (transcriptCache.size > TRANSCRIPT_CACHE_MAX) {
+		const oldest = transcriptCache.keys().next().value;
+		if (oldest === undefined) break;
+		transcriptCache.delete(oldest);
+	}
+}
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	if (items.length === 0) return results;
+	const workers = Math.min(Math.max(1, limit), items.length);
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (next < items.length) {
+				const index = next++;
+				results[index] = await fn(items[index] as T);
+			}
+		}),
+	);
+	return results;
+}
+
+function createLimiter(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+	let active = 0;
+	const queue: Array<() => void> = [];
+	return async <T>(fn: () => Promise<T>): Promise<T> => {
+		if (active >= limit) {
+			await new Promise<void>(resolve => queue.push(resolve));
+		}
+		active++;
+		try {
+			return await fn();
+		} finally {
+			active--;
+			const next = queue.shift();
+			next?.();
+		}
+	};
+}
 
 async function listDir(dir: string): Promise<Dirent[]> {
 	try {
@@ -49,16 +95,26 @@ async function subagentFiles(dir: string, depth: number): Promise<string[]> {
 type Load = { parsed: ParsedTranscript; stale: false } | { parsed: null; stale: boolean };
 
 /** Parse a transcript unless it was last written before `since` (it can hold no calls in range). */
-async function loadTranscript(file: string, since: number, seen: Set<string>): Promise<Load> {
+async function loadTranscript(
+	file: string,
+	since: number,
+	seen: Set<string>,
+	withReadLimit: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<Load> {
 	try {
-		const info = await stat(file);
-		seen.add(file);
-		if (info.mtimeMs < since) return { parsed: null, stale: true };
-		const hit = transcriptCache.get(file);
-		if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) return { parsed: hit.parsed, stale: false };
-		const parsed = parseTranscript(await readFile(file, "utf8"));
-		transcriptCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, parsed });
-		return { parsed, stale: false };
+		return await withReadLimit(async () => {
+			const info = await stat(file);
+			seen.add(file);
+			if (info.mtimeMs < since) return { parsed: null, stale: true };
+			const hit = transcriptCache.get(file);
+			if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
+				touchTranscriptCache(file, hit);
+				return { parsed: hit.parsed, stale: false };
+			}
+			const parsed = parseTranscript(await readFile(file, "utf8"));
+			touchTranscriptCache(file, { mtimeMs: info.mtimeMs, size: info.size, parsed });
+			return { parsed, stale: false };
+		});
 	} catch {
 		transcriptCache.delete(file);
 		return { parsed: null, stale: false };
@@ -72,31 +128,33 @@ async function computeSpend(dayCount: number): Promise<SpendSummary> {
 	const seen = new Set<string>();
 	const chats: ChatTranscripts[] = [];
 	let skipped = 0;
+	const withReadLimit = createLimiter(SPEND_READ_CONCURRENCY);
 	const buckets = (await listDir(root)).filter(entry => entry.isDirectory());
-	await Promise.all(
-		buckets.map(async bucket => {
+	const sessionEntries = (
+		await mapLimit(buckets, SPEND_READ_CONCURRENCY, async bucket => {
 			const bucketDir = join(root, bucket.name);
 			const entries = await listDir(bucketDir);
 			const folders = new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name));
-			await Promise.all(
-				entries
-					.filter(entry => entry.isFile() && entry.name.endsWith(".jsonl"))
-					.map(async entry => {
-						const file = join(bucketDir, entry.name);
-						const stem = entry.name.slice(0, -".jsonl".length);
-						const subFiles = folders.has(stem) ? await subagentFiles(join(bucketDir, stem), 1) : [];
-						const main = await loadTranscript(file, since, seen);
-						const subs = await Promise.all(subFiles.map(sub => loadTranscript(sub, since, seen)));
-						if (!main.parsed && !main.stale) skipped++;
-						const subagents = subs.flatMap(sub => (sub.parsed ? [sub.parsed] : []));
-						if (!main.parsed && subagents.length === 0) return;
-						// A chat untouched in range can still have a subagent that finished inside it: keep its header.
-						const header = main.parsed ?? (main.stale ? (await loadTranscript(file, 0, seen)).parsed : null);
-						chats.push({ file, main: header ?? { header: null, calls: [] }, subagents });
-					}),
-			);
-		}),
-	);
+			const sessions = entries.filter(entry => entry.isFile() && entry.name.endsWith(".jsonl"));
+			return mapLimit(sessions, SPEND_READ_CONCURRENCY, async entry => {
+				const file = join(bucketDir, entry.name);
+				const stem = entry.name.slice(0, -".jsonl".length);
+				const subFiles = folders.has(stem) ? await subagentFiles(join(bucketDir, stem), 1) : [];
+				return { file, subFiles };
+			});
+		})
+	).flat();
+
+	await mapLimit(sessionEntries, SPEND_READ_CONCURRENCY, async ({ file, subFiles }) => {
+		const main = await loadTranscript(file, since, seen, withReadLimit);
+		const subs = await Promise.all(subFiles.map(sub => loadTranscript(sub, since, seen, withReadLimit)));
+		if (!main.parsed && !main.stale) skipped++;
+		const subagents = subs.flatMap(sub => (sub.parsed ? [sub.parsed] : []));
+		if (!main.parsed && subagents.length === 0) return;
+		// A chat untouched in range can still have a subagent that finished inside it: keep its header.
+		const header = main.parsed ?? (main.stale ? (await loadTranscript(file, 0, seen, withReadLimit)).parsed : null);
+		chats.push({ file, main: header ?? { header: null, calls: [] }, subagents });
+	});
 	for (const file of transcriptCache.keys()) if (!seen.has(file)) transcriptCache.delete(file);
 	return summarizeSpend(chats, now, dayCount, skipped);
 }

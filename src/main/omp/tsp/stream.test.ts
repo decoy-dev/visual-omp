@@ -111,4 +111,50 @@ describe("TSP byte stream", () => {
 			expect(replay.passthrough()).toEqual(whole.passthrough());
 		}
 	});
+
+	it("caps oversized APC messages, reports once via onError, and recovers after terminator", () => {
+		const messages: TspMessage[] = [];
+		const data: Buffer[] = [];
+		const errors: Error[] = [];
+		const stream = new TspStream({
+			onMessage: message => messages.push(message),
+			onData: bytes => data.push(bytes),
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 64 },
+		});
+
+		stream.push(Buffer.from("before\x1b_tsp;f;"));
+		stream.push(Buffer.from("a".repeat(80)));
+		stream.push(Buffer.from("more-oversized-bytes\x1b"));
+		stream.push(Buffer.from(`\\after${encodeTspJson("q", { q: "ok" })}`));
+		stream.end();
+
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toMatch(/exceeded 64 byte limit/);
+		expect(Buffer.concat(data).toString()).toBe("beforeafter");
+		expect(messages).toEqual([{ verb: "q", params: {}, body: JSON.stringify({ q: "ok" }) }]);
+	});
+
+	it("caps chunked message total bytes and active chunk count", () => {
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const stream = new TspStream({
+			onMessage: message => messages.push(message),
+			onData: () => {},
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 1024, maxChunkedBytes: 20, maxActiveChunks: 2 },
+		});
+
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;0123456789\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;012345678901\x1b\\")); // pushes over 20 bytes
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toMatch(/chunked payload exceeded 20 byte limit/);
+		expect(messages).toEqual([]);
+
+		stream.push(Buffer.from("\x1b_tsp;f;c=a;m=1;aa\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=b;m=1;bb\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=c;m=1;cc\x1b\\")); // 3rd active stream exceeds limit 2
+		expect(errors).toHaveLength(2);
+		expect(errors[1]!.message).toMatch(/chunked stream count exceeded 2 limit/);
+	});
 });

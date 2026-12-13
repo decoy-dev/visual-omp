@@ -117,6 +117,7 @@ export default defineConfig(({ command }) => {
 				},
 			},
 			build: {
+				minify: true,
 				commonjsOptions: { ignore: ["bufferutil", "utf-8-validate"] },
 				rollupOptions: {
 					treeshake: {
@@ -127,7 +128,7 @@ export default defineConfig(({ command }) => {
 		},
 		preload: {
 			resolve: { alias: { "@shared": shared } },
-			build: { rollupOptions: { output: { format: "cjs" } } },
+			build: { minify: true, rollupOptions: { output: { format: "cjs" } } },
 		},
 		renderer: {
 			plugins: [react(), tailwindcss(), phosphorWeights(), rendererChunkMetadata(), ...(process.env.VOMP_SPEED === "1" ? [speedProbe()] : [])],

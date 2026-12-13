@@ -162,4 +162,47 @@ describe("omp executable identity", () => {
 		await ompStatus(true);
 		expect(processState.options.at(-1)).toMatchObject({ timeout: 15000, windowsHide: true });
 	});
+
+	it("returns optimistic cached status without spawning omp --version when binary mtime/size matches, and revalidates in background", async () => {
+		const paths = await binaries();
+		const cacheDir = join(paths.appDir, "profile");
+		const { setOmpCacheDir } = await import("./locate");
+		setOmpCacheDir(cacheDir);
+		try {
+			processState.path = paths.absolute;
+			const first = await ompStatus(true);
+			expect(first).toMatchObject({ found: true, path: paths.absolute, version: "18.15.0" });
+			expect(processState.executed).toEqual([paths.absolute]);
+
+			// Simulate fresh module launch using only the persisted binary cache.
+			vi.resetModules();
+			processState.executed = [];
+			processState.changed.mockClear();
+			const fresh = await import("./locate");
+			fresh.setOmpCacheDir(cacheDir);
+			fresh.onOmpStatusChange(processState.changed);
+
+			const optimistic = await fresh.ompStatus(false);
+			expect(optimistic).toMatchObject({ found: true, path: paths.absolute, version: "18.15.0" });
+			expect(processState.executed).toEqual([]);
+
+			// Background live revalidation runs and detects changed version when binary updates.
+			await vi.waitFor(() => expect(processState.executed).toEqual([paths.absolute]));
+			expect(processState.changed).not.toHaveBeenCalled();
+
+			// Modifying the binary invalidates the optimistic cache on next launch.
+			await writeFile(paths.absolute, "updated", { mode: 0o755 });
+			processState.binaryVersions[paths.absolute] = "19.0.0";
+			vi.resetModules();
+			processState.executed = [];
+			const invalidated = await import("./locate");
+			invalidated.setOmpCacheDir(cacheDir);
+			const next = await invalidated.ompStatus(false);
+			expect(next.version).toBe("19.0.0");
+			expect(processState.executed).toEqual([paths.absolute]);
+			invalidated.setOmpCacheDir(null);
+		} finally {
+			setOmpCacheDir(null);
+		}
+	});
 });
