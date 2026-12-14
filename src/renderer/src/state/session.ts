@@ -59,6 +59,14 @@ export function setSlashDelivery(deliver: SlashDelivery): void {
 	slashDelivery = deliver;
 }
 
+export interface HibernationEligibilityContext {
+	isForeground: boolean;
+	hasUnsentDraft: boolean;
+	hasAttachments: boolean;
+	hasUnseen: boolean;
+	hasBtwOpen: boolean;
+}
+
 export class SessionController {
 	readonly tabId: string;
 	readonly tspNotices: TspNoticeStore;
@@ -73,6 +81,8 @@ export class SessionController {
 	 * synchronously before any delivery await, so the chat is never moved to another folder mid-send.
 	 */
 	#inputSent = false;
+	/** Last timestamp when the user interacted with or viewed this tab or omp updated it. */
+	#lastActiveAt = Date.now();
 	/** Terminal: after dispose() nothing starts, follows, connects or updates again. */
 	#disposed = false;
 	#tspQuestionSync: TspQuestionSync;
@@ -284,9 +294,15 @@ export class SessionController {
 	 * await; paths outside the controller (the terminal sheet) call it themselves.
 	 */
 	markInput(): void {
+		this.#lastActiveAt = Date.now();
 		if (this.#inputSent) return;
 		this.#inputSent = true;
 		this.#set({});
+	}
+
+	/** Timestamp of the most recent user interaction, foreground view, or session update. */
+	get lastActiveAt(): number {
+		return this.#lastActiveAt;
 	}
 
 	/** A message sent now must wait its turn in the queue. */
@@ -312,6 +328,7 @@ export class SessionController {
 	}
 
 	noteSent(): void {
+		this.#lastActiveAt = Date.now();
 		this.#emit({ kind: "sent" });
 	}
 
@@ -530,7 +547,34 @@ export class SessionController {
 
 	/** Whether this chat is on screen. Off screen, updates that only change what it shows publish about once a second. */
 	setForeground(foreground: boolean): void {
+		if (foreground) this.#lastActiveAt = Date.now();
 		this.#hostLifecycle.setForeground(foreground);
+	}
+
+	/** Whether this live chat can safely stop its background omp process and return to saved history mode. */
+	canHibernate(ctx: HibernationEligibilityContext): boolean {
+		if (this.#disposed) return false;
+		if (ctx.isForeground || ctx.hasUnsentDraft || ctx.hasAttachments || ctx.hasUnseen || ctx.hasBtwOpen) return false;
+		if (!this.#sessionFile || this.#continuing || this.#hostLifecycle.isTransitioning()) return false;
+		const view = this.#view;
+		if (view.mode !== "live" || view.host?.phase !== "live" || view.readOnly) return false;
+		if (view.working || view.guest?.working || view.guest?.awaitingAsyncWork === true) return false;
+		if ((view.guest?.activeTools?.size ?? 0) > 0) return false;
+		if (view.guest?.uiRequest || pendingAsk(view)) return false;
+		if (view.queue.length > 0 || view.sendingNow.length > 0 || this.#lineAhead) return false;
+		if ((view.host.scheduledPromptsTotal ?? 0) > 0 || (view.host.scheduledPrompts?.length ?? 0) > 0) return false;
+		return true;
+	}
+
+	/** Stop an idle live omp process and revert the tab to saved history mode so it can resume cleanly later. */
+	async hibernate(ctx: HibernationEligibilityContext): Promise<boolean> {
+		if (!this.canHibernate(ctx)) return false;
+		this.#delivery.bumpRoom();
+		const stopped = await this.#hostLifecycle.hibernate();
+		if (stopped && !this.#disposed && this.#sessionFile) {
+			void this.#follow.loadHistory();
+		}
+		return stopped;
 	}
 
 	/** Explicit crash recovery can resume pending tools and helpers before requesting a model reply. */
@@ -563,6 +607,9 @@ export class SessionController {
 	}
 
 	#set(patch: Partial<SessionView>): void {
+		if (patch.mode !== "history" && (patch.working !== undefined || patch.guest !== undefined || patch.host !== undefined)) {
+			this.#lastActiveAt = Date.now();
+		}
 		this.#view = { ...this.#view, ...patch, ...(patch.working === false ? { workingSince: null } : {}) };
 		for (const listener of this.#listeners) listener();
 	}

@@ -10,36 +10,140 @@ import { menuContent, menuIcon, menuItem, menuItemActive, menuLabel } from "../.
 import type { FuzzyMatch } from "./fuzzy";
 
 const CACHE_MS = 30_000;
-const MAX_CACHE_ENTRIES = 32;
-const cache = new Map<string, { at: number; files: Promise<string[]> }>();
+const MAX_CACHE_ENTRIES = 64;
+const DEBOUNCE_MS = 60;
 
-/** Project files for mentions (git-aware listing from main), cached briefly per project. */
-export function useProjectFiles(projectPath: string, enabled: boolean): string[] | null {
+interface CacheEntry {
+	at: number;
+	files: Promise<string[]>;
+	resolved?: string[];
+}
+
+const cache = new Map<string, CacheEntry>();
+
+function sameStringList(a: readonly string[] | null, b: readonly string[]): boolean {
+	if (!a || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function getCachedEntry(key: string): CacheEntry | null {
+	const entry = cache.get(key);
+	if (!entry) return null;
+	if (Date.now() - entry.at > CACHE_MS) {
+		cache.delete(key);
+		return null;
+	}
+	cache.delete(key);
+	cache.set(key, entry);
+	return entry;
+}
+
+function setCachedEntry(key: string, entry: CacheEntry): void {
+	cache.delete(key);
+	while (cache.size >= MAX_CACHE_ENTRIES) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		cache.delete(oldest);
+	}
+	cache.set(key, entry);
+}
+
+/** Bounded project files for `@` mentions, queried and fuzzy-ranked in main without caching full repo lists. */
+export function useProjectFiles(projectPath: string, enabled: boolean, query = "", limit = 40): string[] | null {
 	const [files, setFiles] = useState<string[] | null>(null);
+	const loadedProjectRef = useRef<string | null>(null);
+	const sessionOpenRef = useRef(false);
+	const lastCompleteRef = useRef<{ projectPath: string; query: string; files: string[]; at: number } | null>(null);
+
 	useEffect(() => {
-		if (!enabled) return;
-		let cancelled = false;
-		let entry = cache.get(projectPath);
-		if (!entry || Date.now() - entry.at > CACHE_MS) {
-			entry = { at: Date.now(), files: window.vomp.invoke("fs:files", projectPath).catch(() => []) };
-			cache.delete(projectPath);
-			while (cache.size >= MAX_CACHE_ENTRIES) {
-				const oldest = cache.keys().next().value;
-				if (oldest === undefined) break;
-				cache.delete(oldest);
-			}
-			cache.set(projectPath, entry);
-		} else {
-			cache.delete(projectPath);
-			cache.set(projectPath, entry);
+		if (loadedProjectRef.current !== projectPath) {
+			loadedProjectRef.current = projectPath;
+			lastCompleteRef.current = null;
+			setFiles(null);
 		}
-		void entry.files.then(list => {
-			if (!cancelled) setFiles(list);
-		});
+		if (!enabled) {
+			sessionOpenRef.current = false;
+			return;
+		}
+		const isInitialOpen = !sessionOpenRef.current;
+		sessionOpenRef.current = true;
+		const trimmed = query.trim().toLowerCase();
+		const cacheKey = `${projectPath}\0${limit}\0${trimmed}`;
+		const applyFiles = (next: string[]) => {
+			setFiles(prev => (sameStringList(prev, next) ? prev : next));
+		};
+
+		const hit = getCachedEntry(cacheKey);
+		if (hit) {
+			if (hit.resolved !== undefined) {
+				applyFiles(hit.resolved);
+				return;
+			}
+			let cancelled = false;
+			void hit.files.then(list => {
+				if (!cancelled) applyFiles(list);
+			});
+			return () => {
+				cancelled = true;
+			};
+		}
+
+		// When the previous response had fewer than `limit` matches, narrowing a prefix cannot reveal new files.
+		const complete = lastCompleteRef.current;
+		if (
+			complete &&
+			complete.projectPath === projectPath &&
+			Date.now() - complete.at <= CACHE_MS &&
+			complete.files.length < limit &&
+			trimmed.startsWith(complete.query)
+		) {
+			applyFiles(complete.files);
+			return;
+		}
+
+		let cancelled = false;
+		const startFetch = () => {
+			let entry = getCachedEntry(cacheKey);
+			if (!entry) {
+				const request: CacheEntry = {
+					at: Date.now(),
+					files: window.vomp
+						.invoke("fs:files", projectPath, { query: trimmed, limit, mode: "mention" })
+						.then(list => {
+							request.resolved = list;
+							if (list.length < limit) {
+								lastCompleteRef.current = { projectPath, query: trimmed, files: list, at: Date.now() };
+							}
+							return list;
+						})
+						.catch(() => {
+							if (cache.get(cacheKey) === request) cache.delete(cacheKey);
+							return [];
+						}),
+				};
+				setCachedEntry(cacheKey, request);
+				entry = request;
+			}
+			void entry.files.then(list => {
+				if (!cancelled) applyFiles(list);
+			});
+		};
+
+		if (isInitialOpen) {
+			startFetch();
+			return () => {
+				cancelled = true;
+			};
+		}
+		const timer = setTimeout(startFetch, DEBOUNCE_MS);
 		return () => {
 			cancelled = true;
+			clearTimeout(timer);
 		};
-	}, [projectPath, enabled]);
+	}, [projectPath, enabled, query, limit]);
 	return files;
 }
 

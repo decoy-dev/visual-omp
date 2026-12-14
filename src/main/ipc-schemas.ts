@@ -238,7 +238,19 @@ export const IPC_INVOKE_SCHEMAS = {
 	"extensions:statsDashboard": emptyArgs,
 
 	"fs:exists": z.tuple([str]),
-	"fs:files": z.tuple([str]),
+	"fs:files": z.tuple([
+		str,
+		z
+			.union([
+				str,
+				z.object({
+					query: str.optional(),
+					limit: posInt.optional(),
+					mode: z.enum(["mention", "palette"]).optional(),
+				}),
+			])
+			.optional(),
+	]),
 	"fs:list": z.tuple([str]),
 	"fs:resolveRefs": z.tuple([
 		z.object({

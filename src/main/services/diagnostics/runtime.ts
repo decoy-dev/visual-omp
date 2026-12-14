@@ -10,6 +10,7 @@ import { diagnosticProcessType, diagnosticReason, exceptionDetails, RendererReco
 import { PendingHang } from "./hang";
 import { diagnosticInstallId, SENTRY_DSN, SentrySender } from "./sentry";
 import { settleWithin } from "./deadline";
+import { sampleProcessRssBytes } from "../app-metrics";
 
 const folder = join(app.getPath("userData"), "logs");
 const crashesDir = join(folder, "crashes");
@@ -27,6 +28,7 @@ const sender = new SentrySender({
 });
 setDiagnosticReporter(event => sender.capture(event));
 let countHosts = () => 0;
+let getOmpPids: (() => number[]) | undefined;
 let reporterStarted = false;
 
 function startCrashReporter(dir: string): void {
@@ -85,8 +87,9 @@ app.on("child-process-gone", (_event, details) => {
 	});
 });
 
-export function startDiagnostics(options: { hosts(): number }): void {
+export function startDiagnostics(options: { hosts(): number; ompPids?(): number[] }): void {
 	countHosts = options.hosts;
+	getOmpPids = options.ompPids;
 	writeDiagnostic({
 		event: "app-start", version: app.getVersion(), platform: process.platform, arch: process.arch,
 		electron: process.versions.electron, transport: "tsp",
@@ -99,10 +102,22 @@ export function startDiagnostics(options: { hosts(): number }): void {
 
 function sampleMemory(trigger: "interval" | "unresponsive"): void {
 	try {
-		writeDiagnostic({
-			event: "memory", trigger, hosts: countHosts(),
-			processes: app.getAppMetrics().slice(0, 256).map(metric => ({ pid: metric.pid, type: diagnosticProcessType(metric.type), workingSetKiB: metric.memory.workingSetSize })),
-		});
+		const hosts = countHosts();
+		const processes = app.getAppMetrics().slice(0, 256).map(metric => ({ pid: metric.pid, type: diagnosticProcessType(metric.type), workingSetKiB: metric.memory.workingSetSize }));
+		const pids = getOmpPids?.() ?? [];
+		if (pids.length === 0) {
+			writeDiagnostic({ event: "memory", trigger, hosts, processes });
+			return;
+		}
+		void sampleProcessRssBytes(pids).then(
+			bytes => {
+				const ompMemoryKiB = typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? Math.round(bytes / 1024) : undefined;
+				writeDiagnostic({ event: "memory", trigger, hosts, ...(ompMemoryKiB !== undefined ? { ompMemoryKiB } : {}), processes });
+			},
+			() => {
+				writeDiagnostic({ event: "memory", trigger, hosts, processes });
+			},
+		);
 	} catch { /* Native metrics can be unavailable while processes exit. */ }
 }
 

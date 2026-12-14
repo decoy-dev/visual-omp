@@ -190,7 +190,8 @@
 			"unavailable": "?",
 			"unknown": "unavailable",
 			"summary": "App CPU {{cpu}}, RAM {{memory}}",
-			"scope": "Includes visual-omp's main, renderer, GPU and utility processes. Excludes omp engines, tools, remote models and other applications.",
+			"ompBreakdown": "visual-omp: {{app}} · omp ({{count}}): {{omp}}",
+			"scope": "RAM includes visual-omp's main, renderer, GPU and utility processes, plus running omp chat engines. CPU covers visual-omp's own processes. Both exclude tools, remote models and other applications.",
 			"cpuScope": "CPU is the app's share of total logical CPU capacity (0% to 100%), averaged between samples. Process changes and missing measurements require another sample.",
 			"memoryScope": "RAM sums process working sets. Shared memory pages may be counted more than once.",
 			"history": "Updates every 2 seconds while visible, with up to 30 samples over 60 seconds. Hiding pauses sampling and clears history. Returning starts a fresh CPU baseline. A question mark means unavailable."

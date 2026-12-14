@@ -20,6 +20,7 @@ import { closeDictation, startDictation, stopDictation } from "../omp/dictation"
 import { nativeBridge } from "../omp/native-bridge";
 import { onSenderReset } from "../services/sender-reset";
 import { PredictionTransfers } from "../omp/tsp/prediction-transfer";
+import { getMainDataRuntime } from "../workers/main-data-runtime";
 
 const THUMB_EDGE = 96;
 const SAFE_EXTENSION = /^[a-z0-9]{1,8}$/;
@@ -156,7 +157,11 @@ async function pruneStalePastedImages(now = Date.now()): Promise<void> {
 
 export function register(): void {
 	void pruneStalePastedImages().catch(() => {});
-	handle("sessions:promptHistory", async sessionId => readPromptHistory(join(agentDataDir(await userEnv()), "history.db"), sessionId));
+	handle("sessions:promptHistory", async sessionId => {
+		const historyPath = join(agentDataDir(await userEnv()), "history.db");
+		const runtime = getMainDataRuntime();
+		return runtime ? runtime.readPromptHistory(historyPath, sessionId) : readPromptHistory(historyPath, sessionId);
+	});
 	handle("composer:assist", (hostId, generation, request) => nativeBridge(hostId).composerAssist(generation, request));
 	handle("composer:cancelAssist", (hostId, generation, id) => nativeBridge(hostId).cancelComposerAssist(generation, id));
 	handle("composer:saveTemp", (bytes, extension) => saveTemp(bytes, extension));

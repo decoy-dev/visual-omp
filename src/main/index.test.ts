@@ -7,13 +7,16 @@ const fake = vi.hoisted(() => ({
 	approve: null as ((allow: boolean) => void) | null,
 	openExternal: vi.fn(),
 	quit: vi.fn(), stopHosts: vi.fn(), stopOffice: vi.fn(), stopHandoffs: vi.fn(), quitError: vi.fn(), flush: vi.fn(), broadcast: vi.fn(), loaded: vi.fn(),
+	initWorker: vi.fn(), stopWorker: vi.fn(),
 }));
 vi.mock("./profile", () => ({}));
+vi.mock("./workers/main-data-client", () => ({ initMainDataWorker: fake.initWorker, stopMainDataWorker: fake.stopWorker }));
 vi.mock("./services/diagnostics/runtime", () => ({ attachWindowDiagnostics: vi.fn(), crashReportingReady: Promise.resolve(), startDiagnostics: vi.fn() }));
 vi.mock("electron", () => ({
 	app: {
 		isPackaged: true, requestSingleInstanceLock: () => true, getPath: () => "/app-data", quit: fake.quit, whenReady: () => Promise.resolve(),
 		on: (name: string, listener: (event: { preventDefault(): void }) => void) => fake.events.set(name, listener),
+		once: (name: string, listener: (event: { preventDefault(): void }) => void) => fake.events.set(name, listener),
 	},
 	BrowserWindow: vi.fn(function () {
 		return {
@@ -55,6 +58,7 @@ beforeEach(async () => {
 	fake.stopHosts.mockReset().mockResolvedValue(undefined);
 	fake.stopOffice.mockReset().mockResolvedValue(undefined);
 	fake.stopHandoffs.mockReset().mockResolvedValue(undefined);
+	fake.stopWorker.mockReset().mockResolvedValue(undefined);
 	fake.flush.mockReset().mockResolvedValue(undefined);
 	// Reload startup registration to exercise Electron's actual quit handlers without opening a window.
 	await import("./index");
@@ -71,6 +75,7 @@ it("leaves Office previews running when the user cancels Quit", async () => {
 	expect(fake.stopOffice).not.toHaveBeenCalled();
 	expect(fake.stopHosts).not.toHaveBeenCalled();
 	expect(fake.stopHandoffs).not.toHaveBeenCalled();
+	expect(fake.stopWorker).not.toHaveBeenCalled();
 	expect(fake.quit).not.toHaveBeenCalled();
 });
 
@@ -87,6 +92,7 @@ it("waits for Office cleanup and diagnostics before the final approved quit", as
 	expect(repeatedQuit.preventDefault).toHaveBeenCalledOnce();
 	office.resolve();
 	await vi.waitFor(() => expect(fake.flush).toHaveBeenCalledOnce());
+	expect(fake.stopWorker).toHaveBeenCalledOnce();
 	expect(fake.quit).not.toHaveBeenCalled();
 	diagnostics.resolve();
 	await vi.waitFor(() => expect(fake.quit).toHaveBeenCalledOnce());

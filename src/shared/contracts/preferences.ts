@@ -62,4 +62,6 @@ export interface AppPreferences {
 	newChatFolder: string | null;
 	/** Allowlisted code editor for "Open in editor" actions; null uses the system default app. */
 	preferredEditor: EditorId | null;
+	/** Stop background omp processes for inactive saved chats and resume them from disk when revisited. */
+	hibernateIdleChats: boolean;
 }

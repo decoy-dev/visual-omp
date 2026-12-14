@@ -32,8 +32,11 @@ const STARTER_COMMANDS = ["chat.new", "chat.compact", "chat.model", "view.termin
 const ENTER = shortcutKeyLabel("enter", window.vomp.platform);
 const MOD_ENTER = formatShortcut("enter");
 
+const PALETTE_FILE_CACHE_MS = 30_000;
+const MAX_PALETTE_FILE_CACHE = 64;
+const PALETTE_DEBOUNCE_MS = 40;
 let chatCache: SessionSummary[] = [];
-const fileCache = new Map<string, string[]>();
+const fileCache = new Map<string, { at: number; files: string[] }>();
 
 async function loadAllChats(): Promise<SessionSummary[]> {
 	const projects = await window.vomp.invoke("sessions:projects");
@@ -58,31 +61,89 @@ function useAllChats(): SessionSummary[] {
 	return chats;
 }
 
-/** Project files, fetched once per palette open and only once the user starts typing. */
-function useProjectFiles(projectPath: string | null, enabled: boolean): readonly string[] {
+function sameFileList(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
 
+function getCachedPaletteFiles(key: string): string[] | null {
+	const entry = fileCache.get(key);
+	if (!entry) return null;
+	if (Date.now() - entry.at > PALETTE_FILE_CACHE_MS) {
+		fileCache.delete(key);
+		return null;
+	}
+	fileCache.delete(key);
+	fileCache.set(key, entry);
+	return entry.files;
+}
+
+function setCachedPaletteFiles(key: string, files: string[]): void {
+	fileCache.delete(key);
+	while (fileCache.size >= MAX_PALETTE_FILE_CACHE) {
+		const oldest = fileCache.keys().next().value;
+		if (oldest === undefined) break;
+		fileCache.delete(oldest);
+	}
+	fileCache.set(key, { at: Date.now(), files });
+}
+
+/** Bounded project files for the palette, queried and ranked in main instead of caching full repos. */
+function useProjectFiles(projectPath: string | null, query: string): readonly string[] {
 	const [files, setFiles] = useState<readonly string[]>([]);
-	const requested = useRef<string | null>(null);
+	const loadedProject = useRef<string | null>(null);
+	const fetchedOnce = useRef(false);
 	useEffect(() => {
 		if (!projectPath) {
-			setFiles([]);
+			loadedProject.current = null;
+			fetchedOnce.current = false;
+			setFiles(prev => (prev.length === 0 ? prev : []));
 			return;
 		}
-		setFiles(fileCache.get(projectPath) ?? []);
-		if (!enabled || requested.current === projectPath) return;
-		requested.current = projectPath;
+		if (loadedProject.current !== projectPath) {
+			loadedProject.current = projectPath;
+			fetchedOnce.current = false;
+			setFiles([]);
+		}
+		const trimmed = query.trim();
+		if (!trimmed) {
+			fetchedOnce.current = false;
+			setFiles(prev => (prev.length === 0 ? prev : []));
+			return;
+		}
+		const cacheKey = `${projectPath}\0${trimmed.toLowerCase()}`;
+		const cached = getCachedPaletteFiles(cacheKey);
+		if (cached) {
+			fetchedOnce.current = true;
+			setFiles(prev => (sameFileList(prev, cached) ? prev : cached));
+			return;
+		}
 		let live = true;
-		void window.vomp
-			.invoke("fs:files", projectPath)
-			.then(list => {
-				fileCache.set(projectPath, list);
-				if (live) setFiles(list);
-			})
-			.catch(() => undefined);
+		const run = () => {
+			fetchedOnce.current = true;
+			void window.vomp
+				.invoke("fs:files", projectPath, { query: trimmed, limit: 8, mode: "palette" })
+				.then(list => {
+					setCachedPaletteFiles(cacheKey, list);
+					if (live) setFiles(prev => (sameFileList(prev, list) ? prev : list));
+				})
+				.catch(() => undefined);
+		};
+		if (!fetchedOnce.current) {
+			run();
+			return () => {
+				live = false;
+			};
+		}
+		const timer = setTimeout(run, PALETTE_DEBOUNCE_MS);
 		return () => {
 			live = false;
+			clearTimeout(timer);
 		};
-	}, [enabled, projectPath]);
+	}, [projectPath, query]);
 	return files;
 }
 
@@ -244,7 +305,7 @@ function PaletteBody() {
 	const unseenChats = useApp(state => state.unseenChats);
 	const chats = useAllChats();
 	const typing = query.trim().length > 0;
-	const files = useProjectFiles(ctx.projectPath, typing);
+	const files = useProjectFiles(ctx.projectPath, query);
 
 	const close = () => useApp.getState().setPaletteOpen(false);
 

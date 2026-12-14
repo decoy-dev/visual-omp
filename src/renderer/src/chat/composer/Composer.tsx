@@ -201,7 +201,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const btwDraft = !mode && session.btwLine(draft, attachments) !== null;
 	const voiceOn = useApp(state => state.prefs?.voiceInput ?? false);
 	const mentionOpen = mention !== null;
-	const files = useProjectFiles(projectPath, mentionOpen);
+	const files = useProjectFiles(projectPath, mentionOpen, mention?.query ?? "", 40);
 	const deferredMentionQuery = useDeferredValue(mention?.query ?? "");
 	const deferredFiles = useDeferredValue(files);
 	const matches = useMemo(

@@ -79,6 +79,10 @@ export class SessionHostLifecycle {
 		return this.#hosted;
 	}
 
+	isTransitioning(): boolean {
+		return this.#starting !== null || this.#restarting !== null;
+	}
+
 	guestClient(): GuestClient | null {
 		return this.#guest;
 	}
@@ -86,6 +90,28 @@ export class SessionHostLifecycle {
 	setForeground(foreground: boolean): void {
 		this.#foreground = foreground;
 		this.#guest?.setForeground(foreground);
+	}
+
+	/** Stop an idle live omp process cleanly and return the tab to saved history mode for later resume. */
+	async hibernate(): Promise<boolean> {
+		const view = this.#host.getView();
+		const host = view.host;
+		if (this.#host.isDisposed() || !host || host.phase !== "live" || this.isTransitioning()) return false;
+		this.#hosted = true;
+		this.closeHandles();
+		this.#host.setPatch({
+			host: null,
+			guest: null,
+			mode: "history",
+			working: false,
+			workingSince: null,
+			carryover: null,
+			sendingNow: [],
+			strandedImages: false,
+			error: null,
+		});
+		await this.#stopHost(host.hostId);
+		return true;
 	}
 
 	/** Launch (or resume) the hidden omp for this chat. Idempotent. */

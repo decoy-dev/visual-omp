@@ -26,8 +26,12 @@ import { previewDocumentUrl, previewNavigationRule, registerPreviewScheme, revok
 import { flushDiagnostics } from "./services/diagnostics/events";
 import { startPreviewIsolationInspector } from "./services/preview-isolation-test";
 import { stopPreviewOffice } from "./services/preview-office";
+import { initMainDataWorker, stopMainDataWorker } from "./workers/main-data-client";
 
-startDiagnostics({ hosts: () => listHosts().filter(host => host.phase !== "exited").length });
+startDiagnostics({
+	hosts: () => listHosts().filter(host => host.phase !== "exited").length,
+	ompPids: () => listHosts().flatMap(host => (host.phase !== "exited" && typeof host.pid === "number" && host.pid > 0 ? [host.pid] : [])),
+});
 setNeutralCwd(join(app.getPath("userData"), "neutral-cwd"));
 void userEnv();
 
@@ -172,6 +176,7 @@ async function shutdown(): Promise<void> {
 		await stopAllHosts();
 		await stopPreviewOffice();
 		stopWatchingSessions();
+		await stopMainDataWorker();
 		followSessions([]);
 		await revokeAllPreviews();
 		await killAllTerminals();
@@ -198,6 +203,7 @@ app.on("second-instance", () => {
 app.whenReady().then(async () => {
 	// Crashpad must start before renderer creation; after 1.5 seconds preparation is abandoned for this launch.
 	await crashReportingReady;
+	initMainDataWorker();
 	registerHandlers(allow => {
 		if (!allow) return;
 		quitApproved = true;
@@ -208,6 +214,9 @@ app.whenReady().then(async () => {
 	// Starts the check early; host:start and config:approval wait for it on a fresh profile.
 	void ensureNewUserApproval();
 	void watchSessions();
+	app.once("will-quit", () => {
+		void stopMainDataWorker();
+	});
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) createWindow();
 	});

@@ -304,4 +304,12 @@ describe("registerHandlers (A-35)", () => {
 		state.isPackaged = true;
 		expect(appInfo()).not.toHaveProperty("tourLayout");
 	});
+
+	it("forwards optional search parameters on fs:files", async () => {
+		const fsFiles = state.eager.get("fs:files")!;
+		await fsFiles("/repo");
+		await fsFiles("/repo", { query: "login", limit: 40, mode: "mention" });
+		expect(state.projectFiles).toHaveBeenNthCalledWith(1, "/repo", undefined);
+		expect(state.projectFiles).toHaveBeenNthCalledWith(2, "/repo", { query: "login", limit: 40, mode: "mention" });
+	});
 });

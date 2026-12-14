@@ -10,7 +10,7 @@ import type { TspHostSnapshot } from "@shared/tsp-host";
 import { writeDiagnostic } from "../services/diagnostics/events";
 import { runOmpJson } from "./cli";
 import { discoverCollabRoomHost } from "./collab-registry";
-import { readSessionRecaps } from "./host-observations";
+import { readSessionRecapsAsync } from "./host-observations";
 import type { NativeBridge } from "./native-bridge";
 import type { LoopbackRelay } from "./relay";
 import { findRoomHost } from "./room-host";
@@ -392,16 +392,27 @@ export class HostRoomController {
 			const afterState = this.#ctx.state();
 			const historyFile = this.#ctx.getNativeBridge()?.snapshot.historyDbPath;
 			if (afterState.sessionId && historyFile) {
-				const identity = `${historyFile}\0${afterState.sessionId}`;
+				const generation = afterState.generation;
+				const sessionId = afterState.sessionId;
+				const identity = `${historyFile}\0${sessionId}`;
 				const startup = (afterState.notices ?? []).filter(notice => notice.kind === "startup");
 				if (this.#recapIdentity !== identity) {
 					this.#recapIdentity = identity;
 					this.#ctx.update({ notices: startup });
 				}
-				const recaps = readSessionRecaps(historyFile, afterState.sessionId);
+				const recaps = await readSessionRecapsAsync(historyFile, sessionId);
+				if (
+					this.#ctx.isEnded() ||
+					this.#ctx.state().generation !== generation ||
+					this.#ctx.state().sessionId !== sessionId ||
+					this.#recapIdentity !== identity
+				) {
+					return;
+				}
 				// A locked or temporarily unreadable store leaves the last successful journal visible.
 				if (recaps !== null) {
-					const notices = [...startup, ...recaps];
+					const latestStartup = (this.#ctx.state().notices ?? []).filter(notice => notice.kind === "startup");
+					const notices = [...latestStartup, ...recaps];
 					if (!noticesEqual(this.#ctx.state().notices, notices)) this.#ctx.update({ notices });
 				}
 			}

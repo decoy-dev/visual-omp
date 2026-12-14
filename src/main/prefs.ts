@@ -57,6 +57,7 @@ export const RENDERER_PREF_KEYS = [
 	"expiredSignInsShown",
 	"newChatFolder",
 	"preferredEditor",
+	"hibernateIdleChats",
 ] as const satisfies readonly (keyof AppPreferences)[];
 
 export type RendererPrefKey = (typeof RENDERER_PREF_KEYS)[number];
@@ -89,6 +90,7 @@ const DEFAULTS: AppPreferences = {
 	expiredSignInsShown: [],
 	newChatFolder: null,
 	preferredEditor: null,
+	hibernateIdleChats: false,
 };
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -319,6 +321,7 @@ function load(): StoredPreferences {
 		expiredSignInsShown: signInKeys(parsed.expiredSignInsShown),
 		newChatFolder,
 		preferredEditor: isEditorId(parsed.preferredEditor) ? parsed.preferredEditor : null,
+		hibernateIdleChats: boolPref(parsed.hibernateIdleChats, DEFAULTS.hibernateIdleChats),
 	};
 
 	const newUserApproval = normalizeNewUserApproval(parsed.newUserApproval);
@@ -369,6 +372,7 @@ export function setPrefs(patch: Partial<StoredPreferences>): StoredPreferences {
 		sendCrashReports: typeof raw.sendCrashReports === "boolean" ? raw.sendCrashReports : current.sendCrashReports,
 		expiredSignInsShown: raw.expiredSignInsShown === undefined ? current.expiredSignInsShown : signInKeys(raw.expiredSignInsShown),
 		preferredEditor: raw.preferredEditor === undefined ? current.preferredEditor : (isEditorId(raw.preferredEditor) ? raw.preferredEditor : null),
+		hibernateIdleChats: Object.hasOwn(raw, "hibernateIdleChats") ? boolPref(raw.hibernateIdleChats, current.hibernateIdleChats) : current.hibernateIdleChats,
 	};
 
 	// Lazily normalize project fields only when present and defined, keeping existing references and avoiding path lookups.
@@ -491,6 +495,9 @@ export function sanitizeRendererPrefsPatch(raw: unknown): RendererPreferencesPat
 	}
 	if (Object.hasOwn(raw, "notifications") && typeof raw.notifications === "boolean") patch.notifications = raw.notifications;
 	if (Object.hasOwn(raw, "voiceInput") && typeof raw.voiceInput === "boolean") patch.voiceInput = raw.voiceInput;
+	if (Object.hasOwn(raw, "hibernateIdleChats") && typeof raw.hibernateIdleChats === "boolean") {
+		patch.hibernateIdleChats = raw.hibernateIdleChats;
+	}
 	if (Object.hasOwn(raw, "sendCrashReports") && typeof raw.sendCrashReports === "boolean") {
 		patch.sendCrashReports = raw.sendCrashReports;
 	}

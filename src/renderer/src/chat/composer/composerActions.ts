@@ -237,7 +237,7 @@ export function handleComposerKeyDown({
 	if (mention) {
 		const matchesStale = files !== null && (mention.query !== deferredMentionQuery || files !== deferredFiles);
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-			const list = matchesStale ? fuzzyFiles([...files], mention.query, 40) : matches;
+			const list = matchesStale ? fuzzyFiles(files, mention.query, 40) : matches;
 			if (list && list.length > 0) {
 				event.preventDefault();
 				const delta = event.key === "ArrowDown" ? 1 : -1;
@@ -246,7 +246,7 @@ export function handleComposerKeyDown({
 			}
 		}
 		if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-			const list = matchesStale ? fuzzyFiles([...files], mention.query, 40) : matches;
+			const list = matchesStale ? fuzzyFiles(files, mention.query, 40) : matches;
 			const match = list && list.length > 0 ? list[files !== deferredFiles ? 0 : Math.min(activeMatch, list.length - 1)] : undefined;
 			if (match) {
 				event.preventDefault();

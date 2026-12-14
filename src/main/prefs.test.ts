@@ -552,7 +552,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			projectColors: { "/saved/proj": "blue" },
 		});
 		const { getPrefs, RENDERER_PREF_KEYS, setRendererPrefs, flushPrefs } = await import("./prefs");
-		expect(RENDERER_PREF_KEYS).toHaveLength(23);
+		expect(RENDERER_PREF_KEYS).toHaveLength(24);
 		fake.realpathSync.mockClear();
 
 		setRendererPrefs({
@@ -575,6 +575,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			sendCrashReports: false,
 			expiredSignInsShown: ["anthropic:1:"],
 			preferredEditor: null,
+			hibernateIdleChats: true,
 		});
 		expect(fake.realpathSync).not.toHaveBeenCalled();
 
@@ -607,6 +608,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			expiredSignInsShown: ["anthropic:1:"],
 			newChatFolder: null,
 			preferredEditor: null,
+			hibernateIdleChats: true,
 		});
 	});
 

@@ -34,34 +34,7 @@ export function rank<T>(items: readonly T[], query: string, describe: (item: T) 
 	return scored.slice(0, limit).map(entry => entry.item);
 }
 
-/** Fuzzy path hits (abbreviations, typos) must be this close to count. */
-const MIN_FILE_FUZZY = 0.3;
-
-/**
- * Project files for a query: names starting with it, then names containing it, then paths
- * containing it (shorter paths first in each tier). Only when nothing contains the text literally
- * do close fuzzy matches show, so long paths never match on scattered letters.
- */
-export function rankFiles(files: readonly string[], query: string, limit: number): string[] {
-	const needle = query.trim().toLowerCase();
-	if (!needle) return [];
-	const tiers: string[][] = [[], [], []];
-	for (const path of files) {
-		const lower = path.toLowerCase();
-		const name = lower.slice(lower.lastIndexOf("/") + 1);
-		if (name.startsWith(needle)) tiers[0]?.push(path);
-		else if (name.includes(needle)) tiers[1]?.push(path);
-		else if (lower.includes(needle)) tiers[2]?.push(path);
-	}
-	const literal = tiers.flatMap(tier => tier.sort((a, b) => a.length - b.length || a.localeCompare(b)));
-	if (literal.length > 0) return literal.slice(0, limit);
-	return files
-		.map(path => ({ path, score: defaultFilter(path, needle) }))
-		.filter(entry => entry.score >= MIN_FILE_FUZZY)
-		.sort((a, b) => b.score - a.score || a.path.length - b.path.length)
-		.slice(0, limit)
-		.map(entry => entry.path);
-}
+export { rankPaletteFiles as rankFiles } from "@shared/fuzzyFiles";
 
 /** Split an i18n comma-list ("summarize, free space") into trimmed words. */
 export function keywordList(value: string): string[] {

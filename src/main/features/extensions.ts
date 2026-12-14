@@ -9,6 +9,7 @@ import { handle } from "../ipc";
 import { ompPath } from "../omp/locate";
 import { sessionsDir } from "../omp/paths";
 import { ompStartError } from "../omp/refused";
+import { getMainDataRuntime } from "../workers/main-data-runtime";
 import { type ChatTranscripts, dayStarts, type ParsedTranscript, parseTranscript, summarizeSpend } from "./extensions/spend";
 
 const DEFAULT_DAYS = 7;
@@ -121,7 +122,7 @@ async function loadTranscript(
 	}
 }
 
-async function computeSpend(dayCount: number): Promise<SpendSummary> {
+async function computeSpendInProcess(dayCount: number): Promise<SpendSummary> {
 	const now = Date.now();
 	const since = dayStarts(now, dayCount)[0] ?? now;
 	const root = sessionsDir(await userEnv());
@@ -157,6 +158,16 @@ async function computeSpend(dayCount: number): Promise<SpendSummary> {
 	});
 	for (const file of transcriptCache.keys()) if (!seen.has(file)) transcriptCache.delete(file);
 	return summarizeSpend(chats, now, dayCount, skipped);
+}
+
+async function computeSpend(dayCount: number): Promise<SpendSummary> {
+	const runtime = getMainDataRuntime();
+	if (runtime) {
+		const root = sessionsDir(await userEnv());
+		const cachePath = join(app.getPath("userData"), "spend-cache-v1.json");
+		return runtime.computeSpend({ root, dayCount, now: Date.now(), cachePath });
+	}
+	return computeSpendInProcess(dayCount);
 }
 
 /** Pending scans by range, queued ones included, so a range asked for again joins the scan already on its way. */

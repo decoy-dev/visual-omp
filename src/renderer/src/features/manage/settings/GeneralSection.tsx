@@ -170,6 +170,15 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 						onCheckedChange={voiceInput => void setPrefs({ voiceInput })}
 					/>
 				)}
+				{prefs && (
+					<Switch
+						className="py-3"
+						label={t("general.hibernateIdleChats.label")}
+						description={t("general.hibernateIdleChats.description")}
+						checked={prefs.hibernateIdleChats}
+						onCheckedChange={hibernateIdleChats => void setPrefs({ hibernateIdleChats })}
+					/>
+				)}
 				{omp.pending && <Switch pending className="py-3" label={t("general.compaction.label")} description={t("general.compaction.description")} />}
 				{omp.pending && <CompactAtPlaceholder label={t("general.compactAt.label")} />}
 				{omp.pending && (

@@ -229,4 +229,68 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 		spies.exit?.({ exitCode: 0 });
 		await stopping;
 	});
+
+	it("ignores stale async worker recaps if host exits or generation rotates while awaiting worker", async () => {
+		const { registerMainDataRuntime } = await import("../workers/main-data-runtime");
+		const { HostRoomController } = await import("./host-room");
+
+		// Case 1: Host exits while readSessionRecapsAsync is in flight.
+		const recapDeferred = Promise.withResolvers<Array<{ id: string; kind: "recap"; text: string; timestamp: number }> | null>();
+		registerMainDataRuntime({
+			readSessionRecaps: vi.fn(() => recapDeferred.promise),
+		} as unknown as Parameters<typeof registerMainDataRuntime>[0]);
+		try {
+			const started = await startHost({ cwd: spies.root });
+			const host = getHost(started.hostId);
+			const dbFile = join(spies.root, "history-async.db");
+			await writeFile(dbFile, "", "utf8");
+			spies.historyDbPath = dbFile;
+			spies.location = { cwd: spies.root, sessionId: "s-old", sessionFile: null };
+
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(host.state.sessionId).toBe("s-old"));
+
+			spies.exit?.({ exitCode: 0 });
+			recapDeferred.resolve([{ id: "recap:s-old:1", kind: "recap", text: "Stale old recap", timestamp: 10_000 }]);
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(host.state.phase).toBe("exited");
+			expect(host.state.notices).toEqual([]);
+
+			// Case 2: Direct HostRoomController unit check when generation increments during await.
+			const genDeferred = Promise.withResolvers<Array<{ id: string; kind: "recap"; text: string; timestamp: number }> | null>();
+			registerMainDataRuntime({
+				readSessionRecaps: vi.fn(() => genDeferred.promise),
+			} as unknown as Parameters<typeof registerMainDataRuntime>[0]);
+			const updates: Array<Record<string, unknown>> = [];
+			let generation = 1;
+			const controller = new HostRoomController({
+				hostId: "h-room",
+				relay: { hasRoom: () => false } as never,
+				state: () => ({ hostId: "h-room", generation, sessionId: "s-1", notices: [], phase: "live" } as never),
+				hasPty: () => true,
+				hasTsp: () => true,
+				isEnded: () => false,
+				isClosing: () => false,
+				getSpawnedAt: () => 0,
+				getHostEnv: () => undefined,
+				getNativeBridge: () => ({ snapshot: { historyDbPath: dbFile, location: undefined } } as never),
+				getTspEpoch: () => 1,
+				tspSnapshot: () => null,
+				update: patch => { updates.push(patch as Record<string, unknown>); },
+				onRoomOpening: () => {},
+				onCancelTspRecovery: () => {},
+				onRefreshTspRoom: () => {},
+				onAppearanceTick: () => {},
+			});
+
+			const polling = controller.pollFocus();
+			generation = 2;
+			genDeferred.resolve([{ id: "recap:s-1:1", kind: "recap", text: "Stale generation recap", timestamp: 10_000 }]);
+			await polling;
+			expect(updates.some(patch => Array.isArray(patch.notices) && patch.notices.length > 0)).toBe(false);
+		} finally {
+			registerMainDataRuntime(null);
+		}
+	});
 });

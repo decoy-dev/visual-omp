@@ -291,7 +291,13 @@ export interface IpcInvokeMap {
 	"fs:exists": { args: [path: string]; result: boolean };
 	/** A directory the app can list and enter, such as a folder a chat can start in. */
 	"fs:usableDirectory": { args: [path: string]; result: boolean };
-	"fs:files": { args: [cwd: string]; result: string[] };
+	"fs:files": { args: [cwd: string, search?: FileSearchOptions | string]; result: string[] };
+}
+
+export interface FileSearchOptions {
+	query?: string;
+	limit?: number;
+	mode?: "mention" | "palette";
 }
 
 export interface IpcEventMap {

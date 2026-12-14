@@ -7,6 +7,7 @@ import type {
 	StoredMemoryBackend,
 } from "@shared/contracts/memory";
 import { pathExists } from "../../files";
+import { getMainDataRuntime } from "../../workers/main-data-runtime";
 import { paginate } from "./common";
 import { deleteLocalEntry, localEntries, localScopes } from "./local";
 import {
@@ -44,6 +45,7 @@ const sharpshooterRoot = (ctx: MemoryContext): string => join(ctx.memoriesDir, "
 
 export async function listScopes(ctx: MemoryContext, backend?: StoredMemoryBackend): Promise<MemoryScope[]> {
 	const scopes: MemoryScope[] = [];
+	const runtime = getMainDataRuntime();
 	for (const each of backend ? [backend] : STORED_BACKENDS) {
 		const active = ctx.settings.backend === each;
 		const { knownCwds } = ctx;
@@ -51,7 +53,8 @@ export async function listScopes(ctx: MemoryContext, backend?: StoredMemoryBacke
 		else if (each === "sharpshooter") scopes.push(...(await sharpshooterScopes(sharpshooterRoot(ctx), knownCwds, active)));
 		else {
 			const dbPath = mnemopiDbPath(ctx.settings, ctx.memoriesDir);
-			scopes.push(...(await mnemopiScopes({ dbPath, bank: ctx.settings.mnemopi.bank, knownCwds, active })));
+			const input = { dbPath, bank: ctx.settings.mnemopi.bank, knownCwds: [...knownCwds], active };
+			scopes.push(...(await (runtime ? runtime.mnemopiScopes(input) : mnemopiScopes(input))));
 		}
 	}
 	return scopes.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
@@ -114,12 +117,17 @@ export async function listEntries(ctx: MemoryContext, id: string, options: Memor
 	if (!(await pathExists(path))) return { entries: [], total: 0 };
 	if (ref.backend === "local") return paginate(await localEntries(ctx.memoriesDir, ref.key), options);
 	if (ref.backend === "sharpshooter") return paginate(await sharpshooterEntries(sharpshooterRoot(ctx), ref.key), options);
-	return listMnemopiEntries(path, ref.key, options);
+	const runtime = getMainDataRuntime();
+	return runtime ? runtime.listMnemopiEntries(path, ref.key, options) : listMnemopiEntries(path, ref.key, options);
 }
 
 export async function readEntry(ctx: MemoryContext, id: string): Promise<MemoryEntry> {
 	const ref = parseEntryId(id);
-	if (ref.backend === "mnemopi") return readMnemopiEntry(scopePath(ctx, ref), ref);
+	if (ref.backend === "mnemopi") {
+		const path = scopePath(ctx, ref);
+		const runtime = getMainDataRuntime();
+		return runtime ? runtime.readMnemopiEntry(path, ref) : readMnemopiEntry(path, ref);
+	}
 	const entries =
 		ref.backend === "local"
 			? await localEntries(ctx.memoriesDir, ref.key)
@@ -136,5 +144,7 @@ export async function deleteEntry(ctx: MemoryContext, id: string): Promise<void>
 	if (ref.backend === "sharpshooter") return deleteSharpshooterEntry(sharpshooterRoot(ctx), ref);
 	const path = scopePath(ctx, ref);
 	if (!(await pathExists(path))) throw new Error("Memory bank not found");
-	await deleteMnemopiEntry(path, ref);
+	const runtime = getMainDataRuntime();
+	if (runtime) await runtime.deleteMnemopiEntry(path, ref);
+	else await deleteMnemopiEntry(path, ref);
 }

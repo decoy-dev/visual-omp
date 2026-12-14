@@ -119,6 +119,10 @@
 			"label": "Voice input",
 			"description": "Shows a microphone button in the message box so you can talk instead of type. omp turns your speech into text using the Dictation model."
 		},
+		"hibernateIdleChats": {
+			"label": "Hibernate idle saved chats",
+			"description": "Stops background omp processes for inactive saved chats after 15 minutes, or when more than 8 chats are running. They reopen from disk when you return."
+		},
 		"compaction": {
 			"label": "Summarize long chats automatically",
 			"description": "When a chat gets close to the model's limit, omp condenses the earlier part so you can keep going."

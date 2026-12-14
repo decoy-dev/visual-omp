@@ -24,17 +24,27 @@ function CpuTrend({ samples }: { samples: CpuSample[] }) {
 /** App-only native resource use, with a keyboard-accessible explanation of the measurement. */
 export function AppMetricsItem({ metric }: { metric: "cpu" | "memory" }) {
 	const { t, i18n } = useTranslation("shell");
-	const { cpuPercent, memoryBytes, history } = useAppMetrics();
+	const { cpuPercent, memoryBytes, ompMemoryBytes, ompProcessCount, history } = useAppMetrics();
 	const [open, setOpen] = useState(false);
 	const [tooltipOpen, setTooltipOpen] = useState(false);
 	const unavailable = t("status.resources.unavailable");
+	const formatBytes = (bytes: number | null | undefined): string => {
+		if (bytes == null) return unavailable;
+		const useMib = bytes < 1024 ** 3;
+		return t(useMib ? "status.resources.mib" : "status.resources.gib", {
+			value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: useMib ? 0 : 1 }).format(
+				bytes / (useMib ? 1024 ** 2 : 1024 ** 3),
+			),
+		});
+	};
+	const totalMemoryBytes = memoryBytes === null ? null : memoryBytes + (ompMemoryBytes ?? 0);
 	const cpu = cpuPercent === null ? unavailable : t("status.resources.percent", { value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(cpuPercent) });
-	const memory = memoryBytes === null ? unavailable : t(memoryBytes < 1024 ** 3 ? "status.resources.mib" : "status.resources.gib", {
-		value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: memoryBytes < 1024 ** 3 ? 0 : 1 }).format(memoryBytes / (memoryBytes < 1024 ** 3 ? 1024 ** 2 : 1024 ** 3)),
-	});
-	const summary = t("status.resources.summary", { cpu: cpuPercent === null ? t("status.resources.unknown") : cpu, memory: memoryBytes === null ? t("status.resources.unknown") : memory });
+	const memory = formatBytes(totalMemoryBytes);
+	const appMemory = formatBytes(memoryBytes);
+	const ompMemory = formatBytes(ompMemoryBytes);
+	const summary = t("status.resources.summary", { cpu: cpuPercent === null ? t("status.resources.unknown") : cpu, memory: totalMemoryBytes === null ? t("status.resources.unknown") : memory });
 	const Icon = metric === "cpu" ? Cpu : Memory;
-	const label = t(metric === "cpu" ? "status.resources.cpuLabel" : "status.resources.memoryLabel", { value: metric === "cpu" ? cpuPercent === null ? t("status.resources.unknown") : cpu : memoryBytes === null ? t("status.resources.unknown") : memory });
+	const label = t(metric === "cpu" ? "status.resources.cpuLabel" : "status.resources.memoryLabel", { value: metric === "cpu" ? cpuPercent === null ? t("status.resources.unknown") : cpu : totalMemoryBytes === null ? t("status.resources.unknown") : memory });
 	return <Popover open={open} onOpenChange={setOpen}>
 		<Tooltip content={t("status.resources.hint")} open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
 			<PopoverTrigger asChild>
@@ -50,6 +60,15 @@ export function AppMetricsItem({ metric }: { metric: "cpu" | "memory" }) {
 		<PopoverContent side="top" align="end" width="min(24rem, calc(100vw - 2rem))" title={t("status.resources.title")}>
 			<div className="flex flex-col gap-stack text-sm leading-normal text-fg-muted">
 				<p className="font-mono text-fg">{summary}</p>
+				{ompProcessCount !== undefined && ompProcessCount > 0 && (
+					<p className="font-mono text-xs text-fg-muted">
+						{t("status.resources.ompBreakdown", {
+							app: memoryBytes === null ? t("status.resources.unknown") : appMemory,
+							count: ompProcessCount,
+							omp: ompMemoryBytes == null ? t("status.resources.unknown") : ompMemory,
+						})}
+					</p>
+				)}
 				<p>{t("status.resources.scope")}</p>
 				<p>{t("status.resources.cpuScope")}</p>
 				<p>{t("status.resources.memoryScope")}</p>

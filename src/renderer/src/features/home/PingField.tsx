@@ -92,6 +92,8 @@ export function PingField({ className }: { className?: string }): ReactNode {
 		let intersecting = true;
 		let blurredLong = false;
 		let blurTimer: number | undefined;
+		let wakeTimer: number | undefined;
+		let wakeStartedAt = 0;
 
 		function readColors() {
 			dark = document.documentElement.dataset.theme === "dark";
@@ -155,9 +157,8 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			nextPingAt = t + PING_GAP_MIN + Math.random() * (PING_GAP_MAX - PING_GAP_MIN);
 		}
 
-		/** Fill pingState for this frame and return how many pings are live. */
-		function updatePings(): number {
-			if (t >= nextPingAt) spawnPing();
+		/** Fill pingState for this frame and return how many pings are live right now. */
+		function collectLivePings(): number {
 			let live = 0;
 			for (const p of pings) {
 				if (!p.active || t < p.start) continue;
@@ -176,6 +177,10 @@ export function PingField({ className }: { className?: string }): ReactNode {
 				live++;
 			}
 			return live;
+		}
+
+		function hasPendingPings(): boolean {
+			return pings.some(p => p.active);
 		}
 
 		function draw(time: number, live: number) {
@@ -229,33 +234,83 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			ctx.globalAlpha = 1;
 		}
 
-		/** Repaint without advancing time (resize, theme change, reduced motion). */
+		/** Repaint without advancing time or spawning new pings (resize, theme change, reduced motion). */
 		function drawStill() {
 			if (reduced) draw(0, 0);
-			else draw(t, updatePings());
+			else draw(t, collectLivePings());
+		}
+
+		const shouldRun = () => !reduced && !document.hidden && intersecting && !blurredLong;
+
+		function clearWakeTimer(advanceElapsed: boolean) {
+			if (wakeTimer === undefined) return;
+			clearTimeout(wakeTimer);
+			wakeTimer = undefined;
+			if (advanceElapsed && wakeStartedAt > 0) {
+				t = Math.min(nextPingAt, t + Math.max(0, performance.now() - wakeStartedAt) / 1000);
+			}
+			wakeStartedAt = 0;
+		}
+
+		function scheduleNextWake() {
+			clearWakeTimer(false);
+			if (!shouldRun()) return;
+			const delayMs = Math.max(0, Math.ceil((nextPingAt - t) * 1000));
+			wakeStartedAt = performance.now();
+			wakeTimer = window.setTimeout(() => {
+				wakeTimer = undefined;
+				wakeStartedAt = 0;
+				if (!shouldRun()) return;
+				t = Math.max(t, nextPingAt);
+				startRaf();
+			}, delayMs);
+		}
+
+		function startRaf() {
+			if (running || !shouldRun()) return;
+			clearWakeTimer(false);
+			running = true;
+			lastNow = performance.now();
+			sinceDraw = FRAME_MS;
+			raf = requestAnimationFrame(tick);
 		}
 
 		function tick(now: number) {
-			raf = requestAnimationFrame(tick);
-			const step = Math.min(now - lastNow, 100);
+			if (!running) {
+				raf = 0;
+				return;
+			}
+			const step = Math.min(Math.max(0, now - lastNow), 100);
 			lastNow = now;
 			t += step / 1000;
 			// About 30fps on any display: draw once at least FRAME_MS has passed, whatever the refresh rate.
 			sinceDraw += step;
-			if (sinceDraw < FRAME_MS) return;
+			if (sinceDraw < FRAME_MS) {
+				raf = requestAnimationFrame(tick);
+				return;
+			}
 			sinceDraw %= FRAME_MS;
-			draw(t, updatePings());
+			if (t >= nextPingAt) spawnPing();
+			const live = collectLivePings();
+			draw(t, live);
+			if (live > 0 || hasPendingPings()) {
+				raf = requestAnimationFrame(tick);
+			} else {
+				raf = 0;
+				running = false;
+				scheduleNextWake();
+			}
 		}
 
 		function syncRunning() {
-			const should = !reduced && !document.hidden && intersecting && !blurredLong;
-			if (should === running) return;
-			running = should;
-			if (running) {
-				lastNow = performance.now();
-				raf = requestAnimationFrame(tick);
+			if (shouldRun()) {
+				if (hasPendingPings() || t >= nextPingAt) startRaf();
+				else if (wakeTimer === undefined) scheduleNextWake();
 			} else {
 				cancelAnimationFrame(raf);
+				raf = 0;
+				running = false;
+				clearWakeTimer(true);
 			}
 		}
 
@@ -306,7 +361,9 @@ export function PingField({ className }: { className?: string }): ReactNode {
 
 		return () => {
 			cancelAnimationFrame(raf);
+			raf = 0;
 			running = false;
+			clearWakeTimer(false);
 			clearTimeout(blurTimer);
 			resizeObserver.disconnect();
 			themeObserver.disconnect();

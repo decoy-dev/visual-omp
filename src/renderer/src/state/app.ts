@@ -28,6 +28,7 @@ import {
 } from "./dockSelectors";
 import { whenLeaving } from "./leaveGuard";
 import { migrateSavedLayout, readSavedLayout } from "./savedLayout";
+import { HIBERNATION_SWEEP_MS, sweepIdleHosts } from "./idleHibernation";
 import type { SessionController } from "./session";
 
 export {
@@ -46,6 +47,21 @@ let pageSeq = 0;
 let pageOpener: HTMLElement | null = null;
 let startupListenersAttached = false;
 let ompStatusSeq = 0;
+let hibernationTimer: ReturnType<typeof setInterval> | undefined;
+
+function syncHibernationSweepTimer(enabled: boolean): void {
+	if (!enabled) {
+		if (hibernationTimer !== undefined) {
+			clearInterval(hibernationTimer);
+			hibernationTimer = undefined;
+		}
+		return;
+	}
+	if (hibernationTimer !== undefined) return;
+	hibernationTimer = setInterval(() => {
+		void sweepIdleHosts(useApp);
+	}, HIBERNATION_SWEEP_MS);
+}
 
 /** How many recent chats `refreshProjects` keeps for Home: enough to fill its list after chats of missing folders drop out. */
 const RECENT_SESSIONS = 24;
@@ -123,7 +139,10 @@ export const useApp = create<AppState>()(
 						ompStatusSeq++;
 						set({ omp: next });
 					});
-					window.vomp.on("app:prefs", next => set({ prefs: next }));
+					window.vomp.on("app:prefs", next => {
+						set({ prefs: next });
+						syncHibernationSweepTimer(next.hibernateIdleChats === true);
+					});
 					window.vomp.on("sessions:changed", () => {
 						void get().refreshProjects();
 					});
@@ -140,6 +159,7 @@ export const useApp = create<AppState>()(
 					initialPaths.length ? window.vomp.invoke("project:paths", initialPaths) : Promise.resolve([] as string[]),
 				]);
 				set({ prefs, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
+				syncHibernationSweepTimer(prefs.hibernateIdleChats === true);
 				if (info.tourLayout) {
 					const layout = readSavedLayout(info.tourLayout, { allowUnsaved: true });
 					for (const tab of layout.tabs ?? []) ensureController(useApp, tab);

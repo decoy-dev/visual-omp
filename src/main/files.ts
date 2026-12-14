@@ -3,12 +3,17 @@ import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { access, constants, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
-import type { DirEntry } from "@shared/ipc";
+import { fuzzyFiles, rankPaletteFiles } from "@shared/fuzzyFiles";
+import type { DirEntry, FileSearchOptions } from "@shared/ipc";
 import { userEnv } from "./env";
 import { resolveExecutable } from "./services/executable";
 
 const IGNORED_DIRS = new Set([".git", "node_modules", ".DS_Store", "dist", "out", ".next", ".turbo", "target", ".venv"]);
 const MAX_WALK_FILES = 20_000;
+const PROJECT_FILES_CACHE_MS = 30_000;
+const MAX_PROJECT_FILES_CACHE = 16;
+const DEFAULT_FILE_SEARCH_LIMIT = 50;
+const MAX_FILE_SEARCH_LIMIT = 100;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const READ_CHUNK_BYTES = 64 * 1024;
 
@@ -201,8 +206,39 @@ export async function usableDirectory(path: string): Promise<boolean> {
 	}
 }
 
-/** Project-relative file list for the @-mention picker: git-tracked + untracked-not-ignored, else a bounded walk. */
-export async function projectFiles(cwd: string): Promise<string[]> {
+interface CachedProjectFiles {
+	at: number;
+	files: readonly string[];
+}
+
+const projectFilesCache = new Map<string, CachedProjectFiles>();
+const projectFilesInFlight = new Map<string, { token: symbol; promise: Promise<readonly string[]> }>();
+let projectFilesCacheGen = 0;
+
+function setCachedProjectFiles(key: string, files: readonly string[]): void {
+	projectFilesCache.delete(key);
+	while (projectFilesCache.size >= MAX_PROJECT_FILES_CACHE) {
+		const oldest = projectFilesCache.keys().next().value;
+		if (oldest === undefined) break;
+		projectFilesCache.delete(oldest);
+	}
+	projectFilesCache.set(key, { at: Date.now(), files });
+}
+
+/** Clear cached project file listings globally or for one directory. */
+export function invalidateProjectFilesCache(cwd?: string): void {
+	projectFilesCacheGen += 1;
+	if (cwd === undefined) {
+		projectFilesCache.clear();
+		projectFilesInFlight.clear();
+		return;
+	}
+	const key = resolvePath(cwd);
+	projectFilesCache.delete(key);
+	projectFilesInFlight.delete(key);
+}
+
+async function scanProjectFiles(cwd: string): Promise<readonly string[]> {
 	const env = await userEnv();
 	const executable = await resolveExecutable("git", env);
 	const { promise, resolve } = Promise.withResolvers<string[] | null>();
@@ -234,4 +270,61 @@ export async function projectFiles(cwd: string): Promise<string[]> {
 	}
 	await walk(cwd);
 	return files;
+}
+
+async function loadProjectFiles(cwd: string): Promise<readonly string[]> {
+	const key = resolvePath(cwd);
+	const cached = projectFilesCache.get(key);
+	if (cached && Date.now() - cached.at <= PROJECT_FILES_CACHE_MS) {
+		projectFilesCache.delete(key);
+		projectFilesCache.set(key, cached);
+		return cached.files;
+	}
+	const pending = projectFilesInFlight.get(key);
+	if (pending) return pending.promise;
+	const startGen = projectFilesCacheGen;
+	const token = Symbol("scan");
+	const request = scanProjectFiles(cwd)
+		.then(files => {
+			if (projectFilesInFlight.get(key)?.token === token && projectFilesCacheGen === startGen) {
+				setCachedProjectFiles(key, files);
+			}
+			return files;
+		})
+		.finally(() => {
+			if (projectFilesInFlight.get(key)?.token === token) {
+				projectFilesInFlight.delete(key);
+			}
+		});
+	projectFilesInFlight.set(key, { token, promise: request });
+	return request;
+}
+
+function clampSearchLimit(limit: number | undefined): number {
+	if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_FILE_SEARCH_LIMIT;
+	return Math.min(Math.max(Math.trunc(limit), 1), MAX_FILE_SEARCH_LIMIT);
+}
+
+function filterProjectFiles(files: readonly string[], search: FileSearchOptions | string): string[] {
+	const query = typeof search === "string" ? search : (search.query ?? "");
+	const limit = typeof search === "string" ? DEFAULT_FILE_SEARCH_LIMIT : clampSearchLimit(search.limit);
+	const mode = typeof search === "string" ? "mention" : (search.mode ?? "mention");
+	if (mode === "palette") return rankPaletteFiles(files, query, limit);
+	return fuzzyFiles(files, query, limit).map(match => match.path);
+}
+
+/**
+ * Project-relative file list for pickers and search: git-tracked + untracked-not-ignored, else a
+ * bounded walk. Parameterized searches reuse a 30s single-flight cache in main and return capped matches.
+ */
+export async function projectFiles(cwd: string, search?: FileSearchOptions | string): Promise<string[]> {
+	if (search !== undefined) {
+		const files = await loadProjectFiles(cwd);
+		return filterProjectFiles(files, search);
+	}
+	const key = resolvePath(cwd);
+	const startGen = projectFilesCacheGen;
+	const files = await scanProjectFiles(cwd);
+	if (projectFilesCacheGen === startGen) setCachedProjectFiles(key, files);
+	return [...files];
 }

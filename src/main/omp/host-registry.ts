@@ -3,11 +3,17 @@
  */
 import type { HostStartOptions, HostState, HostStopMode } from "@shared/ipc";
 import { assertWorktreeNotRemoving, hasActiveWorktreeRemovals, resolveWorktreeKeys } from "../git/worktree-guard";
+import { setOmpPidSource } from "../services/app-metrics";
 import type { SessionHost } from "./host";
 import { onSessionsChanged } from "./sessions";
 
 const EXITED_HOST_EVICT_MS = 60_000;
 const hosts = new Map<string, SessionHost>();
+setOmpPidSource(() =>
+	[...hosts.values()].flatMap(host =>
+		host.state.phase !== "exited" && typeof host.state.pid === "number" && host.state.pid > 0 ? [host.state.pid] : [],
+	),
+);
 const exitedHostTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const hostStateListeners = new Set<(state: HostState) => void>();
 const resyncListeners = new Set<(hostId: string) => void>();

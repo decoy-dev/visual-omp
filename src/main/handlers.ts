@@ -233,5 +233,5 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("plan:read", file => readPlanFile(file));
 	handle("fs:exists", path => pathExists(path));
 	handle("fs:usableDirectory", path => usableDirectory(path));
-	handle("fs:files", cwd => projectFiles(cwd));
+	handle("fs:files", (cwd, search) => projectFiles(cwd, search));
 }

@@ -27,7 +27,7 @@ const schemas = {
 	"renderer-exception": z.object({ kind: z.enum(["error", "unhandledrejection", "boundary"]), errorType: z.enum(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "NonError"]), fingerprint: z.string().regex(/^[a-f0-9]{16}$/) }),
 	"report-send": z.object({ outcome: z.enum(["sent", "failed"]), status: count.nullable() }),
 	"diagnostics-test": z.object({ kind: z.literal("event") }),
-	"memory": z.object({ trigger: z.enum(["interval", "unresponsive"]), hosts: count, processes: z.array(z.object({ pid: count, type: processType, workingSetKiB: count })).max(256) }),
+	"memory": z.object({ trigger: z.enum(["interval", "unresponsive"]), hosts: count, ompMemoryKiB: count.optional(), processes: z.array(z.object({ pid: count, type: processType, workingSetKiB: count })).max(256) }),
 };
 export type DiagnosticEvent = { [K in keyof typeof schemas]: { event: K } & z.infer<(typeof schemas)[K]> }[keyof typeof schemas];
 type ExceptionDetails = Pick<Extract<DiagnosticEvent, { event: "main-exception" }>, "errorType" | "fingerprint">;

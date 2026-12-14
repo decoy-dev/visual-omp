@@ -2,6 +2,7 @@ import { closeSync, createReadStream, fstatSync, openSync, readSync, statSync } 
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { HostNotice, ProgramStatus } from "@shared/ipc";
+import { getMainDataRuntime } from "../workers/main-data-runtime";
 
 const MAX_RECAP_CACHE_DBS = 32;
 const MAX_RECAP_CACHE_SESSIONS = 256;
@@ -195,4 +196,11 @@ export function readSessionRecaps(file: string, sessionId: string): HostNotice[]
 		return notices.map(notice => ({ ...notice }));
 	} catch { return null; }
 	finally { db?.close(); }
+}
+
+/** Worker-offloaded recap read in main process; falls back in-process when no worker runtime is registered. */
+export async function readSessionRecapsAsync(file: string, sessionId: string): Promise<HostNotice[] | null> {
+	const runtime = getMainDataRuntime();
+	if (runtime) return runtime.readSessionRecaps(file, sessionId);
+	return readSessionRecaps(file, sessionId);
 }

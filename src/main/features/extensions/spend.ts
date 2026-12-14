@@ -116,53 +116,72 @@ function parseLine(line: string): unknown {
 	}
 }
 
-/** Parse one transcript. Lines without a `usage` key are skipped without JSON-parsing them. */
-export function parseTranscript(text: string): ParsedTranscript {
+export interface TranscriptLineParser {
+	pushLine(line: string): void;
+	finish(): ParsedTranscript;
+}
+
+/** Stateful incremental line parser shared between sync and streaming spend scans. */
+export function createTranscriptLineParser(): TranscriptLineParser {
 	let title: string | null = null;
 	let header: TranscriptHeader | null = null;
 	const calls: SpendCall[] = [];
 	let lineNo = 0;
+
+	return {
+		pushLine(rawLine: string): void {
+			const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+			if (lineNo++ < HEADER_LINES && !header) {
+				const entry = parseLine(line);
+				const slot = TitleSlot.safeParse(entry);
+				if (slot.success) {
+					title = slot.data.title || title;
+					return;
+				}
+				const head = Header.safeParse(entry);
+				if (head.success) {
+					const created = head.data.timestamp ? Date.parse(head.data.timestamp) : Number.NaN;
+					header = {
+						id: head.data.id,
+						cwd: head.data.cwd,
+						title: title ?? head.data.title ?? null,
+						createdAt: Number.isFinite(created) ? created : null,
+					};
+					return;
+				}
+			}
+			if (!line.includes('"usage"')) return;
+			const entry = parseLine(line);
+			const assistant = AssistantEntry.safeParse(entry);
+			if (assistant.success) {
+				const { message } = assistant.data;
+				calls.push(
+					toCall(message.usage, message.provider, message.model, entryTime(message.timestamp, assistant.data.timestamp), message.duration),
+				);
+				return;
+			}
+			const side = ModelUsageEntry.safeParse(entry);
+			if (side.success) {
+				calls.push(toCall(side.data.usage, side.data.provider, side.data.model, entryTime(undefined, side.data.timestamp), undefined));
+			}
+		},
+		finish(): ParsedTranscript {
+			return { header, calls };
+		},
+	};
+}
+
+/** Parse one transcript. Lines without a `usage` key are skipped without JSON-parsing them. */
+export function parseTranscript(text: string): ParsedTranscript {
+	const parser = createTranscriptLineParser();
 	let start = 0;
 	while (start < text.length) {
 		let end = text.indexOf("\n", start);
 		if (end === -1) end = text.length;
-		const line = text.slice(start, end);
+		parser.pushLine(text.slice(start, end));
 		start = end + 1;
-		if (lineNo++ < HEADER_LINES && !header) {
-			const entry = parseLine(line);
-			const slot = TitleSlot.safeParse(entry);
-			if (slot.success) {
-				title = slot.data.title || title;
-				continue;
-			}
-			const head = Header.safeParse(entry);
-			if (head.success) {
-				const created = head.data.timestamp ? Date.parse(head.data.timestamp) : Number.NaN;
-				header = {
-					id: head.data.id,
-					cwd: head.data.cwd,
-					title: title ?? head.data.title ?? null,
-					createdAt: Number.isFinite(created) ? created : null,
-				};
-				continue;
-			}
-		}
-		if (!line.includes('"usage"')) continue;
-		const entry = parseLine(line);
-		const assistant = AssistantEntry.safeParse(entry);
-		if (assistant.success) {
-			const { message } = assistant.data;
-			calls.push(
-				toCall(message.usage, message.provider, message.model, entryTime(message.timestamp, assistant.data.timestamp), message.duration),
-			);
-			continue;
-		}
-		const side = ModelUsageEntry.safeParse(entry);
-		if (side.success) {
-			calls.push(toCall(side.data.usage, side.data.provider, side.data.model, entryTime(undefined, side.data.timestamp), undefined));
-		}
 	}
-	return { header, calls };
+	return parser.finish();
 }
 
 /** Local `YYYY-MM-DD` of an epoch ms. */

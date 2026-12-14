@@ -3,7 +3,7 @@ import { mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readBoundedContainedFile, writeText } from "./files";
+import { invalidateProjectFilesCache, projectFiles, readBoundedContainedFile, writeText } from "./files";
 
 async function tryFileSymlink(target: string, link: string): Promise<boolean> {
 	try {
@@ -241,3 +241,54 @@ describe("readBoundedContainedFile", () => {
 		).rejects.toThrow(/limit/);
 	});
 });
+
+describe("projectFiles search and cache", () => {
+	let dir = "";
+
+	beforeEach(async () => {
+		dir = mkdtempSync(join(tmpdir(), "vomp-project-files-"));
+		invalidateProjectFilesCache();
+		await mkdir(join(dir, "src", "auth"), { recursive: true });
+		await mkdir(join(dir, "docs"), { recursive: true });
+		await writeFile(join(dir, "src", "auth", "login.ts"), "export {};\n", "utf8");
+		await writeFile(join(dir, "src", "auth", "logout.ts"), "export {};\n", "utf8");
+		await writeFile(join(dir, "docs", "guide.md"), "# guide\n", "utf8");
+		for (let i = 0; i < 110; i++) {
+			await writeFile(join(dir, "docs", `note-${String(i).padStart(3, "0")}.txt`), "note\n", "utf8");
+		}
+	});
+
+	afterEach(() => {
+		invalidateProjectFilesCache();
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("filters parameterized queries in main, clamps limit to 100, and supports palette mode", async () => {
+		const byString = await projectFiles(dir, "login");
+		expect(byString.map(file => file.replaceAll(sep, "/"))).toEqual(["src/auth/login.ts"]);
+
+		const byPalette = await projectFiles(dir, { query: "guide", limit: 5, mode: "palette" });
+		expect(byPalette.map(file => file.replaceAll(sep, "/"))).toEqual(["docs/guide.md"]);
+
+		const clamped = await projectFiles(dir, { query: "note-", limit: 200 });
+		expect(clamped).toHaveLength(100);
+	});
+
+	it("reuses cached listings for parameterized queries until invalidated while keeping unparameterized scans fresh", async () => {
+		const initial = await projectFiles(dir, { query: "login", limit: 10 });
+		expect(initial.map(file => file.replaceAll(sep, "/"))).toEqual(["src/auth/login.ts"]);
+
+		await writeFile(join(dir, "src", "auth", "login-helper.ts"), "export {};\n", "utf8");
+		const cached = await projectFiles(dir, { query: "login", limit: 10 });
+		expect(cached.map(file => file.replaceAll(sep, "/"))).toEqual(["src/auth/login.ts"]);
+
+		invalidateProjectFilesCache(dir);
+		const refreshed = await projectFiles(dir, { query: "login", limit: 10 });
+		expect(refreshed.map(file => file.replaceAll(sep, "/"))).toContain("src/auth/login-helper.ts");
+
+		await writeFile(join(dir, "src", "auth", "login-fresh.ts"), "export {};\n", "utf8");
+		const full = await projectFiles(dir);
+		expect(full.map(file => file.replaceAll(sep, "/"))).toContain("src/auth/login-fresh.ts");
+	});
+});
+
