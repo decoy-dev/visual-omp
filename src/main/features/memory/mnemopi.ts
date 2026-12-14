@@ -9,6 +9,7 @@ import type {
 	MemoryListOptions,
 	MemoryListResult,
 	MemoryScope,
+	MentalModel,
 } from "@shared/contracts/memory";
 import { pathExists } from "../../files";
 import { DEFAULT_LIST_LIMIT, mtimeMs, parseTimestamp, preview } from "./common";
@@ -516,4 +517,106 @@ export async function mnemopiScopes(options: MnemopiScopeOptions): Promise<Memor
 		});
 	}
 	return scopes;
+}
+
+const PragmaColRow = z.object({ name: z.string() });
+const RawRecordSchema = z.record(z.string(), z.unknown());
+
+/** Read synthesized mental models from a mnemopi bank SQLite database (`/memory mm`). */
+export async function listMnemopiMentalModels(
+	dbPath: string,
+	scopeIdValue?: string,
+	scopeNameValue?: string,
+): Promise<MentalModel[]> {
+	if (!(await pathExists(dbPath))) return [];
+	return withBusyRetry(() =>
+		withDb(openReadOnly(dbPath), db => {
+			const tables = tableNames(db);
+			if (!tables.has("mental_models")) return [];
+			const cols = new Set(
+				z.array(PragmaColRow).parse(db.prepare("PRAGMA table_info(mental_models)").all()).map(c => c.name),
+			);
+			const pickCol = (...candidates: string[]): string | null => candidates.find(col => cols.has(col)) ?? null;
+			const idCol = pickCol("id", "model_id", "name", "slug", "key");
+			if (!idCol) return [];
+			const nameCol = pickCol("name", "slug", "key", "id");
+			const titleCol = pickCol("title", "label", "name", "id");
+			const summaryCol = pickCol("summary", "description", "content", "body", "text");
+			const contentCol = pickCol("content", "body", "text", "markdown", "summary");
+			const prevCol = pickCol("previous_content", "previousContent");
+			const updatedCol = pickCol("updated_at", "updatedAt", "created_at", "timestamp");
+			const revisionCol = pickCol("revision", "version");
+			const selectParts = [
+				`${idCol} AS id`,
+				nameCol ? `${nameCol} AS name` : `${idCol} AS name`,
+				titleCol ? `${titleCol} AS title` : `${idCol} AS title`,
+				summaryCol ? `${summaryCol} AS summary` : "'' AS summary",
+				contentCol ? `${contentCol} AS content` : "NULL AS content",
+				prevCol ? `${prevCol} AS previousContent` : "NULL AS previousContent",
+				updatedCol ? `${updatedCol} AS updatedRaw` : "NULL AS updatedRaw",
+				revisionCol ? `${revisionCol} AS revision` : "NULL AS revision",
+			];
+			const rows = z.array(RawRecordSchema).parse(
+				db.prepare(`SELECT ${selectParts.join(", ")} FROM mental_models`).all(),
+			);
+
+			const historyByModel = new Map<string, string>();
+			const historyTable = tables.has("mental_model_history")
+				? "mental_model_history"
+				: tables.has("mental_model_revisions")
+					? "mental_model_revisions"
+					: null;
+			if (historyTable) {
+				const hCols = new Set(
+					z.array(PragmaColRow).parse(db.prepare(`PRAGMA table_info(${historyTable})`).all()).map(c => c.name),
+				);
+				const hModelCol = ["model_id", "mental_model_id", "name", "id"].find(c => hCols.has(c));
+				const hContentCol = ["previous_content", "content", "body", "text"].find(c => hCols.has(c));
+				const hOrderCol = ["revision", "version", "updated_at", "created_at", "rowid"].find(c => hCols.has(c));
+				if (hModelCol && hContentCol) {
+					const orderClause = hOrderCol ? ` ORDER BY ${hOrderCol} DESC` : "";
+					const hRows = z.array(RawRecordSchema).parse(
+						db.prepare(`SELECT ${hModelCol} AS key, ${hContentCol} AS body FROM ${historyTable}${orderClause}`).all(),
+					);
+					for (const hRow of hRows) {
+						const key = typeof hRow.key === "string" ? hRow.key : typeof hRow.key === "number" ? String(hRow.key) : "";
+						const body = typeof hRow.body === "string" ? hRow.body : "";
+						if (key && body && !historyByModel.has(key)) historyByModel.set(key, body);
+					}
+				}
+			}
+
+			const models: MentalModel[] = [];
+			for (const row of rows) {
+				const id = typeof row.id === "string" || typeof row.id === "number" ? String(row.id) : "";
+				if (!id) continue;
+				const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : id;
+				const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : name;
+				const content = typeof row.content === "string" ? row.content : undefined;
+				const rawSummary = typeof row.summary === "string" && row.summary.trim() ? row.summary : (content ?? "");
+				const summary = rawSummary ? preview(rawSummary) : title;
+				const previousContent =
+					typeof row.previousContent === "string"
+						? row.previousContent
+						: (historyByModel.get(id) ?? historyByModel.get(name) ?? null);
+				const updatedAt = parseTimestamp(
+					typeof row.updatedRaw === "string" || typeof row.updatedRaw === "number" ? row.updatedRaw : null,
+				);
+				const revision = typeof row.revision === "number" && Number.isFinite(row.revision) ? row.revision : null;
+				models.push({
+					id,
+					name,
+					title,
+					summary,
+					...(content !== undefined ? { content } : {}),
+					...(previousContent !== null && previousContent !== content ? { previousContent } : {}),
+					...(scopeIdValue ? { scopeId: scopeIdValue } : {}),
+					...(scopeNameValue ? { scopeName: scopeNameValue } : {}),
+					updatedAt,
+					revision,
+				});
+			}
+			return models.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name));
+		}),
+	);
 }

@@ -8,6 +8,7 @@
  * else is typed into omp (`sendSlashCommand`). The rows follow the routing matrix in docs/COMMANDS.md.
  */
 import type { SlashCommandListing } from "@shared/contracts/composer";
+import type { MemorySectionProps } from "../extensions/memory/MemorySection";
 import type { SkillsSectionProps } from "../extensions/skills/model";
 import { toast } from "@/ui";
 import { i18n } from "../../i18n";
@@ -22,6 +23,8 @@ import { usePickerRequests } from "./pickers";
 import { setSessionMode } from "./nativeModes";
 import { reportFailure } from "./drive";
 import { exportChat } from "./export";
+import { toggleChatPause } from "./pauseState";
+import { AGY_IMPORT_MIN_OMP_VERSION, SECRETS_MIN_OMP_VERSION, supportsOmpFeature } from "./versionGate";
 
 // ─── Catalog ───────────────────────────────────────────────────────────────
 
@@ -152,11 +155,27 @@ const ROUTES: Record<string, Route> = {
 	usage: bare(command("manage.usage"), "show"),
 	agents: bare(command("manage.agents")),
 	mcp: bare(command("manage.mcp"), "add"),
-	skills: bare(command("manage.skills"), "help"),
+	skills: (args, session) => {
+		const verb = args.toLowerCase();
+		if (verb === "" || verb === "help") return command("manage.skills")(session);
+		if (verb === "learned") {
+			openSettings("skills", { projectPath: session.projectPath, sectionProps: { tab: "skills", filter: "learned" } satisfies SkillsSectionProps });
+			return true;
+		}
+		return false;
+	},
 	plugins,
 	plugin: plugins,
 	marketplace: plugins,
-	memory: bare(command("manage.memory"), "view"),
+	memory: (args, session) => {
+		const verb = args.toLowerCase();
+		if (verb === "" || verb === "view") return command("manage.memory")(session);
+		if (verb === "mm" || verb === "mm list") {
+			openSettings("memory", { projectPath: session.projectPath, sectionProps: { tab: "mental-models" } satisfies MemorySectionProps });
+			return true;
+		}
+		return false;
+	},
 	tree: bare(command("chat.tree")),
 	branch: bare(command("chat.tree")),
 	rewind: bare(command("chat.tree")),
@@ -164,6 +183,11 @@ const ROUTES: Record<string, Route> = {
 	loop: bare(command("chat.loop")),
 	plan: bare(command("chat.plan")),
 	vibe: bare(command("chat.vibe")),
+	pause: bare(session => {
+		void toggleChatPause(session);
+		return true;
+	}),
+	tan: bare(command("chat.tan")),
 	advisor: (args, session) => args.toLowerCase() === "configure" && runCommand("chat.advisor", contextOf(session)),
 	new: bare(command("chat.new")),
 	share: bare(command("chat.share")),
@@ -189,11 +213,47 @@ const ROUTES: Record<string, Route> = {
 	quit: bare(command("chat.close")),
 	q: bare(command("chat.close")),
 	delete: bare(trash),
-	session: (args, session) => args.toLowerCase() === "delete" && trash(session),
-	resume: bare(() => {
-		focusChatSearch();
-		return true;
-	}),
+	session: (args, session) => {
+		const verb = args.toLowerCase();
+		if (verb === "delete") return trash(session);
+		if (verb === "info") {
+			useApp.getState().openSheet("session-info", { tabId: session.tabId });
+			return true;
+		}
+		return false;
+	},
+	secrets: (args, session) => {
+		if (!supportsOmpFeature(SECRETS_MIN_OMP_VERSION, session)) {
+			toast({ tone: "warn", message: i18n.t("session:secrets.requiresVersion") });
+			return true;
+		}
+		const verb = args.toLowerCase();
+		if (verb === "" || verb === "list") {
+			useApp.getState().openSheet("session-secrets", { tabId: session.tabId });
+			return true;
+		}
+		return false;
+	},
+	resume: (args, session) => {
+		if (args === "") {
+			focusChatSearch();
+			return true;
+		}
+		const target = args.toLowerCase();
+		if (target === "@claude" || target === "@codex") {
+			useApp.getState().openSheet("import", { projectPath: session.projectPath });
+			return true;
+		}
+		if (target === "@agy") {
+			if (!supportsOmpFeature(AGY_IMPORT_MIN_OMP_VERSION, session)) {
+				toast({ tone: "warn", message: i18n.t("session:import.agyRequiresVersion") });
+				return true;
+			}
+			useApp.getState().openSheet("import", { projectPath: session.projectPath });
+			return true;
+		}
+		return false;
+	},
 	collab: collabGuard,
 	join: (_args, _session, typed) => refuse("join", typed),
 	leave: (_args, session, typed) => hostingGuard(session, typed),

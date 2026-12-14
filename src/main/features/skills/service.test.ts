@@ -11,13 +11,15 @@ const fake = vi.hoisted(() => ({
 	read: vi.fn(),
 	readdir: vi.fn(),
 	write: vi.fn(),
+	realpath: vi.fn(),
+	rm: vi.fn(),
 }));
 vi.mock("node:fs/promises", () => ({
 	stat: (path: string) => fake.stat(path),
 	readFile: (path: string) => fake.read(path),
 	readdir: (path: string) => fake.readdir(path),
-	realpath: async (path: string) => path,
-	rm: vi.fn(),
+	realpath: (path: string) => fake.realpath(path),
+	rm: (path: string, opts?: unknown) => fake.rm(path, opts),
 }));
 vi.mock("../../files", () => ({
 	pathExists: async (path: string) => fake.dirs.has(path),
@@ -53,6 +55,8 @@ beforeEach(() => {
 	});
 	fake.readdir.mockResolvedValue([]);
 	fake.write.mockResolvedValue(undefined);
+	fake.realpath.mockImplementation(async (path: string) => path);
+	fake.rm.mockResolvedValue(undefined);
 });
 
 describe("project skill discovery ceilings", () => {
@@ -143,4 +147,26 @@ it("preserves omp's hide flags even when configured manual patterns suggest the 
 		{ name: "docs-visible", hidden: false, enabled: true },
 		{ name: "unmatched-but-hidden", hidden: true, enabled: true },
 	]);
+});
+
+describe("forgetLearned", () => {
+	it("deletes an omp-managed skill inside managed-skills and clears the cache", async () => {
+		const targetDir = resolve("test-user-agent", "managed-skills", "auto-deploy-checks");
+		await service.forgetLearned("auto-deploy-checks", join(targetDir, "SKILL.md"));
+		expect(fake.rm).toHaveBeenCalledWith(targetDir, { recursive: true, force: false });
+	});
+
+	it("rejects native skills outside managed-skills, traversal names, and symlink escapes", async () => {
+		await expect(service.forgetLearned("authored-review", resolve("test-user-agent", "skills", "authored-review", "SKILL.md"))).rejects.toThrow(
+			"Only managed learned skills can be forgotten here.",
+		);
+		await expect(service.forgetLearned("../evil")).rejects.toThrow("Invalid learned skill name.");
+		await expect(service.forgetLearned("nested/skill")).rejects.toThrow("Invalid learned skill name.");
+
+		const managedRoot = resolve("test-user-agent", "managed-skills");
+		const escapedTarget = resolve(tmpdir(), "outside-skills", "auto-deploy-checks");
+		fake.realpath.mockImplementation(async (path: string) => (path === managedRoot ? managedRoot : escapedTarget));
+		await expect(service.forgetLearned("auto-deploy-checks")).rejects.toThrow("escapes managed-skills");
+		expect(fake.rm).not.toHaveBeenCalled();
+	});
 });

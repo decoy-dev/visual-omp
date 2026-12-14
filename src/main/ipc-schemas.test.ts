@@ -13,7 +13,7 @@ describe("IPC channel allowlist and Zod schemas", () => {
 		const schemaKeys = Object.keys(IPC_INVOKE_SCHEMAS).sort();
 		const eventKeys = Object.keys(EVENT_CHANNEL_MAP).sort();
 
-		expect(invokeKeys.length).toBe(315);
+		expect(invokeKeys.length).toBe(318);
 		expect(schemaKeys).toEqual(invokeKeys);
 		expect([...ALLOWED_INVOKE_CHANNELS].sort()).toEqual(invokeKeys);
 		expect(eventKeys.length).toBe(42);
@@ -57,6 +57,9 @@ describe("IPC channel allowlist and Zod schemas", () => {
 			["mcp:list", [999]],
 			["plugins:list", [999]],
 			["skills:list", [999]],
+			["skills:forget", [123]],
+			["memory:mentalModels", [123]],
+			["secrets:list", [123]],
 			["agents:list", [999]],
 			["gh:prStatus", [12345]],
 			["sessions:recent", [-10]],
@@ -88,6 +91,9 @@ describe("IPC channel allowlist and Zod schemas", () => {
 		expect(validateInvokeArgs("host:tsp-answer", ["h1", 1, { answer: "yes" }, 2])).toEqual(["h1", 1, { answer: "yes" }, 2]);
 		expect(validateInvokeArgs("config:approval", [undefined])).toEqual([undefined]);
 		expect(validateInvokeArgs("sessions:recent", [36])).toEqual([36]);
+		expect(validateInvokeArgs("memory:mentalModels", [])).toEqual([]);
+		expect(validateInvokeArgs("secrets:list", [])).toEqual([]);
+		expect(validateInvokeArgs("skills:forget", ["auto-deploy-checks"])).toEqual(["auto-deploy-checks"]);
 		const bytes = new Uint8Array([1, 2, 3]);
 		const saved = validateInvokeArgs("composer:saveTemp", [bytes, "png"]);
 		expect(saved[0]).toBe(bytes);

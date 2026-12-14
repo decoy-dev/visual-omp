@@ -1,6 +1,5 @@
 /** Session mode and action dialogs, loaded on first open or in idle time (`./modes` registers them). */
 import { useCallback, useId, useRef, useState, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { Button, Dialog, DialogContent, Input, Select, SelectItem, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
@@ -8,7 +7,7 @@ import { chatTitle } from "../../shell/hooks";
 import { controllerFor, useApp } from "../../state/app";
 import type { SessionController, SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
-import { i18n } from "../../i18n";
+import { i18n, useDeferredTranslation } from "../../i18n";
 import { setApprovalMode, acknowledgeAuto } from "./approval";
 import { reportFailure, reportOutput, runAndReport, runCommand } from "./drive";
 import { startHandoffToNewChat } from "./handoffNewChat";
@@ -25,7 +24,7 @@ export function TextActionSheet({ props, close }: SheetProps<TabProps>) {
 }
 
 function TextActionDialog({ session, kind, close }: { session: SessionController; kind: NonNullable<TabProps["kind"]>; close(): void }) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const handoffRunning = useSyncExternalStore(subscribeLiveHandoffs, () => isLiveHandoffRunning(session.tabId));
 	const selectHandoffInputs = useCallback((view: SessionView) => {
 		if (kind !== "handoff-new") return null;
@@ -42,10 +41,10 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 	const [busy, setBusy] = useState(false);
 	const [generating, setGenerating] = useState(false);
 	const submittingRef = useRef(false);
-	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : "compact";
+	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : kind === "tan" ? "tan" : "compact";
 	const submit = async () => {
 		if (submittingRef.current || busy || generating) return;
-		if (kind === "rename" && !value.trim()) return;
+		if ((kind === "rename" || kind === "tan") && !value.trim()) return;
 		if (kind === "handoff-new") {
 			const eligibility = canHandoffToNewChat(session, session.getSnapshot());
 			if (!eligibility.ok) {
@@ -80,7 +79,7 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 					}
 				}
 			}
-			const command = kind === "rename" ? `/rename ${trimmed}` : kind === "handoff" ? `/handoff${trimmed ? ` ${trimmed}` : ""}` : kind === "guided" ? `/guided-goal${trimmed ? ` ${trimmed}` : ""}` : `/compact${trimmed ? ` ${trimmed}` : ""}`;
+			const command = kind === "rename" ? `/rename ${trimmed}` : kind === "handoff" ? `/handoff${trimmed ? ` ${trimmed}` : ""}` : kind === "guided" ? `/guided-goal${trimmed ? ` ${trimmed}` : ""}` : kind === "tan" ? `/tan ${trimmed}` : `/compact${trimmed ? ` ${trimmed}` : ""}`;
 			await runCommand(session, command, {
 				timeoutMs: 10000,
 				present: result => {
@@ -121,7 +120,7 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 		}
 	};
 	const readOnly = Boolean(session.getSnapshot().readOnly);
-	const submitDisabled = generating || (kind === "rename" && !value.trim()) || (handoffCheck !== null && !handoffCheck.ok);
+	const submitDisabled = generating || ((kind === "rename" || kind === "tan") && !value.trim()) || (handoffCheck !== null && !handoffCheck.ok);
 	return (
 		<Dialog open onOpenChange={open => !open && close()}>
 			<DialogContent
@@ -173,7 +172,7 @@ export function GoalSheet({ props, close }: SheetProps<TabProps>) {
 }
 
 function GoalDialog({ session, close }: { session: SessionController; close(): void }) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const status = useOmpScreen(session).status;
 	const active = status?.goal === "active";
 	const paused = status?.goal === "paused";
@@ -209,7 +208,7 @@ function GoalDialog({ session, close }: { session: SessionController; close(): v
 }
 
 export function LoopSheet({ props, close }: SheetProps<TabProps>) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const session = controllerFor(props.tabId);
 	const boundId = useId();
 	const [kind, setKind] = useState<"count" | "duration" | "until" | "while">("count");
@@ -248,7 +247,7 @@ export function LoopSheet({ props, close }: SheetProps<TabProps>) {
 }
 
 export function AutoConfirmSheet({ props, close }: SheetProps<{ cwd: string; onConfirmed?: () => void | Promise<void> }>) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const [busy, setBusy] = useState(false);
 	const confirm = async () => {
 		setBusy(true);
@@ -264,7 +263,7 @@ export function AutoConfirmSheet({ props, close }: SheetProps<{ cwd: string; onC
 }
 
 export function PlanExitSheet({ props, close }: SheetProps<TabProps>) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const session = controllerFor(props.tabId);
 	if (!session) return null;
 	return <Dialog open onOpenChange={open => !open && close()}><DialogContent title={t("plan.exitTitle")} description={t("plan.exitDescription")} footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="danger-ghost" onClick={() => { close(); void exitPlan(session); }}>{t("plan.exitConfirm")}</Button></>} /></Dialog>;

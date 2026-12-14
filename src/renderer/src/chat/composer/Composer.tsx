@@ -15,11 +15,13 @@
  */
 import type { ComposerModelItem } from "@shared/contracts/composer";
 import type { PromptHistoryItem } from "@shared/ipc";
+import type { TspHostSnapshot } from "@shared/tsp-host";
 import { type ClipboardEvent, type KeyboardEvent, memo, type ReactNode, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { useApp } from "../../state/app";
 import { isApprovalRequest, type SessionController } from "../../state/session";
+import { useTspSelection } from "../../state/tsp/useTsp";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { Button, cn, toast, Tooltip } from "../../ui";
 import { useBranchEntries } from "../branch";
@@ -53,6 +55,8 @@ import { boxTextLayout, textLayout, useComposerSizer } from "./useComposerSizer"
 import { useKeywordHover } from "./useKeywordHover";
 
 export { AttachmentChip } from "./AttachmentChip";
+
+const selectTspAvailability = (snapshot: TspHostSnapshot | null) => snapshot?.availability;
 
 export const Composer = memo(function Composer({ session }: { session: SessionController }): ReactNode {
 	const { t } = useTranslation("composer");
@@ -205,10 +209,15 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const askWaiting = view.askWaiting;
 	const queueing = working && !view.questionPending;
 	const drawerOpen = useApp(state => !!state.btwDrawers[tabId]);
-	const btwReasonBlocked = view.tspAvailability?.reasonCode === "btw";
+	const fallbackTspAvailability = useTspSelection(
+		view.hostId && view.tspAvailability === undefined ? view.hostId : null,
+		selectTspAvailability,
+	);
+	const tspAvailability = view.tspAvailability ?? fallbackTspAvailability;
+	const btwReasonBlocked = tspAvailability?.reasonCode === "btw";
 	const tspReason = drawerOpen || btwReasonBlocked
 		? t("panes:btw.composerBlocked")
-		: tspComposerReason(view, t("question.answerBeforeSending"), askWaiting ? view.uiRequest?.reqId : undefined);
+		: tspComposerReason({ hostId: view.hostId, tspAvailability }, t("question.answerBeforeSending"), askWaiting ? view.uiRequest?.reqId : undefined);
 	const btwDraft = !mode && session.btwLine(draft, attachments) !== null;
 	const voiceOn = useApp(state => state.prefs?.voiceInput ?? false);
 	const mentionOpen = mention !== null;
@@ -399,8 +408,8 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 					|| view.tspComposer?.blockedBy === "approval"
 					|| view.tspComposer?.blockedBy === "panel"
 					|| (view.uiRequest !== null && isApprovalRequest(view.uiRequest))
-					|| view.tspAvailability?.reasonCode === "matched-question"
-					|| view.tspAvailability?.reasonCode === "ask-editor"
+					|| tspAvailability?.reasonCode === "matched-question"
+					|| tspAvailability?.reasonCode === "ask-editor"
 				}
 				strandedImages={view.strandedImages}
 			/>

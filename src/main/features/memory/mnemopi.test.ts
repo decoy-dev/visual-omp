@@ -20,7 +20,7 @@ vi.mock("node:sqlite", async importOriginal => {
 	return { ...actual, DatabaseSync: SpyDatabaseSync };
 });
 
-import { deleteMnemopiEntry, listMnemopiEntries, mnemopiScopes, readMnemopiEntry } from "./mnemopi";
+import { deleteMnemopiEntry, listMnemopiEntries, listMnemopiMentalModels, mnemopiScopes, readMnemopiEntry } from "./mnemopi";
 import { entryId, parseEntryId } from "./paths";
 
 /** Schema + rows of a real mnemopi project bank (see the fixture header). */
@@ -212,5 +212,67 @@ describe("async SQLite busy retry (A-11)", () => {
 		await withExternalLock(dbPath, "DELETE", "BEGIN EXCLUSIVE", 800, async () => {
 			await expect(listMnemopiEntries(dbPath, KEY, {}, 90)).rejects.toThrow(/locked/i);
 		});
+	});
+});
+
+describe("listMnemopiMentalModels", () => {
+	it("returns [] when mental_models table is absent", async () => {
+		await expect(listMnemopiMentalModels(dbPath, "scope-1", "workspace")).resolves.toEqual([]);
+	});
+
+	it("reads sorted mental models and previous revision content when tables exist", async () => {
+		const db = new DatabaseSync(dbPath);
+		try {
+			db.exec(`
+				CREATE TABLE mental_models (
+					id TEXT PRIMARY KEY,
+					name TEXT NOT NULL,
+					title TEXT,
+					summary TEXT,
+					content TEXT,
+					revision INTEGER,
+					updated_at INTEGER
+				);
+				CREATE TABLE mental_model_history (
+					model_id TEXT NOT NULL,
+					previous_content TEXT NOT NULL,
+					revision INTEGER NOT NULL
+				);
+				INSERT INTO mental_models (id, name, title, summary, content, revision, updated_at) VALUES
+					('mm-old', 'older-model', 'Older model', 'Old summary', 'Older content', 1, 1700000000000),
+					('mm-new', 'checkout-invariants', 'Checkout pricing invariants', 'Coupons before tax.', 'Current checkout content', 3, 1700005000000);
+				INSERT INTO mental_model_history (model_id, previous_content, revision) VALUES
+					('mm-new', 'Previous checkout content v2', 2);
+			`);
+		} finally {
+			db.close();
+		}
+
+		const models = await listMnemopiMentalModels(dbPath, "scope-workspace", "workspace");
+		expect(models).toEqual([
+			{
+				id: "mm-new",
+				name: "checkout-invariants",
+				title: "Checkout pricing invariants",
+				summary: "Coupons before tax.",
+				content: "Current checkout content",
+				previousContent: "Previous checkout content v2",
+				scopeId: "scope-workspace",
+				scopeName: "workspace",
+				updatedAt: 1700005000000,
+				revision: 3,
+			},
+			{
+				id: "mm-old",
+				name: "older-model",
+				title: "Older model",
+				summary: "Old summary",
+				content: "Older content",
+				scopeId: "scope-workspace",
+				scopeName: "workspace",
+				updatedAt: 1700000000000,
+				revision: 1,
+			},
+		]);
 	});
 });

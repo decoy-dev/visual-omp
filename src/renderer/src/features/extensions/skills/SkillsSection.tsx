@@ -25,7 +25,15 @@ export function SkillsSection({ projectPath, scope, props }: SettingsSectionProp
 	return (
 		<>
 			<PageHeader title={t("skills.title")} description={t("skills.subtitle")} />
-			<Tabs value={tab} onValueChange={value => setTab(value === "plugins" ? "plugins" : "skills")} className="flex flex-col gap-4">
+			<Tabs
+				value={tab}
+				onValueChange={value => {
+					const nextTab = value === "plugins" ? "plugins" : "skills";
+					setTab(nextTab);
+					if (nextTab === "plugins" && filter === "learned") setFilter("installed");
+				}}
+				className="flex flex-col gap-4"
+			>
 				<TabsList>
 					<TabsTrigger value="skills" icon={<BookOpenText />}>
 						{t("skills.tabs.skills")}
@@ -43,6 +51,7 @@ export function SkillsSection({ projectPath, scope, props }: SettingsSectionProp
 						options={[
 							{ value: "installed", label: t("skills.filter.installed") },
 							{ value: "project", label: t("skills.filter.project"), disabled: !projectPath },
+							...(tab === "skills" ? [{ value: "learned" as const, label: t("skills.filter.learned") }] : []),
 							{ value: "registry", label: t(tab === "skills" ? "skills.filter.registry" : "plugins.filter.available") },
 						]}
 					/>

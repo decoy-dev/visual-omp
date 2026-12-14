@@ -328,6 +328,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"memory:delete": z.tuple([str]),
 	"memory:forProject": z.tuple([str]),
 	"memory:list": z.tuple([str, z.object({ query: str.optional(), limit: posInt.optional(), offset: nonNegInt.optional() }).optional()]),
+	"memory:mentalModels": z.tuple([str.optional()]),
 	"memory:read": z.tuple([str]),
 	"memory:scopes": z.tuple([z.enum(["local", "mnemopi", "sharpshooter"]).optional()]),
 	"memory:status": emptyArgs,
@@ -414,6 +415,8 @@ export const IPC_INVOKE_SCHEMAS = {
 	"providers:loginCommand": z.tuple([str.optional(), str.optional()]),
 	"providers:logout": z.tuple([z.object({ credentialId: nonNegInt, provider: str, label: str, detail: str, type: z.enum(["api_key", "oauth"]), active: bool })]),
 
+	"secrets:list": z.tuple([str.optional()]),
+
 	"sessions:cancelHandoff": z.tuple([str]),
 	"sessions:exportHandoff": z.tuple([str, str, str]),
 	"sessions:find": z.tuple([str]),
@@ -452,6 +455,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"shellviz:updateSnapshot": z.tuple([z.object({ handle: str, sourceId: str, sourceRevision: int, json: str, executionCwd: str.optional(), cdSeparator: z.literal(";").optional() })]),
 
 	"skills:cancel": z.tuple([str]),
+	"skills:forget": z.tuple([str, str.optional()]),
 	"skills:list": z.tuple([str]),
 	"skills:read": z.tuple([str]),
 	"skills:registry:info": z.tuple([str]),

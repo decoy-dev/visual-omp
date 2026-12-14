@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as RD from "@radix-ui/react-dialog";
 import { ArrowCounterClockwise, Minus, Plus, TreeStructure } from "@phosphor-icons/react";
 import { motion } from "motion/react";
-import { useTranslation } from "react-i18next";
 import { treeSelector } from "@shared/tsp/tree-navigation";
 import { Button, cn, EmptyState, Expand, Mark, PresenceSwap, spring, toast } from "@/ui";
+import { useDeferredTranslation } from "../../i18n";
 import type { SheetProps } from "../../registry/slots";
 import { controllerFor, useApp } from "../../state/app";
 import { useSessionView } from "../../shell/hooks";
@@ -30,7 +30,8 @@ function nodeTitle(node: MapNode, t: (key: string) => string): string {
 }
 
 function MapCanvas({ map, selected, onSelect }: { map: TreeMap; selected: string | null; onSelect(id: string): void }) {
-	const { t } = useTranslation("session", { keyPrefix: "tree" });
+	const { t: baseT } = useDeferredTranslation("sessionDialogs");
+	const t = (key: string) => baseT(`tree.${key}`);
 	const [scale, setScale] = useState(0.82);
 	const [offset, setOffset] = useState({ x: 16, y: 16 });
 	const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
@@ -223,7 +224,7 @@ function MapCanvas({ map, selected, onSelect }: { map: TreeMap; selected: string
 }
 
 function TreeSheet({ props, close }: SheetProps<TreeProps>) {
-	const { t } = useTranslation("session");
+	const { t } = useDeferredTranslation("sessionDialogs");
 	const session = controllerFor(props.tabId);
 	const view = useSessionView(session);
 	const host = view?.host;

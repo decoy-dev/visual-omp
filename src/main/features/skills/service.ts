@@ -419,4 +419,34 @@ export class SkillService {
 			this.clearCache();
 		}
 	}
+
+	/** Delete an omp-managed learned skill directory (confined strictly to managed-skills). */
+	async forgetLearned(name: string, filePath?: string): Promise<void> {
+		const trimmed = name.trim();
+		if (!trimmed || /[\\/]/.test(trimmed) || trimmed === "." || trimmed === "..") {
+			throw new Error("Invalid learned skill name.");
+		}
+		const managedRoot = resolve(join(agentDir(await this.#omp.env()), "managed-skills"));
+		const targetDir = resolve(managedRoot, trimmed);
+		if (!targetDir.startsWith(`${managedRoot}${sep}`)) {
+			throw new Error("Learned skill must stay inside managed-skills.");
+		}
+		if (filePath !== undefined) {
+			if (basename(filePath) !== "SKILL.md" || resolve(dirname(filePath)) !== targetDir) {
+				throw new Error("Only managed learned skills can be forgotten here.");
+			}
+		}
+		let realRoot: string;
+		let realTarget: string;
+		try {
+			[realRoot, realTarget] = await Promise.all([realpath(managedRoot), realpath(targetDir)]);
+		} catch {
+			throw new Error("Learned skill not found.");
+		}
+		if (!realTarget.startsWith(`${realRoot}${sep}`)) {
+			throw new Error("Learned skill path escapes managed-skills.");
+		}
+		await rm(realTarget, { recursive: true, force: false });
+		this.clearCache();
+	}
 }

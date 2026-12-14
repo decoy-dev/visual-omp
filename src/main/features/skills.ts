@@ -38,6 +38,7 @@ export function register(): void {
 
 	handle("skills:list", cwd => skills.list(cwd));
 	handle("skills:read", filePath => skills.read(filePath));
+	handle("skills:forget", (name, filePath) => changed(null, skills.forgetLearned(name, filePath)));
 	handle("skills:setEnabled", (name, enabled) => changed(null, skills.setEnabled(name, enabled)));
 	handle("skills:settings:get", () => skills.settings());
 	handle("skills:settings:set", patch => changed(null, skills.setSettings(patch)));

@@ -180,6 +180,7 @@ export class SessionHostLifecycle {
 			scheduledPrompts?: HostState["scheduledPrompts"];
 			scheduledPromptsTotal?: number;
 			ompVersion?: string;
+			workspaceDirs?: HostState["workspaceDirs"];
 			asyncJobsGeneration?: number;
 		},
 	): void {
@@ -191,10 +192,19 @@ export class SessionHostLifecycle {
 		const nextScheduled = snapshot.scheduledPrompts ?? current.scheduledPrompts;
 		const nextTotal = snapshot.scheduledPromptsTotal ?? current.scheduledPromptsTotal;
 		const nextVersion = snapshot.ompVersion ?? current.ompVersion;
+		const prevDirs = current.workspaceDirs;
+		const nextDirs = snapshot.workspaceDirs ?? prevDirs;
+		const sameDirs =
+			prevDirs === nextDirs ||
+			(prevDirs !== undefined &&
+				nextDirs !== undefined &&
+				prevDirs.length === nextDirs.length &&
+				prevDirs.every((dir, idx) => dir === nextDirs[idx]));
 		if (
 			nextScheduled === current.scheduledPrompts
 			&& nextTotal === current.scheduledPromptsTotal
 			&& nextVersion === current.ompVersion
+			&& sameDirs
 		) {
 			return;
 		}
@@ -204,6 +214,7 @@ export class SessionHostLifecycle {
 				...(nextScheduled !== undefined ? { scheduledPrompts: nextScheduled } : {}),
 				...(nextTotal !== undefined ? { scheduledPromptsTotal: nextTotal } : {}),
 				...(nextVersion !== undefined ? { ompVersion: nextVersion } : {}),
+				...(nextDirs !== undefined ? { workspaceDirs: nextDirs } : {}),
 			},
 		});
 	}
@@ -234,6 +245,7 @@ export class SessionHostLifecycle {
 				scheduledPrompts?: HostState["scheduledPrompts"];
 				scheduledPromptsTotal?: number;
 				ompVersion?: string;
+				workspaceDirs?: HostState["workspaceDirs"];
 				asyncJobsGeneration?: number;
 			};
 		}> = [];

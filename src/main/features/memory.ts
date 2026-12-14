@@ -5,7 +5,7 @@ import { runOmpJson } from "../omp/cli";
 import { listProjects } from "../omp/sessions";
 import { memoriesDir } from "./memory/paths";
 import { memoryStatus, parseMemorySettings } from "./memory/settings";
-import { deleteEntry, listEntries, listScopes, type MemoryContext, readEntry, scopesForProject } from "./memory/store";
+import { deleteEntry, listEntries, listMentalModels, listScopes, type MemoryContext, readEntry, scopesForProject } from "./memory/store";
 
 /** Browsing fires several calls in a row (scopes → list → read); reuse one settings read for them. */
 const CONTEXT_TTL_MS = 5000;
@@ -45,6 +45,7 @@ export function register(): void {
 	handle("memory:scopes", async backend => listScopes(await context(), backend));
 	handle("memory:forProject", async cwd => scopesForProject(await context(), cwd));
 	handle("memory:list", async (scopeId, options) => listEntries(await context(), scopeId, options));
+	handle("memory:mentalModels", async scopeId => listMentalModels(await context(), scopeId));
 	handle("memory:read", async entryId => readEntry(await context(), entryId));
 	handle("memory:delete", async entryId => deleteEntry(await context(), entryId));
 }

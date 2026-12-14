@@ -17,6 +17,7 @@ const pairs = [
 	["projectDetails", "projects", "instructions.subtitle", "instructions.title"],
 	["helperFocus", "panes", "tasks.focus.placeholder", "tasks.send"],
 	["shellVisualization", "tools", "pseudoExplanation", "bash.savedOutput.load"],
+	["sessionDialogs", "session", "sessionInfo.title", "common.close"],
 ] as const;
 
 function leaves(messages: Messages, prefix = ""): string[] {

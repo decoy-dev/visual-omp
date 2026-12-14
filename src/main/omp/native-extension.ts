@@ -295,6 +295,26 @@ export default function visualOmpNative(pi) {
 		}
 		return { prompts: [], total: 0 };
 	}
+	function workspaceDirsSnapshot(ctx) {
+		const raw =
+			typeof ctx.getWorkspaceDirs === "function"
+				? ctx.getWorkspaceDirs()
+				: typeof ctx.sessionManager?.getWorkspaceDirs === "function"
+					? ctx.sessionManager.getWorkspaceDirs()
+					: ctx.workspaceDirs;
+		if (!Array.isArray(raw)) return [];
+		const dirs = [];
+		const seen = new Set();
+		for (const item of raw) {
+			if (typeof item !== "string") continue;
+			const trimmed = item.trim();
+			if (!trimmed || trimmed.length > 4096 || seen.has(trimmed)) continue;
+			seen.add(trimmed);
+			dirs.push(trimmed);
+			if (dirs.length === 64) break;
+		}
+		return dirs;
+	}
 	async function publishOnce() {
 		if (!context || stopped) return false;
 		const ctx = context;
@@ -313,6 +333,7 @@ export default function visualOmpNative(pi) {
 		const sdk = await sdkModule;
 		if (stopped || current !== lifecycle) return false;
 		const scheduled = scheduledPromptsSnapshot(ctx);
+		const workspaceDirs = workspaceDirsSnapshot(ctx);
 		const pid = typeof process.pid === "number" && Number.isInteger(process.pid) && process.pid > 0 ? process.pid : undefined;
 		const pendingReview = typeof ctx.getPendingPlanReview === "function" ? ctx.getPendingPlanReview()?.reviewId : undefined;
 		const pendingPlanReviewId = typeof pendingReview === "string" && pendingReview ? pendingReview : lastPlanReviewId ?? undefined;
@@ -327,6 +348,7 @@ export default function visualOmpNative(pi) {
 			asyncJobs: runningJobs(ctx),
 			scheduledPrompts: scheduled.prompts,
 			scheduledPromptsTotal: scheduled.total,
+			...(workspaceDirs.length > 0 ? { workspaceDirs } : {}),
 			asyncJobsEpoch: jobsEpoch,
 			location: { cwd: ctx.sessionManager.getCwd(), sessionFile: ctx.sessionManager.getSessionFile() ?? null, sessionId: ctx.sessionManager.getSessionId() },
 		};

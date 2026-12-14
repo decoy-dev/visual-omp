@@ -323,7 +323,12 @@
 		"saveNote": "Save",
 		"cancelNote": "Cancel",
 		"editNote": "Edit note",
-		"deleteNote": "Delete note"
+		"deleteNote": "Delete note",
+		"addFolder": "Add folder",
+		"removeFolder": "Remove folder {{name}}",
+		"folderAdded": "Added {{name}} to workspace folders",
+		"folderRemoved": "Removed {{name}} from workspace folders",
+		"folderFailed": "Couldn't update workspace folders"
 	},
 	"preview": {
 		"back": "Go to previous page",

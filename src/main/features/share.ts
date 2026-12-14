@@ -4,14 +4,17 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { app, BrowserWindow, dialog } from "electron";
 import type { AnonymizedCopyResult, ImportSource, ShareFileResult, ShareLinkOptions, ShareLinkResult } from "@shared/contracts/share";
+import { compareSemver } from "@shared/semver";
 import { userEnv } from "../env";
 import { handle } from "../ipc";
 import { runOmp } from "../omp/cli";
+import { ompStatus } from "../omp/locate";
 import { readSessionSummary, resolveSessionFile } from "../omp/sessions";
 import { defaultExportPlan, exportFileName, parseAnonymizeOutput, parseExportOutput, parseShareOutput, parseTransferOutput } from "../services/share";
 
 const SHARE_TIMEOUT_MS = 180_000;
 const EXPORT_TIMEOUT_MS = 180_000;
+const AGY_IMPORT_MIN_VERSION = "19.4.11";
 const htmlExports = new Map<string, Promise<string>>();
 
 async function shareLink(sessionFile: string, options: ShareLinkOptions = {}): Promise<ShareLinkResult> {
@@ -144,15 +147,22 @@ async function scanTranscripts(dir: string, depth: number): Promise<{ count: num
 	return { count, newest };
 }
 
-async function importSources(): Promise<ImportSource[]> {
-	const env = await userEnv();
-	const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() ? resolve(env.CLAUDE_CONFIG_DIR.trim()) : join(homedir(), ".claude");
-	const codexDir = join(homedir(), ".codex");
-	// Mirrors omp's ClaudeSessionStore (`projects/<encoded-cwd>/*.jsonl`, also `.projects`) and
-	// CodexSessionStore rollout fallback (`sessions/YYYY/MM/DD/*.jsonl`, `.sessions`, `archived_sessions`).
-	const [claude, codex] = await Promise.all([
+export async function importSources(): Promise<ImportSource[]> {
+	const [env, status] = await Promise.all([userEnv(), ompStatus().catch(() => null)]);
+	const home = env.HOME?.trim() || homedir();
+	const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() ? resolve(env.CLAUDE_CONFIG_DIR.trim()) : join(home, ".claude");
+	const codexDir = join(home, ".codex");
+	const agyDir = join(home, ".gemini", "antigravity-cli");
+	const supportsAgy = typeof status?.version === "string" && compareSemver(status.version, AGY_IMPORT_MIN_VERSION) >= 0;
+	// Mirrors omp's ClaudeSessionStore (`projects/<encoded-cwd>/*.jsonl`, also `.projects`),
+	// CodexSessionStore rollout fallback (`sessions/YYYY/MM/DD/*.jsonl`, `.sessions`, `archived_sessions`),
+	// and Antigravity session store (`conversations/<id>/chunks/.../*.jsonl`) on omp 19.4.11+.
+	const [claude, codex, agy] = await Promise.all([
 		Promise.all(["projects", ".projects"].map(name => scanTranscripts(join(claudeDir, name), 1))),
 		Promise.all(["sessions", ".sessions", "archived_sessions"].map(name => scanTranscripts(join(codexDir, name), 4))),
+		supportsAgy
+			? Promise.all(["conversations"].map(name => scanTranscripts(join(agyDir, name), 5)))
+			: Promise.resolve([]),
 	]);
 	const source = (
 		id: ImportSource["id"],
@@ -169,10 +179,14 @@ async function importSources(): Promise<ImportSource[]> {
 			available: sessionCount > 0,
 			sessionCount,
 			lastModified: newest > 0 ? newest : null,
-			launchArgs: [id === "claude" ? "--from-claude" : "--from-codex"],
+			launchArgs: [id === "claude" ? "--from-claude" : id === "codex" ? "--from-codex" : "--from-agy"],
 		};
 	};
-	return [source("claude", "Claude Code", claudeDir, claude), source("codex", "Codex", codexDir, codex)];
+	return [
+		source("claude", "Claude Code", claudeDir, claude),
+		source("codex", "Codex", codexDir, codex),
+		...(supportsAgy ? [source("agy", "Antigravity (@agy)", agyDir, agy)] : []),
+	];
 }
 
 export function register(): void {

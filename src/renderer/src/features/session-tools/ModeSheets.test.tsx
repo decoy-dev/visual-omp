@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionController, SessionView } from "../../state/session";
-import "../../i18n";
+import { i18n } from "../../i18n";
+
+beforeAll(async () => {
+	await i18n.loadNamespaces("sessionDialogs");
+});
 
 const fake = vi.hoisted(() => ({
 	session: null as SessionController | null,

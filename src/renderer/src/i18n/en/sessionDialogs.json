@@ -1,0 +1,78 @@
+{
+  "tan": {
+    "title": "Start a tangential task",
+    "description": "Run a background agent on separate work without sidetracking this chat (/tan).",
+    "label": "What should the background task do?",
+    "action": "Start task"
+  },
+  "sessionInfo": {
+    "title": "Session info",
+    "description": "Details for this chat and its running omp host.",
+    "showFile": "Show file",
+    "sessionId": "Session ID",
+    "copyId": "Copy",
+    "copied": "Session ID copied.",
+    "project": "Project",
+    "folders": "Workspace folders",
+    "model": "Model",
+    "context": "Context",
+    "messages": "Messages",
+    "ompVersion": "omp version",
+    "sessionFile": "Session file",
+    "unsaved": "Not saved yet",
+    "none": "None"
+  },
+  "secrets": {
+    "title": "Secrets",
+    "description": "Masked handles known to omp. Raw secret values stay in omp and never appear here.",
+    "notice": "Values stay hidden in visual-omp. Adding a secret opens omp in the terminal.",
+    "empty": "No secrets saved",
+    "emptyBody": "Save a secret handle below to open /secrets add in omp.",
+    "remove": "Remove",
+    "removeLabel": "Remove {{name}}",
+    "removedToast": "Asked omp to remove {{name}}.",
+    "nameLabel": "Handle name",
+    "valueLabel": "Secret value (never shown)",
+    "valuePlaceholder": "Optional (opens omp prompt)",
+    "addAction": "Open omp secret prompt",
+    "addLaunched": "Opened /secrets add for {{name}} in terminal.",
+    "failed": "Couldn't update secrets"
+  },
+  "pause": {
+    "bannerTitle": "Agents paused.",
+    "bannerBody": "Background helpers and advisors stay frozen until you resume.",
+    "resume": "Resume"
+  },
+  "compact": { "title": "Compact this chat", "description": "omp summarizes the conversation so far to free context space.", "label": "What should the summary keep? (optional)", "action": "Compact chat" },
+  "handoff": { "title": "Write a handoff", "description": "omp summarizes this chat into a handoff document and compacts the context around it, so work continues here with less context.", "label": "What should the handoff focus on? (optional)", "action": "Write handoff" },
+  "guided": { "title": "Set up a guided goal", "description": "Describe a rough objective. omp asks a few questions, then sets up the goal.", "label": "What do you want to accomplish? (optional)", "action": "Start questions" },
+  "goal": { "title": "Work toward a goal", "description": "Describe the outcome you want. omp plans the steps and works toward it.", "objective": "What should omp accomplish?", "budget": "Token budget (optional)", "budgetHint": "A positive number. Leave it blank for no limit.", "start": "Start goal", "guided": "Set it up with questions", "pause": "Pause goal", "resume": "Resume goal", "drop": "Drop goal", "activeBody": "This chat has an active goal. You can pause it or drop it.", "pausedBody": "This chat has a paused goal. Resume it to continue, or drop it." },
+  "loop": { "title": "Repeat a task", "description": "omp repeats your next request until the limit or check is reached. Press Esc to pause the loop.", "bound": "Stop", "count": "After a number of repeats", "duration": "After a time limit", "until": "When a check passes", "while": "When a check fails", "check": "Shell command to check", "countLabel": "Number of repeats", "durationLabel": "Time limit (for example 10m)", "prompt": "First request (optional)", "promptHint": "Leave it blank to repeat the next request you send.", "start": "Start repeating" },
+  "tree": {
+    "title": "Session tree",
+    "description": "Every branch of this chat, from the first message to the current point.",
+    "empty": "No messages to map yet.",
+    "emptyHint": "Send a message to start the tree.",
+    "selectHint": "Select a message to preview it.",
+    "noBranches": "No branches yet. Fork or rewind to try another approach.",
+    "summary": "Context checkpoint",
+    "noText": "This entry has no message text.",
+    "rewind": "Rewind to here",
+    "resume": "Resume from here",
+    "fork": "Fork from here",
+    "openTerminal": "Open tree in terminal",
+    "openScreen": "Open omp screen",
+    "panHint": "Drag to pan",
+    "zoomHint": "to zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Reset view",
+    "nodes": {
+      "aria": "Conversation tree",
+      "user": "Your message",
+      "assistant": "omp reply",
+      "summary": "Context checkpoint",
+      "short": { "user": "You", "assistant": "omp", "summary": "Checkpoint" }
+    }
+  }
+}

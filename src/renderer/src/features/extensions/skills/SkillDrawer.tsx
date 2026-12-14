@@ -4,28 +4,30 @@ import type { SkillEntry } from "@shared/contracts/skills";
 import { Markdown } from "@/transcript/Markdown";
 import { Button, Chip, Notice, SectionLabel, Sheet, SheetContent, Skeleton, Switch } from "@/ui";
 import { LetterTile, useLoad } from "../shared";
-import { lockedReason, providerLabel } from "./model";
+import { isLearnedSkill, lockedReason, providerLabel } from "./model";
 
 interface SkillDrawerProps {
 	skill: SkillEntry | null;
 	onClose(): void;
 	onToggle(skill: SkillEntry, enabled: boolean): void;
 	onRemove(skill: SkillEntry): void;
+	onForget?(skill: SkillEntry): void;
 }
 
 /** Detail drawer over the browser: what the skill does, when omp uses it, where it comes from. */
-export function SkillDrawer({ skill, onClose, onToggle, onRemove }: SkillDrawerProps) {
+export function SkillDrawer({ skill, onClose, onToggle, onRemove, onForget }: SkillDrawerProps) {
 	return (
 		<Sheet open={skill !== null} onOpenChange={open => !open && onClose()}>
-			{skill && <DrawerBody skill={skill} onToggle={onToggle} onRemove={onRemove} />}
+			{skill && <DrawerBody skill={skill} onToggle={onToggle} onRemove={onRemove} onForget={onForget} />}
 		</Sheet>
 	);
 }
 
-function DrawerBody({ skill, onToggle, onRemove }: Omit<SkillDrawerProps, "skill" | "onClose"> & { skill: SkillEntry }) {
+function DrawerBody({ skill, onToggle, onRemove, onForget }: Omit<SkillDrawerProps, "skill" | "onClose"> & { skill: SkillEntry }) {
 	const { t } = useDeferredTranslation("context");
 	const doc = useLoad(() => window.vomp.invoke("skills:read", skill.filePath), [skill.filePath]);
 	const locked = lockedReason(skill);
+	const learned = isLearnedSkill(skill);
 	const issues = [...skill.issues.map(issue => issue.message), ...skill.warnings];
 	return (
 		<SheetContent
@@ -44,6 +46,11 @@ function DrawerBody({ skill, onToggle, onRemove }: Omit<SkillDrawerProps, "skill
 					<Button icon={<FolderOpen />} className="mr-auto" onClick={() => void window.vomp.invoke("app:showItem", skill.filePath)}>
 						{t("skills.drawer.showFile")}
 					</Button>
+					{learned && onForget && (
+						<Button variant="danger-ghost" icon={<Trash />} onClick={() => onForget(skill)}>
+							{t("skills.forget.action")}
+						</Button>
+					)}
 					{skill.registry && (
 						<Button variant="danger-ghost" icon={<Trash />} onClick={() => onRemove(skill)}>
 							{t("skills.remove")}
@@ -75,6 +82,7 @@ function DrawerBody({ skill, onToggle, onRemove }: Omit<SkillDrawerProps, "skill
 				<SectionLabel as="h3">{t("skills.drawer.source")}</SectionLabel>
 				<div className="flex flex-wrap items-center gap-1.5">
 					<Chip tone="neutral">{providerLabel(skill.provider)}</Chip>
+					{learned && <Chip tone="accent">{t("skills.filter.learned")}</Chip>}
 					{skill.registry && <Chip tone="neutral" className="font-mono">{`${skill.registry.id}@${skill.registry.version}`}</Chip>}
 				</div>
 				<span className="break-all font-mono text-xs text-fg-faint">{skill.filePath}</span>

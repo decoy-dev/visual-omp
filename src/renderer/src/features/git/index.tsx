@@ -32,7 +32,7 @@ registerCommand({
 	group: "actions",
 	icon: GitCommit,
 	when: ({ projectPath }) => gitView(projectPath)?.repo?.isRepo !== false && projectPath !== null,
-	run: ({ projectPath }) => useApp.getState().openSheet("git-commit", { cwd: projectPath }),
+	run: ({ projectPath, session }) => useApp.getState().openSheet("git-commit", { cwd: projectPath, tabId: session?.tabId ?? null }),
 });
 
 registerCommand({

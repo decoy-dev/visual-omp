@@ -27,14 +27,14 @@ export interface AnonymizedCopyResult extends ShareFileResult {
 	transcriptCount: number;
 }
 
-export type ImportSourceId = "claude" | "codex";
+export type ImportSourceId = "claude" | "codex" | "agy";
 
 /**
  * A foreign agent whose sessions omp can import.
  *
- * omp has no non-interactive import: `--from-claude` / `--from-codex` are launch flags that open
- * omp's own session picker in the TUI, then persist the chosen transcript as a new omp session
- * and continue it — switching to the imported session's project directory on its own. To import,
+ * omp has no non-interactive import: `--from-claude`, `--from-codex`, and `--from-agy` are launch flags
+ * that open omp's own session picker in the TUI, then persist the chosen transcript as a new omp session
+ * and continue it (switching to the imported session's project directory on its own). To import,
  * start a SessionHost with `extraArgs: launchArgs` (any `cwd`; it is only the fallback when the
  * original project folder no longer exists) and show the terminal sheet for the picker. The new
  * session file then appears in `HostState.sessionFile` and in `sessions:projects`. The flags
@@ -42,9 +42,9 @@ export type ImportSourceId = "claude" | "codex";
  */
 export interface ImportSource {
 	id: ImportSourceId;
-	/** Product name for display ("Claude Code", "Codex"). */
+	/** Product name for display ("Claude Code", "Codex", "Antigravity (@agy)"). */
 	label: string;
-	/** Data directory omp reads (`$CLAUDE_CONFIG_DIR` or `~/.claude`; `~/.codex`). */
+	/** Data directory omp reads (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `~/.codex`, `~/.gemini/antigravity-cli`). */
 	dataDir: string;
 	/** At least one transcript file was found. */
 	available: boolean;
@@ -84,7 +84,7 @@ declare module "../ipc" {
 		"share:unpack": { args: []; result: ShareFileResult | null };
 		/** Choose a new or empty directory and export omp's anonymized transcripts. Null on cancel. */
 		"share:anonymize": { args: [sessionFile: string]; result: AnonymizedCopyResult | null };
-		/** Claude Code / Codex session stores and the launch flags that import from them. */
+		/** Claude Code / Codex / Antigravity session stores and the launch flags that import from them. */
 		"share:importSources": { args: []; result: ImportSource[] };
 	}
 }

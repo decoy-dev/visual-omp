@@ -1,5 +1,5 @@
 /** Session modes and actions for the palette, the session menu (`header` positions) and the composer permission popover. */
-import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, GitFork, Lightning, MagnifyingGlass, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
+import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, FileText, GitFork, Hourglass, Lightning, MagnifyingGlass, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
 import { formatShortcut, toast } from "@/ui";
 import { useTranscriptFind } from "../../chat/transcript/findStore";
 import { hasHelperFocus } from "../panes/helperFocus";
@@ -12,10 +12,12 @@ import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
 import { i18n } from "../../i18n";
 import { reportFailure, runAndReport, runCommand } from "./drive";
+import { toggleChatPause } from "./pauseState";
 import { togglePlan } from "./plan";
 import { usePickerRequests } from "./pickers";
 import { sessionModes, setSessionMode } from "./nativeModes";
 import { exportChat } from "./export";
+import { SECRETS_MIN_OMP_VERSION, supportsOmpFeature } from "./versionGate";
 
 /** Rewind and fork parse the session file (zod schemas); that code loads with the first use (or in idle time). */
 const navigation = () => import("./navigate");
@@ -81,3 +83,7 @@ registerCommand({ id: "chat.rewindTo", title: "session:commands.rewind.title", h
 	try { await (await navigation()).navigateTo(ctx.session, ctx.entryId); } catch (error) { if (!isResumeDeclined(error)) toast({ tone: "warn", message: error instanceof Error ? error.message : String(error), action: { label: i18n.t("session:navigate.openTree"), onClick: () => { useApp.getState().openSheet("session-tree", { tabId: ctx.session!.tabId, entryId: ctx.entryId }); } } }); }
 } });
 registerCommand({ id: "chat.forkFrom", title: "session:commands.forkFrom.title", hint: "session:commands.forkFrom.hint", slash: "/fork", group: "modes", icon: GitFork, when: ctx => Boolean(ctx.session && ctx.entryId), run: async ctx => { if (ctx.session) try { await (await navigation()).forkChat(ctx.session, ctx.entryId); } catch (error) { reportFailure(error); } } });
+registerCommand({ id: "chat.sessionInfo", title: "session:commands.sessionInfo.title", hint: "session:commands.sessionInfo.hint", keywords: "session:commands.sessionInfo.keywords", slash: "/session info", group: "chat", icon: FileText, header: 118, when: sessionWhen, run: ({ session }) => { if (session) useApp.getState().openSheet("session-info", { tabId: session.tabId }); } });
+registerCommand({ id: "chat.pause", title: "session:commands.pause.title", hint: "session:commands.pause.hint", keywords: "session:commands.pause.keywords", slash: "/pause", group: "modes", icon: Hourglass, header: 225, when: ctx => sessionWhen(ctx) && !ctx.session?.getSnapshot().readOnly, run: ({ session }) => { if (session) void toggleChatPause(session); } });
+registerCommand({ id: "chat.secrets", title: "session:commands.secrets.title", hint: "session:commands.secrets.hint", keywords: "session:commands.secrets.keywords", slash: "/secrets", group: "modes", icon: ShieldCheck, header: 298, when: ctx => sessionWhen(ctx) && supportsOmpFeature(SECRETS_MIN_OMP_VERSION, ctx.session), run: ({ session }) => { if (session) useApp.getState().openSheet("session-secrets", { tabId: session.tabId }); } });
+registerCommand({ id: "chat.tan", title: "session:commands.tan.title", hint: "session:commands.tan.hint", keywords: "session:commands.tan.keywords", slash: "/tan", group: "modes", icon: GitFork, header: 265, when: ctx => sessionWhen(ctx) && !ctx.session?.getSnapshot().readOnly, run: ({ session }) => { if (session) openText(session, "tan"); } });

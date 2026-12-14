@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => {
 	vi.stubGlobal("window", { vomp: { on: () => () => undefined, invoke } });
 	return {
 		invoke,
+		ompVersion: "19.4.11" as string | null,
 		runCommand: vi.fn((_id: string) => true),
 		openSettings: vi.fn(),
 		openSheet: vi.fn(),
@@ -19,17 +20,29 @@ const mocks = vi.hoisted(() => {
 		toast: vi.fn(),
 		setMode: vi.fn(),
 		exportChat: vi.fn(),
+		toggleChatPause: vi.fn(),
 	};
 });
 vi.mock("@/ui", () => ({ toast: mocks.toast }));
 vi.mock("../../i18n", () => ({ i18n: { t: (key: string) => key.replace(/^composer:/, "") } }));
 vi.mock("../palette/run", () => ({ runCommand: mocks.runCommand }));
 vi.mock("../../state/navigation", () => ({ openSettings: mocks.openSettings }));
-vi.mock("../../state/app", () => ({ useApp: { setState: mocks.setState, getState: () => ({ openSheet: mocks.openSheet, showPane: mocks.showPane, returnToChat: mocks.returnToChat }) } }));
+vi.mock("../../state/app", () => ({
+	useApp: {
+		setState: mocks.setState,
+		getState: () => ({
+			omp: mocks.ompVersion ? { version: mocks.ompVersion } : null,
+			openSheet: mocks.openSheet,
+			showPane: mocks.showPane,
+			returnToChat: mocks.returnToChat,
+		}),
+	},
+}));
 vi.mock("../../shell/Sidebar", () => ({ focusChatSearch: mocks.focusChatSearch }));
 vi.mock("./pickers", () => ({ usePickerRequests: { getState: () => ({ openThinking: mocks.openThinking }) } }));
 vi.mock("./nativeModes", () => ({ setSessionMode: mocks.setMode }));
 vi.mock("./export", () => ({ exportChat: mocks.exportChat }));
+vi.mock("./pauseState", () => ({ toggleChatPause: mocks.toggleChatPause }));
 vi.mock("../btw/BtwPane", () => ({ BtwDrawerContent: { preload: async () => {} } }));
 vi.mock("../btw/BtwPaneContent", () => ({ openBtwDrawer: async (session: { tabId: string }, host: { hostId: string; generation: number; tspEpoch: number }, question: string) => {
 	mocks.setState(state => ({ btwDrawers: { ...state.btwDrawers, [session.tabId]: true } }));
@@ -41,7 +54,10 @@ const session = { tabId: "tab-1", projectPath: "/project", sessionFile: "/sessio
 const ranCommands = () => mocks.runCommand.mock.calls.map(([id]) => id);
 
 beforeEach(() => {
-	for (const mock of Object.values(mocks)) mock.mockClear();
+	mocks.ompVersion = "19.4.11";
+	for (const [key, value] of Object.entries(mocks)) {
+		if (key !== "ompVersion" && typeof value === "function" && "mockClear" in value) value.mockClear();
+	}
 });
 
 describe("parseSlash", () => {
@@ -224,7 +240,8 @@ describe("routeSlash", () => {
 		expect(mocks.focusChatSearch).toHaveBeenCalled();
 		expect(await routeSlash(session, "/session delete")).toBe(true);
 		expect(mocks.openSheet).toHaveBeenCalledWith("chat-trash", { tabId: "tab-1" });
-		expect(await routeSlash(session, "/session info")).toBe(false);
+		expect(await routeSlash(session, "/session info")).toBe(true);
+		expect(mocks.openSheet).toHaveBeenCalledWith("session-info", { tabId: "tab-1" });
 	});
 
 	it("explains instead of deleting a chat that has no session file", async () => {
@@ -238,5 +255,57 @@ describe("routeSlash", () => {
 		for (const line of ["/skill:pdf make one", "/review", "/nonsense", "/constructor"]) {
 			expect(await routeSlash(session, line), line).toBe(false);
 		}
+	});
+
+	it("routes Batch 4B native commands and version-gates /secrets and /resume @agy", async () => {
+		expect(await routeSlash(session, "/skills learned")).toBe(true);
+		expect(mocks.openSettings).toHaveBeenLastCalledWith("skills", {
+			projectPath: "/project",
+			sectionProps: { tab: "skills", filter: "learned" },
+		});
+
+		expect(await routeSlash(session, "/memory mm")).toBe(true);
+		expect(await routeSlash(session, "/memory mm list")).toBe(true);
+		expect(mocks.openSettings).toHaveBeenLastCalledWith("memory", {
+			projectPath: "/project",
+			sectionProps: { tab: "mental-models" },
+		});
+
+		expect(await routeSlash(session, "/pause")).toBe(true);
+		expect(mocks.toggleChatPause).toHaveBeenCalledWith(session);
+		expect(await routeSlash(session, "/pause now")).toBe(false);
+
+		expect(await routeSlash(session, "/tan")).toBe(true);
+		expect(ranCommands()).toContain("chat.tan");
+		mocks.runCommand.mockClear();
+		expect(await routeSlash(session, "/tan check bundle timings")).toBe(false);
+		expect(mocks.runCommand).not.toHaveBeenCalled();
+
+		mocks.ompVersion = "19.4.1";
+		expect(await routeSlash(session, "/secrets")).toBe(true);
+		expect(mocks.openSheet).not.toHaveBeenCalled();
+		expect(mocks.toast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: "warn", message: "session:secrets.requiresVersion" }));
+
+		mocks.ompVersion = "19.4.2";
+		expect(await routeSlash(session, "/secrets")).toBe(true);
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("session-secrets", { tabId: "tab-1" });
+		mocks.openSheet.mockClear();
+		expect(await routeSlash(session, "/secrets list")).toBe(true);
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("session-secrets", { tabId: "tab-1" });
+		expect(await routeSlash(session, "/secrets rm KEY")).toBe(false);
+
+		expect(await routeSlash(session, "/resume @claude")).toBe(true);
+		expect(await routeSlash(session, "/resume @codex")).toBe(true);
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("import", { projectPath: "/project" });
+
+		mocks.ompVersion = "19.4.10";
+		mocks.openSheet.mockClear();
+		expect(await routeSlash(session, "/resume @agy")).toBe(true);
+		expect(mocks.openSheet).not.toHaveBeenCalled();
+		expect(mocks.toast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: "warn", message: "session:import.agyRequiresVersion" }));
+
+		mocks.ompVersion = "19.4.11";
+		expect(await routeSlash(session, "/resume @agy")).toBe(true);
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("import", { projectPath: "/project" });
 	});
 });

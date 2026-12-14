@@ -303,6 +303,7 @@ function PaletteBody() {
 	const projects = useApp(state => state.projects);
 	const tabs = useApp(state => state.tabs);
 	const unseenChats = useApp(state => state.unseenChats);
+	const currentChatId = useApp(state => (state.view === "chat" ? focusedTabId(state) : null));
 	const chats = useAllChats();
 	const typing = query.trim().length > 0;
 	const files = useProjectFiles(ctx.projectPath, query);
@@ -335,20 +336,24 @@ function PaletteBody() {
 	const projectName = (path: string) => projects.find(project => project.path === path)?.name ?? path.split(/[\\/]/).pop() ?? path;
 	const chatTitle = (chat: PaletteChatItem) => chat.title || chat.preview || t("untitledChat");
 	const allChats = useMemo(() => {
-		const openTabs: PaletteOpenTabInfo[] = tabs.map(tab => {
-			const view = controllerFor(tab.id)?.getSnapshot() ?? null;
-			const lastEntry = view?.guest?.entries.at(-1) ?? view?.history?.entries.at(-1);
-			const lastTime = lastEntry ? Date.parse(lastEntry.timestamp) : Number.NaN;
-			return {
-				tab,
-				title: liveChatTitle(view, tab.title),
-				working: view?.working ?? false,
-				unseen: tab.id in unseenChats,
-				lastActivity: Number.isFinite(lastTime) ? lastTime : undefined,
-			};
-		});
-		return mergePaletteChats(openTabs, chats);
-	}, [tabs, unseenChats, chats]);
+		const currentSessionFile = currentChatId ? (tabs.find(tab => tab.id === currentChatId)?.sessionFile ?? null) : null;
+		const openTabs: PaletteOpenTabInfo[] = tabs
+			.filter(tab => tab.id !== currentChatId)
+			.map(tab => {
+				const view = controllerFor(tab.id)?.getSnapshot() ?? null;
+				const lastEntry = view?.guest?.entries.at(-1) ?? view?.history?.entries.at(-1);
+				const lastTime = lastEntry ? Date.parse(lastEntry.timestamp) : Number.NaN;
+				return {
+					tab,
+					title: liveChatTitle(view, tab.title),
+					working: view?.working ?? false,
+					unseen: tab.id in unseenChats,
+					lastActivity: Number.isFinite(lastTime) ? lastTime : undefined,
+				};
+			});
+		const savedChats = currentSessionFile ? chats.filter(chat => chat.file !== currentSessionFile) : chats;
+		return mergePaletteChats(openTabs, savedChats);
+	}, [tabs, unseenChats, chats, currentChatId]);
 	const needle = query.trim().toLowerCase();
 	// First messages are long; only a literal phrase match there counts, never scattered letters.
 	const matchedChats = rank(

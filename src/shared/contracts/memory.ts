@@ -144,6 +144,20 @@ export interface MemoryListResult {
 	total: number;
 }
 
+/** Synthesized mnemopi mental model for `/memory mm`. */
+export interface MentalModel {
+	id: string;
+	name: string;
+	title: string;
+	summary: string;
+	content?: string;
+	previousContent?: string | null;
+	scopeId?: string;
+	scopeName?: string;
+	updatedAt: number | null;
+	revision?: number | null;
+}
+
 declare module "../ipc" {
 	interface IpcInvokeMap {
 		/** Active backend, its storage location and the backend settings that decide scoping. */
@@ -154,12 +168,14 @@ declare module "../ipc" {
 		 */
 		"memory:scopes": { args: [backend?: StoredMemoryBackend]; result: MemoryScope[] };
 		/**
-		 * The scopes the active backend reads for a project directory — e.g. the project bank plus the
-		 * shared bank under mnemopi `per-project-tagged`. Includes scopes not created yet
+		 * The scopes the active backend reads for a project directory (for example, the project bank plus
+		 * the shared bank under mnemopi `per-project-tagged`). Includes scopes not created yet
 		 * (`exists: false`); empty when the backend is `off` or `hindsight`.
 		 */
 		"memory:forProject": { args: [cwd: string]; result: MemoryScope[] };
 		"memory:list": { args: [scopeId: string, options?: MemoryListOptions]; result: MemoryListResult };
+		/** Mental models stored on mnemopi memory banks (`/memory mm`). */
+		"memory:mentalModels": { args: [scopeId?: string]; result: MentalModel[] };
 		/** Full entry; rejects when it no longer exists. */
 		"memory:read": { args: [entryId: string]; result: MemoryEntry };
 		/**

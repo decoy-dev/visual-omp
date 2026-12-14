@@ -159,12 +159,15 @@
 		"filter": {
 			"installed": "Installed",
 			"project": "This project",
+			"learned": "Learned",
 			"registry": "Registry"
 		},
 		"allOff": "Skills are turned off in omp's settings, so none of these are used.",
 		"turnOnAll": "Turn skills on",
 		"empty": "No skills yet",
 		"emptyProject": "This project has no skills of its own",
+		"emptyLearned": "No learned skills yet",
+		"emptyLearnedBody": "omp saves auto-learned skills here as it picks up project conventions.",
 		"projectUnavailable": "Project skill installs are unavailable here in visual-omp. Choose a subfolder or install for all projects.",
 		"emptyBody": "Skills are short instruction files that teach omp how to do something. Browse the registry to add some.",
 		"browse": "Browse the registry",
@@ -218,7 +221,14 @@
 			"disabled": "Turned off {{name}}",
 			"toggleFailed": "Couldn't change {{name}}",
 			"installed": "Installed {{name}}",
-			"removed": "Removed {{name}}"
+			"removed": "Removed {{name}}",
+			"forgotten": "Forgot “{{name}}”"
+		},
+		"forget": {
+			"action": "Forget",
+			"title": "Forget “{{name}}”?",
+			"body": "Removes this learned skill from your managed skills folder.",
+			"confirm": "Forget skill"
 		},
 		"drawer": {
 			"enabled": "Use this skill",
@@ -285,6 +295,21 @@
 		"output_other": "Output ({{count}} lines)"
 	},
 	"memory": {
+		"tabs": {
+			"entries": "Memories",
+			"mentalModels": "Mental models"
+		},
+		"mentalModels": {
+			"listLabel": "Mental models",
+			"empty": "No mental models yet",
+			"emptyBody": "Synthesized mental models appear here once mnemopi builds them for this bank.",
+			"revision": "v{{revision}}",
+			"updated": "Updated {{date}}",
+			"previousHeading": "Previous revision",
+			"currentHeading": "Current",
+			"showDiff": "Compare revision",
+			"hideDiff": "Hide comparison"
+		},
 		"subtitle": "Notes omp keeps between chats so it doesn't start from scratch.",
 		"backend": {
 			"off": "Off",

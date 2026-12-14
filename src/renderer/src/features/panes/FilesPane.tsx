@@ -3,10 +3,10 @@
  * syntax colors, inline images, PDFs and folder listings. A tab can show any path, inside the project
  * or not. ⌘click or right-click → "Mention in chat" puts `@path` in the composer of the focused chat.
  */
-import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, PencilSimple, Plus, SidebarSimple, Trash } from "@phosphor-icons/react";
+import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderPlus, FolderSimpleDashed, PencilSimple, Plus, SidebarSimple, Trash, X } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, type MouseEvent, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneFilePreview } from "@shared/contracts/panes";
 import type { DirEntry } from "@shared/ipc";
@@ -27,6 +27,7 @@ import {
 	Spinner,
 	spring,
 	Textarea,
+	toast,
 	useMotionReduced,
 } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
@@ -35,6 +36,7 @@ import { openInPreferredEditor } from "../../ui/openEditor";
 import { ResizeHandle } from "../../shell/ResizeHandle";
 import { composerText, useComposerDrafts } from "../../chat/composer/drafts";
 import { useApp } from "../../state/app";
+import type { SessionController } from "../../state/session";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { errorText } from "../extensions/format";
 import { useHomeDir } from "../projects/folders/homeDir";
@@ -799,7 +801,7 @@ export const FilesPane = memo(function FilesPane({ session, projectPath }: PaneP
 	if (!projectPath) return <EmptyState icon={<Folder />} title={t("files.noProjectTitle")} body={t("files.noProject")} />;
 	return (
 		<TargetContextMenu projectPath={projectPath} tabId={tabId}>
-			<FilesView projectPath={projectPath} tabId={tabId} />
+			<FilesView projectPath={projectPath} tabId={tabId} session={session ?? undefined} />
 		</TargetContextMenu>
 	);
 });
@@ -812,6 +814,38 @@ interface FilteredFileItem {
 	dir: string;
 	name: string;
 	fullPath: string;
+}
+
+function sameDirList(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((item, idx) => item === b[idx]);
+}
+
+function normalizeWorkspaceRoots(
+	primary: string,
+	hostDirs: readonly string[],
+	nativeDirs: readonly string[],
+	added: readonly string[],
+	removed: readonly string[],
+): string[] {
+	const removedSet = new Set(removed);
+	const out = [primary];
+	const seen = new Set([primary]);
+	for (const candidate of [...(hostDirs.length > 0 ? hostDirs : nativeDirs), ...added]) {
+		const trimmed = candidate.trim();
+		if (!trimmed || seen.has(trimmed) || removedSet.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push(trimmed);
+	}
+	return out;
+}
+
+async function sendWorkspaceDirCommand(session: SessionController, command: "/add-dir" | "/remove-dir", dirPath: string): Promise<void> {
+	const arg = /\s/.test(dirPath) ? JSON.stringify(dirPath) : dirPath;
+	const view = session.getSnapshot();
+	if (view.mode !== "live" || view.guest?.phase !== "live") {
+		await session.whenLive();
+	}
+	await session.command(`${command} ${arg}`);
 }
 
 function joinProjectFile(projectPath: string, relative: string): string {
@@ -907,29 +941,38 @@ const FilteredFileList = memo(function FilteredFileList({
 
 const FilesTreePanel = memo(function FilesTreePanel({
 	projectPath,
+	workspaceRoots,
 	tabId,
 	viewKey,
 	gitVersion,
 	visible,
 	refreshGeneration,
+	canEditRoots,
+	onAddFolder,
+	onRemoveFolder,
 	onOpenFile,
 }: {
 	projectPath: string;
+	workspaceRoots: readonly string[];
 	tabId: string | null;
 	viewKey: string;
 	gitVersion: number;
 	visible: boolean;
 	refreshGeneration: number;
+	canEditRoots: boolean;
+	onAddFolder(): void;
+	onRemoveFolder(root: string): void;
 	onOpenFile(path: string): void;
 }) {
 	const { t } = useTranslation("panes");
-	const roots = useFiles(s => s.children[projectPath]);
+	const allChildren = useFiles(s => s.children);
+	const roots = allChildren[projectPath];
 	const expanded = useFiles(s => (s.byView[viewKey] ?? EMPTY_VIEW).expanded);
 	const treeRef = useRef<HTMLUListElement>(null);
 	const [trackedProject, setTrackedProject] = useState(projectPath);
 	const [filter, setFilter] = useState("");
 	const [focusedFilteredPath, setFocusedFilteredPath] = useState<string | null>(null);
-	const [fileIndex, setFileIndex] = useState<{ projectPath: string; key: string; files: readonly string[] } | null>(null);
+	const [fileIndex, setFileIndex] = useState<{ projectPath: string; key: string; files: ReadonlyArray<{ root: string; rel: string }> } | null>(null);
 	const [indexReload, setIndexReload] = useState(0);
 	if (trackedProject !== projectPath) {
 		setTrackedProject(projectPath);
@@ -940,55 +983,70 @@ const FilesTreePanel = memo(function FilesTreePanel({
 
 	const filterQuery = filter.trim().toLowerCase();
 	const hasFilter = filterQuery.length > 0;
-	const indexKey = `${gitVersion}:${refreshGeneration}:${indexReload}`;
+	const rootsKey = workspaceRoots.join("\0");
+	const indexKey = `${rootsKey}:${gitVersion}:${refreshGeneration}:${indexReload}`;
 
 	useEffect(() => {
 		if (!visible || !hasFilter) return;
-		const cached = projectFilesCache.get(projectPath);
-		if (cached && cached.version === gitVersion) {
+		const cachedAll = workspaceRoots.every(root => projectFilesCache.get(root)?.version === gitVersion);
+		if (cachedAll) {
+			const files = workspaceRoots.flatMap(root => (projectFilesCache.get(root)?.files ?? []).map(rel => ({ root, rel })));
 			setFileIndex(current =>
 				current && current.projectPath === projectPath && current.key === indexKey
 					? current
-					: { projectPath, key: indexKey, files: cached.files },
+					: { projectPath, key: indexKey, files },
 			);
 			return;
 		}
 		let active = true;
-		void window.vomp
-			.invoke("fs:files", projectPath)
-			.then(list => {
-				if (!active || !Array.isArray(list)) return;
-				projectFilesCache.set(projectPath, { version: gitVersion, files: list });
-				setFileIndex({ projectPath, key: indexKey, files: list });
+		void Promise.all(
+			workspaceRoots.map(async root => {
+				const list = await window.vomp.invoke("fs:files", root).catch(() => null);
+				if (Array.isArray(list)) {
+					projectFilesCache.set(root, { version: gitVersion, files: list });
+					return list.map(rel => ({ root, rel }));
+				}
+				return (projectFilesCache.get(root)?.files ?? []).map(rel => ({ root, rel }));
+			}),
+		)
+			.then(chunks => {
+				if (!active) return;
+				setFileIndex({ projectPath, key: indexKey, files: chunks.flat() });
 			})
 			.catch(() => undefined);
 		return () => {
 			active = false;
 		};
-	}, [visible, hasFilter, projectPath, gitVersion, indexKey]);
+	}, [visible, hasFilter, projectPath, workspaceRoots, gitVersion, indexKey]);
 
 	const filteredFiles = useMemo(() => {
 		if (!filterQuery) return null;
-		const cached = projectFilesCache.get(projectPath);
+		const multi = workspaceRoots.length > 1;
 		const indexed =
 			fileIndex && fileIndex.projectPath === projectPath
-				? fileIndex.files
-				: cached && cached.version === gitVersion
-					? cached.files
+				? fileIndex.files.filter(item => workspaceRoots.includes(item.root))
+				: workspaceRoots.every(root => projectFilesCache.get(root)?.version === gitVersion)
+					? workspaceRoots.flatMap(root => (projectFilesCache.get(root)?.files ?? []).map(rel => ({ root, rel })))
 					: null;
-		const source = indexed ?? (roots ? collectLoadedFiles(projectPath, useFiles.getState().children, projectPath) : []);
+		const source =
+			indexed ??
+			workspaceRoots.flatMap(root => (allChildren[root] ? collectLoadedFiles(root, allChildren, root).map(rel => ({ root, rel })) : []));
 		const normalizedQuery = filterQuery.replaceAll("\\", "/");
 		const matches: FilteredFileItem[] = [];
-		for (const rel of source) {
-			if (!rel.replaceAll("\\", "/").toLowerCase().includes(normalizedQuery)) continue;
-			const slash = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
-			const name = slash >= 0 ? rel.slice(slash + 1) : rel;
-			const dir = slash > 0 ? rel.slice(0, slash) : "";
-			matches.push({ rel, dir, name, fullPath: joinProjectFile(projectPath, rel) });
+		for (const item of source) {
+			const normalizedRel = item.rel.replaceAll("\\", "/");
+			const rootLabel = fileName(item.root);
+			const searchTarget = multi ? `${rootLabel}/${normalizedRel}` : normalizedRel;
+			if (!searchTarget.toLowerCase().includes(normalizedQuery)) continue;
+			const slash = Math.max(item.rel.lastIndexOf("/"), item.rel.lastIndexOf("\\"));
+			const name = slash >= 0 ? item.rel.slice(slash + 1) : item.rel;
+			const baseDir = slash > 0 ? item.rel.slice(0, slash) : "";
+			const dir = multi ? (baseDir ? `${rootLabel}/${baseDir}` : rootLabel) : baseDir;
+			matches.push({ rel: searchTarget, dir, name, fullPath: joinProjectFile(item.root, item.rel) });
 			if (matches.length >= MAX_FILTER_RESULTS) break;
 		}
 		return matches;
-	}, [filterQuery, projectPath, fileIndex, gitVersion, roots]);
+	}, [filterQuery, projectPath, workspaceRoots, fileIndex, indexKey, gitVersion, allChildren]);
 
 	// Keep exactly one tree row in the tab order.
 	useEffect(() => {
@@ -1000,7 +1058,9 @@ const FilesTreePanel = memo(function FilesTreePanel({
 		const activeItem = active ? items.find(item => item.dataset.path === active) : undefined;
 		const target = activeItem ?? items[0];
 		if (target) target.tabIndex = 0;
-	}, [roots, expanded, viewKey, filteredFiles]);
+	}, [allChildren, workspaceRoots, expanded, viewKey, filteredFiles]);
+
+	const multiRoot = workspaceRoots.length > 1;
 
 	return (
 		<>
@@ -1010,12 +1070,21 @@ const FilesTreePanel = memo(function FilesTreePanel({
 				</span>
 				<IconButton
 					size="sm"
+					label={t("files.addFolder")}
+					icon={<FolderPlus />}
+					disabled={!canEditRoots}
+					onClick={onAddFolder}
+				/>
+				<IconButton
+					size="sm"
 					label={t("files.refresh")}
 					icon={<ArrowsClockwise />}
 					onClick={() => {
-						projectFilesCache.delete(projectPath);
+						for (const root of workspaceRoots) {
+							projectFilesCache.delete(root);
+							void useFiles.getState().load(root);
+						}
 						setIndexReload(n => n + 1);
-						void useFiles.getState().load(projectPath);
 					}}
 				/>
 			</PaneToolbar>
@@ -1049,6 +1118,37 @@ const FilesTreePanel = memo(function FilesTreePanel({
 							onOpenFile={onOpenFile}
 						/>
 					)
+				) : multiRoot ? (
+					workspaceRoots.map((root, index) => {
+						const entries = allChildren[root];
+						const rootName = fileName(root);
+						return (
+							<Fragment key={root}>
+								<li role="none">
+									<div className="flex items-center gap-1.5 border-b border-border/50 bg-inset/40 px-2 py-1 text-xs font-medium text-fg-muted">
+										<Folder aria-hidden className="size-3.5 shrink-0 text-fg-faint" />
+										<span className="min-w-0 flex-1 truncate" title={root}>{rootName}</span>
+										{index > 0 && (
+											<IconButton
+												size="sm"
+												label={t("files.removeFolder", { name: rootName })}
+												icon={<X />}
+												disabled={!canEditRoots}
+												onClick={() => onRemoveFolder(root)}
+											/>
+										)}
+									</div>
+								</li>
+								{entries === undefined ? (
+									<li role="none" className="px-4 py-1.5 text-xs text-fg-muted">{t("files.loading")}</li>
+								) : entries === "error" ? (
+									<li role="none" className="px-4 py-1.5 text-xs text-err">{t("files.cantOpen")}</li>
+								) : (
+									entries.map(entry => <TreeRow key={entry.path} entry={entry} depth={1} projectPath={projectPath} tabId={tabId} onOpenFile={onOpenFile} />)
+								)}
+							</Fragment>
+						);
+					})
 				) : roots === undefined ? (
 					<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
 				) : roots === "error" ? (
@@ -1062,7 +1162,7 @@ const FilesTreePanel = memo(function FilesTreePanel({
 	);
 });
 
-function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string | null }) {
+function FilesView({ projectPath, tabId, session }: { projectPath: string; tabId: string | null; session?: SessionController }) {
 	const { t } = useTranslation("panes");
 	const reduced = useMotionReduced();
 	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
@@ -1077,6 +1177,75 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const lastRefreshedGitRef = useRef({ projectPath, version: 0 });
 	const treeWidth = state.treeWidth;
 	const [refreshGeneration, setRefreshGeneration] = useState(0);
+
+	const safeSession = session && typeof session.subscribe === "function" && typeof session.getSnapshot === "function" ? session : undefined;
+	const [sessionMeta, setSessionMeta] = useState<{ hostId: string | null; readOnly: boolean; hostDirs: readonly string[] }>(() => {
+		const view = safeSession ? safeSession.getSnapshot() : null;
+		return {
+			hostId: view?.host?.hostId ?? null,
+			readOnly: view?.readOnly ?? false,
+			hostDirs: view?.host?.workspaceDirs ?? [],
+		};
+	});
+	useEffect(() => {
+		if (!safeSession) {
+			setSessionMeta({ hostId: null, readOnly: false, hostDirs: [] });
+			return;
+		}
+		const sync = () => {
+			const view = safeSession.getSnapshot();
+			const nextHostId = view.host?.hostId ?? null;
+			const nextReadOnly = view.readOnly;
+			const nextDirs = view.host?.workspaceDirs ?? [];
+			setSessionMeta(prev =>
+				prev.hostId === nextHostId && prev.readOnly === nextReadOnly && sameDirList(prev.hostDirs, nextDirs)
+					? prev
+					: { hostId: nextHostId, readOnly: nextReadOnly, hostDirs: nextDirs },
+			);
+		};
+		sync();
+		return safeSession.subscribe(sync);
+	}, [safeSession]);
+
+	const [trackedScope, setTrackedScope] = useState(`${projectPath}\0${sessionMeta.hostId ?? ""}`);
+	const [nativeDirs, setNativeDirs] = useState<readonly string[]>([]);
+	const [extraAdded, setExtraAdded] = useState<readonly string[]>([]);
+	const [extraRemoved, setExtraRemoved] = useState<readonly string[]>([]);
+	const scopeKey = `${projectPath}\0${sessionMeta.hostId ?? ""}`;
+	if (trackedScope !== scopeKey) {
+		setTrackedScope(scopeKey);
+		setNativeDirs([]);
+		setExtraAdded([]);
+		setExtraRemoved([]);
+	}
+
+	useEffect(() => {
+		const hostId = sessionMeta.hostId;
+		if (!hostId || typeof window === "undefined" || !window.vomp?.invoke) return;
+		let live = true;
+		const applySnapshot = (raw: unknown) => {
+			if (!live || !raw || typeof raw !== "object") return;
+			const dirs = (raw as { workspaceDirs?: unknown }).workspaceDirs;
+			if (!Array.isArray(dirs)) return;
+			const clean = dirs.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+			setNativeDirs(prev => (sameDirList(prev, clean) ? prev : clean));
+		};
+		void window.vomp.invoke("native:snapshot", hostId).then(applySnapshot).catch(() => undefined);
+		const unsubscribe = typeof window.vomp.on === "function"
+			? window.vomp.on("native:changed", event => {
+				if (event.hostId === hostId) applySnapshot(event.snapshot);
+			})
+			: undefined;
+		return () => {
+			live = false;
+			unsubscribe?.();
+		};
+	}, [sessionMeta.hostId]);
+
+	const workspaceRoots = useMemo(
+		() => normalizeWorkspaceRoots(projectPath, sessionMeta.hostDirs, nativeDirs, extraAdded, extraRemoved),
+		[projectPath, sessionMeta.hostDirs, nativeDirs, extraAdded, extraRemoved],
+	);
 
 	const openSeqRef = useRef(0);
 	const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1123,8 +1292,12 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	);
 
 	useEffect(() => {
-		if (visible && !useFiles.getState().children[projectPath]) void useFiles.getState().load(projectPath);
-	}, [visible, projectPath]);
+		if (!visible) return;
+		const children = useFiles.getState().children;
+		for (const root of workspaceRoots) {
+			if (!children[root]) void useFiles.getState().load(root);
+		}
+	}, [visible, workspaceRoots]);
 
 	// Refresh the loaded folders when files change on disk (git:changed covers edits by omp), debounced while visible.
 	useEffect(() => {
@@ -1136,14 +1309,46 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		const timer = setTimeout(() => {
 			lastRefreshedGitRef.current = { projectPath, version: git.version };
 			prefetchedInspect.clear();
-			projectFilesCache.delete(projectPath);
+			for (const root of workspaceRoots) projectFilesCache.delete(root);
 			setRefreshGeneration(n => n + 1);
 			const { children, byView, load } = useFiles.getState();
-			const open = [projectPath, ...(byView[viewKey]?.expanded ?? [])];
+			const open = [...new Set([...workspaceRoots, ...(byView[viewKey]?.expanded ?? [])])];
 			for (const dir of open) if (children[dir]) void load(dir);
 		}, 200);
 		return () => clearTimeout(timer);
-	}, [git.version, visible, projectPath, viewKey]);
+	}, [git.version, visible, projectPath, viewKey, workspaceRoots]);
+
+	const handleAddFolder = useCallback(() => {
+		if (!safeSession || sessionMeta.readOnly) return;
+		void (async () => {
+			try {
+				const picked = await window.vomp.invoke("app:pickFolder");
+				const trimmed = picked?.trim();
+				if (!trimmed || workspaceRoots.includes(trimmed)) return;
+				await sendWorkspaceDirCommand(safeSession, "/add-dir", trimmed);
+				setExtraRemoved(prev => prev.filter(item => item !== trimmed));
+				setExtraAdded(prev => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+				void useFiles.getState().load(trimmed);
+				toast({ tone: "ok", message: t("files.folderAdded", { name: fileName(trimmed) }) });
+			} catch (error) {
+				toast({ tone: "err", message: t("files.folderFailed"), description: errorText(error) });
+			}
+		})();
+	}, [safeSession, sessionMeta.readOnly, workspaceRoots, t]);
+
+	const handleRemoveFolder = useCallback((root: string) => {
+		if (!safeSession || sessionMeta.readOnly || root === projectPath) return;
+		void (async () => {
+			try {
+				await sendWorkspaceDirCommand(safeSession, "/remove-dir", root);
+				setExtraAdded(prev => prev.filter(item => item !== root));
+				setExtraRemoved(prev => (prev.includes(root) ? prev : [...prev, root]));
+				toast({ tone: "info", message: t("files.folderRemoved", { name: fileName(root) }) });
+			} catch (error) {
+				toast({ tone: "err", message: t("files.folderFailed"), description: errorText(error) });
+			}
+		})();
+	}, [safeSession, sessionMeta.readOnly, projectPath, t]);
 
 	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
@@ -1162,11 +1367,15 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const treeContent = (
 		<FilesTreePanel
 			projectPath={projectPath}
+			workspaceRoots={workspaceRoots}
 			tabId={tabId}
 			viewKey={viewKey}
 			gitVersion={git.version}
 			visible={visible}
 			refreshGeneration={refreshGeneration}
+			canEditRoots={Boolean(safeSession && !sessionMeta.readOnly)}
+			onAddFolder={handleAddFolder}
+			onRemoveFolder={handleRemoveFolder}
 			onOpenFile={openFile}
 		/>
 	);

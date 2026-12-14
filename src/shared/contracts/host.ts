@@ -45,6 +45,8 @@ export interface HostState {
 	scheduledPrompts?: readonly ScheduledPrompt[];
 	/** Full count of active `/schedule` prompts in omp before snapshot bounding. */
 	scheduledPromptsTotal?: number;
+	/** Active multi-root workspace folders reported by omp for this session. */
+	workspaceDirs?: readonly string[];
 	/** Collab control link for the renderer guest client; null until resolved. */
 	link: string | null;
 	/** Increments every time omp opens a new collab room (restart, new, resume, branch). */

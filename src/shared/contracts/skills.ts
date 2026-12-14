@@ -390,6 +390,8 @@ declare module "../ipc" {
 		"skills:list": { args: [cwd: string]; result: SkillsListing };
 		/** Read a SKILL.md (path must end in `SKILL.md`). */
 		"skills:read": { args: [filePath: string]; result: SkillDocument };
+		/** Delete an omp-managed learned skill directory from managed-skills. */
+		"skills:forget": { args: [name: string, filePath?: string]; result: void };
 		/**
 		 * Enable/disable one skill by name via global `disabledExtensions` (`skill:<name>`). Use
 		 * {@link SkillEntry.toggleName}. Skills off for other reasons need `skills:settings:set`.

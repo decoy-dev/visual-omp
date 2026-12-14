@@ -4,6 +4,7 @@
  * chat with those flags and shows omp's screen in the terminal sheet (see `@shared/contracts/share`).
  */
 import type { ImportSource } from "@shared/contracts/share";
+import { compareSemver } from "@shared/semver";
 import { ArrowRight } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useDeferredTranslation } from "@/i18n";
@@ -17,17 +18,44 @@ export interface ImportProps {
 	projectPath?: string | null;
 }
 
+const AGY_IMPORT_MIN_VERSION = "19.4.11";
+
 export function ImportDialog({ props, close }: SheetProps<ImportProps | undefined>): ReactNode {
 	const { t } = useDeferredTranslation("projectDetails");
 	const active = useApp(state => state.activeProject);
+	const ompVersion = useApp(state => state.omp?.version ?? null);
 	const [sources, setSources] = useState<ImportSource[] | null>(null);
+	const [showLoading, setShowLoading] = useState(false);
 
 	useEffect(() => {
-		window.vomp.invoke("share:importSources").then(setSources, error => {
-			toast({ tone: "err", message: t("import.failed"), description: errorText(error) });
-			setSources([]);
-		});
+		let live = true;
+		const timer = setTimeout(() => {
+			if (live) setShowLoading(true);
+		}, 100);
+		window.vomp.invoke("share:importSources").then(
+			loaded => {
+				if (!live) return;
+				clearTimeout(timer);
+				setSources(loaded);
+			},
+			error => {
+				if (!live) return;
+				clearTimeout(timer);
+				toast({ tone: "err", message: t("import.failed"), description: errorText(error) });
+				setSources([]);
+			},
+		);
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
 	}, [t]);
+
+	const visibleSources = sources?.filter(
+		source => source.id !== "agy" || !ompVersion || compareSemver(ompVersion, AGY_IMPORT_MIN_VERSION) >= 0,
+	) ?? null;
+
+	if (!visibleSources && !showLoading) return null;
 
 	const start = async (source: ImportSource) => {
 		// omp switches to the imported chat's own folder; the cwd is only a fallback for chats whose folder is gone.
@@ -41,15 +69,15 @@ export function ImportDialog({ props, close }: SheetProps<ImportProps | undefine
 	return (
 		<Dialog open onOpenChange={open => !open && close()}>
 			<DialogContent size="md" title={t("import.title")} description={t("import.body")}>
-				<PresenceSwap swapKey={sources ? "ready" : "loading"}>
-				{!sources ? (
+				<PresenceSwap swapKey={visibleSources ? "ready" : "loading"}>
+				{!visibleSources ? (
 					<div className="flex flex-col gap-2" aria-busy>
 						<Skeleton height={56} />
 						<Skeleton height={56} />
 					</div>
 				) : (
 					<ul className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border">
-						{sources.map(source => (
+						{visibleSources.map(source => (
 							<li key={source.id}>
 								<button
 									type="button"

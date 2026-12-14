@@ -136,6 +136,8 @@ export const NativeSnapshotSchema = z.object({
 	scheduledPrompts: z.array(ScheduledPromptSchema).max(50).optional(),
 	/** Full count of pending scheduled prompts in omp before snapshot truncation. */
 	scheduledPromptsTotal: z.number().int().nonnegative().optional(),
+	/** Active workspace folders reported by omp for multi-root sessions. */
+	workspaceDirs: z.array(z.string().min(1).max(4096)).max(64).optional(),
 	/** Main's host generation when the bridge accepted this metadata. */
 	asyncJobsGeneration: z.number().int().nonnegative().optional(),
 	shutdown: z.literal("teardown").optional(),

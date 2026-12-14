@@ -3,7 +3,7 @@ import { GitCommit, PencilSimpleLine, UploadSimple } from "@phosphor-icons/react
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SheetProps } from "@/registry/slots";
-import { useApp } from "@/state/app";
+import { controllerFor, focusedTabId, useApp } from "@/state/app";
 import { Button, Checkbox, Chip, type ChipTone, Expand, Progress, Sheet, SheetContent, Textarea, Tooltip, toast } from "@/ui";
 import { shortSha } from "./format";
 import { refreshGit, useGit } from "./store";
@@ -11,6 +11,8 @@ import { refreshGit, useGit } from "./store";
 export interface GitSheetProps {
 	/** Project folder; defaults to the active project. */
 	cwd?: string;
+	/** Chat tab that opened the sheet, when opened from a chat context. */
+	tabId?: string | null;
 }
 
 const KIND_TONE: Record<GitChangeKind, ChipTone> = {
@@ -84,9 +86,17 @@ function FileRow({
 
 export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 	const { t } = useTranslation("git");
-	const cwd = props.cwd ?? useApp.getState().activeProject ?? "";
+	const appCwd = useApp(state => state.activeProject);
+	const appView = useApp(state => state.view);
+	const focused = useApp(state => focusedTabId(state));
+	const cwd = props.cwd ?? appCwd ?? "";
 	const git = useGit(cwd || null);
 	const status = git?.status ?? null;
+	const candidateTabId = props.tabId ?? (appView === "chat" ? focused : null);
+	const activeSession = candidateTabId ? controllerFor(candidateTabId) : null;
+	const chatMatchesRepo = Boolean(activeSession && (!cwd || activeSession.projectPath === cwd));
+	const activeChatReadOnly = activeSession ? activeSession.getSnapshot().readOnly : true;
+	const [onlyThisChat, setOnlyThisChat] = useState(false);
 	const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState<Busy>(null);
@@ -106,7 +116,8 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 	const files = status?.files ?? [];
 	const selected = files.filter(file => !excluded.has(file.path)).map(file => file.path);
 	const conflicted = (status?.totals.conflicted ?? 0) > 0;
-	const canCommit = !busy && selected.length > 0 && !conflicted;
+	const scopedMode = chatMatchesRepo && onlyThisChat;
+	const canCommit = scopedMode ? !busy && !activeChatReadOnly && !conflicted : !busy && selected.length > 0 && !conflicted;
 	const allChecked = files.length > 0 && selected.length === files.length;
 
 	const withProgress = async <T,>(kind: Busy, run: () => Promise<T>): Promise<T> => {
@@ -159,7 +170,27 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 		}
 	};
 
+	const commitChatScoped = async () => {
+		if (!activeSession || activeChatReadOnly) return;
+		try {
+			const trimmed = message.trim();
+			const command = trimmed ? `/commit ${trimmed}` : "/commit";
+			await withProgress("ai", async () => {
+				await activeSession.whenLive();
+				await activeSession.command(command);
+			});
+			toast({ tone: "ok", message: t("commit.chatScopedSent") });
+			close();
+		} catch (error) {
+			if (errorText(error) !== "Cancelled") toast({ tone: "err", message: t("commit.failed"), description: errorText(error) });
+		}
+	};
+
 	const commit = async (push: boolean) => {
+		if (scopedMode) {
+			await commitChatScoped();
+			return;
+		}
 		if (!status || !message.trim()) return;
 		try {
 			const result = await withProgress(push ? "push" : "commit", () =>
@@ -173,6 +204,10 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 
 	const letOmpCommit = async () => {
 		if (!status) return;
+		if (scopedMode) {
+			await commitChatScoped();
+			return;
+		}
 		try {
 			const result = await withProgress("ai", async () => {
 				await stageSelection(cwd, status, selected);
@@ -192,7 +227,7 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 					className="mr-auto"
 					variant="secondary"
 					loading={busy === "ai"}
-					disabled={!canCommit}
+					disabled={!canCommit || scopedMode}
 					onClick={() => void letOmpCommit()}
 				>
 					{t("commit.letOmp")}
@@ -207,7 +242,7 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 					{t("commit.cancel")}
 				</Button>
 			)}
-			{git?.repo?.hasRemote && (
+			{git?.repo?.hasRemote && !scopedMode && (
 				<Button
 					variant="secondary"
 					icon={<UploadSimple />}
@@ -221,8 +256,8 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 			<Button
 				variant="primary"
 				icon={<GitCommit />}
-				loading={busy === "commit"}
-				disabled={!canCommit || !message.trim()}
+				loading={busy === "commit" || (scopedMode && busy === "ai")}
+				disabled={!canCommit || (!scopedMode && !message.trim())}
 				onClick={() => void commit(false)}
 			>
 				{t("commit.commit")}
@@ -264,14 +299,22 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 							</span>
 						</div>
 						<div className="rounded-lg border border-border bg-panel">
-							<div className="border-b border-border px-2 py-1.5">
+							<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-2 py-1.5">
 								<Checkbox
 									label={<span className="text-sm">{t("commit.selectAll")}</span>}
 									checked={allChecked}
 									indeterminate={selected.length > 0 && !allChecked}
-									disabled={Boolean(busy)}
+									disabled={Boolean(busy) || scopedMode}
 									onCheckedChange={checked => setExcluded(checked ? new Set() : new Set(files.map(file => file.path)))}
 								/>
+								{chatMatchesRepo && (
+									<Checkbox
+										label={<span className="text-sm">{t("commit.onlyThisChat")}</span>}
+										checked={onlyThisChat}
+										disabled={Boolean(busy) || activeChatReadOnly}
+										onCheckedChange={checked => setOnlyThisChat(Boolean(checked))}
+									/>
+								)}
 							</div>
 							<ul className="max-h-70 overflow-y-auto p-menu">
 								{files.map(file => (
@@ -279,7 +322,7 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 										key={file.path}
 										file={file}
 										checked={!excluded.has(file.path)}
-										disabled={Boolean(busy)}
+										disabled={Boolean(busy) || scopedMode}
 										onChange={checked =>
 											setExcluded(current => {
 												const next = new Set(current);
@@ -292,6 +335,9 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 								))}
 							</ul>
 						</div>
+						<Expand open={scopedMode}>
+							<p className="pt-2 text-sm text-fg-muted">{t("commit.onlyThisChatHint")}</p>
+						</Expand>
 						<Expand open={conflicted}>
 							<p className="pt-2 text-sm text-warn">{t("commit.conflicts")}</p>
 						</Expand>
@@ -309,7 +355,7 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 								variant="ghost"
 								icon={<PencilSimpleLine />}
 								loading={busy === "generate"}
-								disabled={Boolean(busy) || selected.length === 0}
+								disabled={Boolean(busy) || scopedMode || selected.length === 0}
 								onClick={() => void generate()}
 							>
 								{t("commit.writeWithOmp")}

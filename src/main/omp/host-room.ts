@@ -157,6 +157,12 @@ export class HostRoomController {
 		if (snapshot.ompVersion && snapshot.ompVersion !== state.ompVersion) {
 			patch.ompVersion = snapshot.ompVersion;
 		}
+		if (snapshot.workspaceDirs !== undefined) {
+			const prevDirs = state.workspaceDirs ?? [];
+			const nextDirs = snapshot.workspaceDirs;
+			const changed = prevDirs.length !== nextDirs.length || nextDirs.some((dir, idx) => dir !== prevDirs[idx]);
+			if (changed) patch.workspaceDirs = nextDirs;
+		}
 		if (snapshot.scheduledPrompts !== undefined) {
 			const next = snapshot.scheduledPrompts;
 			const nextTotal = Math.max(next.length, snapshot.scheduledPromptsTotal ?? next.length);

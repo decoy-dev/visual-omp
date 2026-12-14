@@ -22,7 +22,7 @@ vi.mock("../../state/app", () => {
 vi.mock("../../ui", () => ({
 	cn: (...values: unknown[]) => values.filter(Boolean).join(" "), duration: {}, ease: {}, spring: {},
 	Button: ({ children, onClick, disabled }: { children: ReactNode; onClick(): void; disabled?: boolean }) => createElement("button", { onClick, disabled }, children),
-	IconButton: ({ label, onClick }: { label: string; onClick(): void }) => createElement("button", { "aria-label": label, onClick }),
+	IconButton: ({ label, onClick, disabled }: { label: string; onClick(): void; disabled?: boolean }) => createElement("button", { "aria-label": label, disabled, onClick }),
 	SearchInput: ({ value, onValueChange, placeholder, "aria-label": ariaLabel }: { value: string; onValueChange(v: string): void; placeholder?: string; "aria-label"?: string }) =>
 		createElement("input", {
 			type: "search",
@@ -45,6 +45,7 @@ vi.mock("../../ui", () => ({
 	Expand: ({ children, open }: { children: ReactNode; open: boolean }) => open ? children : null,
 	PresenceSwap: ({ children }: { children: ReactNode }) => children,
 	Spinner: () => null,
+	toast: vi.fn(),
 	useMotionReduced: () => false,
 }));
 vi.mock("../../ui/toast", () => ({ toast: vi.fn() }));
@@ -619,5 +620,69 @@ describe("Viewer refresh and prefetch isolation", () => {
 		await act(async () => { deleteBtn.click(); });
 		expect(useComposerDrafts.getState().drafts["chat"]).toBe("Existing request");
 		expect(host.textContent).not.toContain("Use const threshold");
+	});
+
+	it("renders multi-root workspace folders, guards primary removal, and dispatches /add-dir and /remove-dir", async () => {
+		const workspace = "/tmp/vomp-ws/workspace";
+		const sharedRoot = "/tmp/vomp-ws/shared-lib";
+		const extraPkg = "/tmp/vomp-ws/extra-pkg";
+		const commands: string[] = [];
+		const fakeSession = {
+			tabId: "chat",
+			projectPath: workspace,
+			subscribe: () => () => {},
+			getSnapshot: () => ({
+				mode: "live",
+				readOnly: false,
+				host: { hostId: "h-roots", workspaceDirs: [workspace, sharedRoot] },
+				guest: { phase: "live" },
+			}),
+			whenLive: async () => {},
+			command: async (cmd: string) => {
+				commands.push(cmd);
+				return { output: [] };
+			},
+		};
+
+		env.visible = true;
+		env.invoke.mockImplementation(async (channel: string, arg?: string) => {
+			if (channel === "native:snapshot") return { workspaceDirs: [workspace, sharedRoot] };
+			if (channel === "fs:list") {
+				if (arg === workspace) return [{ name: "README.md", path: `${workspace}/README.md`, kind: "file" }];
+				if (arg === sharedRoot) return [{ name: "shared.ts", path: `${sharedRoot}/shared.ts`, kind: "file" }];
+				if (arg === extraPkg) return [{ name: "index.ts", path: `${extraPkg}/index.ts`, kind: "file" }];
+				return [];
+			}
+			if (channel === "app:pickFolder") return extraPkg;
+			return undefined;
+		});
+		useFiles.setState({ byView: { chat: { ...EMPTY_VIEW } }, children: {} });
+
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: fakeSession as never, projectPath: workspace } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		const treeText = host.querySelector('[role="tree"]')?.textContent ?? "";
+		expect(treeText).toContain("workspace");
+		expect(treeText).toContain("shared-lib");
+		expect(treeText).toContain("README.md");
+		expect(treeText).toContain("shared.ts");
+
+		expect(host.querySelector('button[aria-label="Remove folder workspace"]')).toBeNull();
+		const removeSecondary = host.querySelector<HTMLButtonElement>('button[aria-label="Remove folder shared-lib"]');
+		expect(removeSecondary).not.toBeNull();
+		expect(removeSecondary?.disabled).toBe(false);
+
+		await act(async () => { removeSecondary!.click(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(commands).toContain(`/remove-dir ${sharedRoot}`);
+
+		const addBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Add folder"]');
+		expect(addBtn).not.toBeNull();
+		expect(addBtn?.disabled).toBe(false);
+		await act(async () => { addBtn!.click(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(commands).toContain(`/add-dir ${extraPkg}`);
 	});
 });

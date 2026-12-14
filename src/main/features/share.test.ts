@@ -1,3 +1,4 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,8 @@ const fake = vi.hoisted(() => ({
 	resolveSession: vi.fn(),
 	save: vi.fn(),
 	open: vi.fn(),
+	ompStatus: vi.fn(),
+	env: {} as Record<string, string>,
 	downloads: "",
 }));
 vi.mock("electron", () => ({
@@ -18,8 +21,9 @@ vi.mock("electron", () => ({
 }));
 vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) => fake.handlers.set(channel, handler) }));
 vi.mock("../omp/cli", () => ({ runOmp: (...args: unknown[]) => fake.run(...args) }));
+vi.mock("../omp/locate", () => ({ ompStatus: () => fake.ompStatus() }));
 vi.mock("../omp/sessions", () => ({ readSessionSummary: async () => null, resolveSessionFile: (file: string) => fake.resolveSession(file) }));
-vi.mock("../env", () => ({ userEnv: async () => ({}) }));
+vi.mock("../env", () => ({ userEnv: async () => fake.env }));
 
 register();
 const call = (channel: string, ...args: unknown[]) => fake.handlers.get(channel)!(...args);
@@ -30,6 +34,8 @@ const folder = join(tmpdir(), "share-regression", "project folder");
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	fake.env = {};
+	fake.ompStatus.mockResolvedValue({ version: "19.4.11" });
 	fake.downloads = join(folder, "Downloads");
 	fake.resolveSession.mockResolvedValue(newestFile);
 	fake.save.mockResolvedValue({ canceled: false, filePath: archive });
@@ -184,5 +190,38 @@ describe("linked saved sessions", () => {
 		await expect(call("share:pack", oldFile)).rejects.toThrow("could not be resolved");
 		expect(fake.save).not.toHaveBeenCalled();
 		expect(fake.run).not.toHaveBeenCalled();
+	});
+});
+
+describe("import sources version gating", () => {
+	it("omits @agy below omp 19.4.11 and exposes --from-agy on 19.4.11+", async () => {
+		const tempHome = await mkdtemp(join(tmpdir(), "vomp-share-import-"));
+		try {
+			fake.env = { HOME: tempHome };
+			const claudeDir = join(tempHome, ".claude", "projects", "demo");
+			const codexDir = join(tempHome, ".codex", "sessions", "2026", "01", "01");
+			const agyDir = join(tempHome, ".gemini", "antigravity-cli", "conversations", "c1", "chunks", "transcript_full");
+			await mkdir(claudeDir, { recursive: true });
+			await mkdir(codexDir, { recursive: true });
+			await mkdir(agyDir, { recursive: true });
+			await writeFile(join(claudeDir, "s1.jsonl"), '{"type":"message"}\n', "utf8");
+			await writeFile(join(codexDir, "s2.jsonl"), '{"type":"message"}\n', "utf8");
+			await writeFile(join(agyDir, "00000000.jsonl"), '{"type":"message"}\n', "utf8");
+
+			fake.ompStatus.mockResolvedValue({ version: "19.4.10" });
+			const on19410 = (await call("share:importSources")) as Array<{ id: string }>;
+			expect(on19410.map(s => s.id)).toEqual(["claude", "codex"]);
+
+			fake.ompStatus.mockResolvedValue({ version: "19.4.11" });
+			const on19411 = (await call("share:importSources")) as Array<{ id: string; available: boolean; sessionCount: number; launchArgs: string[] }>;
+			expect(on19411.map(s => s.id)).toEqual(["claude", "codex", "agy"]);
+			expect(on19411.find(s => s.id === "agy")).toMatchObject({
+				available: true,
+				sessionCount: 1,
+				launchArgs: ["--from-agy"],
+			});
+		} finally {
+			await rm(tempHome, { recursive: true, force: true });
+		}
 	});
 });

@@ -1,12 +1,17 @@
 import { SKILL_PROVIDER_LABELS, type SkillEntry } from "@shared/contracts/skills";
 
-/** Which skills or plugins the section lists: what's installed, this project's own, or what can be installed. */
-export type BrowseFilter = "installed" | "project" | "registry";
+/** Which skills or plugins the section lists: installed, project, learned, or registry. */
+export type BrowseFilter = "installed" | "project" | "learned" | "registry";
 
 /** Deep-link props for the Skills & plugins section (`openSettings("skills", { sectionProps })`). */
 export interface SkillsSectionProps {
 	tab?: "skills" | "plugins";
 	filter?: BrowseFilter;
+}
+
+/** True when omp generated and manages this skill via auto-learn (`omp-managed`). */
+export function isLearnedSkill(skill: Pick<SkillEntry, "provider" | "source">): boolean {
+	return skill.provider === "omp-managed" || skill.source.startsWith("omp-managed:");
 }
 
 /** Display label of a skill source; unknown providers (newer omp) show their raw id. */

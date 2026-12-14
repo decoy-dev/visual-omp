@@ -216,6 +216,7 @@ export class NativeBridge {
 						asyncJobs: incoming.shutdown ? [] : current ? incoming.asyncJobs ?? [] : this.snapshot.asyncJobs ?? [],
 						scheduledPrompts: nextScheduled,
 						scheduledPromptsTotal: nextScheduledTotal,
+						workspaceDirs: incoming.shutdown ? [] : (incoming.workspaceDirs ?? this.snapshot.workspaceDirs),
 						asyncJobsGeneration: this.#generation,
 					};
 					broadcast("native:changed", { hostId, snapshot: this.snapshot });
@@ -370,6 +371,7 @@ export class NativeBridge {
 			asyncJobs: [],
 			scheduledPrompts: [],
 			scheduledPromptsTotal: 0,
+			workspaceDirs: [],
 			asyncJobsGeneration: generation,
 		};
 		this.#wakeWaiters();

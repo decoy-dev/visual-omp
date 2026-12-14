@@ -22,7 +22,7 @@ import {
 import { focusRing } from "@/ui/styles";
 import { errorText, formatCount } from "../format";
 import { ConfirmDialog, LetterTile, useDebounced, useIpcEvent, useLoad } from "../shared";
-import { type BrowseFilter, lockedReason, providerLabel } from "./model";
+import { type BrowseFilter, isLearnedSkill, lockedReason, providerLabel } from "./model";
 import { InlineProgress, OperationLog } from "./OperationLog";
 import { type Operations, useOperations } from "./operations";
 import { SkillDrawer } from "./SkillDrawer";
@@ -54,6 +54,7 @@ export function SkillsTab({ cwd, projectPath, filter, query, onBrowse }: TabProp
 	}, [cwd]);
 	const ops = useOperations("skills:progress");
 	const [open, setOpen] = useState<SkillEntry | null>(null);
+	const [forgetTarget, setForgetTarget] = useState<SkillEntry | null>(null);
 	const [approval, setApproval] = useState<{ id: string; global: boolean } | null>(null);
 
 	const projectScopeAvailable = Boolean(projectPath && listing.data?.projectScopeAvailable);
@@ -63,6 +64,7 @@ export function SkillsTab({ cwd, projectPath, filter, query, onBrowse }: TabProp
 			(listing.data?.skills ?? []).filter(
 				skill =>
 					(filter !== "project" || skill.level === "project") &&
+					(filter !== "learned" || isLearnedSkill(skill)) &&
 					(!needle || skill.name.toLowerCase().includes(needle) || skill.description.toLowerCase().includes(needle)),
 			),
 		[listing.data, filter, needle],
@@ -84,6 +86,14 @@ export function SkillsTab({ cwd, projectPath, filter, query, onBrowse }: TabProp
 		} catch (err) {
 			toast({ tone: "err", message: t("skills.toast.toggleFailed", { name: skill.name }), description: errorText(err) });
 		}
+	};
+
+	const forget = async (skill: SkillEntry) => {
+		await window.vomp.invoke("skills:forget", skill.name, skill.filePath);
+		setForgetTarget(null);
+		setOpen(current => (current?.filePath === skill.filePath ? null : current));
+		toast({ tone: "ok", message: t("skills.toast.forgotten", { name: skill.name }) });
+		await listing.reload();
 	};
 
 	const report = (result: SkillRegistryResult, id: string, success: string) => {
@@ -149,10 +159,10 @@ export function SkillsTab({ cwd, projectPath, filter, query, onBrowse }: TabProp
 			) : skills.length === 0 ? (
 				<EmptyState
 					icon={<BookOpenText />}
-					title={needle ? t("skills.noMatch", { q: query.trim() }) : t(filter === "project" ? "skills.emptyProject" : "skills.empty")}
-					body={needle ? undefined : t("skills.emptyBody")}
+					title={needle ? t("skills.noMatch", { q: query.trim() }) : t(filter === "project" ? "skills.emptyProject" : filter === "learned" ? "skills.emptyLearned" : "skills.empty")}
+					body={needle ? undefined : t(filter === "learned" ? "skills.emptyLearnedBody" : "skills.emptyBody")}
 					actions={
-						needle ? undefined : (
+						needle || filter === "learned" ? undefined : (
 							<Button variant="primary" onClick={onBrowse}>
 								{t("skills.browse")}
 							</Button>
@@ -201,6 +211,17 @@ export function SkillsTab({ cwd, projectPath, filter, query, onBrowse }: TabProp
 					setOpen(null);
 					void uninstall(skill.registry.id, skill.level === "user");
 				}}
+				onForget={skill => setForgetTarget(skill)}
+			/>
+
+			<ConfirmDialog
+				open={forgetTarget !== null}
+				onOpenChange={next => !next && setForgetTarget(null)}
+				title={t("skills.forget.title", { name: forgetTarget?.name ?? "" })}
+				description={t("skills.forget.body")}
+				confirmLabel={t("skills.forget.confirm")}
+				cancelLabel={t("common.cancel")}
+				onConfirm={() => (forgetTarget ? forget(forgetTarget) : undefined)}
 			/>
 
 			<ConfirmDialog

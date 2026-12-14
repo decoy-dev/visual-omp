@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 import { act, createElement, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { TSP_ROLES } from "@shared/tsp/roles";
-import "../../i18n";
+import { i18n } from "../../i18n";
+
+beforeAll(async () => {
+	await i18n.loadNamespaces("sessionDialogs");
+});
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import { parseSessionTree } from "./tree";
 import { TreeSheet } from "./TreeSheet";
