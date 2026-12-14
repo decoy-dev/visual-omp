@@ -21,5 +21,5 @@
       "@oh-my-pi/pi-utils/math-delimiters": ["./src/renderer/src/collab/math-delimiters.ts"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*", "src/preload/api.d.ts"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "src/test/**/*", "src/preload/api.d.ts"]
 }

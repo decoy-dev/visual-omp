@@ -77,6 +77,7 @@ export default defineConfig({
 					name: "unit-dom",
 					environment: "happy-dom",
 					pool: "threads",
+					setupFiles: ["src/test/setup-dom.ts"],
 					include: DOM_TESTS,
 					exclude: [...configDefaults.exclude, ...LIVE_TESTS],
 				},

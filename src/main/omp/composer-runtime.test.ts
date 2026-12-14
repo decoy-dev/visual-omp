@@ -45,9 +45,11 @@ async function debugRequest(path: string, op: string) {
 	});
 	socket.once("error", result.reject);
 	// A real debug socket needs an OS watchdog rather than a guessed readiness sleep.
-	const timer = setTimeout(() => result.reject(new Error("TUI debug response timed out.")), 5000);
+	const watchdog = AbortSignal.timeout(5000);
+	const onAbort = () => result.reject(new Error("TUI debug response timed out."));
+	watchdog.addEventListener("abort", onAbort, { once: true });
 	try { return z.object({ ok: z.boolean(), values: z.record(z.string(), z.unknown()).optional(), lines: z.array(z.string()).optional() }).parse(await result.promise); }
-	finally { clearTimeout(timer); socket.destroy(); }
+	finally { watchdog.removeEventListener("abort", onAbort); socket.destroy(); }
 }
 async function fixture() {
 	const root = await mkdtemp(join(tmpdir(), "composer-runtime-"));
@@ -63,9 +65,11 @@ async function stop(child: ChildProcessWithoutNullStreams): Promise<void> {
 	child.once("exit", () => ended.resolve());
 	child.stdin.end();
 	// This real-process integration needs an OS teardown watchdog; fake timers cannot deliver a child exit.
-	const timer = setTimeout(() => child.kill(), 3000);
+	const watchdog = AbortSignal.timeout(3000);
+	const onAbort = () => child.kill();
+	watchdog.addEventListener("abort", onAbort, { once: true });
 	await ended.promise;
-	clearTimeout(timer);
+	watchdog.removeEventListener("abort", onAbort);
 }
 afterEach(async () => {
 	for (const client of clients.splice(0)) client.close(true);

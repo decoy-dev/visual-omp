@@ -13,6 +13,9 @@
   "license": "MIT",
   "private": true,
   "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "tour": "node scripts/dev/release-tour.mjs",

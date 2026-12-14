@@ -1,4 +1,4 @@
-// This integration case intentionally uses the fixture's one-second platform-clock cadence and unmocked JSZip scheduling.
+// This integration case exercises unmocked JSZip/docx-preview scheduling and retained revisions.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -104,7 +104,6 @@ describe("real DOCX package rendering", () => {
 	it("retains the real rendered third revision after truncation and after remounting the subject", async () => {
 		for (const revision of [1, 2, 3]) {
 			await show(revision); await until(() => shadowText().includes(`Office fixture revision ${revision}`));
-			if (revision < 3) await act(async () => { await new Promise(resolve => setTimeout(resolve, 1000)); });
 		}
 		await show(4); await until(() => host.textContent?.includes("live.waitingForSave") === true);
 		expect(shadowText()).toContain("Office fixture revision 3");

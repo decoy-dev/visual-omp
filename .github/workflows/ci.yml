@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -33,6 +33,9 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm test
+      - name: Build Linux application
+        if: runner.os == 'Linux'
+        run: npm run build
       - name: Package macOS installers
         if: runner.os == 'macOS'
         run: npm run dist:mac
