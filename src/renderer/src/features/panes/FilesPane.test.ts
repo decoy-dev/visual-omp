@@ -23,6 +23,14 @@ vi.mock("../../ui", () => ({
 	cn: (...values: unknown[]) => values.filter(Boolean).join(" "), duration: {}, ease: {}, spring: {},
 	Button: ({ children, onClick }: { children: ReactNode; onClick(): void }) => createElement("button", { onClick }, children),
 	IconButton: ({ label, onClick }: { label: string; onClick(): void }) => createElement("button", { "aria-label": label, onClick }),
+	SearchInput: ({ value, onValueChange, placeholder, "aria-label": ariaLabel }: { value: string; onValueChange(v: string): void; placeholder?: string; "aria-label"?: string }) =>
+		createElement("input", {
+			type: "search",
+			value,
+			placeholder,
+			"aria-label": ariaLabel,
+			onChange: (event: Event) => onValueChange((event.target as HTMLInputElement).value),
+		}),
 	Segmented: ({ value, options, onValueChange }: { value: string; options: { value: string; label: string }[]; onValueChange(value: string): void }) => createElement("div", null, options.map(option => createElement("button", { key: option.value, "aria-pressed": option.value === value, onClick: () => onValueChange(option.value) }, option.label))),
 	EmptyState: ({ title, body }: { title: string; body: string }) => createElement("p", null, title, body),
 	Expand: ({ children, open }: { children: ReactNode; open: boolean }) => open ? children : null,
@@ -68,6 +76,16 @@ async function show(path: string, projectPath = "/project") {
 function button(text: string) { return [...host.querySelectorAll("button")].find(item => item.textContent === text)!; }
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const proto = window.Animation?.prototype as (Animation & { cancel: (() => void) & { __vompGuarded?: boolean } }) | undefined;
+	if (proto && !proto.cancel.__vompGuarded) {
+		const origCancel = proto.cancel;
+		const wrapped = function (this: Animation) {
+			this.finished.catch(() => {});
+			origCancel.call(this);
+		};
+		wrapped.__vompGuarded = true;
+		proto.cancel = wrapped;
+	}
 	vi.useFakeTimers();
 	host = document.createElement("div");
 	root = createRoot(host);
@@ -264,5 +282,61 @@ describe("Viewer refresh and prefetch isolation", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(host.textContent).toContain("v1:/project/b.ts");
 		expect(host.textContent).not.toContain("v0:/project/b.ts");
+	});
+
+	it("filters collapsed files via fs:files, opens matching files, and restores the lazy tree on clear", async () => {
+		const roots = [
+			{ name: "README.md", path: "/project/README.md", kind: "file" as const },
+			{ name: "src", path: "/project/src", kind: "dir" as const },
+		];
+		env.invoke.mockImplementation(async (channel: string, path: string) => {
+			if (channel === "fs:list") return roots;
+			if (channel === "fs:files") return ["README.md", "src/alpha.ts", "src/beta.ts"];
+			if (channel === "fs:resolveRefs") return [];
+			if (channel === "panes:inspect") return { kind: "text", text: `contents:${path}`, size: 16 };
+			return undefined;
+		});
+		useFiles.setState({
+			byView: { chat: { ...EMPTY_VIEW } },
+			children: { "/project": roots },
+		});
+
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: "/project" } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		const tree = () => host.querySelector('[role="tree"]')?.textContent ?? "";
+		expect(tree()).toContain("README.md");
+		expect(tree()).not.toContain("alpha.ts");
+
+		const searchInput = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+		expect(searchInput).not.toBeNull();
+
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+			setter?.call(searchInput, "alpha");
+			searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		expect(tree()).toContain("alpha.ts");
+		expect(tree()).not.toContain("README.md");
+
+		const matchBtn = host.querySelector<HTMLButtonElement>('[data-path="/project/src/alpha.ts"]')!;
+		expect(matchBtn).not.toBeNull();
+		await act(async () => { matchBtn.click(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(useFiles.getState().byView.chat?.active).toBe("/project/src/alpha.ts");
+		expect(host.textContent).toContain("contents:/project/src/alpha.ts");
+
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+			setter?.call(searchInput, "");
+			searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(tree()).toContain("README.md");
+		expect(tree()).not.toContain("alpha.ts");
 	});
 });

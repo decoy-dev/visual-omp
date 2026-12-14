@@ -17,12 +17,17 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 /** What `merge` takes from the saved layout; anything unusable is left out, so the default stays. */
-export function readSavedLayout(saved: unknown): SavedLayout {
+export function readSavedLayout(saved: unknown, options?: { allowUnsaved?: boolean }): SavedLayout {
 	if (!isRecord(saved)) return {};
 	const entries = Array.isArray(saved.tabs) ? saved.tabs : [];
 	const tabs = entries.flatMap(entry => {
-		if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.projectPath !== "string"
-			|| typeof entry.sessionFile !== "string" || !(typeof entry.title === "string" || entry.title === null)) return [];
+		if (
+			!isRecord(entry)
+			|| typeof entry.id !== "string"
+			|| typeof entry.projectPath !== "string"
+			|| !(typeof entry.sessionFile === "string" || (options?.allowUnsaved && entry.sessionFile === null))
+			|| !(typeof entry.title === "string" || entry.title === null)
+		) return [];
 		return [{ id: entry.id, projectPath: entry.projectPath, sessionFile: entry.sessionFile, title: entry.title }];
 	});
 	const nullableString = (value: unknown): string | null => typeof value === "string" ? value : null;

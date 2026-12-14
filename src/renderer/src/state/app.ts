@@ -486,7 +486,7 @@ export const useApp = create<AppState>()(
 				]);
 				set({ prefs, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
 				if (info.tourLayout) {
-					const layout = readSavedLayout(info.tourLayout);
+					const layout = readSavedLayout(info.tourLayout, { allowUnsaved: true });
 					for (const tab of layout.tabs ?? []) ensureController(tab);
 					set({ ...layout, view: "chat", pageReturn: "chat" });
 				}

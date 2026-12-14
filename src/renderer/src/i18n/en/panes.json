@@ -117,6 +117,7 @@
 		"label": "Side panel",
 		"close": "Close side panel",
 		"choose": "Panels",
+		"more": "More panels",
 		"otherUpdates": "Other panels have updates",
 		"empty": "No panels to show."
 	},
@@ -266,6 +267,9 @@
 		"noProjectTitle": "No project open",
 		"noProject": "Open a project to browse its files.",
 		"tree": "Project files",
+		"filterLabel": "Filter project files",
+		"filterPlaceholder": "Filter files…",
+		"filterEmpty": "No matching files.",
 		"hideTree": "Hide project files",
 		"showTree": "Show project files",
 		"expand": "Expand preview",

@@ -48,8 +48,19 @@ function onKeyDown(event: KeyboardEvent): void {
 	const mod = window.vomp.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 	if (!mod || event.repeat) return;
 	if (event.altKey) {
-		if (!event.shiftKey && (event.code === "Backslash" || event.key === "\\") && runCommand("view.focusSplit")) {
-			event.preventDefault();
+		if (!event.shiftKey) {
+			if ((event.code === "Backslash" || event.key === "\\") && runCommand("view.focusSplit")) {
+				event.preventDefault();
+			} else {
+				const paneCommands: Record<string, string> = {
+					Digit1: "panes.show.diff",
+					Digit2: "panes.show.files",
+					Digit3: "panes.show.tasks",
+					Digit4: "panes.show.terminal",
+				};
+				const commandId = paneCommands[event.code];
+				if (commandId && runCommand(commandId)) event.preventDefault();
+			}
 		}
 		return;
 	}

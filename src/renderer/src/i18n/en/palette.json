@@ -14,9 +14,20 @@
 	"ask": "Press Enter to send this to omp as a message",
 	"confirmDanger": "Press {{keys}} to run this",
 	"untitledChat": "Untitled chat",
+	"chatStatus": {
+		"working": "Working",
+		"unseen": "Unread",
+		"open": "Open"
+	},
+	"fileActions": {
+		"openInFiles": "Open in Files",
+		"mention": "@mention"
+	},
 	"footer": {
 		"move": "move",
 		"run": "run",
+		"openInFiles": "open in Files",
+		"mention": "mention in chat",
 		"split": "open side by side",
 		"close": "close"
 	},

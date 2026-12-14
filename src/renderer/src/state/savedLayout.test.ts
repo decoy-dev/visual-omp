@@ -11,10 +11,15 @@ describe("readSavedLayout", () => {
 		expect(readSavedLayout([tab])).toEqual({});
 	});
 
-	it("keeps the valid chats and drops null, damaged and unsaved ones", () => {
-		const read = readSavedLayout({ tabs: [null, tab, { id: 3 }, { ...tab, id: "n", sessionFile: null }], activeTabId: "a" });
+	it("keeps the valid chats and drops null, damaged and unsaved ones unless allowUnsaved is set", () => {
+		const unsaved = { ...tab, id: "n", sessionFile: null, title: "Scratch" };
+		const read = readSavedLayout({ tabs: [null, tab, { id: 3 }, unsaved], activeTabId: "a" });
 		expect(read.tabs).toEqual([tab]);
 		expect(read.activeTabId).toBe("a");
+
+		const tourRead = readSavedLayout({ tabs: [unsaved, tab], activeTabId: "n" }, { allowUnsaved: true });
+		expect(tourRead.tabs).toEqual([unsaved, tab]);
+		expect(tourRead.activeTabId).toBe("n");
 	});
 
 	it("leaves out fields of the wrong type so their defaults stay", () => {

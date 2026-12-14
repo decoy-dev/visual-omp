@@ -108,9 +108,11 @@ export const PlanBadge = memo(function PlanBadge({ session }: PaneProps) {
 	);
 });
 
-/** Tab badge: ● while a command started from the app is still running. */
-export const TerminalBadge = memo(function TerminalBadge() {
+/** Tab badge: ● while a command started from the app is still running in the active project. */
+export const TerminalBadge = memo(function TerminalBadge({ projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const running = useTerminals(state => state.tabs.some(tab => tab.command !== null && tab.exitCode === null));
+	const running = useTerminals(state =>
+		Boolean(projectPath) && state.tabs.some(tab => tab.cwd === projectPath && tab.command !== null && tab.exitCode === null),
+	);
 	return running ? <StatusDot status="live" label={t("terminal.running")} /> : null;
 });

@@ -1,5 +1,5 @@
 /**
- * Plain project shells for the Terminal pane (not the omp TUI — that is the terminal sheet).
+ * Plain project shells for the Terminal pane (not the omp TUI; that is the terminal sheet).
  *
  * Output is buffered here from the moment a shell starts, so an xterm view that mounts later (tab
  * switch, dock reopened) replays everything, and other features can start a command in a new tab
@@ -21,7 +21,7 @@ export interface TerminalTab {
 
 interface TerminalState {
 	tabs: TerminalTab[];
-	active: string | null;
+	activeByProject: Record<string, string | null>;
 	activate(termId: string): void;
 	close(termId: string): void;
 }
@@ -31,24 +31,36 @@ const BUFFER_LIMIT = 2 * 1024 * 1024;
 
 const buffers = new Map<string, { chunks: string[]; size: number }>();
 const dataListeners = new Map<string, Set<(data: string) => void>>();
-let seq = 0;
+const seqByProject = new Map<string, number>();
 
 export const useTerminals = create<TerminalState>((set, get) => ({
 	tabs: [],
-	active: null,
+	activeByProject: {},
 	activate(termId) {
-		set({ active: termId });
+		const tab = get().tabs.find(entry => entry.termId === termId);
+		if (!tab) return;
+		set(state => ({ activeByProject: { ...state.activeByProject, [tab.cwd]: termId } }));
 	},
 	close(termId) {
-		const { tabs, active } = get();
+		const { tabs, activeByProject } = get();
 		const index = tabs.findIndex(tab => tab.termId === termId);
 		if (index < 0) return;
-		const tab = tabs[index];
+		const tab = tabs[index]!;
 		if (tab.exitCode === null) void window.vomp.invoke("term:kill", termId).catch(() => {});
 		buffers.delete(termId);
 		dataListeners.delete(termId);
+		const sameProjectBefore = tabs.filter(entry => entry.cwd === tab.cwd);
+		const projectIndex = sameProjectBefore.findIndex(entry => entry.termId === termId);
 		const next = tabs.filter(entry => entry.termId !== termId);
-		set({ tabs: next, active: active === termId ? (next[index] ?? next[index - 1] ?? null)?.termId ?? null : active });
+		const remainingProject = next.filter(entry => entry.cwd === tab.cwd);
+		const nextActive =
+			activeByProject[tab.cwd] === termId
+				? (remainingProject[projectIndex] ?? remainingProject[projectIndex - 1] ?? null)?.termId ?? null
+				: activeByProject[tab.cwd] ?? null;
+		const nextByProject = { ...activeByProject };
+		if (nextActive) nextByProject[tab.cwd] = nextActive;
+		else delete nextByProject[tab.cwd];
+		set({ tabs: next, activeByProject: nextByProject });
 	},
 }));
 
@@ -78,8 +90,13 @@ async function start(cwd: string, command: string | null): Promise<string> {
 	// Main replies to `term:start` before the PTY emits anything and IPC keeps message order, so the
 	// buffer exists before the first `term:data` for this id arrives.
 	buffers.set(termId, { chunks: [], size: 0 });
-	const tab: TerminalTab = { termId, cwd, command, seq: ++seq, exitCode: null };
-	useTerminals.setState(state => ({ tabs: [...state.tabs, tab], active: termId }));
+	const nextSeq = (seqByProject.get(cwd) ?? 0) + 1;
+	seqByProject.set(cwd, nextSeq);
+	const tab: TerminalTab = { termId, cwd, command, seq: nextSeq, exitCode: null };
+	useTerminals.setState(state => ({
+		tabs: [...state.tabs, tab],
+		activeByProject: { ...state.activeByProject, [cwd]: termId },
+	}));
 	return termId;
 }
 

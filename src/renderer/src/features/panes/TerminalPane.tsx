@@ -3,12 +3,11 @@
  * terminal sheet. `+` opens another shell; links open in the browser; colors follow `--term-*`.
  */
 import { Plus, TerminalWindow } from "@phosphor-icons/react";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { lazyView } from "../../registry/lazy";
 import type { PaneProps } from "../../registry/slots";
-import { Button, EmptyState, IconButton, PresenceSwap, StatusDot, toast } from "../../ui";
-import { folderName } from "../projects/format";
+import { Button, EmptyState, IconButton, PresenceSwap, StatusDot, toast, useMotionReduced } from "../../ui";
 import { TabStrip } from "./common";
 import { newShell, type TerminalTab, useTerminals } from "./terminal";
 
@@ -20,8 +19,13 @@ const XTermView = lazyView(
 
 export const TerminalPane = memo(function TerminalPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
-	const tabs = useTerminals(state => state.tabs);
-	const active = useTerminals(state => state.active);
+	const reduced = useMotionReduced();
+	const allTabs = useTerminals(state => state.tabs);
+	const tabs = useMemo(
+		() => (projectPath ? allTabs.filter(tab => tab.cwd === projectPath) : []),
+		[allTabs, projectPath],
+	);
+	const active = useTerminals(state => (projectPath ? state.activeByProject[projectPath] ?? null : null));
 	const activeTab = tabs.find(tab => tab.termId === active) ?? tabs[0] ?? null;
 
 	const open = () => {
@@ -44,54 +48,65 @@ export const TerminalPane = memo(function TerminalPane({ session, projectPath }:
 		/>
 	);
 
-	const label = (tab: TerminalTab) => {
-		const folder = folderName(tab.cwd);
-		const base = tab.command ?? t("terminal.shellLabel", { n: tab.seq });
-		return tab.cwd === projectPath ? base : `${base} · ${folder}`;
-	};
+	const label = (tab: TerminalTab) => tab.command ?? t("terminal.shellLabel", { n: tab.seq });
+	const body =
+		tabs.length === 0 ? (
+			empty
+		) : (
+			<div className="flex min-h-0 flex-1 flex-col">
+				<TabStrip
+					label={t("terminal.tabs")}
+					tabs={tabs.map(tab => ({
+						id: tab.termId,
+						label: label(tab),
+						title: `${tab.command ?? t("terminal.shell")} · ${tab.cwd}`,
+						icon:
+							tab.exitCode === null ? (
+								tab.command ? <StatusDot status="live" label={t("terminal.running")} /> : <TerminalWindow aria-hidden />
+							) : (
+								<StatusDot glyph status={tab.exitCode === 0 ? "ok" : "err"} label={t("terminal.finished")} />
+							),
+					}))}
+					active={activeTab?.termId ?? null}
+					onSelect={id => useTerminals.getState().activate(id)}
+					onClose={id => useTerminals.getState().close(id)}
+					closeLabel={tab => t("terminal.closeTab", { name: tab.label })}
+					trailing={
+						<IconButton
+							className="m-0.5"
+							size="sm"
+							label={t("terminal.newShell")}
+							icon={<Plus />}
+							disabled={!projectPath}
+							onClick={open}
+						/>
+					}
+				/>
+				{activeTab &&
+					(reduced ? (
+						<div key={activeTab.termId} className="flex min-h-0 flex-1 flex-col">
+							<XTermView tab={activeTab} />
+						</div>
+					) : (
+						<PresenceSwap swapKey={activeTab.termId} className="flex min-h-0 flex-1 flex-col">
+							<XTermView tab={activeTab} />
+						</PresenceSwap>
+					))}
+			</div>
+		);
+
+	if (reduced) {
+		return (
+			<div key={tabs.length === 0 ? "empty" : "tabs"} className="flex min-h-0 flex-1 flex-col">
+				{body}
+			</div>
+		);
+	}
 
 	// The tab strip stays the presence owner while its last tab leaves: it fades out, then the empty state fades in.
 	return (
 		<PresenceSwap swapKey={tabs.length === 0 ? "empty" : "tabs"} className="flex min-h-0 flex-1 flex-col">
-			{tabs.length === 0 ? (
-				empty
-			) : (
-				<div className="flex min-h-0 flex-1 flex-col">
-					<TabStrip
-						label={t("terminal.tabs")}
-						tabs={tabs.map(tab => ({
-							id: tab.termId,
-							label: label(tab),
-							title: `${tab.command ?? t("terminal.shell")} · ${tab.cwd}`,
-							icon:
-								tab.exitCode === null ? (
-									tab.command ? <StatusDot status="live" label={t("terminal.running")} /> : <TerminalWindow aria-hidden />
-								) : (
-									<StatusDot glyph status={tab.exitCode === 0 ? "ok" : "err"} label={t("terminal.finished")} />
-								),
-						}))}
-						active={activeTab?.termId ?? null}
-						onSelect={id => useTerminals.getState().activate(id)}
-						onClose={id => useTerminals.getState().close(id)}
-						closeLabel={tab => t("terminal.closeTab", { name: tab.label })}
-						trailing={
-							<IconButton
-								className="m-0.5"
-								size="sm"
-								label={t("terminal.newShell")}
-								icon={<Plus />}
-								disabled={!projectPath}
-								onClick={open}
-							/>
-						}
-					/>
-					{activeTab && (
-						<PresenceSwap swapKey={activeTab.termId} className="flex min-h-0 flex-1 flex-col">
-							<XTermView tab={activeTab} />
-						</PresenceSwap>
-					)}
-				</div>
-			)}
+			{body}
 		</PresenceSwap>
 	);
 });

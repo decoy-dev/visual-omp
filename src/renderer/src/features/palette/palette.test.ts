@@ -1,5 +1,6 @@
+import type { SessionSummary } from "@shared/ipc";
 import { describe, expect, it } from "vitest";
-import { rank, rankFiles } from "./search";
+import { mergePaletteChats, rank, rankFiles } from "./search";
 
 describe("rank", () => {
 	const commands = [
@@ -40,5 +41,52 @@ describe("rankFiles", () => {
 		expect(rankFiles(files, "pause", 5)).toEqual(["docs/pause.md", "packages/tui/src/overlays/pause-screen.ts"]);
 		expect(rankFiles(files, "cart/coup", 5)).toEqual(["src/cart/coupon.ts"]);
 		expect(rankFiles(files, "zzq", 5)).toEqual([]);
+	});
+});
+
+describe("mergePaletteChats", () => {
+	const saved: SessionSummary[] = [
+		{
+			id: "s-saved-open",
+			file: "/proj/.omp/s1.jsonl",
+			cwd: "/proj",
+			title: "Saved Open Tab",
+			createdAt: 100,
+			updatedAt: 200,
+			lastPromptAt: 200,
+			parentSession: null,
+			preview: "First",
+			archived: false,
+		},
+		{
+			id: "s-disk-only",
+			file: "/proj/.omp/s2.jsonl",
+			cwd: "/proj",
+			title: "Archived History",
+			createdAt: 50,
+			updatedAt: 150,
+			lastPromptAt: 150,
+			parentSession: null,
+			preview: "Second",
+			archived: false,
+		},
+	];
+
+	it("includes unsaved open tabs ahead of saved sessions, deduplicates open files, and assigns live status", () => {
+		const merged = mergePaletteChats(
+			[
+				{ tab: { id: "tab-unsaved", projectPath: "/proj", sessionFile: null, title: "Unsaved Scratch" }, working: true },
+				{ tab: { id: "tab-open-saved", projectPath: "/proj", sessionFile: "/proj/.omp/s1.jsonl", title: "Saved Open Tab" }, unseen: true },
+			],
+			saved,
+		);
+
+		expect(merged.map(item => [item.key, item.title, item.status])).toEqual([
+			["tab:tab-unsaved", "Unsaved Scratch", "working"],
+			["tab:tab-open-saved", "Saved Open Tab", "unseen"],
+			["file:/proj/.omp/s2.jsonl", "Archived History", null],
+		]);
+		expect(merged[0]?.tabId).toBe("tab-unsaved");
+		expect(merged[2]?.session?.file).toBe("/proj/.omp/s2.jsonl");
 	});
 });

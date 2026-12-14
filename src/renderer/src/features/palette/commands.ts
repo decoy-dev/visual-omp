@@ -153,11 +153,29 @@ registerCommand({
 		const next = state.focusedSplit === "secondary" ? "primary" : "secondary";
 		state.focusSplit(next);
 		const targetTabId = next === "secondary" ? state.splitTabId : state.activeTabId;
-		if (targetTabId) useComposerDrafts.getState().focus(targetTabId);
-		const pane = document.querySelector<HTMLElement>(`[data-split-pane="${next}"]`);
-		if (pane && !pane.contains(document.activeElement)) {
-			const focusable = pane.querySelector<HTMLElement>("[contenteditable='true'], textarea, input, button, [tabindex]:not([tabindex='-1'])");
-			focusable?.focus();
+		const focusTarget = () => {
+			if (targetTabId) useComposerDrafts.getState().focus(targetTabId);
+			const pane = document.querySelector<HTMLElement>(`[data-split-pane="${next}"]`);
+			if (pane && !pane.contains(document.activeElement)) {
+				const focusable = pane.querySelector<HTMLElement>("[contenteditable='true'], textarea, input, button, [tabindex]:not([tabindex='-1'])");
+				focusable?.focus();
+			}
+		};
+		focusTarget();
+		if (typeof requestAnimationFrame === "function") {
+			requestAnimationFrame(() => {
+				const current = useApp.getState();
+				if (current.view !== "chat" || !current.splitTabId || current.focusedSplit !== next) return;
+				const pane = document.querySelector<HTMLElement>(`[data-split-pane="${next}"]`);
+				if (pane?.closest("[inert]")) {
+					requestAnimationFrame(() => {
+						const latest = useApp.getState();
+						if (latest.view === "chat" && latest.splitTabId && latest.focusedSplit === next) focusTarget();
+					});
+				} else if (!pane || !pane.contains(document.activeElement)) {
+					focusTarget();
+				}
+			});
 		}
 	},
 });

@@ -58,8 +58,8 @@ export function XTermView({ tab }: { tab: TerminalTab }) {
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.loadAddon(new WebLinksAddon((_event, uri) => void window.vomp.invoke("app:openExternal", uri)));
-		// ⌘-shortcuts belong to the app (palette, dock toggle…), except copy/paste/select-all.
-		term.attachCustomKeyEventHandler(event => !(event.metaKey && !["c", "v", "a"].includes(event.key.toLowerCase())));
+		// Cmd shortcuts and Ctrl+Alt app shortcuts belong to the app (palette, dock panes, split focus).
+		term.attachCustomKeyEventHandler(event => !(event.metaKey && !["c", "v", "a"].includes(event.key.toLowerCase())) && !(event.ctrlKey && event.altKey));
 		term.open(element);
 		term.write(terminalBuffer(tab.termId));
 		const offData = onTerminalData(tab.termId, data => term.write(data));

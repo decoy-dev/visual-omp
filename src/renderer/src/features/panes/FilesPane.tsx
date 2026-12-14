@@ -22,6 +22,7 @@ import {
 	ease,
 	Expand,
 	IconButton,
+	SearchInput,
 	Segmented,
 	Spinner,
 	spring,
@@ -582,6 +583,33 @@ export const FilesPane = memo(function FilesPane({ session, projectPath }: PaneP
 	return <FilesView projectPath={projectPath} tabId={session?.tabId ?? null} />;
 });
 
+const MAX_FILTER_RESULTS = 200;
+const projectFilesCache = new Map<string, { version: number; files: readonly string[] }>();
+
+function joinProjectFile(projectPath: string, relative: string): string {
+	const sep = projectPath.includes("\\") ? "\\" : "/";
+	const base = projectPath.replace(/[\\/]+$/, "");
+	return `${base}${sep}${relative.replace(/^[\\/]+/, "").replace(/[\\/]+/g, sep)}`;
+}
+
+function collectLoadedFiles(dir: string, children: Record<string, DirEntry[] | "error">, root: string): string[] {
+	const found: string[] = [];
+	const base = root.replace(/[\\/]+$/, "");
+	const visit = (current: string) => {
+		const list = children[current];
+		if (!Array.isArray(list)) return;
+		for (const entry of list) {
+			if (entry.kind === "dir") visit(entry.path);
+			else {
+				const rel = entry.path.startsWith(base) ? entry.path.slice(base.length).replace(/^[\\/]+/, "") : entry.name;
+				found.push(rel.replace(/\\/g, "/"));
+			}
+		}
+	};
+	visit(dir);
+	return found;
+}
+
 function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string | null }) {
 	const { t } = useTranslation("panes");
 	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
@@ -596,8 +624,16 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	gitVersionRef.current = git.version;
 	const treeRef = useRef<HTMLUListElement>(null);
 	const treeWidth = state.treeWidth;
+	const [filter, setFilter] = useState("");
+	const [fileIndex, setFileIndex] = useState<{ projectPath: string; version: number; files: readonly string[] } | null>(null);
+	const [indexReload, setIndexReload] = useState(0);
 
 	useEffect(() => () => { prefetchedInspect.clear(); }, []);
+
+	useEffect(() => {
+		setFilter("");
+		setFileIndex(null);
+	}, [projectPath]);
 
 	const openFile = useCallback(
 		(path: string) => {
@@ -617,10 +653,61 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	useEffect(() => {
 		if (git.version === 0) return;
 		prefetchedInspect.clear();
+		projectFilesCache.delete(projectPath);
+		setFileIndex(null);
 		const { children, byView, load } = useFiles.getState();
 		const open = [projectPath, ...(byView[viewKey]?.expanded ?? [])];
 		for (const dir of open) if (children[dir]) void load(dir);
 	}, [git.version, projectPath, viewKey]);
+
+	const filterQuery = filter.trim().toLowerCase();
+
+	useEffect(() => {
+		if (!visible || !filterQuery) return;
+		const cached = projectFilesCache.get(projectPath);
+		if (cached && cached.version === git.version) {
+			setFileIndex(current =>
+				current && current.projectPath === projectPath && current.version === git.version
+					? current
+					: { projectPath, version: git.version, files: cached.files },
+			);
+			return;
+		}
+		let active = true;
+		void window.vomp
+			.invoke("fs:files", projectPath)
+			.then(list => {
+				if (!active || !Array.isArray(list)) return;
+				projectFilesCache.set(projectPath, { version: git.version, files: list });
+				setFileIndex({ projectPath, version: git.version, files: list });
+			})
+			.catch(() => undefined);
+		return () => {
+			active = false;
+		};
+	}, [visible, filterQuery, projectPath, git.version, indexReload]);
+
+	const filteredFiles = useMemo(() => {
+		if (!filterQuery) return null;
+		const cached = projectFilesCache.get(projectPath);
+		const indexed =
+			fileIndex && fileIndex.projectPath === projectPath && fileIndex.version === git.version
+				? fileIndex.files
+				: cached && cached.version === git.version
+					? cached.files
+					: null;
+		const source = indexed ?? collectLoadedFiles(projectPath, children, projectPath);
+		const matches: Array<{ rel: string; dir: string; name: string; fullPath: string }> = [];
+		for (const rel of source) {
+			if (!rel.toLowerCase().includes(filterQuery)) continue;
+			const slash = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
+			const name = slash >= 0 ? rel.slice(slash + 1) : rel;
+			const dir = slash > 0 ? rel.slice(0, slash) : "";
+			matches.push({ rel, dir, name, fullPath: joinProjectFile(projectPath, rel) });
+			if (matches.length >= MAX_FILTER_RESULTS) break;
+		}
+		return matches;
+	}, [filterQuery, projectPath, fileIndex, git.version, children]);
 
 	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
@@ -630,7 +717,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
 		const first = tree.querySelector<HTMLElement>('[role="treeitem"]');
 		if (first) first.tabIndex = 0;
-	}, [roots, state.expanded, treeShown]);
+	}, [roots, state.expanded, treeShown, filteredFiles]);
 
 	const startResize = useCallback(
 		(event: ReactPointerEvent) => {
@@ -670,8 +757,27 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 							<span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={projectPath}>
 								{fileName(projectPath)}
 							</span>
-							<IconButton size="sm" label={t("files.refresh")} icon={<ArrowsClockwise />} onClick={() => void useFiles.getState().load(projectPath)} />
+							<IconButton
+								size="sm"
+								label={t("files.refresh")}
+								icon={<ArrowsClockwise />}
+								onClick={() => {
+									projectFilesCache.delete(projectPath);
+									setFileIndex(null);
+									setIndexReload(n => n + 1);
+									void useFiles.getState().load(projectPath);
+								}}
+							/>
 						</PaneToolbar>
+						<div className="border-b border-border px-2 py-1.5">
+							<SearchInput
+								size="sm"
+								value={filter}
+								onValueChange={setFilter}
+								placeholder={t("files.filterPlaceholder")}
+								aria-label={t("files.filterLabel")}
+							/>
+						</div>
 						<ul
 							ref={treeRef}
 							role="tree"
@@ -679,7 +785,46 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 							className="min-h-0 flex-1 overflow-y-auto py-1"
 							onKeyDown={event => onTreeKeyDown(event, viewKey)}
 						>
-							{roots === undefined ? (
+							{filteredFiles !== null ? (
+								filteredFiles.length === 0 ? (
+									<li className="px-3 py-2 text-sm text-fg-muted">{t("files.filterEmpty")}</li>
+								) : (
+									filteredFiles.map(item => {
+										const Icon = languageFor(item.name) ? FileCode : FileIcon;
+										const active = state.active === item.fullPath;
+										return (
+											<li key={item.fullPath}>
+												<button
+													type="button"
+													role="treeitem"
+													tabIndex={-1}
+													aria-selected={active}
+													data-path={item.fullPath}
+													data-context-path={item.fullPath}
+													data-context-kind="file"
+													title={item.rel}
+													onClick={event => {
+														if (event.metaKey || event.ctrlKey) {
+															void mentionInChat(projectPath, item.fullPath, tabId);
+															return;
+														}
+														openFile(item.fullPath);
+													}}
+													className={cn(
+														"flex h-7 w-full items-center gap-1.5 px-2 text-left text-sm transition-colors duration-(--dur-fast)",
+														active ? "bg-selected text-fg" : "text-fg hover:bg-hover",
+														focusRingInset,
+													)}
+												>
+													<Icon aria-hidden className="size-3.5 shrink-0 text-fg-faint" />
+													<span className="min-w-0 truncate">{item.name}</span>
+													{item.dir && <span className="min-w-0 truncate text-xs text-fg-faint">{item.dir}</span>}
+												</button>
+											</li>
+										);
+									})
+								)
+							) : roots === undefined ? (
 								<li className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
 							) : roots === "error" ? (
 								<li className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>

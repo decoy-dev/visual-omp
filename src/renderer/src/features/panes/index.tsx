@@ -8,7 +8,7 @@ import { registerCommand } from "../../registry/commands";
 import { lazyView } from "../../registry/lazy";
 import { chatSlots, panes } from "../../registry/slots";
 import { useApp } from "../../state/app";
-import { Skeleton } from "../../ui";
+import { formatShortcut, Skeleton } from "../../ui";
 import { DiffBadge, OutputsBadge, PlanBadge, TasksBadge, TerminalBadge } from "./badges";
 import { HelperStrip } from "./HelperStrip";
 import { newShell } from "./terminal";
@@ -72,6 +72,13 @@ const SHOW: ReadonlyArray<{ id: string; icon: Icon }> = [
 	{ id: "terminal", icon: TerminalWindow },
 ];
 
+const CORE_SHORTCUTS: Readonly<Record<string, string>> = {
+	diff: formatShortcut("1", { alt: true }),
+	files: formatShortcut("2", { alt: true }),
+	tasks: formatShortcut("3", { alt: true }),
+	terminal: formatShortcut("4", { alt: true }),
+};
+
 for (const { id, icon } of SHOW) {
 	registerCommand({
 		id: `panes.show.${id}`,
@@ -80,6 +87,7 @@ for (const { id, icon } of SHOW) {
 		keywords: `panes:commands.${id}.keywords`,
 		group: "navigation",
 		icon,
+		shortcut: CORE_SHORTCUTS[id],
 		when: ctx => id !== "btw" || Boolean(ctx.session?.getSnapshot().host),
 		run: ctx => useApp.getState().showPane(id, ctx.session?.tabId),
 	});

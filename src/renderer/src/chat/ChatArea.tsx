@@ -32,7 +32,6 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
 	return (
 		<div
 			role={split ? "group" : undefined}
-			data-split-pane={split ? which : undefined}
 			aria-label={split ? t(which === "primary" ? "split.left" : "split.right") : undefined}
 			aria-current={split && focused ? "true" : undefined}
 			className="relative flex min-h-0 min-w-0 flex-1 flex-col"
@@ -99,6 +98,7 @@ export function ChatArea(): ReactNode {
 	return (
 		<div ref={root} className="relative flex min-w-0 flex-1">
 			<div
+				data-split-pane={split ? "primary" : undefined}
 				inert={hidden === "primary"}
 				className={cn("flex min-w-0 flex-col", hidden === "primary" && "invisible absolute inset-0")}
 				style={both ? { width: left ?? "50%" } : { flex: 1 }}
@@ -119,7 +119,7 @@ export function ChatArea(): ReactNode {
 						{both && left !== null && maxLeft !== null && (
 							<ResizeHandle label={t("resizeSplit")} value={left} min={PANE_MIN} max={maxLeft} direction={1} onChange={setLeftWidth} />
 						)}
-						<div className={cn("flex min-w-0 flex-1 flex-col", both && "border-l border-border")}>
+						<div data-split-pane="secondary" className={cn("flex min-w-0 flex-1 flex-col", both && "border-l border-border")}>
 							<PresentationVisibility tabId={secondary.id} visible={hidden !== "secondary"}><Pane tab={secondary} which="secondary" split={both} focused={focusedSplit === "secondary"} scope={scope} /></PresentationVisibility>
 						</div>
 					</motion.div>

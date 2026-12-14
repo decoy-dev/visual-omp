@@ -14,14 +14,17 @@ import { type CommandSpec, useCommands } from "../../registry/commands";
 import { routeSlash } from "../session-tools/slash";
 import { sendSlashCommand } from "../session-tools/typed";
 import { addProject } from "../projects/actions";
-import { shortAgo } from "../../shell/hooks";
+import { openInFiles } from "../panes/files-store";
+import { chatTitle as liveChatTitle, shortAgo } from "../../shell/hooks";
 import { controllerFor, focusedController, focusedTabId, useApp } from "../../state/app";
-import { cn, formatShortcut, shortcutKeyLabel, toast } from "../../ui";
+import { cn, formatShortcut, shortcutKeyLabel, StatusBadge, toast } from "../../ui";
 import { SessionTitle } from "../../ui/SessionTitle";
 import { menuShortcut } from "../../ui/styles";
 import { commandContext, runCommand } from "./run";
-import { keywordList, rank, rankFiles } from "./search";
+import { keywordList, mergePaletteChats, type PaletteOpenTabInfo, type PaletteChatItem, type PaletteChatStatus, rank, rankFiles } from "./search";
 import { mostUsed } from "./usage";
+
+export { mergePaletteChats, type PaletteOpenTabInfo, type PaletteChatItem, type PaletteChatStatus };
 
 /** Suggestions for someone who has not used the palette yet. */
 const STARTER_COMMANDS = ["chat.new", "chat.compact", "chat.model", "view.terminal", "app.settings"];
@@ -109,6 +112,18 @@ async function askOmp(text: string): Promise<void> {
 	else if (!(await routeSlash(controller, text))) await sendSlashCommand(controller, text);
 }
 
+function projectAbsolutePath(projectPath: string, relativePath: string): string {
+	const sep = projectPath.includes("\\") ? "\\" : "/";
+	const base = projectPath.replace(/[\\/]+$/, "");
+	const rel = relativePath.replace(/^[\\/]+/, "").replace(/[\\/]+/g, sep);
+	return `${base}${sep}${rel}`;
+}
+
+function openPaletteFile(path: string, projectPath: string): void {
+	const tabId = focusedTabId(useApp.getState());
+	openInFiles(projectPath, projectAbsolutePath(projectPath, path), { focus: true, tabId });
+}
+
 async function mentionFile(path: string, projectPath: string): Promise<void> {
 	const tabId = focusedTabId(useApp.getState()) ?? (await useApp.getState().newChat(projectPath));
 	if (tabId) useComposerDrafts.getState().insert(tabId, `${formatFileMention(path)} `);
@@ -119,6 +134,8 @@ interface RowProps {
 	icon: Icon;
 	title: ReactNode;
 	hint?: string | null;
+	status?: ReactNode;
+	action?: ReactNode;
 	slash?: string;
 	shortcut?: string;
 	danger?: boolean;
@@ -128,7 +145,7 @@ interface RowProps {
 }
 
 /** Command rows deliberately stay 36px tall for faster scanning; surrounding anatomy follows ui/styles.ts. */
-function Row({ value, icon: Icon, title, hint, slash, shortcut, danger, notice, onSelect }: RowProps) {
+function Row({ value, icon: Icon, title, hint, status, action, slash, shortcut, danger, notice, onSelect }: RowProps) {
 	return (
 		<Command.Item
 			value={value}
@@ -143,6 +160,7 @@ function Row({ value, icon: Icon, title, hint, slash, shortcut, danger, notice, 
 			<span className="flex min-w-0 flex-1 items-center gap-2">
 				<span className="min-w-0 truncate font-medium">{title}</span>
 				{hint && <span className="min-w-0 max-w-[45%] truncate text-fg-muted">{hint}</span>}
+				{status}
 			</span>
 			{notice ? (
 				<span role="status" className="shrink-0 font-mono text-xs text-err">
@@ -150,6 +168,7 @@ function Row({ value, icon: Icon, title, hint, slash, shortcut, danger, notice, 
 				</span>
 			) : (
 				<span className={cn(menuShortcut, "flex items-center gap-2")}>
+					{action}
 					{slash && <span>{slash}</span>}
 					{shortcut && <span>{shortcut}</span>}
 				</span>
@@ -166,19 +185,28 @@ function Footer({ dangerValues }: FooterProps) {
 	const { t } = useTranslation("palette");
 	const selected = useCommandState(state => state.value);
 	const chat = selected.startsWith("chat:");
+	const file = selected.startsWith("file:");
 	const danger = dangerValues.has(selected);
 	return (
 		<footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-panel px-3 font-mono text-xs text-fg-faint">
 			<span>↑↓ {t("footer.move")}</span>
 			<span aria-hidden>·</span>
 			<span>
-				{danger ? MOD_ENTER : ENTER} {t("footer.run")}
+				{danger ? MOD_ENTER : ENTER} {t(file ? "footer.openInFiles" : "footer.run")}
 			</span>
 			{chat && (
 				<>
 					<span aria-hidden>·</span>
 					<span>
 						{MOD_ENTER} {t("footer.split")}
+					</span>
+				</>
+			)}
+			{file && (
+				<>
+					<span aria-hidden>·</span>
+					<span>
+						{MOD_ENTER} {t("footer.mention")}
 					</span>
 				</>
 			)}
@@ -197,6 +225,8 @@ function PaletteBody() {
 	const ctx = commandContext();
 	const commands = useCommands();
 	const projects = useApp(state => state.projects);
+	const tabs = useApp(state => state.tabs);
+	const unseenChats = useApp(state => state.unseenChats);
 	const chats = useAllChats();
 	const typing = query.trim().length > 0;
 	const files = useProjectFiles(ctx.projectPath, typing);
@@ -227,15 +257,30 @@ function PaletteBody() {
 				STARTER_COMMANDS,
 			).flatMap(id => available.find(spec => spec.id === id) ?? []);
 	const projectName = (path: string) => projects.find(project => project.path === path)?.name ?? path.split(/[\\/]/).pop() ?? path;
-	const chatTitle = (chat: SessionSummary) => chat.title || chat.preview || t("untitledChat");
+	const chatTitle = (chat: PaletteChatItem) => chat.title || chat.preview || t("untitledChat");
+	const allChats = useMemo(() => {
+		const openTabs: PaletteOpenTabInfo[] = tabs.map(tab => {
+			const view = controllerFor(tab.id)?.getSnapshot() ?? null;
+			const lastEntry = view?.guest?.entries.at(-1) ?? view?.history?.entries.at(-1);
+			const lastTime = lastEntry ? Date.parse(lastEntry.timestamp) : Number.NaN;
+			return {
+				tab,
+				title: liveChatTitle(view, tab.title),
+				working: view?.working ?? false,
+				unseen: tab.id in unseenChats,
+				lastActivity: Number.isFinite(lastTime) ? lastTime : undefined,
+			};
+		});
+		return mergePaletteChats(openTabs, chats);
+	}, [tabs, unseenChats, chats]);
 	const needle = query.trim().toLowerCase();
 	// First messages are long; only a literal phrase match there counts, never scattered letters.
 	const matchedChats = rank(
-		chats,
+		allChats,
 		query,
 		chat => ({
 			text: chatTitle(chat),
-			keywords: [projectName(chat.cwd), ...(chat.preview?.toLowerCase().includes(needle) ? [chat.preview] : [])],
+			keywords: [projectName(chat.projectPath), ...(chat.preview.toLowerCase().includes(needle) ? [chat.preview] : [])],
 		}),
 		typing ? 6 : 5,
 	);
@@ -325,14 +370,28 @@ function PaletteBody() {
 					<Command.Group heading={t(typing ? "groups.chats" : "groups.recentChats")} className={groupClass}>
 						{matchedChats.map(chat => (
 							<Row
-								key={chat.file}
-								value={`chat:${chat.file}`}
+								key={chat.key}
+								value={`chat:${chat.key}`}
 								icon={ChatCenteredText}
 								title={<SessionTitle title={chatTitle(chat)} />}
-								hint={`${projectName(chat.cwd)} · ${shortAgo(chat.lastPromptAt, now)}`}
+								hint={
+									chat.lastPromptAt > 0
+										? `${projectName(chat.projectPath)} · ${shortAgo(chat.lastPromptAt, now)}`
+										: projectName(chat.projectPath)
+								}
+								status={
+									chat.status ? (
+										<StatusBadge
+											tone={chat.status === "working" ? "info" : chat.status === "unseen" ? "warn" : "neutral"}
+										>
+											{t(`chatStatus.${chat.status}`)}
+										</StatusBadge>
+									) : undefined
+								}
 								onSelect={() => {
 									close();
-									useApp.getState().openSession(chat, { split: modHeld.current });
+									if (chat.tabId) useApp.getState().activateTab(chat.tabId, { split: modHeld.current });
+									else if (chat.session) useApp.getState().openSession(chat.session, { split: modHeld.current });
 								}}
 							/>
 						))}
@@ -346,10 +405,31 @@ function PaletteBody() {
 								value={`file:${path}`}
 								icon={FileText}
 								title={path}
-								hint={projectName(ctx.projectPath ?? "")}
+								hint={`${projectName(ctx.projectPath ?? "")} · ${t("fileActions.openInFiles")}`}
+								action={
+									<button
+										type="button"
+										className="shrink-0 rounded-sm border border-border bg-panel px-1.5 py-0.5 font-mono text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-ring"
+										onPointerDown={event => {
+											event.stopPropagation();
+										}}
+										onClick={event => {
+											event.stopPropagation();
+											close();
+											void mentionFile(path, ctx.projectPath ?? "");
+										}}
+									>
+										{t("fileActions.mention")}
+									</button>
+								}
+								shortcut={ENTER}
 								onSelect={() => {
 									close();
-									void mentionFile(path, ctx.projectPath ?? "");
+									if (modHeld.current) {
+										void mentionFile(path, ctx.projectPath ?? "");
+									} else {
+										openPaletteFile(path, ctx.projectPath ?? "");
+									}
 								}}
 							/>
 						))}
