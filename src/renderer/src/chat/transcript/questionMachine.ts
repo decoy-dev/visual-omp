@@ -56,6 +56,7 @@ export function reduceQuestionState(prev: QuestionCardState, action: QuestionCar
 		case "startExplaining":
 			return { ...base, explaining: true };
 		case "setDenying":
+			if (!action.denying && !sameQuestionKey(prev.key, action.request)) return prev;
 			return { ...base, denying: action.denying };
 	}
 }
@@ -284,7 +285,17 @@ export function advanceDisplayedFormQuestion(prev: DisplayedFormQuestion, input:
 }
 
 export function reduceDisplayedFormQuestion(prev: DisplayedFormQuestion, action: FormQuestionAction): DisplayedFormQuestion {
-	if (action.type === "sync") return action.next;
+	if (action.type === "sync") {
+		if (
+			prev.request?.reqId !== undefined &&
+			prev.request.reqId === action.next.request?.reqId &&
+			prev.submittedReqId === action.next.request?.reqId &&
+			action.next.submittedReqId === null
+		) {
+			return { ...action.next, submittedReqId: prev.submittedReqId, submittedValue: prev.submittedValue };
+		}
+		return action.next;
+	}
 	const base = prev.request?.reqId === action.reqId ? prev : action.current;
 	return base.request?.reqId === action.reqId
 		? { ...base, submittedReqId: action.reqId, submittedValue: action.value }

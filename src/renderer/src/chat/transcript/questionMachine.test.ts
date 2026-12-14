@@ -92,4 +92,26 @@ describe("questionMachine", () => {
 		expect(m1.lastFormSeries).toBe(series);
 		expect(m1.lastFormRequest?.request).toBe(req1);
 	});
+
+	it("ignores stale async setDenying false after request advances and preserves submitted form state on same-reqId sync", () => {
+		const req1: CollabUiRequest = { kind: "select", reqId: 10, title: "Target env?", options: ["Staging", "Production"] };
+		const req2: CollabUiRequest = { kind: "editor", reqId: 11, title: "Release note" };
+		let state = initialQuestionState(req1);
+		state = reduceQuestionState(state, { type: "setDenying", request: req1, denying: true });
+		state = reduceQuestionState(state, { type: "setText", request: req2, text: "typed on req2" });
+
+		const afterStaleDenyClear = reduceQuestionState(state, { type: "setDenying", request: req1, denying: false });
+		expect(afterStaleDenyClear).toBe(state);
+		expect(afterStaleDenyClear.key.reqId).toBe(11);
+		expect(afterStaleDenyClear.text).toBe("typed on req2");
+
+		const parsedForm = parseAskForm(FORM_HTML);
+		const d0 = initialDisplayedFormQuestion({ html: FORM_HTML, toolCallId: "tc-1", request: req1, initialFieldIndex: 0 });
+		const submitted = reduceDisplayedFormQuestion(d0, { type: "submitted", current: d0, reqId: 10, value: "Staging" });
+		const syncedNext = advanceDisplayedFormQuestion(d0, { html: FORM_HTML, toolCallId: "tc-1", request: req1, initialFieldIndex: 0, parsedForm }).state;
+		expect(syncedNext.submittedReqId).toBeNull();
+		const merged = reduceDisplayedFormQuestion(submitted, { type: "sync", next: syncedNext });
+		expect(merged.submittedReqId).toBe(10);
+		expect(merged.submittedValue).toBe("Staging");
+	});
 });

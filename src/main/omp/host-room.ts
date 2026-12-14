@@ -109,10 +109,10 @@ export class HostRoomController {
 		this.#verifiedSessionFile = null;
 	}
 
-	onStateWillUpdate(patch: Partial<HostState>, resetSession: boolean, currentSessionFile: string | null): void {
+	onStateWillUpdate(patch: Partial<HostState>, resetSession: boolean): void {
 		if (resetSession) {
 			this.#verifiedSessionFile = null;
-		} else if (patch.sessionFile !== undefined && patch.sessionFile !== currentSessionFile && patch.sessionFile !== this.#verifiedSessionFile) {
+		} else if (patch.sessionFile !== undefined && patch.sessionFile !== this.#verifiedSessionFile) {
 			this.#verifiedSessionFile = null;
 		}
 	}

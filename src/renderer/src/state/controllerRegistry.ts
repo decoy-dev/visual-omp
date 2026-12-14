@@ -1,3 +1,4 @@
+import type { HostState } from "@shared/ipc";
 import { useComposerDrafts } from "../chat/composer/drafts";
 import { reconcileUnseen } from "../features/onboarding/attention";
 import { chatTitle } from "../shell/hooks";
@@ -7,12 +8,6 @@ import { type ClosedChat, pushClosed, takeReopenable } from "./closedChats";
 import { type DockLayout, keepLayouts, keepsChatOpen, layoutFor } from "./dockLayout";
 import { onScreen } from "./dockSelectors";
 import { SessionController } from "./session";
-
-export interface RunningHostSummary {
-	hostId: string;
-	phase: string;
-	sessionFile: string | null;
-}
 
 const controllers = new Map<string, SessionController>();
 
@@ -108,7 +103,7 @@ export async function resolvePathsAndAdoptHosts(
 	store: AppStoreHandle,
 	initialPaths: readonly string[],
 	initialCanonical: readonly string[],
-	running: readonly RunningHostSummary[],
+	running: readonly HostState[],
 ): Promise<void> {
 	const restored = store.getState();
 	const afterTourPaths = [...new Set([
@@ -142,7 +137,7 @@ export async function resolvePathsAndAdoptHosts(
 		const host = running.find(entry => entry.phase !== "exited" && entry.sessionFile === tab.sessionFile && !adopted.has(entry.hostId));
 		if (host) {
 			adopted.add(host.hostId);
-			controller.attach(host as Parameters<SessionController["attach"]>[0]);
+			controller.attach(host);
 		}
 	}
 	for (const host of running) if (host.phase !== "exited" && !adopted.has(host.hostId)) void window.vomp.invoke("host:stop", host.hostId);

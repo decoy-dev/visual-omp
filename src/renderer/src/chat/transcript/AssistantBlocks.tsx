@@ -20,7 +20,7 @@ import type { FindRevealTarget } from "./find";
 import { ModelFallbackNotice } from "./ModelFallbackNotice";
 import { type Playout, type PlayoutBlock, revealedPrefix, usePlayout, useRevealed } from "./pace";
 import { GroupThought, ThinkingBlock, useThoughtChoices } from "./ThinkingBlock";
-import { thoughtKey, ThoughtChoices, thoughtOpen, writingThought } from "./thoughtChoices";
+import { thoughtKey, type ThoughtChoices, thoughtOpen, writingThought } from "./thoughtChoices";
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
 import { TranscriptTime, type TranscriptTimestamp } from "./TranscriptTime";

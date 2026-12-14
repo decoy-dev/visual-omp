@@ -436,7 +436,7 @@ export class SessionHost {
 			patch.phase === "restarting" ||
 			(patch.generation !== undefined && patch.generation !== previousGeneration) ||
 			(patch.sessionId !== undefined && patch.sessionId !== this.state.sessionId);
-		this.#room.onStateWillUpdate(patch, resetSession, this.state.sessionFile);
+		this.#room.onStateWillUpdate(patch, resetSession);
 		if (resetSession) patch.promptFailures = this.#submissions.clearAll();
 		const tsp = this.#tsp.session;
 		if (tsp && patch.phase === "restarting") this.#scope.clearSurfaces();
