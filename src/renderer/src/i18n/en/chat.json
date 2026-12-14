@@ -71,6 +71,11 @@
 	"fileRow": "{{name}}, {{path}}",
 	"attachedImage": "Attached image {{number}}",
 	"showEarlier": "Show {{count}} earlier messages",
+	"copyMenu": "Copy",
+	"copyMessage": "Copy message",
+	"copyCommand": "Copy command",
+	"copyLink": "Copy link",
+	"retry": "Retry",
 	"compaction": {
 		"handoff": {
 			"label": "Handed off",

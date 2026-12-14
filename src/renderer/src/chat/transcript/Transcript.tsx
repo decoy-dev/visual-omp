@@ -43,10 +43,14 @@ import { placeTspNotices, type TspNotice } from "../../state/tsp/notices";
 import { useTspSelection } from "../../state/tsp/useTsp";
 import { liveGuest, type SessionController, type SessionView } from "../../state/session";
 import { useVisualSnapshot } from "../../state/visualSnapshot";
+import { ArrowClockwise, CaretDown, Code as CodeIcon, Link as LinkIcon, TerminalWindow } from "@phosphor-icons/react";
+import { assistantCopyTargets } from "./copy";
+import { reportFailure } from "../../features/session-tools/drive";
+import { sendSlashCommand } from "../../features/session-tools/typed";
 import { useApp } from "../../state/app";
 import { copyCode, StreamingMarkdown } from "../../transcript/Markdown";
 import { ColorText } from "../../transcript/ColorText";
-import { Button, cn, duration, ease, Expand, IconButton, Mark, Rise, spring, toast, useScrollFollow } from "../../ui";
+import { Button, cn, duration, ease, Expand, IconButton, Mark, Menu, MenuContent, MenuItem, MenuTrigger, Rise, spring, toast, useScrollFollow } from "../../ui";
 import { useDisplayedEntries } from "../branch";
 import { isReplyWrite, replyWriteUndecided, toolResultReplies } from "../friendly";
 import { useComposerDrafts } from "../composer/drafts";
@@ -571,6 +575,8 @@ export function AssistantBlocks({
 	synthetic = false,
 	files = "",
 	findTarget,
+	readOnly = false,
+	onRetry,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -593,6 +599,8 @@ export function AssistantBlocks({
 	synthetic?: boolean;
 	files?: string;
 	findTarget?: FindRevealTarget;
+	readOnly?: boolean;
+	onRetry?: () => void;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -719,19 +727,26 @@ export function AssistantBlocks({
 			{failed && (
 				<div
 					className={cn(
-						"mt-2 flex items-start gap-2 rounded-md px-3 py-2 text-md",
+						"mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md px-3 py-2 text-md",
 						message.stopReason === "error" ? "bg-err-bg text-err" : "bg-warn-bg text-warn",
 					)}
 				>
-					{message.stopReason === "error" ? (
-						<XCircle weight="fill" className="mt-0.5 size-4 shrink-0" aria-hidden />
-					) : (
-						<Warning weight="fill" className="mt-0.5 size-4 shrink-0" aria-hidden />
-					)}
-					<span>
-						<span className="font-medium">{message.stopReason === "error" ? t("stopped.error") : t("stopped.aborted")}</span>
-						{message.errorMessage && <span className="selectable ml-2 text-fg-muted">{message.errorMessage}</span>}
+					<span className="flex min-w-0 items-start gap-2">
+						{message.stopReason === "error" ? (
+							<XCircle weight="fill" className="mt-0.5 size-4 shrink-0" aria-hidden />
+						) : (
+							<Warning weight="fill" className="mt-0.5 size-4 shrink-0" aria-hidden />
+						)}
+						<span>
+							<span className="font-medium">{message.stopReason === "error" ? t("stopped.error") : t("stopped.aborted")}</span>
+							{message.errorMessage && <span className="selectable ml-2 text-fg-muted">{message.errorMessage}</span>}
+						</span>
 					</span>
+					{!pending && !readOnly && onRetry && (
+						<Button size="sm" variant="secondary" icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
+							{t("retry")}
+						</Button>
+					)}
 				</div>
 			)}
 		</div>
@@ -768,6 +783,8 @@ interface RowProps {
 	renderUser?: (entry: SessionEntry) => ReactNode;
 	files?: string;
 	findTarget?: FindRevealTarget;
+	readOnly?: boolean;
+	onRetry?: () => void;
 }
 
 function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): boolean {
@@ -788,7 +805,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
-	if (prev.onCommand !== next.onCommand || prev.renderUser !== next.renderUser) return false;
+	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) return false;
 	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
 	if (prev.layout?.sig !== next.layout?.sig || prev.fallback !== next.fallback) return false;
 	if (prev.work.hold !== next.work.hold || prev.work.holdGroup !== next.work.holdGroup || prev.work.onHelper !== next.work.onHelper || prev.work.synchronizing !== next.work.synchronizing || prev.work.ompRunning !== next.work.ompRunning) return false;
@@ -827,7 +844,81 @@ function rowShown(entry: SessionEntry, mode: TranscriptMode, afterFirstPrompt: b
 	}
 }
 
-function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files, findTarget }: RowProps): ReactNode {
+function AssistantActions({
+	entryId,
+	message,
+	onCommand,
+}: {
+	entryId: string;
+	message: AssistantMessage;
+	onCommand?: (command: string, entryId: string) => void;
+}): ReactNode {
+	const { t } = useTranslation("chat");
+	const [menuOpen, setMenuOpen] = useState(false);
+	const targets = useMemo(() => assistantCopyTargets(message), [message]);
+	const hasCopy = targets.message !== null || targets.code !== null || targets.command !== null || targets.link !== null;
+	if (!hasCopy && !onCommand) return null;
+	const copyTarget = (value: string | null) => {
+		if (!value) return;
+		void navigator.clipboard.writeText(value).then(() => toast({ tone: "ok", message: t("copied") })).catch(() => {});
+	};
+	return (
+		<div
+			className={cn(
+				"-mt-0.5 flex items-center gap-1 transition-opacity duration-(--dur-fast)",
+				menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+			)}
+		>
+			{hasCopy && (
+				<Menu open={menuOpen} onOpenChange={setMenuOpen}>
+					<MenuTrigger asChild>
+						<Button
+							size="sm"
+							variant="ghost"
+							className="h-6 gap-1 px-2 text-xs"
+							icon={<Copy aria-hidden />}
+							iconRight={<CaretDown className="size-3!" aria-hidden />}
+						>
+							{t("copyMenu")}
+						</Button>
+					</MenuTrigger>
+					<MenuContent align="start">
+						<MenuItem icon={<Copy aria-hidden />} disabled={!targets.message} onSelect={() => copyTarget(targets.message)}>
+							{t("copyMessage")}
+						</MenuItem>
+						<MenuItem icon={<CodeIcon aria-hidden />} disabled={!targets.code} onSelect={() => copyTarget(targets.code)}>
+							{t("copyCode")}
+						</MenuItem>
+						<MenuItem icon={<TerminalWindow aria-hidden />} disabled={!targets.command} onSelect={() => copyTarget(targets.command)}>
+							{t("copyCommand")}
+						</MenuItem>
+						<MenuItem icon={<LinkIcon aria-hidden />} disabled={!targets.link} onSelect={() => copyTarget(targets.link)}>
+							{t("copyLink")}
+						</MenuItem>
+					</MenuContent>
+				</Menu>
+			)}
+			{onCommand && (
+				<>
+					<IconButton
+						size="sm"
+						label={t("rewind")}
+						icon={<ArrowUUpLeft aria-hidden />}
+						onClick={() => onCommand("chat.rewindTo", entryId)}
+					/>
+					<IconButton
+						size="sm"
+						label={t("fork")}
+						icon={<GitFork aria-hidden />}
+						onClick={() => onCommand("chat.forkFrom", entryId)}
+					/>
+				</>
+			)}
+		</div>
+	);
+}
+
+function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files, findTarget, readOnly, onRetry }: RowProps): ReactNode {
 	const { t } = useTranslation("chat");
 	switch (entry.type) {
 		case "message": {
@@ -836,9 +927,10 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 			if (isExecutionMessage(message)) return <SavedRunRow message={message} timestamp={entry.timestamp} />;
 			if (message.role !== "assistant") return null;
 			return (
-				<div className="flex flex-col gap-2">
+				<div className="group flex flex-col gap-2">
 					{!continuesTurn ? <AssistantHeader model={message.model} timestamp={message.timestamp} /> : message.content.some((block, index) => replyText(block) !== null && !layout?.hidden.has(index)) && <TranscriptTime timestamp={message.timestamp} className="self-start" />}
-					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} findTarget={findTarget} />
+					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} findTarget={findTarget} readOnly={readOnly} onRetry={onRetry} />
+					<AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />
 				</div>
 			);
 		}
@@ -977,6 +1069,8 @@ export interface TranscriptBodyProps {
 	renderUser?: (entry: SessionEntry) => ReactNode;
 	made?: MadeFiles;
 	onHelper?: (helper: Helper) => void;
+	readOnly?: boolean;
+	onRetry?: () => void;
 	/** Enable Find in chat (`useTranscriptFind`) for the primary chat transcript only. */
 	findEnabled?: boolean;
 }
@@ -1075,6 +1169,7 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
+	const onRetry = useCallback(() => { void sendSlashCommand(session, "/retry").catch(reportFailure); }, [session]);
 	const onDismissResult = useCallback((id: string) => dismissCommandResult(session, id), [session]);
 	const onHelper = useCallback((helper: Helper) => openHelper(session, helper), [session]);
 	const showEmpty = view.mode === "live" || view.mode === "starting" && !view.history;
@@ -1109,7 +1204,7 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 		footer={footer}
 		emptyState={emptyState}
 		onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
-		onHelper={onHelper} findEnabled
+		onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry} findEnabled
 	/>;
 	const observedBody = view.mode === "live" && guest?.phase === "live"
 		? <ObservedShellProvider store={observedStore} identity={observedIdentity} cwd={session.projectPath}>{body}</ObservedShellProvider> : body;
@@ -1122,7 +1217,7 @@ export function TranscriptBody({
 	scope, sessionFile = null, outputIdentity, entries, mode, working = false, stream = null, streamDone = true, activeTools = EMPTY_TOOLS,
 	phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED, helpersMayRun = false,
 	commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS, made,
-	pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper, findEnabled = false,
+	pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper, readOnly = false, onRetry, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
 	const { t } = useTranslation("chat");
 	const findFocusNonce = useTranscriptFind(state => (findEnabled ? state.openTabs[scope.tabId] ?? 0 : 0));
@@ -1556,6 +1651,8 @@ export function TranscriptBody({
 			renderUser={renderUser}
 			files={message ? replyFiles.get(message.timestamp) : undefined}
 			findTarget={entry.id === activeFindRowKey ? activeFindReveal : undefined}
+			readOnly={readOnly}
+			onRetry={onRetry}
 		/>;
 		if (entry.type === "custom_message" && entry.customType !== "collab-prompt" && noticeIsStep(parseNotice(entry))) {
 			run ??= { key: entry.id, rows: [] };

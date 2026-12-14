@@ -1,7 +1,7 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
 import { CaretRight, Check } from "@phosphor-icons/react";
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import { type ComponentPropsWithRef, type ReactNode, type Ref, type RefCallback, useRef } from "react";
 import { cn } from "./cn";
 import { SwitchIndicator } from "./Switch";
 import {
@@ -18,6 +18,14 @@ import {
 } from "./styles";
 
 const contentClass = cn(menuContent, "min-w-50");
+
+function mergeRefs<T>(local: { current: T | null }, forwarded?: Ref<T>): RefCallback<T> {
+	return node => {
+		local.current = node;
+		if (typeof forwarded === "function") return forwarded(node);
+		if (forwarded) forwarded.current = node;
+	};
+}
 
 interface ItemExtras {
 	/** Leading icon (Phosphor element, 16px). */
@@ -60,13 +68,39 @@ export const MenuGroup = DM.Group;
 
 export type MenuContentProps = ComponentPropsWithRef<typeof DM.Content>;
 
-export function MenuContent({ className, sideOffset = 6, align = "start", collisionPadding = 8, ...rest }: MenuContentProps) {
+export function MenuContent({
+	className,
+	sideOffset = 6,
+	align = "start",
+	collisionPadding = 8,
+	ref,
+	onInteractOutside,
+	...rest
+}: MenuContentProps) {
+	const nodeRef = useRef<HTMLDivElement | null>(null);
+	const handleInteractOutside: MenuContentProps["onInteractOutside"] = event => {
+		const triggerId = nodeRef.current?.getAttribute("aria-labelledby");
+		const trigger = triggerId ? document.getElementById(triggerId) : null;
+		const original = event.detail.originalEvent;
+		if (
+			(nodeRef.current?.getAttribute("data-state") === "closed" || original.type === "pointerdown") &&
+			trigger &&
+			original.target instanceof Node &&
+			trigger.contains(original.target)
+		) {
+			event.preventDefault();
+			return;
+		}
+		onInteractOutside?.(event);
+	};
 	return (
 		<DM.Portal>
 			<DM.Content
+				ref={mergeRefs(nodeRef, ref)}
 				sideOffset={sideOffset}
 				align={align}
 				collisionPadding={collisionPadding}
+				onInteractOutside={handleInteractOutside}
 				className={cn(contentClass, className)}
 				{...rest}
 			/>

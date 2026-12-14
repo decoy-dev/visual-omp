@@ -1,0 +1,287 @@
+// @vitest-environment happy-dom
+import type { AssistantMessage, SessionEntry } from "@oh-my-pi/pi-wire";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as MotionModule from "../../ui/motion";
+import type * as PaceModule from "./pace";
+import type { SessionController, SessionView } from "../../state/session";
+import { MotionProvider, TooltipProvider } from "../../ui";
+import { Transcript, TranscriptBody } from "./Transcript";
+import "../../i18n";
+
+const mocks = vi.hoisted(() => {
+	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
+	const cancel = window.Animation.prototype.cancel;
+	window.Animation.prototype.cancel = function (this: Animation) {
+		this.finished.catch(() => {});
+		cancel.call(this);
+	};
+	return {
+		sendSlashCommand: vi.fn(async () => {}),
+		reportFailure: vi.fn(),
+	};
+});
+
+vi.mock("../../features/session-tools/typed", () => ({
+	sendSlashCommand: mocks.sendSlashCommand,
+}));
+vi.mock("../../features/session-tools/drive", () => ({
+	reportFailure: mocks.reportFailure,
+}));
+vi.mock("../../features/projects/folders/homeDir", () => ({ useHomeDir: () => null }));
+vi.mock("./pace", async importOriginal => ({ ...(await importOriginal<typeof PaceModule>()), usePlayout: () => null }));
+vi.mock("./FileLinks", async () => {
+	const { createElement: h } = await import("react");
+	return { useFileRefs: () => null, LinkedMarkdown: ({ text }: { text: string }) => h("span", null, text) };
+});
+vi.mock("../../ui/motion", async importOriginal => {
+	const actual = await importOriginal<typeof MotionModule>();
+	const { createElement: h } = await import("react");
+	return {
+		...actual,
+		Rise: ({ children, className, ...props }: Omit<MotionModule.RiseProps, "children"> & { children?: React.ReactNode; "data-row"?: boolean; "data-entry-id"?: string }) =>
+			h("div", { className, "data-row": props["data-row"], "data-entry-id": props["data-entry-id"] }, children),
+	};
+});
+
+const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } };
+const scope = { projectPath: "/fixture", tabId: "actions" };
+
+function makeEntries(): readonly SessionEntry[] {
+	const richText = [
+		"Summary with [docs](https://example.com/guide).",
+		"```ts",
+		"export const ok = true;",
+		"```",
+		"```bash",
+		"npm run test",
+		"```",
+	].join("\n");
+	const richMsg: AssistantMessage = {
+		role: "assistant",
+		content: [{ type: "text", text: richText }],
+		model: "claude-sonnet-4-6",
+		usage,
+		stopReason: "stop",
+		timestamp: 2000,
+	};
+	const erroredMsg: AssistantMessage = {
+		role: "assistant",
+		content: [{ type: "text", text: "Partial work before failure." }],
+		model: "claude-sonnet-4-6",
+		usage,
+		stopReason: "error",
+		errorMessage: "Connection reset",
+		timestamp: 4000,
+	};
+	const abortedMsg: AssistantMessage = {
+		role: "assistant",
+		content: [{ type: "text", text: "Interrupted work." }],
+		model: "claude-sonnet-4-6",
+		usage,
+		stopReason: "aborted",
+		timestamp: 6000,
+	};
+	return [
+		{ type: "message", id: "u-1", parentId: null, timestamp: new Date(1000).toISOString(), message: { role: "user", content: "Help me", timestamp: 1000 } },
+		{ type: "message", id: "a-1", parentId: "u-1", timestamp: new Date(2000).toISOString(), message: richMsg },
+		{ type: "message", id: "u-2", parentId: "a-1", timestamp: new Date(3000).toISOString(), message: { role: "user", content: "Run check", timestamp: 3000 } },
+		{ type: "message", id: "a-2", parentId: "u-2", timestamp: new Date(4000).toISOString(), message: erroredMsg },
+		{ type: "message", id: "u-3", parentId: "a-2", timestamp: new Date(5000).toISOString(), message: { role: "user", content: "Try again", timestamp: 5000 } },
+		{ type: "message", id: "a-3", parentId: "u-3", timestamp: new Date(6000).toISOString(), message: abortedMsg },
+	];
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	document.documentElement.dataset.motion = "reduced";
+	mocks.sendSlashCommand.mockClear();
+	mocks.reportFailure.mockClear();
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+});
+
+afterEach(async () => {
+	await act(async () => root.unmount());
+	container.remove();
+	delete document.documentElement.dataset.motion;
+});
+
+function openDropdownTrigger(button: HTMLButtonElement): void {
+	button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false }));
+	button.click();
+}
+
+describe("assistant turn actions and inline retry (A-32)", () => {
+	it("renders Copy submenu, Rewind, Fork, and inline Retry on error and aborted turns", async () => {
+		const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+		try {
+			const onCommand = vi.fn();
+			const onRetry = vi.fn();
+			const entries = makeEntries();
+			await act(async () =>
+				root.render(
+					createElement(
+						MotionProvider,
+						null,
+						createElement(
+							TooltipProvider,
+							null,
+							createElement(TranscriptBody, {
+								scope,
+								entries,
+								mode: "normal",
+								ready: true,
+								identity: "actions-test",
+								onCommand,
+								onRetry,
+							}),
+						),
+					),
+				),
+			);
+
+			const row = container.querySelector('[data-entry-id="a-1"]')!;
+			const rewindBtn = row.querySelector<HTMLButtonElement>('button[aria-label="Rewind to here"]');
+			const forkBtn = row.querySelector<HTMLButtonElement>('button[aria-label="Fork from here"]');
+			expect(rewindBtn).not.toBeNull();
+			expect(forkBtn).not.toBeNull();
+
+			await act(async () => { rewindBtn!.click(); });
+			await act(async () => { forkBtn!.click(); });
+			expect(onCommand).toHaveBeenNthCalledWith(1, "chat.rewindTo", "a-1");
+			expect(onCommand).toHaveBeenNthCalledWith(2, "chat.forkFrom", "a-1");
+
+			const copyTrigger = [...row.querySelectorAll("button")].find(b => b.textContent?.trim() === "Copy")!;
+			expect(copyTrigger).toBeDefined();
+
+			const pickMenuItem = async (label: string) => {
+				await act(async () => { openDropdownTrigger(copyTrigger); });
+				const items = [...document.body.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+				const item = items.find(el => el.textContent?.includes(label));
+				expect(item).toBeDefined();
+				await act(async () => { item!.click(); });
+			};
+
+			await pickMenuItem("Copy code");
+			await pickMenuItem("Copy command");
+			await pickMenuItem("Copy link");
+			await pickMenuItem("Copy message");
+
+			expect(writeText).toHaveBeenNthCalledWith(1, "export const ok = true;");
+			expect(writeText).toHaveBeenNthCalledWith(2, "npm run test");
+			expect(writeText).toHaveBeenNthCalledWith(3, "https://example.com/guide");
+			expect(writeText.mock.calls[3]?.[0]).toContain("Summary with [docs](https://example.com/guide).");
+
+			// Prose-only aborted row disables missing Copy targets while preserving Copy message.
+			const abortedRow = container.querySelector('[data-entry-id="a-3"]')!;
+			const abortedCopyTrigger = [...abortedRow.querySelectorAll("button")].find(b => b.textContent?.trim() === "Copy")!;
+			await act(async () => { openDropdownTrigger(abortedCopyTrigger); });
+			const abortedItems = [...document.body.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+			const stateByLabel = Object.fromEntries(abortedItems.map(el => [el.textContent?.trim(), el.hasAttribute("data-disabled")]));
+			expect(stateByLabel).toEqual({
+				"Copy message": false,
+				"Copy code": true,
+				"Copy command": true,
+				"Copy link": true,
+			});
+
+			// Inline Retry appears on both error (a-2) and aborted (a-3) banners.
+			const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
+			expect(retryButtons).toHaveLength(2);
+			await act(async () => { retryButtons[0]!.click(); });
+			await act(async () => { retryButtons[1]!.click(); });
+			expect(onRetry).toHaveBeenCalledTimes(2);
+		} finally {
+			if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
+			else Reflect.deleteProperty(navigator, "clipboard");
+		}
+	});
+
+	it("hides mutating actions in readOnly mode", async () => {
+		const entries = makeEntries();
+		await act(async () =>
+			root.render(
+				createElement(
+					MotionProvider,
+					null,
+					createElement(
+						TooltipProvider,
+						null,
+						createElement(TranscriptBody, {
+							scope,
+							entries,
+							mode: "normal",
+							ready: true,
+							identity: "readonly-test",
+							readOnly: true,
+							onCommand: vi.fn(),
+							onRetry: vi.fn(),
+						}),
+					),
+				),
+			),
+		);
+		expect(container.querySelector('button[aria-label="Rewind to here"]')).toBeNull();
+		expect(container.querySelector('button[aria-label="Fork from here"]')).toBeNull();
+		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
+		expect(retryButtons).toHaveLength(0);
+		const copyButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Copy");
+		expect(copyButtons.length).toBeGreaterThan(0);
+	});
+
+	it("dispatches /retry via sendSlashCommand when Transcript Retry button is clicked", async () => {
+		const entries = makeEntries();
+		const emptyNotices: readonly never[] = [];
+		const currentView = {
+			mode: "history",
+			host: null,
+			guest: null,
+			history: { header: null, entries: [...entries], title: null, all: [] },
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly: false,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} satisfies SessionView;
+		const session = {
+			tabId: "transcript-retry",
+			projectPath: "/fixture",
+			sessionFile: null,
+			subscribe: () => () => {},
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+		} as unknown as SessionController;
+
+		await act(async () =>
+			root.render(
+				createElement(
+					MotionProvider,
+					null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
+		expect(retryButtons).toHaveLength(2);
+		await act(async () => { retryButtons[0]!.click(); });
+		expect(mocks.sendSlashCommand).toHaveBeenCalledTimes(1);
+		expect(mocks.sendSlashCommand).toHaveBeenCalledWith(session, "/retry");
+	});
+});
