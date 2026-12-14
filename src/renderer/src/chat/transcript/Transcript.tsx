@@ -367,7 +367,7 @@ export function TranscriptBody({
 							layoutScroll ref={rootRef} onClick={onClick} onKeyDown={onKeyDown} onScroll={handleScroll}
 							className="absolute inset-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]" role="log" aria-live="off"
 						>
-							<WindowEdge start={start} end={end} onBefore={recordEdge} />
+							<WindowEdge start={start} end={end} topSpacerPx={topSpacerPx} onBefore={recordEdge} />
 							<PlayoutRegistry.Provider value={playouts}>
 								<PlayoutPaused.Provider value={outOfSight}>
 									<FileRefContext.Provider value={fileRefScope}>

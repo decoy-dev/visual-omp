@@ -438,6 +438,40 @@ describe("Viewer refresh and prefetch isolation", () => {
 		expect(listCalls()).toBe(1);
 	});
 
+	it("refreshes open folders again after hiding and re-showing FilesPane resets git.version to 1", async () => {
+		const toggleProject = "/project-visibility-toggle";
+		const roots = [{ name: "file.ts", path: `${toggleProject}/file.ts`, kind: "file" as const }];
+		env.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "fs:list") return roots;
+			return undefined;
+		});
+		useFiles.setState({ byView: { chat: { ...EMPTY_VIEW } }, children: { [toggleProject]: roots } });
+		const listCalls = () => env.invoke.mock.calls.filter(call => call[0] === "fs:list").length;
+
+		env.visible = true;
+		env.gitVersion = 1;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: toggleProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+		expect(listCalls()).toBe(1);
+
+		// Hiding FilesPane drops the git-store watch so re-showing restarts git.version at 0 -> 1.
+		env.visible = false;
+		env.gitVersion = 0;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: toggleProject } as Parameters<typeof FilesPane>[0]));
+		});
+
+		env.visible = true;
+		env.gitVersion = 1;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: toggleProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+		expect(listCalls()).toBe(2);
+	});
+
 	it("caps ultra-long minified lines on initial render, expands on Show full file, and copies full text", async () => {
 		const writeText = vi.fn(async () => {});
 		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

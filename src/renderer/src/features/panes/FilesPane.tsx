@@ -280,8 +280,7 @@ const CodeView = memo(function CodeView({ path, text, scrollContainerRef }: { pa
 						const index = virtual.start + offset;
 						const only = line[0];
 						return (
-							// biome-ignore lint/suspicious/noArrayIndexKey: line numbers are the identity
-							<div key={index} className="flex">
+							<div key={index} data-vline={index} className="flex">
 								<span aria-hidden className="shrink-0 select-none px-3 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 3}ch` }}>
 									{index + 1}
 								</span>
@@ -892,7 +891,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const git = useGit(visible ? projectPath : null);
 	const gitVersionRef = useRef(git.version);
 	gitVersionRef.current = git.version;
-	const lastRefreshedGitRef = useRef(0);
+	const lastRefreshedGitRef = useRef({ projectPath, version: 0 });
 	const treeWidth = state.treeWidth;
 	const [refreshGeneration, setRefreshGeneration] = useState(0);
 
@@ -907,10 +906,6 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		}
 		prefetchedInspect.clear();
 	}, []);
-
-	useEffect(() => {
-		lastRefreshedGitRef.current = 0;
-	}, [projectPath]);
 
 	const openFile = useCallback(
 		(path: string) => {
@@ -950,9 +945,13 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 
 	// Refresh the loaded folders when files change on disk (git:changed covers edits by omp), debounced while visible.
 	useEffect(() => {
-		if (git.version === 0 || !visible || git.version === lastRefreshedGitRef.current) return;
+		if (lastRefreshedGitRef.current.projectPath !== projectPath || !visible) {
+			lastRefreshedGitRef.current = { projectPath, version: 0 };
+			return;
+		}
+		if (git.version === 0 || git.version === lastRefreshedGitRef.current.version) return;
 		const timer = setTimeout(() => {
-			lastRefreshedGitRef.current = git.version;
+			lastRefreshedGitRef.current = { projectPath, version: git.version };
 			prefetchedInspect.clear();
 			projectFilesCache.delete(projectPath);
 			setRefreshGeneration(n => n + 1);

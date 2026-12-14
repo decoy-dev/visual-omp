@@ -139,4 +139,37 @@ describe("sessions:snapshot coalescing in useApp (A-10)", () => {
 		await vi.waitFor(() => expect(env.invoke).toHaveBeenCalledWith("sessions:snapshot", ["/proj/a", "/proj/b"], 24));
 		expect(env.invoke).toHaveBeenCalledTimes(1);
 	});
+
+	it("defers passive unusable-to-usable omp:status transitions only while deferOmpRecovery is active", async () => {
+		const missing = { found: false, supported: false, path: null, version: null, problem: null, refused: false, minVersion: "19.4.0", installCommand: "curl" };
+		const oldVersion = { ...missing, found: true, version: "19.3.9" };
+		const usable = { ...missing, found: true, supported: true, path: "/bin/omp", version: "19.4.11" };
+		env.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "app:prefs:get") return { setupCompleted: true };
+			if (channel === "omp:status") return missing;
+			if (channel === "app:info") return { defaultChatFolder: "/tmp", homeDir: "/home/u" };
+			if (channel === "host:list") return [];
+			if (channel === "sessions:snapshot") return { projects: [], recent: [], byProject: {} };
+			return [];
+		});
+
+		const { deferOmpRecovery, useApp } = await import("./app");
+		await useApp.getState().init();
+		expect(useApp.getState().omp).toEqual(missing);
+
+		// Without active SetupScreen deferral, passive recovery broadcasts apply immediately.
+		env.emit("omp:status", usable);
+		expect(useApp.getState().omp).toEqual(usable);
+
+		// Dropping back to unusable applies even while deferred; passive recovery waits until SetupScreen unmounts.
+		deferOmpRecovery(true);
+		env.emit("omp:status", oldVersion);
+		expect(useApp.getState().omp).toEqual(oldVersion);
+		env.emit("omp:status", usable);
+		expect(useApp.getState().omp).toEqual(oldVersion);
+
+		deferOmpRecovery(false);
+		env.emit("omp:status", usable);
+		expect(useApp.getState().omp).toEqual(usable);
+	});
 });

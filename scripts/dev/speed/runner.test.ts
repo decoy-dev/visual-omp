@@ -508,6 +508,7 @@ describe('plugin.ts AST transforms', () => {
     );
     expect(codec?.code).toContain('.cost("collab.codec.open"');
     expect(codec?.code).toContain('.cost("collab.codec.asStrict"');
+    expect(codec?.code).not.toContain('(window');
 
     const derive = transformSpeedModule(
       await readSrc('features/panes/derive.ts'),

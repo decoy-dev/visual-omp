@@ -104,7 +104,7 @@ function addTimingEdits(edits: TextEdit[], bodyStart: number, bodyEnd: number, m
   edits.push({
     start: bodyEnd - 1,
     end: bodyEnd - 1,
-    text: `\n} finally { (window as unknown as { __vompSpeed?: { cost(name: string, ms: number): void } }).__vompSpeed?.cost(${JSON.stringify(metric)}, performance.now() - __speedStart); }\n`,
+    text: `\n} finally { (globalThis as unknown as { __vompSpeed?: { cost(name: string, ms: number): void } }).__vompSpeed?.cost(${JSON.stringify(metric)}, performance.now() - __speedStart); }\n`,
   });
 }
 

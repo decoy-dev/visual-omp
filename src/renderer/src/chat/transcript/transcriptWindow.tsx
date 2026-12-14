@@ -61,6 +61,7 @@ export class BoundedMap<K, V> extends Map<K, V> {
 interface WindowEdgeProps {
 	start: number;
 	end: number;
+	topSpacerPx?: number;
 	/** Records where the view is; called just before React changes the DOM for a new window range. */
 	onBefore: () => void;
 }
@@ -72,7 +73,9 @@ interface WindowEdgeProps {
  */
 export class WindowEdge extends Component<WindowEdgeProps> {
 	getSnapshotBeforeUpdate(previous: Readonly<WindowEdgeProps>): null {
-		if (previous.start !== this.props.start || previous.end !== this.props.end) this.props.onBefore();
+		if (previous.start !== this.props.start || previous.end !== this.props.end || previous.topSpacerPx !== this.props.topSpacerPx) {
+			this.props.onBefore();
+		}
 		return null;
 	}
 
@@ -172,6 +175,7 @@ export function useTranscriptScrollAnchor({
 	const [avgEntryPx, setAvgEntryPx] = useState(DEFAULT_ENTRY_PX);
 	const calibratedRef = useRef(false);
 	const jumpToTopRef = useRef(false);
+	const jumpTargetRatioRef = useRef<number | null>(null);
 	const edgeRef = useRef<{ top: number; anchor: Element | undefined; offset: number } | null>(null);
 	const outOfSight = useOutOfSight(rootRef);
 	// Pinned to the bottom, the view follows new rows and the content column's own growth in one eased write per frame.
@@ -210,11 +214,14 @@ export function useTranscriptScrollAnchor({
 		edgeRef.current = { top: el.scrollTop, anchor, offset: anchor ? anchor.getBoundingClientRect().top - view.top : 0 };
 	};
 
-	// Every window change mounts or drops rows above or below the view. Restore anchor drift after commit.
+	// Every window change or spacer calibration shifts rows above the view. Restore anchor drift or land on spacer jump target.
 	useLayoutEffect(() => {
 		const el = rootRef.current;
 		const edge = edgeRef.current;
 		edgeRef.current = null;
+		const windowSpan = end - start;
+		const jumpRatio = jumpTargetRatioRef.current;
+		jumpTargetRatioRef.current = null;
 		if (jumpToTopRef.current && start === 0) {
 			jumpToTopRef.current = false;
 			if (el) {
@@ -225,10 +232,28 @@ export function useTranscriptScrollAnchor({
 		}
 		jumpToTopRef.current = false;
 		if (!el || !edge) return;
-		const drift = edge.anchor?.isConnected ? edge.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - edge.offset : 0;
-		if (Math.abs(drift) >= 0.5) el.scrollTop += drift;
+		if (edge.anchor?.isConnected) {
+			const drift = edge.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - edge.offset;
+			if (Math.abs(drift) >= 0.5) el.scrollTop += drift;
+			follow.shift(el.scrollTop - edge.top);
+			return;
+		}
+		if (jumpRatio !== null && windowSpan > 0) {
+			const rows = el.querySelectorAll<HTMLElement>("[data-row]");
+			const targetRow = rows.length > 0 ? rows[Math.min(rows.length - 1, Math.max(0, Math.round(jumpRatio * (rows.length - 1))))] : undefined;
+			if (targetRow) {
+				const viewRect = el.getBoundingClientRect();
+				const rowRect = targetRow.getBoundingClientRect();
+				const rowTop = rowRect.top - viewRect.top + el.scrollTop;
+				const rawTop = rowTop - Math.max(0, (el.clientHeight - rowRect.height) * 0.5);
+				const minTop = start > 0 ? Math.min(topSpacerPx, rowTop) : 0;
+				el.scrollTop = Math.min(Math.max(0, el.scrollHeight - el.clientHeight), Math.max(minTop, rawTop));
+				follow.shift(el.scrollTop - edge.top);
+				return;
+			}
+		}
 		follow.shift(el.scrollTop - edge.top);
-	}, [follow, start, end]);
+	}, [follow, start, end, topSpacerPx]);
 
 	const showEarlier = () => {
 		if (start > 0) setPinnedRange(shiftWindowEarlier({ start, end }, entriesLength, WINDOW));
@@ -282,7 +307,23 @@ export function useTranscriptScrollAnchor({
 			edgePx: EARLIER_TRIGGER_PX,
 		});
 		if (next) {
-			if (el.scrollTop <= 4 && next.start === 0) jumpToTopRef.current = true;
+			if (el.scrollTop <= 4 && next.start === 0) {
+				jumpToTopRef.current = true;
+				jumpTargetRatioRef.current = null;
+			} else if (next.end <= start || next.start >= end) {
+				const entryPx = Math.max(24, avgEntryPx);
+				const curTopSpacerPx = start * entryPx;
+				const curBottomSpacerPx = Math.max(0, entriesLength - end) * entryPx;
+				const renderedBottom = Math.max(curTopSpacerPx, el.scrollHeight - curBottomSpacerPx);
+				const centerY = el.scrollTop + el.clientHeight * 0.5;
+				const center =
+					start > 0 && el.scrollTop + el.clientHeight < curTopSpacerPx
+						? Math.round((centerY / Math.max(1, curTopSpacerPx)) * start)
+						: end + Math.round(((centerY - renderedBottom) / Math.max(1, el.scrollHeight - renderedBottom)) * (entriesLength - end));
+				jumpTargetRatioRef.current = Math.min(1, Math.max(0, (center - next.start) / Math.max(1, next.end - next.start)));
+			} else {
+				jumpTargetRatioRef.current = null;
+			}
 			setPinnedRange(next);
 		} else if (pinnedRange === null && !pinnedRef.current) {
 			setPinnedRange({ start, end });

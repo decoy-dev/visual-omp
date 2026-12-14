@@ -13,7 +13,7 @@ const fake = vi.hoisted(() => ({ invoke: vi.fn(), start: vi.fn(), kill: vi.fn(),
 vi.mock("../../state/app", async () => {
 	// The mock factory is hoisted ahead of static imports.
 	const { create } = await import("zustand");
-	return { useApp: create(() => ({ omp: null, sheet: null as { id: string; props?: unknown } | null, closeSheet: vi.fn() })) };
+	return { deferOmpRecovery: vi.fn(), useApp: create(() => ({ omp: null, sheet: null as { id: string; props?: unknown } | null, closeSheet: vi.fn() })) };
 });
 vi.mock("./terminal", () => ({ CommandRun: { start: fake.start } }));
 vi.mock("./InlineTerminal", () => ({ InlineTerminal: () => createElement("div", null, "Mock installer output") }));

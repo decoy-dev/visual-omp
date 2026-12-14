@@ -1021,10 +1021,16 @@ async function runScenario(scenarioId, sharedServer, hostMeta, chromeBinary) {
         },
         300,
       );
-      if (!(handshakePhase.counters['SubtleCrypto.decrypt'] > 0)) {
-        throw new Error('WS handshake did not execute SubtleCrypto.decrypt.');
+      const handshakeWsStats = resources.wsServer.stats();
+      if (handshakeWsStats.hellosReceived < 1 || handshakeWsStats.framesSent < 1) {
+        throw new Error(`WS handshake did not exchange encrypted worker frames: ${JSON.stringify(handshakeWsStats)}`);
       }
-      await phase(
+      if ((handshakePhase.counters['SubtleCrypto.decrypt'] ?? 0) > 0) {
+        throw new Error(
+          `Expected 0 main-thread SubtleCrypto.decrypt calls during WS handshake (A-49), got ${handshakePhase.counters['SubtleCrypto.decrypt']}`,
+        );
+      }
+      const streamPhase = await phase(
         'ws-ipc-streaming',
         async () => {
           const [, ipcStats] = await Promise.all([
@@ -1040,6 +1046,11 @@ async function runScenario(scenarioId, sharedServer, hostMeta, chromeBinary) {
         200,
         true,
       );
+      if ((streamPhase.counters['SubtleCrypto.decrypt'] ?? 0) > 0) {
+        throw new Error(
+          `Expected 0 main-thread SubtleCrypto.decrypt calls during WS streaming (A-49), got ${streamPhase.counters['SubtleCrypto.decrypt']}`,
+        );
+      }
       await phase(
         'ws-tasks-fetch',
         async () => {

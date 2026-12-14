@@ -145,7 +145,15 @@ export const Hunk = memo(function Hunk({
 	const tokens = useMemo(() => tokenizeLines(lines.map(line => line.text), lang), [lines, lang]);
 	const emphasis = useMemo(() => hunkEmphasis(lines), [lines]);
 	const bodyRef = useRef<HTMLDivElement>(null);
-	const hasActiveEditor = draft !== null || Object.keys(editingComments).length > 0;
+	const hasActiveEditor =
+		(draft !== null &&
+			draft.path === path &&
+			lines.some(line => {
+				const side = line.kind === "del" ? "old" : "new";
+				const number = side === "old" ? line.oldLine : line.newLine;
+				return number === draft.line && side === draft.side;
+			})) ||
+		Object.keys(editingComments).some(id => comments.some(comment => comment.id === id));
 	const virtual = useVirtualLines(scrollContainerRef, bodyRef, lines.length, {
 		threshold: HUNK_VIRTUAL_THRESHOLD,
 		disabled: hasActiveEditor,
@@ -169,7 +177,7 @@ export const Hunk = memo(function Hunk({
 					const drafting = draft !== null && draft.path === path && draft.line === number && draft.side === side;
 					const commentLabel = t("diff.commentOnLine", { line: number });
 					return (
-						<div key={`${hunk.header}:${index}`}>
+						<div key={`${hunk.header}:${index}`} data-vline={index}>
 							<div className={cn("group/line flex min-h-5 font-mono text-code leading-5", ROW_BG[line.kind])}>
 								<span className="relative w-10 shrink-0 select-none pr-1.5 text-right text-fg-faint tabular-nums">
 									{line.oldLine ?? ""}

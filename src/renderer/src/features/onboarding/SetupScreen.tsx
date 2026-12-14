@@ -3,7 +3,7 @@ import { ArrowClockwise, ArrowRight, Check, Copy, Play, Square } from "@phosphor
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OmpStatus } from "@shared/ipc";
-import { useApp } from "../../state/app";
+import { deferOmpRecovery, useApp } from "../../state/app";
 import { Button, cn, Expand, PresenceSwap, toast } from "../../ui";
 import { focusRing } from "../../ui/styles";
 import { HelpView } from "./HelpPage";
@@ -47,9 +47,11 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 
 	useEffect(() => {
 		active.current = true;
+		deferOmpRecovery(true);
 		title.current?.focus();
 		return () => {
 			active.current = false;
+			deferOmpRecovery(false);
 			window.clearTimeout(doneTimer.current);
 		};
 	}, []);

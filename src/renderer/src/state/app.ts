@@ -5,7 +5,7 @@
  * Layout, open chats and each chat's side panel (`docks`, see `dockLayout.ts`) persist to localStorage so the
  * window comes back the way it was left.
  */
-import type { AppPreferences, OmpStatus, SessionsSnapshot } from "@shared/ipc";
+import type { AppPreferences, SessionsSnapshot } from "@shared/ipc";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useComposerDrafts } from "../chat/composer/drafts";
@@ -47,6 +47,11 @@ let pageSeq = 0;
 let pageOpener: HTMLElement | null = null;
 let startupListenersAttached = false;
 let ompStatusSeq = 0;
+let ompRecoveryDeferrals = 0;
+/** Hold passive unusable-to-usable omp:status broadcasts while SetupScreen owns the check countdown. */
+export function deferOmpRecovery(active: boolean): void {
+	ompRecoveryDeferrals = Math.max(0, ompRecoveryDeferrals + (active ? 1 : -1));
+}
 let hibernationTimer: ReturnType<typeof setInterval> | undefined;
 
 function syncHibernationSweepTimer(enabled: boolean): void {
@@ -138,8 +143,7 @@ export const useApp = create<AppState>()(
 					window.vomp.on("omp:status", next => {
 						ompStatusSeq++;
 						const current = get().omp;
-						const usable = (s: OmpStatus | null) => Boolean(s?.found && s.supported && !s.refused);
-						if (current !== null && !usable(current) && usable(next)) return;
+						if (ompRecoveryDeferrals > 0 && current && (!current.found || !current.supported || current.refused) && next.found && next.supported && !next.refused) return;
 						set({ omp: next });
 					});
 					window.vomp.on("app:prefs", next => {
