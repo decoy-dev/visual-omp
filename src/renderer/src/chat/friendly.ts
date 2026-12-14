@@ -8,6 +8,7 @@ import type { ToolResultLike } from "../tool-render/types";
 import { toolCommandRecords } from "../tool-render/toolCommands";
 import { parseAskForm } from "../tool-render/tools/askForm";
 import { isMagicInput, splitMagicSections } from "../tool-render/tools/magicSections";
+import { sloppyInputPaths } from "../tool-render/tools/patchInput";
 import { detailsRecord, isAskClosedByMessage, isRecord, num, resultTextOf, shortenPath, splitReadQuery, str } from "../tool-render/util";
 
 /** `neutral` is an unknown outcome or one that is neither success nor failure, such as a stopped helper. */
@@ -110,8 +111,10 @@ function diffCounts(diff: string): { added: number; removed: number } {
 	return { added, removed };
 }
 
-/** Hashline `[path#TAG]`, apply_patch `*** Update File: path`, and omp 19.1 magic `# path` headers in an edit input. */
+/** Sloppy `@@:open path`, hashline `[path#TAG]`, apply_patch `*** Update File: path`, and omp 19.1 magic `# path` headers in an edit input. */
 function editInputPaths(input: string): string[] {
+	const sloppy = sloppyInputPaths(input);
+	if (sloppy) return sloppy;
 	const paths: string[] = [];
 	for (const raw of input.split("\n")) {
 		const line = raw.trim();

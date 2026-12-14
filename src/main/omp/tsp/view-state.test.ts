@@ -62,3 +62,8 @@ it("recognizes omp 19.3 and 19.4 TSP roles, swipe-deck actions, and read-only fl
 	for (const act of ["yes", "no", "skip", "undo"]) expect(isKnownAction(act), act).toBe(true);
 	for (const act of ["agents.open", "fleet.tape", "fleet.thread", "tray.open"]) expect(isReadOnlyAction(act), act).toBe(true);
 });
+it("recognizes omp 19.5 TSP roles and keeps roles older omp still sends", () => {
+	for (const role of ["omp.embeds", "omp.rewind.fork", "omp.run.status.earlier", "omp.task.context", "omp.tan.notes", "omp.tan.note", "omp.tan.note.head", "omp.tan.note.call.detail", "omp.tan.note.window", "omp.tool.eval.status.facts", "omp.rewind.map"]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+});

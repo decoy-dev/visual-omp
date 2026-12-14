@@ -103,14 +103,37 @@ function findPanel(node: TspNode, id: string): TspNode | null {
 	return null;
 }
 
+// omp 19.5 names compactions by method ("Soft compaction failed", "Snapcompacted") where 19.4 said
+// "Compaction failed" and "Snap-compacted". Its themes may put a glyph before the name: toasts add a
+// space after it, and summary headings send it as a separate icon span with no space.
+const GLYPH = String.raw`(?:[^\s\p{L}\p{N}]+\s*)?`;
+const COMPACTION_PENDING = String.raw`(?:Compaction|Server compaction|Snapcompact|Handoff|Soft compaction|Spotlight|Shake|Smolscan)`;
+const COMPACTION_DONE = String.raw`(?:(?:Remote|Soft|Snap|Server)-compacted|Handed-off|Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlighted|Shaken|Smolscanned|Compacted)`;
+const label = (pattern: string): RegExp => new RegExp(`^${GLYPH}${pattern}`, "iu");
+const COMPACT_SPEC: CommandOutcomeSpec = {
+	errors: [label(String.raw`${COMPACTION_PENDING} failed:\s*\S`)],
+	cancelled: label(String.raw`${COMPACTION_PENDING} cancelled(?:\.|:\s*\S[\s\S]*)?$`),
+	compaction: label(String.raw`${COMPACTION_DONE}\b`),
+	// omp 19.5 also confirms a finished compaction with a toast of the settled heading.
+	restates: label(String.raw`${COMPACTION_DONE}\.?$`),
+};
+const HANDOFF_SPEC: CommandOutcomeSpec = {
+	errors: [label(String.raw`Handoff failed:\s*\S`)],
+	cancelled: label(String.raw`Handoff cancelled(?:\.|:\s*\S[\s\S]*)?$`),
+	compaction: label(String.raw`Handed[- ]off\b`),
+	restates: new RegExp(String.raw`^(?:Session compacted \d+ times?|${GLYPH}Handed[- ]off\.?)$`, "iu"),
+};
+/** omp 19.5 `/handoff --local` writes a brief to a file and leaves the session as it was. */
+const LOCAL_HANDOFF_SPEC: CommandOutcomeSpec = { success: /^Local handoff:\s+\S/, errors: [/^No recorded task to hand off\.?$/] };
+
 /** Pinned command messages are contracts; unrelated failures and cancellations remain notices. */
 export function commandOutcomeSpec(line: string): CommandOutcomeSpec | null {
 	const command = line.trim().split(/\s+/, 1)[0]?.toLowerCase();
 	switch (command) {
 		case "/rename": return { success: /^Session renamed to .+\.$/, errors: [/^Rename failed:\s*\S/i] };
 		case "/export": return { success: /^Session exported to:\s+\S/, errors: [/^Failed to export session:\s*\S/i] };
-		case "/compact": return { errors: [/^Compaction failed:\s*\S/i], cancelled: /^Compaction cancelled\.?$/i, compaction: /^(?:Soft|Snap|Remote|Server)-compacted\b/i };
-		case "/handoff": return { errors: [/^Handoff failed:\s*\S/i], cancelled: /^Handoff cancelled\.?$/i, compaction: /^Handed-off\b/i, restates: /^Session compacted \d+ times?$/ };
+		case "/compact": return { ...COMPACT_SPEC };
+		case "/handoff": return line.trim().slice("/handoff".length).trim() === "--local" ? { ...LOCAL_HANDOFF_SPEC } : { ...HANDOFF_SPEC };
 		case "/cleanse": return { panel: "cleanse" };
 		case "/jobs": {
 			const target = /^\/jobs\s+kill\s+(\S+)\s*$/i.exec(line.trim())?.[1];

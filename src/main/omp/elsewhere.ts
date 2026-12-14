@@ -5,6 +5,9 @@
  * omp 18.14 holds an OS lease keyed by the session header id. Read that lease first:
  * a lock sidecar on macOS (`flock`) and Linux (`F_OFD_SETLK` OFD record locks in omp 19.0.1+,
  * with legacy abstract-socket check on Linux for omp 18.14 through 19.0.0), or a named mutex on Windows.
+ * omp 19.5.0 moved that lease to its daemon broker, so with omp 19.5.0+ installed the app first asks
+ * `omp session lease --json` and still reads the OS lease for ids the broker reports free, which an
+ * older omp may hold.
  * Lease sidecars are persistent, so their existence alone never establishes ownership.
  * If the header or lease cannot be read, use writable descriptors and terminal breadcrumbs
  * as a conservative fallback. An unreadable fallback keeps the answer unknown.
@@ -14,8 +17,11 @@ import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { SessionOwnership } from "@shared/ipc";
+import { compareSemver } from "@shared/semver";
+import { z } from "zod";
 import { userEnv } from "../env";
 import { listHosts } from "./host";
+import { ompStatus } from "./locate";
 import { agentDir } from "./paths";
 import { leaseMemoryName } from "./lease-name";
 import { resolveExecutable } from "../services/executable";
@@ -246,6 +252,44 @@ async function windowsMutexOwnershipBatch(
 	return states;
 }
 
+function normalizeForCompare(path: string): string {
+	const resolved = resolve(path);
+	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** omp 19.5.0 moved session ownership leases from OS locks to its daemon broker. */
+const BROKERED_LEASE_VERSION = "19.5.0";
+
+const BrokeredLeaseSchema = z.object({ held: z.array(z.string()), unknown: z.array(z.string()) });
+
+type BrokeredLeaseProbe =
+	| { kind: "unsupported" }
+	| { kind: "failed" }
+	| { kind: "ok"; held: Set<string>; unknown: Set<string> };
+
+/**
+ * Ask omp 19.5.0+ which session ids a running omp owns (`omp session lease --json`), without taking
+ * any lease. Ids in neither list are free. Distinguishes unsupported (omp missing or older than
+ * 19.5.0) from a failed probe so an erroring omp 19.5+ never falls through to a false "free".
+ */
+async function brokeredLeases(ids: readonly string[], env: NodeJS.ProcessEnv): Promise<BrokeredLeaseProbe> {
+	if (!ids.length) return { kind: "unsupported" };
+	let supported = false;
+	try {
+		const status = await ompStatus();
+		if (!status.found || !status.path || !status.version || compareSemver(status.version, BROKERED_LEASE_VERSION) < 0) return { kind: "unsupported" };
+		supported = true;
+		const reply = await run(status.path, ["session", "lease", "--json", "--", ...ids], env);
+		if (reply.code !== 0) return { kind: "failed" };
+		const parsed = BrokeredLeaseSchema.safeParse(JSON.parse(reply.stdout.trim().split("\n").at(-1) ?? ""));
+		return parsed.success
+			? { kind: "ok", held: new Set(parsed.data.held), unknown: new Set(parsed.data.unknown) }
+			: { kind: "failed" };
+	} catch {
+		return supported ? { kind: "failed" } : { kind: "unsupported" };
+	}
+}
+
 /** Prefer the session-id lease (batched per poll), falling back only for files whose lease could not be read. */
 export async function sessionOwnership(files: readonly string[]): Promise<Map<string, SessionOwnership>> {
 	const result = new Map<string, SessionOwnership>();
@@ -253,40 +297,47 @@ export async function sessionOwnership(files: readonly string[]): Promise<Map<st
 	const uniqueFiles = [...new Set(files)];
 	const env = await userEnv();
 	const dir = await ownersDir(env);
-	const ours = new Set(listHosts().flatMap(host => (host.pid ? [host.pid] : [])));
+	const hosts = listHosts();
+	const ours = new Set(hosts.flatMap(host => (host.pid ? [host.pid] : [])));
 	ours.add(process.pid);
+	const liveHostFiles = new Set(hosts.filter(host => host.sessionFile && host.phase !== "exited").map(host => normalizeForCompare(host.sessionFile!)));
 
-	const fallback: string[] = [];
-	if (!dir) {
-		fallback.push(...uniqueFiles);
-	} else {
-		const fileSidecar = new Map<string, string>();
-		const uniqueSidecars = new Set<string>();
-		const resolvedIds = await Promise.all(uniqueFiles.map(async file => {
-			try {
-				const id = await headerId(file);
-				// omp hashes non-token ids with Bun.wyhash; these unusual headers use the fallback.
-				if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
-				return id;
-			} catch {
-				return null;
-			}
-		}));
-		for (let index = 0; index < uniqueFiles.length; index++) {
-			const file = uniqueFiles[index]!;
-			const id = resolvedIds[index];
-			if (!id) {
-				fallback.push(file);
-				continue;
-			}
-			const sidecar = resolve(dir, `${id}.lock`);
-			fileSidecar.set(file, sidecar);
-			uniqueSidecars.add(sidecar);
+	// omp 19.5.0+ keeps no OS lock for a session, so its broker answers first. A host of this app writing
+	// the file holds that lease itself; a host that resumed the id elsewhere moved to a sibling file.
+	const ids = new Map<string, string>();
+	await Promise.all(uniqueFiles.map(async file => {
+		try {
+			const id = await headerId(file);
+			// omp hashes non-token ids with Bun.wyhash; these unusual headers use the fallback.
+			if (id && /^[A-Za-z0-9_-]{1,128}$/.test(id)) ids.set(file, id);
+		} catch {
+			// Unreadable header routes to the fallback below.
 		}
+	}));
+	const brokered = await brokeredLeases([...new Set(ids.values())], env);
+	const fallback: string[] = [];
+	const legacy: { file: string; id: string; allowFree: boolean }[] = [];
+	for (const file of uniqueFiles) {
+		const id = ids.get(file);
+		if (!id) {
+			fallback.push(file);
+			continue;
+		}
+		if (brokered.kind === "ok") {
+			if (brokered.unknown.has(id)) legacy.push({ file, id, allowFree: false });
+			else if (brokered.held.has(id) && !liveHostFiles.has(normalizeForCompare(file))) result.set(file, "elsewhere");
+			else legacy.push({ file, id, allowFree: true });
+		} else {
+			legacy.push({ file, id, allowFree: brokered.kind === "unsupported" });
+		}
+	}
 
-		const sidecarStates = new Map<string, SessionOwnership | null>();
-		if (uniqueSidecars.size > 0) {
-			const sidecarList = [...uniqueSidecars];
+	if (legacy.length > 0) {
+		if (!dir) {
+			for (const item of legacy) fallback.push(item.file);
+		} else {
+			const sidecarList = [...new Set(legacy.map(item => resolve(dir, `${item.id}.lock`)))];
+			const sidecarStates = new Map<string, SessionOwnership | null>();
 			if (process.platform === "linux") {
 				// Read /proc/net/unix once for legacy abstract sockets (omp 18.14 through 19.0.0)
 				// and batch all remaining sidecar locks (omp 19.0.1+) in one lsof call.
@@ -312,12 +363,12 @@ export async function sessionOwnership(files: readonly string[]): Promise<Map<st
 				const batched = await sidecarOwnershipBatch(dir, sidecarList, env, ours);
 				for (const [sidecar, state] of batched) sidecarStates.set(sidecar, state);
 			}
-		}
 
-		for (const [file, sidecar] of fileSidecar) {
-			const ownership = sidecarStates.get(sidecar) ?? null;
-			if (ownership) result.set(file, ownership);
-			else fallback.push(file);
+			for (const item of legacy) {
+				const ownership = sidecarStates.get(resolve(dir, `${item.id}.lock`)) ?? null;
+				if (ownership === "elsewhere" || (ownership === "free" && item.allowFree)) result.set(item.file, ownership);
+				else fallback.push(item.file);
+			}
 		}
 	}
 

@@ -55,6 +55,13 @@ describe("friendlySummary", () => {
 		expect(summary.added).toBeUndefined();
 	});
 
+	it("names the files of an omp 19.5 sloppy edit from its @@:open headers, not its body rows", () => {
+		const one = summarize({ name: "edit", running: true, args: { input: "@@:open src/cart.ts\n@@:find\n[src/other.ts]\n@@:rep\nnew" } });
+		expect(one).toMatchObject({ key: "edit.one.running", values: { file: "cart.ts" }, status: "running" });
+		const many = summarize({ name: "edit", running: true, args: { input: "@@:open docs/a.md\n@@:find\n# Title\n@@:rep\n# Better\n@@:open docs/b.md\n@@:after\nx" } });
+		expect(many).toMatchObject({ key: "edit.many.running", values: { count: 2 } });
+	});
+
 	it("reports a failing command with its exit code even when the result is not flagged as an error", () => {
 		const summary = summarize({ name: "bash", args: { command: "npm test\n--watch" }, result: ok({ exitCode: 2 }) });
 		expect(summary).toMatchObject({ key: "bash.failed", values: { command: "npm test", code: 2 }, status: "error" });

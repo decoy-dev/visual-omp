@@ -2,7 +2,7 @@ import type { OmpUpdateRun } from "./contracts/updates";
 import { compareSemver, parseSemver } from "./semver";
 
 /** Newest omp version verified and offered for in-app updates by this visual-omp release. */
-export const MAX_SUPPORTED_OMP_VERSION = "19.4.11";
+export const MAX_SUPPORTED_OMP_VERSION = "19.5.1";
 
 /** True when `version` parses as semver and does not exceed `maxSupportedVersion`. */
 export function isOmpVersionSupportedForUpdate(

@@ -70,6 +70,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 	ollama: "Ollama",
 	synthetic: "Synthetic",
 	umans: "Umans AI",
+	"coralbricks-subscription": "CoralBricks",
 };
 
 /** Short product name of a model provider; unknown ids are title-cased the way `omp usage` prints them. */

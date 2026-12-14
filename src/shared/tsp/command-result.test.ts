@@ -100,4 +100,57 @@ describe("commandOutcome", () => {
 			expect(commandOutcome(done, settled(4, [section, compacted]), handoff)).toBeNull();
 		});
 	});
+	describe("omp 19.5 compaction wording", () => {
+		const settledSection = (id: string, head: string, sequence = 3, extra: TspNode[] = []) => {
+			const section: TspNode = { id, k: "section", p: { role: "omp.compaction", head: [{ t: head }, { t: " · 12k" }, { t: " → " }, { t: "3k tokens" }] }, c: [{ id: "summary", k: "md", p: { key: "summary", text: "The summary." } }] };
+			const value = snapshot(sequence, [section, ...extra]); value.surfaces[0]!.settled = [id]; return value;
+		};
+		it.each(["Soft-compacted", "Snap-compacted", "Soft compacted", "🪶 Soft compacted", "Snapcompacted", "📸 Snapcompacted", "☁ Server compacted", "Compacted", "📦 Compacted", "Smolscanned", "Handed off"])("completes /compact on a settled %s summary", head => {
+			expect(commandOutcome(snapshot(2, []), settledSection("compact", head), commandOutcomeSpec("/compact")!)).toMatchObject({ status: "success", lines: [], nodes: [{ id: "compact" }] });
+		});
+		it("completes /compact on the heading omp 19.5.1 sends, with its glyph in an icon span", () => {
+			const section: TspNode = { id: "main/2~1", k: "section", p: { role: "omp.compaction", head: [{ t: "\u{F0ABD}", s: "muted icon" }, { t: "Smolscanned", s: "muted" }, { t: " · 12", s: "muted mono" }, { t: " → ", s: "dim" }, { t: "3.9K tokens", s: "muted mono" }] }, c: [{ id: "summary", k: "md", p: { key: "summary", text: "The summary." } }] };
+			const done = { ...toast("\u{F0ABD} Smolscanned"), id: "main/3~1" };
+			const after = snapshot(3, [section, done]); after.surfaces[0]!.settled = ["main/2~1"];
+			expect(commandOutcome(snapshot(2, []), after, commandOutcomeSpec("/compact")!)?.nodes.map(node => node.id)).toEqual(["main/2~1", "main/3~1"]);
+		});
+		it.each(["Handed-off", "Handed off", "🤝 Handed off"])("completes /handoff on a settled %s summary", head => {
+			expect(commandOutcome(snapshot(2, []), settledSection("handoff", head), commandOutcomeSpec("/handoff")!)).toMatchObject({ status: "success", nodes: [{ id: "handoff" }] });
+		});
+		it("keeps /handoff from claiming a summary of another method", () => {
+			expect(commandOutcome(snapshot(2, []), settledSection("compact", "🪶 Soft compacted"), commandOutcomeSpec("/handoff")!)).toBeNull();
+		});
+		it.each([
+			["/compact", "Soft compaction failed: provider refused", "error"],
+			["/compact", "🪶 Soft compaction failed: provider refused", "error"],
+			["/compact", "Snapcompact cancelled", "cancelled"],
+			["/compact", "Compaction cancelled: aborted by the user", "cancelled"],
+			["/handoff", "🤝 Handoff failed: provider refused", "error"],
+			["/handoff", "Handoff cancelled", "cancelled"],
+			["/handoff", "Handoff cancelled: aborted by the user", "cancelled"],
+		] as const)("reports %s feedback %j as %s", (line, message, status) => {
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [toast(message)]), commandOutcomeSpec(line)!)).toMatchObject({ status, lines: [message] });
+		});
+		it("delivers the done toast with the settled summary", () => {
+			const done = { ...toast("🪶 Soft compacted"), id: "done" };
+			const other = { ...toast("Another guest joined"), id: "other" };
+			expect(commandOutcome(snapshot(2, []), settledSection("compact", "🪶 Soft compacted", 3, [done, other]), commandOutcomeSpec("/compact")!)?.nodes.map(node => node.id)).toEqual(["compact", "done"]);
+			const handed = { ...toast("🤝 Handed off"), id: "done" };
+			expect(commandOutcome(snapshot(2, []), settledSection("handoff", "🤝 Handed off", 3, [handed]), commandOutcomeSpec("/handoff")!)?.nodes.map(node => node.id)).toEqual(["handoff", "done"]);
+		});
+		it("never completes on the done toast alone or on a queued notice", () => {
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [toast("🪶 Soft compacted")]), commandOutcomeSpec("/compact")!)).toBeNull();
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [toast("Compaction queued for when the agent yields")]), commandOutcomeSpec("/compact")!)).toBeNull();
+		});
+		it("confirms /handoff --local by its saved file instead of a summary", () => {
+			const local = commandOutcomeSpec("/handoff --local")!;
+			const saved = "Local handoff: /tmp/session/artifacts/1.md\nReview it, then use /new in the same workspace and attach that file.";
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [toast(saved)]), local)).toMatchObject({ status: "success", lines: saved.split("\n") });
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [toast("No recorded task to hand off.")]), local)).toMatchObject({ status: "error", lines: ["No recorded task to hand off."] });
+			expect(commandOutcome(snapshot(2, []), settledSection("handoff", "Handed off"), local)).toBeNull();
+			expect(commandOutcomeSpec("  /handoff   --local  ")).toEqual(local);
+			expect(commandOutcomeSpec("/handoff keep the tests")?.compaction).toBeDefined();
+			expect(commandOutcomeSpec("/handoff --local extra")?.success).toBeUndefined();
+		});
+	});
 });

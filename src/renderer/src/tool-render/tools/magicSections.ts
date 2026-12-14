@@ -3,6 +3,8 @@
  * Mirrors upstream `packages/tui/src/tools/magic-sections.ts`.
  */
 
+import { patchInputDialect } from "./patchInput";
+
 /** One file's run of described changes, in payload order; runs naming the same path stay apart. */
 export interface MagicRun {
 	path: string;
@@ -53,8 +55,12 @@ export function mergeMagicSections(runs: readonly MagicRun[]): MagicRun[] {
 
 const NON_MAGIC_HEADER = /^(?:\[.+?(?:#[0-9a-fA-F]{4})?\]|\*{3} (?:Update|Add|Delete) File:\s*.+)$/;
 
-/** True when `input` uses omp 19.1's `magic` edit format (`# <path>` headers, not hashline or apply_patch). */
+/**
+ * True when `input` uses omp 19.1's `magic` edit format (`# <path>` headers, not hashline, apply_patch or sloppy).
+ * A sloppy or apply_patch payload can carry `# ` rows as source text, so its first header decides.
+ */
 export function isMagicInput(input: string): boolean {
+	if (patchInputDialect(input)) return false;
 	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
 	for (const raw of stripped.replace(/\r\n/g, "\n").split("\n")) {
 		const trimmed = raw.trim();

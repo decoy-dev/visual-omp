@@ -61,6 +61,8 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor("19.4.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 2);
 		expect(builtinCommandsFor("19.4.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 		expect(builtinCommandsFor("19.4.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.5.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
+		expect(builtinCommandsFor("19.5.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 1);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -183,6 +185,30 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		for (const version of ["19.4.11", null] as const) {
 			expect(findIn(version, "resume").hint).toBe("[session id|@claude|@codex|@agy]");
 		}
+	});
+	it("reflects omp 19.0.0 and 19.5.0 /handoff wording and the 19.5.0 --local hint by version", () => {
+		const findIn = (version: string | null, name: string) => builtinCommandsFor(version).find(entry => entry.name === name)!;
+		for (const version of ["18.15.0", "18.22.2"] as const) {
+			expect(findIn(version, "handoff")).toMatchObject({
+				description: "Summarize the session into a handoff document and compact in place",
+				hint: "[focus instructions]",
+			});
+		}
+		for (const version of ["19.0.0", "19.4.0", "19.4.11"] as const) {
+			expect(findIn(version, "handoff")).toMatchObject({
+				description: "Compact in the background with a handoff summary (alias for /compact handoff)",
+				hint: "[focus instructions]",
+			});
+		}
+		for (const version of ["19.5.0", "19.5.1", null] as const) {
+			expect(findIn(version, "handoff")).toMatchObject({
+				description: "Compact with a handoff summary, or export a model-free continuation brief with --local",
+				hint: "[--local | focus instructions]",
+			});
+		}
+		// omp 19.5 added and removed no builtins, aliases or subcommands.
+		const shape = (version: string) => builtinCommandsFor(version).map(entry => [entry.name, entry.aliases, entry.subcommands.map(sub => sub.name)]);
+		expect(shape("19.5.1")).toEqual(shape("19.4.11"));
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
 		const fast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "fast")!;
