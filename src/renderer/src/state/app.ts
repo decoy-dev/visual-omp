@@ -141,7 +141,7 @@ export const useApp = create<AppState>()(
 					});
 					window.vomp.on("app:prefs", next => {
 						set({ prefs: next });
-						syncHibernationSweepTimer(next.hibernateIdleChats === true);
+						syncHibernationSweepTimer(next?.hibernateIdleChats === true);
 					});
 					window.vomp.on("sessions:changed", () => {
 						void get().refreshProjects();
@@ -159,7 +159,7 @@ export const useApp = create<AppState>()(
 					initialPaths.length ? window.vomp.invoke("project:paths", initialPaths) : Promise.resolve([] as string[]),
 				]);
 				set({ prefs, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
-				syncHibernationSweepTimer(prefs.hibernateIdleChats === true);
+				syncHibernationSweepTimer(prefs?.hibernateIdleChats === true);
 				if (info.tourLayout) {
 					const layout = readSavedLayout(info.tourLayout, { allowUnsaved: true });
 					for (const tab of layout.tabs ?? []) ensureController(useApp, tab);

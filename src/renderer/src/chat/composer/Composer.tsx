@@ -292,9 +292,12 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 		);
 	});
 
-	const submit = (now: boolean) => submitComposerMessage({
+	const submitImpl = (now: boolean) => submitComposerMessage({
 		now, readOnly, tspReason, sendBlocked, view, session, t, draft, mode, attachments, historyCursor, tabId, updateMention, updateSlash, setTagClosedAt,
 	});
+	const submitRef = useRef(submitImpl);
+	submitRef.current = submitImpl;
+	const submit = useCallback((now: boolean) => submitRef.current(now), []);
 	const pickMention = (path: string) => {
 		if (!mention) return;
 		const el = textarea.current;
@@ -333,18 +336,28 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			if (count === 0) toast({ tone: "warn", message: t("attach.unsupported") });
 		}).catch((error: unknown) => toast({ tone: "err", message: t("attach.failed"), description: String(error) }));
 	};
-	const pickFiles = async () => {
+	const pickFilesImpl = async () => {
 		const paths = await window.vomp.invoke("composer:pickFiles", projectPath);
 		if (paths.length > 0) attachPaths(tabId, projectPath, paths);
 		textarea.current?.focus();
 	};
-	const startMention = () => {
+	const pickFilesRef = useRef(pickFilesImpl);
+	pickFilesRef.current = pickFilesImpl;
+	const onPickFiles = useCallback(() => {
+		void pickFilesRef.current();
+	}, []);
+	const startMentionImpl = () => {
 		const el = textarea.current;
 		const current = composerText(useComposerDrafts.getState(), tabId);
 		const start = el ? el.selectionStart : current.length;
 		const end = el ? el.selectionEnd : current.length;
 		replaceRange(start, end, start > 0 && !/\s/.test(current[start - 1] ?? "") ? " @" : "@");
 	};
+	const startMentionRef = useRef(startMentionImpl);
+	startMentionRef.current = startMentionImpl;
+	const startMention = useCallback(() => {
+		startMentionRef.current();
+	}, []);
 
 	const placeholder = composerPlaceholder({ follow: view.follow, readOnly, mode, queueing, t });
 	const hasMessage = draft.trim().length > 0 || attachments.length > 0;
@@ -446,7 +459,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 						working={working} questionPending={view.questionPending} awaitingAsyncWork={view.awaitingAsyncWork}
 						queueing={queueing} canSend={canSend} visualCanSend={visualCanSend} actionSet={actionSet}
 						tspReason={tspReason} textarea={textarea}
-						onPickFiles={() => void pickFiles()} onStartMention={startMention} onOpenLibrary={setLibrary} onSubmit={submit}
+						onPickFiles={onPickFiles} onStartMention={startMention} onOpenLibrary={setLibrary} onSubmit={submit}
 					/>
 				</div>
 			</div>

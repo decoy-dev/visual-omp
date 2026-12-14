@@ -289,6 +289,36 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 			genDeferred.resolve([{ id: "recap:s-1:1", kind: "recap", text: "Stale generation recap", timestamp: 10_000 }]);
 			await polling;
 			expect(updates.some(patch => Array.isArray(patch.notices) && patch.notices.length > 0)).toBe(false);
+
+			// Case 3: Rejected worker RPC treats recap reads as best-effort without setting host error.
+			const existingNotices = [{ id: "recap:s-1:0", kind: "recap" as const, text: "Prior recap", timestamp: 5_000 }];
+			registerMainDataRuntime({
+				readSessionRecaps: vi.fn(async () => {
+					throw new Error("Main data worker timed out running readSessionRecaps.");
+				}),
+			} as unknown as Parameters<typeof registerMainDataRuntime>[0]);
+			const errUpdates: Array<Record<string, unknown>> = [];
+			const errController = new HostRoomController({
+				hostId: "h-room-err",
+				relay: { hasRoom: () => false } as never,
+				state: () => ({ hostId: "h-room-err", generation: 1, sessionId: "s-1", notices: existingNotices, phase: "live" } as never),
+				hasPty: () => true,
+				hasTsp: () => true,
+				isEnded: () => false,
+				isClosing: () => false,
+				getSpawnedAt: () => 0,
+				getHostEnv: () => undefined,
+				getNativeBridge: () => ({ snapshot: { historyDbPath: dbFile, location: undefined } } as never),
+				getTspEpoch: () => 1,
+				tspSnapshot: () => null,
+				update: patch => { errUpdates.push(patch as Record<string, unknown>); },
+				onRoomOpening: () => {},
+				onCancelTspRecovery: () => {},
+				onRefreshTspRoom: () => {},
+				onAppearanceTick: () => {},
+			});
+			await expect(errController.pollFocus()).resolves.toBeUndefined();
+			expect(errUpdates.some(patch => "error" in patch && patch.error != null)).toBe(false);
 		} finally {
 			registerMainDataRuntime(null);
 		}

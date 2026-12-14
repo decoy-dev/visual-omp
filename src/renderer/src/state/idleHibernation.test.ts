@@ -208,4 +208,85 @@ describe("SessionController hibernation safety and resume (A-45)", () => {
 		expect(startCalls).toHaveLength(2);
 		expect((startCalls[1]!.args[0] as { resumeFile?: string }).resumeFile).toBe("/sessions/s1.jsonl");
 	});
+
+	it("serializes ensureLive behind pending hibernation without double-starting", async () => {
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const stopDeferred = Promise.withResolvers<void>();
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				return stopDeferred.promise;
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			const hibernating = controller.hibernate(BASE_CTX);
+			expect(controller.getSnapshot().mode).toBe("live");
+			const resuming = controller.ensureLive();
+			// host:start must not run while host:stop is still shutting down the old process.
+			await Promise.resolve();
+			expect(fakes.invoked.filter(call => call.channel === "host:start")).toHaveLength(1);
+
+			stopDeferred.resolve();
+			expect(await hibernating).toBe(true);
+			await resuming;
+			expect(controller.getSnapshot().mode).toBe("live");
+			expect(fakes.invoked.filter(call => call.channel === "host:start")).toHaveLength(2);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+		}
+	});
+
+	it("keeps the host live when host:stop fails instead of orphaning it", async () => {
+		const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				throw new Error("stop declined");
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			expect(await controller.hibernate(BASE_CTX)).toBe(false);
+			expect(controller.getSnapshot().mode).toBe("live");
+			expect(controller.hostId).toBeTruthy();
+			expect(fakes.invoked.some(call => call.channel === "sessions:read")).toBe(false);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+			consoleErr.mockRestore();
+		}
+	});
+
+	it("waits for an in-flight hibernation stop inside dispose without double-stopping", async () => {
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const stopDeferred = Promise.withResolvers<void>();
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				return stopDeferred.promise;
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			const hibernating = controller.hibernate(BASE_CTX);
+			const disposing = controller.dispose();
+			let disposeResolved = false;
+			void disposing.then(() => {
+				disposeResolved = true;
+			});
+			await Promise.resolve();
+			expect(disposeResolved).toBe(false);
+
+			stopDeferred.resolve();
+			await disposing;
+			expect(await hibernating).toBe(true);
+			expect(fakes.invoked.filter(call => call.channel === "host:stop")).toHaveLength(1);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+		}
+	});
 });

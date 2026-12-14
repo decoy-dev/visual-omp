@@ -16,6 +16,7 @@ export interface WorkerLike {
 }
 
 interface PendingCall {
+	worker: WorkerLike;
 	resolve(value: unknown): void;
 	reject(error: Error): void;
 	timer: ReturnType<typeof setTimeout>;
@@ -40,8 +41,9 @@ export function createWorkerMainDataRuntime(
 	let stopPromise: Promise<void> | null = null;
 	const pending = new Map<number, PendingCall>();
 
-	const failAll = (reason: Error) => {
+	const failAll = (reason: Error, targetWorker?: WorkerLike) => {
 		for (const [id, entry] of pending) {
+			if (targetWorker && entry.worker !== targetWorker) continue;
 			clearTimeout(entry.timer);
 			pending.delete(id);
 			entry.reject(reason);
@@ -71,11 +73,11 @@ export function createWorkerMainDataRuntime(
 		});
 		spawned.on("error", error => {
 			if (worker === spawned) worker = null;
-			failAll(error instanceof Error ? error : new Error(String(error)));
+			failAll(error instanceof Error ? error : new Error(String(error)), spawned);
 		});
 		spawned.on("exit", code => {
 			if (worker === spawned) worker = null;
-			failAll(new Error(`Main data worker exited with code ${code}.`));
+			failAll(new Error(`Main data worker exited with code ${code}.`), spawned);
 		});
 		worker = spawned;
 		return spawned;
@@ -96,7 +98,7 @@ export function createWorkerMainDataRuntime(
 				reject(new Error(`Main data worker timed out running ${op}.`));
 			}, timeoutMs);
 			timer.unref?.();
-			pending.set(id, { resolve: value => resolve(value as T), reject, timer });
+			pending.set(id, { worker: target, resolve: value => resolve(value as T), reject, timer });
 			try {
 				target.postMessage(buildRequest(id));
 			} catch (error) {

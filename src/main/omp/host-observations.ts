@@ -198,9 +198,13 @@ export function readSessionRecaps(file: string, sessionId: string): HostNotice[]
 	finally { db?.close(); }
 }
 
-/** Worker-offloaded recap read in main process; falls back in-process when no worker runtime is registered. */
+/** Worker-offloaded recap read in main process; falls back in-process and treats worker failure as unreadable. */
 export async function readSessionRecapsAsync(file: string, sessionId: string): Promise<HostNotice[] | null> {
 	const runtime = getMainDataRuntime();
-	if (runtime) return runtime.readSessionRecaps(file, sessionId);
-	return readSessionRecaps(file, sessionId);
+	if (!runtime) return readSessionRecaps(file, sessionId);
+	try {
+		return await runtime.readSessionRecaps(file, sessionId);
+	} catch {
+		return null;
+	}
 }

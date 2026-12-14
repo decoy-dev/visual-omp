@@ -25,7 +25,20 @@ function useAssistQuery(hostId: string | null, generation: number, key: string, 
 		const timer = setTimeout(() => {
 			dispatched = true;
 			void window.vomp.invoke("composer:assist", hostId, generation, { ...request, id }).then(result => {
-				if (current) setLoaded({ key, result });
+				if (!current) return;
+				setLoaded(prev => {
+					if (
+						!request.complete &&
+						prev &&
+						prev.result.keywords.length === 0 &&
+						prev.result.items === null &&
+						result.keywords.length === 0 &&
+						result.items === null
+					) {
+						return prev;
+					}
+					return { key, result };
+				});
 			}).catch(() => { if (current) setLoaded({ key, result: EMPTY }); });
 		}, 100);
 		return () => {

@@ -105,4 +105,27 @@ describe("createWorkerMainDataRuntime (A-46)", () => {
 		expect(controller.isRunning()).toBe(false);
 		await expect(controller.runtime.readSessionSummary("/sessions/a.jsonl")).rejects.toThrow("stopped");
 	});
+
+	it("scopes error and exit cleanup to the emitting worker so delayed exits cannot fail replacement worker RPCs", async () => {
+		const workers: FakeWorker[] = [];
+		const controller = createWorkerMainDataRuntime(() => {
+			const w = new FakeWorker();
+			workers.push(w);
+			return w;
+		});
+
+		const firstReq = controller.runtime.readPromptHistory("/h.db", "s1");
+		expect(workers).toHaveLength(1);
+
+		workers[0]!.emit("error", new Error("boom"));
+		await expect(firstReq).rejects.toThrow("boom");
+
+		const replacementReq = controller.runtime.readPromptHistory("/h.db", "s2");
+		expect(workers).toHaveLength(2);
+
+		// Delayed exit from worker[0] must not reject worker[1]'s pending call.
+		workers[0]!.emit("exit", 1);
+		workers[1]!.reply({ id: workers[1]!.sent[0]!.id, ok: true, result: [{ text: "survived", timestamp: 456 }] });
+		expect(await replacementReq).toEqual([{ text: "survived", timestamp: 456 }]);
+	});
 });

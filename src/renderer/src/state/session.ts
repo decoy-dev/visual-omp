@@ -83,6 +83,7 @@ export class SessionController {
 	#inputSent = false;
 	/** Last timestamp when the user interacted with or viewed this tab or omp updated it. */
 	#lastActiveAt = Date.now();
+	#wasForeground = false;
 	/** Terminal: after dispose() nothing starts, follows, connects or updates again. */
 	#disposed = false;
 	#tspQuestionSync: TspQuestionSync;
@@ -547,7 +548,8 @@ export class SessionController {
 
 	/** Whether this chat is on screen. Off screen, updates that only change what it shows publish about once a second. */
 	setForeground(foreground: boolean): void {
-		if (foreground) this.#lastActiveAt = Date.now();
+		if (foreground || this.#wasForeground) this.#lastActiveAt = Date.now();
+		this.#wasForeground = foreground;
 		this.#hostLifecycle.setForeground(foreground);
 	}
 
@@ -560,7 +562,8 @@ export class SessionController {
 		if (view.mode !== "live" || view.host?.phase !== "live" || view.readOnly) return false;
 		if (view.working || view.guest?.working || view.guest?.awaitingAsyncWork === true) return false;
 		if ((view.guest?.activeTools?.size ?? 0) > 0) return false;
-		if (view.guest?.uiRequest || pendingAsk(view)) return false;
+		if (view.guest?.uiRequest || (view.guest?.pendingUiRequests?.length ?? 0) > 0 || pendingAsk(view)) return false;
+		if (view.host.tspComposer?.blockedBy === "approval" || Boolean(view.host.tspEditorRestore)) return false;
 		if (view.queue.length > 0 || view.sendingNow.length > 0 || this.#lineAhead) return false;
 		if ((view.host.scheduledPromptsTotal ?? 0) > 0 || (view.host.scheduledPrompts?.length ?? 0) > 0) return false;
 		return true;
@@ -569,12 +572,13 @@ export class SessionController {
 	/** Stop an idle live omp process and revert the tab to saved history mode so it can resume cleanly later. */
 	async hibernate(ctx: HibernationEligibilityContext): Promise<boolean> {
 		if (!this.canHibernate(ctx)) return false;
-		this.#delivery.bumpRoom();
 		const stopped = await this.#hostLifecycle.hibernate();
-		if (stopped && !this.#disposed && this.#sessionFile) {
-			void this.#follow.loadHistory();
+		if (!stopped || this.#disposed) return stopped;
+		this.#delivery.bumpRoom();
+		if (this.#sessionFile && this.#view.mode === "history") {
+			await this.#follow.loadHistory().catch(() => undefined);
 		}
-		return stopped;
+		return true;
 	}
 
 	/** Explicit crash recovery can resume pending tools and helpers before requesting a model reply. */

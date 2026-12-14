@@ -280,7 +280,7 @@ export function PingField({ className }: { className?: string }): ReactNode {
 				raf = 0;
 				return;
 			}
-			const step = Math.min(Math.max(0, now - lastNow), 100);
+			const step = Math.min(Math.max(0, now - lastNow), 1000);
 			lastNow = now;
 			t += step / 1000;
 			// About 30fps on any display: draw once at least FRAME_MS has passed, whatever the refresh rate.

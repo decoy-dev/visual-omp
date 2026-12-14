@@ -65,6 +65,8 @@ export class SessionHostLifecycle {
 	#completionRevision = 0;
 	#starting: Promise<void> | null = null;
 	#restarting: Promise<void> | null = null;
+	#hibernating: Promise<boolean> | null = null;
+	#hibernatingHostId: string | null = null;
 	#restoreNext = false;
 	/** omp ran for this chat (started live or adopted), so a relaunch skips the large-chat warning. */
 	#hosted = false;
@@ -80,7 +82,7 @@ export class SessionHostLifecycle {
 	}
 
 	isTransitioning(): boolean {
-		return this.#starting !== null || this.#restarting !== null;
+		return this.#starting !== null || this.#restarting !== null || this.#hibernating !== null;
 	}
 
 	guestClient(): GuestClient | null {
@@ -94,28 +96,42 @@ export class SessionHostLifecycle {
 
 	/** Stop an idle live omp process cleanly and return the tab to saved history mode for later resume. */
 	async hibernate(): Promise<boolean> {
+		if (this.#hibernating) return this.#hibernating;
 		const view = this.#host.getView();
 		const host = view.host;
 		if (this.#host.isDisposed() || !host || host.phase !== "live" || this.isTransitioning()) return false;
-		this.#hosted = true;
-		this.closeHandles();
-		this.#host.setPatch({
-			host: null,
-			guest: null,
-			mode: "history",
-			working: false,
-			workingSince: null,
-			carryover: null,
-			sendingNow: [],
-			strandedImages: false,
-			error: null,
+		const hostId = host.hostId;
+		this.#hibernatingHostId = hostId;
+		const run = (async () => {
+			const stopped = await this.#stopHostChecked(hostId);
+			if (!stopped || this.#host.isDisposed()) return stopped;
+			this.#hosted = true;
+			this.closeHandles();
+			this.#host.setPatch({
+				host: null,
+				guest: null,
+				mode: "history",
+				working: false,
+				workingSince: null,
+				carryover: null,
+				sendingNow: [],
+				strandedImages: false,
+				error: null,
+			});
+			return true;
+		})().finally(() => {
+			if (this.#hibernating === run) this.#hibernating = null;
+			if (this.#hibernatingHostId === hostId) this.#hibernatingHostId = null;
 		});
-		await this.#stopHost(host.hostId);
-		return true;
+		this.#hibernating = run;
+		return run;
 	}
 
 	/** Launch (or resume) the hidden omp for this chat. Idempotent. */
 	ensureLive(message?: ResumeMessage): Promise<void> {
+		if (this.#hibernating) {
+			return this.#hibernating.catch(() => false).then(() => this.ensureLive(message));
+		}
 		const view = this.#host.getView();
 		if (this.#host.isDisposed()) return Promise.reject(new Error("This chat was closed."));
 		if (view.readOnly) return Promise.reject(new Error("This chat is open elsewhere."));
@@ -213,6 +229,7 @@ export class SessionHostLifecycle {
 		}
 		if (host.sessionFile) this.#host.setSessionFile(host.sessionFile);
 		if (host.phase === "exited") {
+			if (this.#hibernatingHostId === host.hostId) return;
 			if (view.working) this.#reportCompletion(view.guest, 16);
 			this.#host.onHostExit(host);
 			this.#closeGuest();
@@ -450,16 +467,24 @@ export class SessionHostLifecycle {
 	}
 
 	async stopAfterDispose(): Promise<void> {
+		const stoppedDuringHibernate = await this.#hibernating?.catch(() => false);
 		await this.#starting?.catch(() => undefined);
+		if (stoppedDuringHibernate) return;
 		const host = this.#host.getView().host;
 		if (host && host.phase !== "exited") await this.#stopHost(host.hostId);
 	}
 
 	async #stopHost(hostId: string): Promise<void> {
+		await this.#stopHostChecked(hostId);
+	}
+
+	async #stopHostChecked(hostId: string): Promise<boolean> {
 		try {
 			await window.vomp.invoke("host:stop", hostId);
+			return true;
 		} catch (error) {
 			console.error(`Could not stop omp host ${hostId}`, error);
+			return false;
 		}
 	}
 }

@@ -30,7 +30,7 @@ beforeEach(() => {
 	root = createRoot(element);
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
-it("renders the app-only measurement beside the existing omp control and exposes scope in a shared popover", async () => {
+it("renders the app and omp engine measurements and exposes scope in a shared popover", async () => {
 	await act(async () => root.render(createElement(TooltipProvider, null, createElement(StatusBar))));
 	const trigger = element.querySelector<HTMLButtonElement>('button[aria-label="App CPU unavailable"]')!;
 	expect(trigger).not.toBeNull();
@@ -41,10 +41,26 @@ it("renders the app-only measurement beside the existing omp control and exposes
 	await act(async () => { trigger.focus(); trigger.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 	const popover = document.querySelector('[role="dialog"]')!;
 	expect(popover.textContent).toContain("App resources");
-	expect(popover.textContent).toContain("Excludes omp engines, tools, remote models and other applications.");
+	expect(popover.textContent).toContain("RAM includes visual-omp's main, renderer, GPU and utility processes, plus running omp chat engines. CPU covers visual-omp's own processes. Both exclude tools, remote models and other applications.");
 	expect(popover.textContent).toContain("Shared memory pages may be counted more than once.");
 	await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 	expect(trigger.getAttribute("aria-expanded")).toBe("false");
+});
+it("sums running omp memory into RAM and displays the process breakdown in the popover", async () => {
+	fake.invoke.mockResolvedValue({
+		cpuPercent: 12,
+		memoryBytes: 512 * 1024 ** 2,
+		ompMemoryBytes: 256 * 1024 ** 2,
+		ompProcessCount: 2,
+	});
+	await act(async () => root.render(createElement(TooltipProvider, null, createElement(StatusBar))));
+	const memory = element.querySelector<HTMLButtonElement>('button[aria-label="App RAM 768 MiB"]')!;
+	expect(memory).not.toBeNull();
+	expect(memory.textContent).toContain("RAM 768 MiB");
+	await act(async () => { memory.focus(); memory.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+	const popover = document.querySelector('[role="dialog"]')!;
+	expect(popover.textContent).toContain("App CPU 12%, RAM 768 MiB");
+	expect(popover.textContent).toContain("visual-omp: 512 MiB \u00b7 omp (2): 256 MiB");
 });
 it("renders current values without presenting a missing metric as zero", async () => {
 	fake.invoke.mockResolvedValue({ cpuPercent: 25.5, memoryBytes: null });

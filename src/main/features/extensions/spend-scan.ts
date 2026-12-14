@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream, type Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -136,7 +137,7 @@ export class SpendScanCache {
 			version: DISK_CACHE_VERSION,
 			entries: Object.fromEntries(this.#cache),
 		};
-		const temp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+		const temp = `${cachePath}.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`;
 		try {
 			await mkdir(dirname(cachePath), { recursive: true });
 			await writeFile(temp, JSON.stringify(payload), "utf8");

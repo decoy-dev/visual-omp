@@ -1,7 +1,7 @@
 import { ArrowUp, At, BookBookmark, Command, GraduationCap, Microphone, PaperPlaneRight, Paperclip, Plus, Square } from "@phosphor-icons/react";
 import type { ComposerModelItem } from "@shared/contracts/composer";
 import { AnimatePresence, motion } from "motion/react";
-import { type RefObject, useRef } from "react";
+import { memo, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { chatSlots } from "../../registry/slots";
 import type { SessionController } from "../../state/session";
@@ -31,7 +31,7 @@ const actionMotion = {
 	className: "inline-flex",
 } as const;
 
-export function ComposerToolbar({
+export const ComposerToolbar = memo(function ComposerToolbar({
 	session,
 	tabId,
 	readOnly,
@@ -216,9 +216,9 @@ export function ComposerToolbar({
 			</div>
 		</div>
 	);
-}
+});
 
-export function ComposerSettingsFooter({
+export const ComposerSettingsFooter = memo(function ComposerSettingsFooter({
 	session,
 	tspReason,
 	formQuestionBlocked,
@@ -270,9 +270,9 @@ export function ComposerSettingsFooter({
 			</div>
 		</>
 	);
-}
+});
 
-export function ComposerModeBadge({
+export const ComposerModeBadge = memo(function ComposerModeBadge({
 	mode,
 	tabId,
 	textarea,
@@ -310,7 +310,7 @@ export function ComposerModeBadge({
 			)}
 		</AnimatePresence>
 	);
-}
+});
 
 export function ComposerPopupMenu({
 	tagOpen,

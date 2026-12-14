@@ -417,7 +417,9 @@ export class HostRoomController {
 				}
 			}
 		} catch (error) {
-			this.#ctx.update({ error: error instanceof Error ? error.message : String(error) });
+			if (!this.#ctx.isEnded()) {
+				this.#ctx.update({ error: error instanceof Error ? error.message : String(error) });
+			}
 		} finally {
 			this.#polling = false;
 		}

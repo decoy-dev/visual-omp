@@ -80,14 +80,12 @@ export async function sweepIdleHosts(store: AppStoreHandle, now = Date.now()): P
 	const hibernated: string[] = [];
 	try {
 		const state = store.getState();
-		const contexts = new Map<string, HibernationEligibilityContext>();
 		const candidates: HibernationCandidate[] = [];
 		for (const tab of state.tabs) {
 			const controller = controllerFor(tab.id);
 			if (!controller) continue;
 			const view = controller.getSnapshot();
 			const ctx = buildEligibilityContext(store, tab.id);
-			contexts.set(tab.id, ctx);
 			candidates.push({
 				tabId: tab.id,
 				isLive: view.mode === "live" && view.host?.phase === "live",
