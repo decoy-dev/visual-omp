@@ -4,7 +4,7 @@ visual-omp checks official GitHub releases for app updates and installers, gates
 
 ## App updates, telemetry count and reinstalls
 
-`main/features/updates.ts` (split into `main/features/updates/app-check.ts`, `app-install.ts`, `install-switch.ts`, `omp.ts` and `shared.ts`) and `main/services/updates.ts` query the official `decoy-dev/visual-omp` GitHub Releases API, ignoring drafts and unversioned tags and surfacing prereleases only when the running app itself runs a prerelease version. Asset downloads verify content length and GitHub SHA-256 checksum digests (`update-digest.ts`) via atomic partial-file writes before launching installers (`app:download` / `updates:app:download`).
+`main/features/updates.ts` (split into `main/features/updates/app-check.ts`, `app-install.ts`, `install-switch.ts`, `omp.ts` and `shared.ts`) and `main/services/updates.ts` query the official `decoy-dev/visual-omp` GitHub Releases API, ignoring drafts and unversioned tags and showing prereleases only when the running app itself runs a prerelease version. Asset downloads verify content length and GitHub SHA-256 checksum digests (`main/services/updates.ts` and `main/features/updates/app-install.ts`) via atomic partial-file writes before launching installers (`updates:app:download`).
 
 On fresh packaged checks (excluding cached reads, release-note fetches, development builds and tests), `main/services/update-count.ts` sends a non-blocking POST (`version`, `platform`, `arch`) with a five-second timeout to the standalone Cloudflare Worker (`workers/update-count`, storing aggregate `daily_counts` rows in D1; see [the update-count Worker README](../../workers/update-count/README.md)).
 
