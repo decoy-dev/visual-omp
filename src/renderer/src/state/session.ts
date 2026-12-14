@@ -8,6 +8,7 @@
  * omp acknowledged the one before, or immediately (steering the current turn) with "Send now".
  */
 import type { CollabUiRequest, SessionEntry } from "@oh-my-pi/pi-wire";
+import { stripIpcError } from "@shared/errors";
 import type { FollowState, HostState, SessionOwnership } from "@shared/ipc";
 import { isTspInputError, tspAllowsAskPrompt, TSP_CLASSIC_ACTION_UNAVAILABLE, type TspEditorRestore } from "@shared/tsp-host";
 import { useComposerDrafts, type Attachment } from "../chat/composer/drafts";
@@ -639,7 +640,7 @@ export class SessionController {
 		} catch (error) {
 			// Main refused to start omp (e.g. the new-install permission check couldn't read omp's settings):
 			// show its message where a failed start shows, with "Start omp again" to retry.
-			const message = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/, "");
+			const message = stripIpcError(error);
 			this.#unsubscribeHost?.();
 			this.#unsubscribeHost = null;
 			if (!this.#disposed) this.#set({ mode: "exited", working: false, error: message });
@@ -1512,7 +1513,7 @@ export class SessionController {
 			if (submission?.rejected) return;
 			if (submission) this.#submissions.delete(submission.id);
 			this.#removeSendingNow(item.id);
-			const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "") : "";
+			const message = error instanceof Error ? stripIpcError(error) : "";
 			const restored = /^(?:omp screen:\s*)?Image submission was restored\.\s+([\s\S]+)$/.exec(message)?.[1];
 			if (restored) throw new DeliveryFailure(error, false, restored);
 			const requiresRelaunch = /^(?:omp screen:\s*)?Image submission needs recovery\./.test(message);

@@ -5,6 +5,7 @@
  */
 import { useCallback, useSyncExternalStore } from "react";
 import type { GitStatus } from "@shared/contracts/git";
+import { stripIpcError } from "@shared/errors";
 import { create } from "zustand";
 
 /** A menu request survives the lazy Changes pane mounting, then is consumed by that chat. */
@@ -32,9 +33,7 @@ const watches = new Map<string, Watch>();
 let changedListener: (() => void) | null = null;
 
 function errorText(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error);
-	// Electron wraps handler errors: "Error invoking remote method 'x': Error: <message>".
-	return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+	return stripIpcError(error);
 }
 
 function commit(watch: Watch, patch: Partial<GitView>): void {

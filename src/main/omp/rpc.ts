@@ -5,8 +5,7 @@
  * omp sends as `command_output` events before the response (`/usage reset`).
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -223,7 +222,7 @@ export class PersistentRpc {
 	#cleanup(): void {
 		const directory = this.#privateDir;
 		this.#privateDir = null;
-		if (directory) rmSync(directory, { recursive: true, force: true });
+		if (directory) void rm(directory, { recursive: true, force: true }).catch(() => undefined);
 	}
 
 	#open(): Promise<ChildProcessWithoutNullStreams> {

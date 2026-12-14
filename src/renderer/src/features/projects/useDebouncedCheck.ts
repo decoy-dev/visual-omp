@@ -1,3 +1,4 @@
+import { stripIpcError } from "@shared/errors";
 import { useEffect, useState } from "react";
 
 export interface DebouncedCheck<T> {
@@ -17,8 +18,7 @@ interface Settled<T> {
 
 /** Electron wraps handler errors as "Error invoking remote method 'x': Error: …"; keep the cause. */
 function failureText(failure: unknown): string {
-	const text = failure instanceof Error ? failure.message : String(failure);
-	return text.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, "");
+	return stripIpcError(failure);
 }
 
 /**

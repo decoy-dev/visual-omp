@@ -47,3 +47,17 @@ export function compareSemver(a: string, b: string): number {
 	}
 	return 0;
 }
+
+const LOOSE_VERSION_RE = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/i;
+
+function normalizeVersion(version: string): string {
+	const trimmed = version.trim();
+	const match = LOOSE_VERSION_RE.exec(trimmed);
+	if (!match) return trimmed;
+	return `${match[1]}.${match[2] ?? "0"}.${match[3] ?? "0"}${match[4] ?? ""}${match[5] ?? ""}`;
+}
+
+/** Order two version strings, padding 1- or 2-part forms (`v1.2` -> `1.2.0`) before comparing semver precedence. */
+export function compareVersions(a: string, b: string): number {
+	return compareSemver(normalizeVersion(a), normalizeVersion(b));
+}

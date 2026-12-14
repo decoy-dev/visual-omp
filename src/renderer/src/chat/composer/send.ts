@@ -9,6 +9,7 @@
  *   and Enter. The chat's controller delivers them (`SessionController.send`), so a message with
  *   images queues like any other.
  */
+import { bracketedPaste } from "@shared/bracketed-paste";
 import type { HostState } from "@shared/ipc";
 import { compareSemver } from "@shared/semver";
 import { tspAllowsAskPrompt } from "@shared/tsp-host";
@@ -51,7 +52,7 @@ export function btwShortcut(text: string, ompVersion: string | null | undefined)
 
 /** The bracketed paste that attaches `paths` in omp's editor. */
 export function imagePaste(paths: readonly string[]): string {
-	return `\x1b[200~${paths.map(path => path.replace(SHELL_SPECIAL, "\\$&")).join(" ")}\x1b[201~`;
+	return bracketedPaste(paths.map(path => path.replace(SHELL_SPECIAL, "\\$&")).join(" "));
 }
 
 /** Absolute image paths for omp's bracketed-paste path detector (before escaping). */
@@ -62,7 +63,7 @@ export function imagePathsText(paths: readonly string[]): string {
 /** Everything written by a terminal for one message with images: attach, type, submit. */
 export function imageMessageBytes(paths: readonly string[], text: string): string {
 	// An empty bracketed paste means "paste the clipboard image" to omp, so skip it for image-only messages.
-	return `${imagePaste(paths)}${text ? `\x1b[200~${text}\x1b[201~` : ""}\r`;
+	return `${imagePaste(paths)}${text ? bracketedPaste(text) : ""}\r`;
 }
 
 /**

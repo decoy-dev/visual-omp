@@ -2,10 +2,9 @@ import { stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "electron-vite";
+import { defineConfig, type UserConfig } from "electron-vite";
 import type { Plugin } from "vite";
 import { phosphorExtraWeights } from "./scripts/phosphor-weights";
-import { speedProbe } from "./scripts/dev/speed/plugin";
 
 const shared = resolve(__dirname, "src/shared");
 
@@ -76,9 +75,10 @@ function rendererChunkMetadata(): Plugin {
 // ships no node_modules copy of it.
 const PACKAGED_ISOLATION_PATTERN = /(?:VOMP_PREVIEW_ISOLATION_TEST|remote-debugging-port|node:inspector)/;
 
-export default defineConfig(({ command }) => {
+export default defineConfig(async ({ command }): Promise<UserConfig> => {
 	const isolationTestBuild = command === "serve" || process.env.VOMP_ISOLATION_TEST_BUILD === "1";
-	return {
+	const speedPlugins = process.env.VOMP_SPEED === "1" ? [(await import("./scripts/dev/speed/plugin")).speedProbe()] : [];
+	const config: UserConfig = {
 		main: {
 			// Compile ws's optional native loaders out before shipping. CommonJS leaves these two
 			// requires untouched so define can fold their guarded branches without resolving packages.
@@ -131,7 +131,7 @@ export default defineConfig(({ command }) => {
 			build: { minify: true, rollupOptions: { output: { format: "cjs" } } },
 		},
 		renderer: {
-			plugins: [react(), tailwindcss(), phosphorWeights(), rendererChunkMetadata(), ...(process.env.VOMP_SPEED === "1" ? [speedProbe()] : [])],
+			plugins: [react(), tailwindcss(), phosphorWeights(), rendererChunkMetadata(), ...speedPlugins],
 			worker: { plugins: () => [rendererWorkerMetadata()] },
 			// Discover Office dependencies before a fixture starts, rather than reloading away its early saved frames.
 			optimizeDeps: { include: ["docx-preview", "fflate", "@xmldom/xmldom", "xlsx"] },
@@ -149,4 +149,5 @@ export default defineConfig(({ command }) => {
 			build: { minify: true, sourcemap: "hidden" },
 		},
 	};
+	return config;
 });

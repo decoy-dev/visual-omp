@@ -1,9 +1,9 @@
+import { stripIpcError } from "@shared/errors";
 import { type DependencyList, type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 
 /** Error text without Electron's `Error invoking remote method '…': Error:` wrapper. */
 export function ipcErrorMessage(error: unknown): string {
-	const raw = error instanceof Error ? error.message : String(error);
-	return raw.replace(/^Error invoking remote method '[^']+':\s*/, "").replace(/^(?:[A-Za-z]*Error:\s*)+/, "");
+	return stripIpcError(error);
 }
 
 export interface Resource<T> {

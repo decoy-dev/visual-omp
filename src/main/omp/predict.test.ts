@@ -116,7 +116,7 @@ describe("folder word prediction", () => {
 		for (const key of ["NODE_OPTIONS", "BUN_OPTIONS", "PI_CONFIG_FILES", "VOMP_NATIVE_BRIDGE", "OMP_TUI_DEBUG", "DYLD_INSERT_LIBRARIES", "BASH_ENV"]) expect(options.env[key]).toBeUndefined();
 		fake.children[0]!.respond(0, { suffix: null }); await request;
 		releasePredictionFolder("/one", "one");
-		expect(existsSync(overlay)).toBe(false);
+		await vi.waitFor(() => expect(existsSync(overlay)).toBe(false));
 	});
 	it("notifies the capture owner once when a child dies after its start response", async () => {
 		const terminated = vi.fn();

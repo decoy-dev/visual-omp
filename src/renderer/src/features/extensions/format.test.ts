@@ -32,6 +32,8 @@ describe("compareVersions", () => {
 		expect(compareVersions("1.10.0", "1.9.2")).toBeGreaterThan(0);
 		expect(compareVersions("v1.2", "1.2.0")).toBe(0);
 		expect(compareVersions("1.2.0-beta.1", "1.2.0")).toBeLessThan(0);
+		expect(compareVersions("1.0.0-beta.10", "1.0.0-beta.2")).toBeGreaterThan(0);
+		expect(compareVersions("19.4.0", "19.4.0-rc.1")).toBeGreaterThan(0);
 		expect(compareVersions("2.0.0", "10.0.0")).toBeLessThan(0);
 	});
 });

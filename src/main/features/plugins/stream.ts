@@ -1,5 +1,6 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+import { stripAnsi } from "@shared/ansi";
 import type { CliResult } from "@shared/ipc";
 import { ompStartError } from "../../omp/refused";
 
@@ -33,12 +34,7 @@ export interface OmpRunner {
 }
 
 const DEFAULT_STREAM_TIMEOUT_MS = 15 * 60_000;
-// CSI / OSC escape sequences; NO_COLOR covers omp's own output but not every child tool it runs.
-const ANSI_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
-
-export function stripAnsi(text: string): string {
-	return text.replace(ANSI_PATTERN, "");
-}
+export { stripAnsi };
 
 const running = new Map<string, () => void>();
 

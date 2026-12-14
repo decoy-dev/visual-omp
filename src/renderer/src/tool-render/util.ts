@@ -2,6 +2,7 @@
  * Pure helpers shared by tool renderers. Host-agnostic; no DOM beyond
  * `globalThis` feature probes, no host package imports.
  */
+import { stripAnsi } from "@shared/ansi";
 import type { ToolResultImage, ToolResultLike } from "./types";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -85,12 +86,7 @@ export function visibleBidi(text: string): string {
 	return text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, char => `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
 }
 
-// Control Sequence Introducer + OSC escapes.
-const ANSI_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
-
-export function stripAnsi(s: string): string {
-	return s.replace(ANSI_RE, "");
-}
+export { stripAnsi };
 
 const EXT_TO_LANG: Record<string, string> = {
 	ts: "typescript",

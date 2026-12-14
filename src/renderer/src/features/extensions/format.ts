@@ -1,4 +1,6 @@
 /** Pure formatting helpers shared by the extensions sheets. */
+import { stripIpcError } from "@shared/errors";
+export { compareVersions } from "@shared/semver";
 
 /** `$1.24`; sub-cent amounts show as `<$0.01`, zero as `$0.00`. */
 export function formatUsd(value: number): string {
@@ -62,8 +64,7 @@ export function toCsv(header: readonly string[], rows: readonly (readonly (strin
  * `Error invoking remote method 'x': Error: <message>`; users only need `<message>`.
  */
 export function errorText(error: unknown): string {
-	const raw = error instanceof Error ? error.message : String(error);
-	return raw.replace(/^Error invoking remote method '[^']+':\s*(?:[A-Za-z]*Error:\s*)?/, "");
+	return stripIpcError(error);
 }
 
 /**
@@ -104,25 +105,4 @@ export function splitCommandLine(line: string): string[] {
 /** Inverse of {@link splitCommandLine}: quote only the parts that need it. */
 export function joinCommandLine(argv: readonly string[]): string {
 	return argv.map(arg => (arg === "" ? '""' : /[\s"'\\]/.test(arg) ? `"${arg.replace(/(["\\])/g, "\\$1")}"` : arg)).join(" ");
-}
-
-/**
- * Order two version strings by their numeric dot parts (`1.10.0` > `1.9.2`, leading `v` ignored).
- * A pre-release (`1.2.0-beta`) sorts before its release. Returns <0, 0 or >0.
- */
-export function compareVersions(a: string, b: string): number {
-	const parse = (v: string) => {
-		const [core = "", pre] = v.trim().replace(/^v/i, "").split("-", 2);
-		return { parts: core.split(".").map(part => Number.parseInt(part, 10) || 0), pre: pre ?? null };
-	};
-	const left = parse(a);
-	const right = parse(b);
-	for (let i = 0; i < Math.max(left.parts.length, right.parts.length); i++) {
-		const diff = (left.parts[i] ?? 0) - (right.parts[i] ?? 0);
-		if (diff !== 0) return diff;
-	}
-	if (left.pre === right.pre) return 0;
-	if (left.pre === null) return 1;
-	if (right.pre === null) return -1;
-	return left.pre < right.pre ? -1 : 1;
 }

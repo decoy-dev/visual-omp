@@ -16,6 +16,7 @@ import type { TspMessage } from "./stream";
 import { composerFacts, editorSuggestions } from "./composer";
 import { assertBtwEvent, BTW_SEND_BLOCKED_REASON, projectBtw } from "../../../shared/tsp/btw";
 import { assertShellEvent, shellProps } from "../../../shared/tsp/shell";
+import { bracketedPaste } from "../../../shared/bracketed-paste";
 
 /**
  * Kinds advertised to omp in `hello.kinds`. `TSP_KINDS` accepts the full wire grammar so
@@ -213,7 +214,7 @@ export class TspSession {
 		await this.#enqueue(() => {
 			check();
 			if (!this.availability(surfaceAllowed).available) throw new TspInputStateError("omp screen: The main editor is not ready for a paste.");
-			return this.#write(`\x1b[200~${text}\x1b[201~`);
+			return this.#write(bracketedPaste(text));
 		});
 		await this.waitFor(() => imagePaths ? this.imageCount(target.surfaceId) >= images + tokens.length
 			: composerFacts(this.snapshot().surfaces).text !== before.text || this.imageCount(target.surfaceId) > images,
@@ -609,7 +610,7 @@ export class TspSession {
 				const fallbackText = (index === 0 ? "" : before.text) + path.replace(/\\(.)/g, "$1");
 				pasteFinished = false;
 				await this.editAndKeys(index === 0 ? 0 : before.text.length, before.text.length, "", index === 0 ? 0 : before.text.length,
-					`\x1b[200~${path}\x1b[201~`, assertTarget, surfaceAllowed);
+					bracketedPaste(path), assertTarget, surfaceAllowed);
 				stagedWrites++;
 				await this.waitFor(() => {
 					const currentText = composerFacts(this.snapshot().surfaces.filter(surface => surfaceAllowed(surface.open.id))).text;

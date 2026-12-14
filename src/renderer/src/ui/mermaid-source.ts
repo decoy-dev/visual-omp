@@ -1,4 +1,4 @@
-import { JSON_SCHEMA, load } from "js-yaml";
+import { parse } from "yaml";
 import { MermaidResourceError } from "./mermaid-policy";
 
 /** Keep diagrams, textual URLs and click/link declarations; forbid source that can fetch during layout. */
@@ -22,7 +22,7 @@ export function selfContainedMermaid(source: string): string {
 		const metadata = prepared.slice(objects.lastIndex, end - 1);
 		// Match Mermaid's addVertex metadata decoding, including quoted-key escapes and YAML aliases.
 		const yaml = metadata.includes("\n") ? `${metadata}\n` : `{\n${metadata}\n}`;
-		const decoded = load(yaml, { schema: JSON_SCHEMA }) as Record<string, unknown> | null | undefined;
+		const decoded = parse(yaml, { schema: "core", maxAliasCount: 25 }) as Record<string, unknown> | null | undefined;
 		if (decoded && (decoded.img !== undefined || decoded.image !== undefined || decoded.shape === "image")) throw new MermaidResourceError();
 		objects.lastIndex = end;
 	}

@@ -1,4 +1,5 @@
 /** Pure parsers for GitHub CLI output: auth status text, `pr view` JSON, Actions job logs. */
+import { stripAnsi } from "@shared/ansi";
 import { z } from "zod";
 import type {
 	GhAccount,
@@ -237,8 +238,6 @@ export function parseActionsJobUrl(url: string): { host: string; owner: string; 
 // ───────────────────────────────────────── Actions job logs
 
 const TIMESTAMP_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
-/** Terminal color/cursor escape sequences some actions print into their logs. */
-const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const MAX_LINE_CHARS = 400;
 
 interface LogStep {
@@ -262,7 +261,7 @@ export function summarizeJobLog(log: string, maxLines: number): GhFailedStep[] {
 	steps.push(step);
 	let inHeader = false;
 	for (const rawLine of log.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-		const line = rawLine.replace(TIMESTAMP_RE, "").replace(ANSI_RE, "");
+		const line = stripAnsi(rawLine.replace(TIMESTAMP_RE, ""));
 		if (line.startsWith("##[group]Run ")) {
 			step = { name: line.slice(9), lines: [], errors: [], errorEnd: 0 };
 			steps.push(step);
