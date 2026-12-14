@@ -589,3 +589,9 @@
 	background: var(--accent);
 	animation: caret-blink 1s steps(1) infinite;
 }
+
+/* Settled transcript rows skip off-screen layout/paint while keeping approximate scroll height. */
+.tr-row-settled {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 120px;
+}

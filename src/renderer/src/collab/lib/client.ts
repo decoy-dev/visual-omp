@@ -117,6 +117,8 @@ export interface GuestSnapshot {
 }
 
 const MAX_NOTICES = 50;
+const MAX_TRACKED_TOOLS = 500;
+const EMPTY_UI_REQUESTS: readonly CollabUiRequest[] = Object.freeze([]);
 const IDLE_CONFIRMATION_MS = 1_500;
 const TRANSCRIPT_TIMEOUT_MS = 10_000;
 /** Mirrors the TUI guest's WELCOME_TIMEOUT_MS: a host that never answers hello ends the join. */
@@ -205,7 +207,9 @@ export class GuestClient {
 	#stream: AssistantMessage | null = null;
 	#streamDone = false;
 	#activeTools: ReadonlyMap<string, ActiveTool> = new Map();
+	#activeToolsDraft: Map<string, ActiveTool> | null = null;
 	#backgroundTools: ReadonlyMap<string, ActiveTool> = new Map();
+	#backgroundToolsDraft: Map<string, ActiveTool> | null = null;
 	/** Retained across idle frames and reconnects: a backgrounded call can keep producing output. */
 	readonly #endedTools = new Set<string>();
 	readonly #resumedToolCallIds = new Set<string>();
@@ -518,6 +522,7 @@ export class GuestClient {
 				// so a failed welcome leaves the guest as it was.
 				const agents = prepareAgents(frame.agents);
 				const streaming = frame.state.isStreaming;
+				const switchingSession = Boolean(this.#header?.id && frame.header?.id && this.#header.id !== frame.header.id);
 				// A fresh welcome (first join or reconnect) restarts the snapshot.
 				// Entries already on screen stay until the new snapshot replaces
 				// them once complete, so a resync never blanks the transcript.
@@ -534,6 +539,12 @@ export class GuestClient {
 				this.#stream = null;
 				this.#streamDone = false;
 				this.#activeTools = new Map();
+				this.#activeToolsDraft = null;
+				if (switchingSession) {
+					this.#endedTools.clear();
+					this.#backgroundTools = new Map();
+					this.#backgroundToolsDraft = null;
+				}
 				this.#resumedToolCallIds.clear();
 				this.#progress = new Map();
 				this.#progressDraft = null;
@@ -708,8 +719,8 @@ export class GuestClient {
 	#semanticMark(): readonly unknown[] {
 		const idle = this.#idleCandidate;
 		return [
-			this.#phase, this.#working, this.#awaitingAsyncWork, this.#continuing, this.#completion, this.#activeTools.size,
-			this.#backgroundTools.size, idle?.revision, idle?.ready, idle?.confirmed, this.#agentRoster, this.#progressStatusRevision,
+			this.#phase, this.#working, this.#awaitingAsyncWork, this.#continuing, this.#completion, this.#currentActiveTools().size,
+			this.#currentBackgroundTools().size, idle?.revision, idle?.ready, idle?.confirmed, this.#agentRoster, this.#progressStatusRevision,
 			this.#thinkingEvent,
 		];
 	}
@@ -772,12 +783,14 @@ export class GuestClient {
 					intent: event.intent,
 					startedAt: Date.now(),
 				};
-				this.#activeTools = new Map(this.#activeTools).set(event.toolCallId, tool);
+				const active = this.#mutateActiveTools();
+				active.set(event.toolCallId, tool);
+				this.#capToolMap(active);
 				break;
 			}
 			case "tool_execution_update": {
 				const ended = this.#endedTools.has(event.toolCallId);
-				const existing = (ended ? this.#backgroundTools : this.#activeTools).get(event.toolCallId);
+				const existing = (ended ? this.#currentBackgroundTools() : this.#currentActiveTools()).get(event.toolCallId);
 				const tool: ActiveTool = existing
 					? { ...existing, partialResult: event.partialResult }
 					: {
@@ -787,10 +800,16 @@ export class GuestClient {
 							partialResult: event.partialResult,
 							startedAt: Date.now(),
 						};
-				if (ended) this.#backgroundTools = new Map(this.#backgroundTools).set(event.toolCallId, tool);
-				else {
+				if (ended) {
+					const bg = this.#mutateBackgroundTools();
+					bg.delete(event.toolCallId);
+					bg.set(event.toolCallId, tool);
+					this.#capToolMap(bg);
+				} else {
 					this.#markWorking();
-					this.#activeTools = new Map(this.#activeTools).set(event.toolCallId, tool);
+					const active = this.#mutateActiveTools();
+					active.set(event.toolCallId, tool);
+					this.#capToolMap(active);
 				}
 				break;
 			}
@@ -825,8 +844,9 @@ export class GuestClient {
 					this.#recordCompletion(origin, 1);
 				} else {
 					// A terminal end also retires cards whose tool end was missed.
-					for (const id of this.#activeTools.keys()) this.#endedTools.add(id);
+					for (const id of this.#currentActiveTools().keys()) this.#recordEndedTool(id);
 					this.#activeTools = new Map();
+					this.#activeToolsDraft = null;
 					this.#observeIdle(origin, true);
 				}
 				break;
@@ -895,7 +915,7 @@ export class GuestClient {
 
 	#scheduleIdle(): void {
 		const candidate = this.#idleCandidate;
-		if (!candidate || !this.#working || this.#continuing || this.#awaitingAsyncWork || this.#activeTools.size > 0 || this.#phase !== "live" || this.#pendingSnapshot !== null) return;
+		if (!candidate || !this.#working || this.#continuing || this.#awaitingAsyncWork || this.#currentActiveTools().size > 0 || this.#phase !== "live" || this.#pendingSnapshot !== null) return;
 		if (candidate.ready) {
 			if (!candidate.terminal && !candidate.confirmed) return;
 			this.#recordCompletion(candidate.origin, 0);
@@ -922,9 +942,10 @@ export class GuestClient {
 	/** Restored calls execute without a new assistant message or message_start event. */
 	#seedResumedTools(): void {
 		if (this.#resumedToolCallIds.size === 0) return;
-		const missing = new Set([...this.#resumedToolCallIds].filter(id => !this.#activeTools.has(id)));
+		const current = this.#currentActiveTools();
+		const missing = new Set([...this.#resumedToolCallIds].filter(id => !current.has(id)));
 		if (missing.size === 0) return;
-		const active = new Map(this.#activeTools);
+		const active = this.#mutateActiveTools();
 		const read = (message: AssistantMessage): void => {
 			for (const block of message.content) {
 				if (block.type !== "toolCall" || !missing.delete(block.id)) continue;
@@ -936,17 +957,49 @@ export class GuestClient {
 			const entry = this.#entries[index]!;
 			if (entry.type === "message" && entry.message.role === "assistant") read(entry.message);
 		}
-		this.#activeTools = active;
+		this.#capToolMap(active);
 	}
 
 	#finishTool(callId: string): void {
-		this.#endedTools.add(callId);
+		this.#recordEndedTool(callId);
 		this.#resumedToolCallIds.delete(callId);
-		if (!this.#activeTools.has(callId)) return;
-		const next = new Map(this.#activeTools);
-		next.delete(callId);
-		this.#activeTools = next;
+		if (!this.#currentActiveTools().has(callId)) return;
+		this.#mutateActiveTools().delete(callId);
 		this.#scheduleIdle();
+	}
+
+	#currentActiveTools(): ReadonlyMap<string, ActiveTool> {
+		return this.#activeToolsDraft ?? this.#activeTools;
+	}
+
+	#currentBackgroundTools(): ReadonlyMap<string, ActiveTool> {
+		return this.#backgroundToolsDraft ?? this.#backgroundTools;
+	}
+
+	#mutateActiveTools(): Map<string, ActiveTool> {
+		return (this.#activeToolsDraft ??= new Map(this.#activeTools));
+	}
+
+	#mutateBackgroundTools(): Map<string, ActiveTool> {
+		return (this.#backgroundToolsDraft ??= new Map(this.#backgroundTools));
+	}
+
+	#recordEndedTool(callId: string): void {
+		this.#endedTools.delete(callId);
+		this.#endedTools.add(callId);
+		while (this.#endedTools.size > MAX_TRACKED_TOOLS) {
+			const oldest = this.#endedTools.values().next().value;
+			if (oldest === undefined) break;
+			this.#endedTools.delete(oldest);
+		}
+	}
+
+	#capToolMap(map: Map<string, ActiveTool>): void {
+		while (map.size > MAX_TRACKED_TOOLS) {
+			const oldest = map.keys().next().value;
+			if (oldest === undefined) break;
+			map.delete(oldest);
+		}
 	}
 
 	#pushNotice(level: Notice["level"], message: string, fromErrorFrame?: true): void {
@@ -1000,7 +1053,7 @@ export class GuestClient {
 			lastStreamingAt: this.#lastStreamingAt,
 			readOnly: this.#readOnly,
 			uiRequest: this.#uiRequest,
-			pendingUiRequests: [...this.#pendingUiRequests.values()],
+			pendingUiRequests: this.#pendingUiRequests.size === 0 ? EMPTY_UI_REQUESTS : [...this.#pendingUiRequests.values()],
 			uiConnection: this.#uiConnection,
 			notices: this.#notices,
 			thinkingSelector: this.#thinkingSelector,
@@ -1017,6 +1070,14 @@ export class GuestClient {
 		if (this.#progressDraft) {
 			this.#progress = this.#progressDraft;
 			this.#progressDraft = null;
+		}
+		if (this.#activeToolsDraft) {
+			this.#activeTools = this.#activeToolsDraft;
+			this.#activeToolsDraft = null;
+		}
+		if (this.#backgroundToolsDraft) {
+			this.#backgroundTools = this.#backgroundToolsDraft;
+			this.#backgroundToolsDraft = null;
 		}
 		this.#snapshot = this.#buildSnapshot();
 		for (const listener of this.#listeners) listener();

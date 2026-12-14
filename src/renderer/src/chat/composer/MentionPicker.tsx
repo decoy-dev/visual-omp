@@ -10,6 +10,7 @@ import { menuContent, menuIcon, menuItem, menuItemActive, menuLabel } from "../.
 import type { FuzzyMatch } from "./fuzzy";
 
 const CACHE_MS = 30_000;
+const MAX_CACHE_ENTRIES = 32;
 const cache = new Map<string, { at: number; files: Promise<string[]> }>();
 
 /** Project files for mentions (git-aware listing from main), cached briefly per project. */
@@ -21,6 +22,15 @@ export function useProjectFiles(projectPath: string, enabled: boolean): string[]
 		let entry = cache.get(projectPath);
 		if (!entry || Date.now() - entry.at > CACHE_MS) {
 			entry = { at: Date.now(), files: window.vomp.invoke("fs:files", projectPath).catch(() => []) };
+			cache.delete(projectPath);
+			while (cache.size >= MAX_CACHE_ENTRIES) {
+				const oldest = cache.keys().next().value;
+				if (oldest === undefined) break;
+				cache.delete(oldest);
+			}
+			cache.set(projectPath, entry);
+		} else {
+			cache.delete(projectPath);
 			cache.set(projectPath, entry);
 		}
 		void entry.files.then(list => {

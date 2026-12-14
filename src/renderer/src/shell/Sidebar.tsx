@@ -81,7 +81,7 @@ import { folderName } from "../features/projects/format";
 import { type ProjectColor, projectColorValue, setProjectColor, useProjectColor } from "../state/projectColors";
 import { ChatHoverProvider, type ChatHoverTarget, useChatHover, useHoverSuppression } from "./ChatHoverCard";
 import { ChatStatusMark } from "./ChatStatusMark";
-import { chatStatus, chatTitle, shortAgo, useModifierHeld, useNow, useSessionSelection } from "./hooks";
+import { chatStatus, chatTitle, shortAgo, useSessionSelection } from "./hooks";
 import { archivedChats, type CurrentChat, currentChatMoveIndex, currentChats, flatChats, type ProjectChat, type SidebarChat, type SidebarGroup, type SidebarInput, sidebarGroups } from "./sidebarRows";
 import { sidebarTitles } from "./sidebarTitles";
 import { TrashChatDialog } from "./trash";
@@ -95,6 +95,33 @@ const RenameChatDialog = lazyView(() => import("./RenameChatDialog").then(module
 const MAC = window.vomp.platform === "darwin";
 /** Display prefix for ⌘/Ctrl shortcuts. */
 const MOD = MAC ? "⌘" : "Ctrl+";
+
+let sharedSidebarNow = Date.now();
+let sharedSidebarNowTimer: ReturnType<typeof setInterval> | null = null;
+const sharedSidebarNowListeners = new Set<() => void>();
+
+function subscribeSharedSidebarNow(listener: () => void): () => void {
+	sharedSidebarNowListeners.add(listener);
+	if (sharedSidebarNowTimer === null) {
+		sharedSidebarNow = Date.now();
+		sharedSidebarNowTimer = setInterval(() => {
+			sharedSidebarNow = Date.now();
+			for (const notify of sharedSidebarNowListeners) notify();
+		}, 30_000);
+	}
+	return () => {
+		sharedSidebarNowListeners.delete(listener);
+		if (sharedSidebarNowListeners.size === 0 && sharedSidebarNowTimer !== null) {
+			clearInterval(sharedSidebarNowTimer);
+			sharedSidebarNowTimer = null;
+		}
+	};
+}
+
+const RelativeTime = memo(function RelativeTime({ at }: { at: number }): ReactNode {
+	const now = useSyncExternalStore(subscribeSharedSidebarNow, () => sharedSidebarNow);
+	return <>{shortAgo(at, now)}</>;
+});
 
 /** Show the sidebar if it is hidden and put the caret in its chat search (a typed `/resume`). */
 export function focusChatSearch(): void {
@@ -177,7 +204,7 @@ function runCommand(id: string): void {
 }
 
 /** Chat rows slide into their new place on reorder; new rows fade and rise, removed rows fade out. */
-function RowList({ chats, now, projectName }: { chats: (SidebarChat | ProjectChat)[]; now: number; projectName?: string }): ReactNode {
+function RowList({ chats, projectName }: { chats: (SidebarChat | ProjectChat)[]; projectName?: string }): ReactNode {
 	const reduced = useMotionReduced();
 	let layoutKey = "";
 	for (const chat of chats) layoutKey += `${chat.key}\0`;
@@ -185,7 +212,7 @@ function RowList({ chats, now, projectName }: { chats: (SidebarChat | ProjectCha
 		<AnimatePresence initial={false} mode="popLayout">
 			{chats.map(chat => (
 				<motion.div key={chat.key} layout={reduced ? false : "position"} layoutDependency={layoutKey} initial={{ opacity: 0, y: reduced ? 0 : -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.snappy}>
-					{"projectName" in chat ? <ChatRow variant="flat" chat={chat} now={now} /> : <ChatRow chat={chat} now={now} projectName={projectName} />}
+					{"projectName" in chat ? <ChatRow variant="flat" chat={chat} /> : <ChatRow chat={chat} projectName={projectName} />}
 				</motion.div>
 			))}
 		</AnimatePresence>
@@ -193,10 +220,10 @@ function RowList({ chats, now, projectName }: { chats: (SidebarChat | ProjectCha
 }
 
 type ChatRowProps =
-	| { variant?: "tree"; chat: SidebarChat; now: number; projectName?: string }
-	| { variant: "flat"; chat: ProjectChat; now: number }
-	/** A Current chats row: project name as meta, ⌘1-⌘9 `number` shown while ⌘/Ctrl is held. */
-	| { variant: "current"; chat: CurrentChat; now: number; number: number | null; showNumber: boolean; move(delta: number): void; canMoveUp: boolean; canMoveDown: boolean };
+	| { variant?: "tree"; chat: SidebarChat; projectName?: string }
+	| { variant: "flat"; chat: ProjectChat }
+	/** A Current chats row: project name as meta, ⌘1-⌘9 `number` shown via #vo-sidebar[data-mod-held] CSS. */
+	| { variant: "current"; chat: CurrentChat; number: number | null; onMove(tabId: string, delta: number): void; canMoveUp: boolean; canMoveDown: boolean };
 
 /** `updates` counts omp's transcript entries while the chat is live, for the row's update wash. */
 function sidebarSelection(view: SessionView | null) {
@@ -211,7 +238,7 @@ function sidebarSelection(view: SessionView | null) {
  * chat shows only a quiet open marker, so the selection reads in one place.
  */
 const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
-	const { chat, now } = props;
+	const { chat } = props;
 	const current = props.variant === "current";
 	const flat = props.variant === "flat";
 	const { t } = useTranslation("shell");
@@ -239,7 +266,7 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 		if (!current) return;
 		hover.dismiss();
 		focusMovedTitle.current = fromMenu;
-		props.move(delta);
+		props.onMove(props.chat.tabId, delta);
 	};
 	const onMenuCloseFocus = (event: Event) => {
 		if (!focusMovedTitle.current) return;
@@ -441,23 +468,32 @@ const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 							<SessionTitle title={title} nativeTitle={false} />
 						</button>
 						{!current && pinned && <PushPin className="size-3 shrink-0 text-fg-faint" aria-hidden />}
-						{current || flat ? (
-							current && props.showNumber && props.number ? (
-								<Kbd className={cn("shrink-0 group-hover:hidden group-focus-within:hidden", hideWhileMenuOpen)}>{`${MOD}${props.number}`}</Kbd>
-							) : (
-								// Up to 72px of project name; hidden when fewer than about six characters would fit beside the title.
+						{current ? (
+							<>
+								{props.number !== null && <Kbd className={cn("vo-mod-kbd shrink-0", hideWhileMenuOpen)}>{`${MOD}${props.number}`}</Kbd>}
+								{/* Up to 72px of project name; hidden when fewer than about six characters would fit beside the title. */}
 								<span
 									className={cn(
 										"flex max-w-18 min-w-0 items-center gap-1 font-mono text-xs text-fg-faint group-hover:hidden group-focus-within:hidden @max-[10.875rem]/row:hidden",
+										props.number !== null && "vo-mod-meta",
 										hideWhileMenuOpen,
 									)}
 								>
 									<span className="truncate">{props.chat.projectName}</span>
 								</span>
-							)
+							</>
+						) : flat ? (
+							<span
+								className={cn(
+									"flex max-w-18 min-w-0 items-center gap-1 font-mono text-xs text-fg-faint group-hover:hidden group-focus-within:hidden @max-[10.875rem]/row:hidden",
+									hideWhileMenuOpen,
+								)}
+							>
+								<span className="truncate">{props.chat.projectName}</span>
+							</span>
 						) : (
 							<span className={cn("shrink-0 font-mono text-xs text-fg-faint group-hover:hidden group-focus-within:hidden", hideWhileMenuOpen)}>
-								{session ? shortAgo(session.lastPromptAt, now) : null}
+								{session ? <RelativeTime at={session.lastPromptAt} /> : null}
 							</span>
 						)}
 						<Menu
@@ -529,13 +565,12 @@ const SelectChatRow = memo(function SelectChatRow({ chat, checked, onCheckedChan
 
 interface ProjectGroupProps {
 	group: SidebarGroup;
-	now: number;
 	/** Search is on: every matching row shows and empty text stays hidden. */
 	filtering: boolean;
 	layoutKey: string;
 }
 
-function ProjectGroup({ group, now, filtering, layoutKey }: ProjectGroupProps): ReactNode {
+function ProjectGroup({ group, filtering, layoutKey }: ProjectGroupProps): ReactNode {
 	const { t } = useTranslation("shell");
 	const { project } = group;
 	const active = useApp(state => state.activeProject === project.path && state.view === "project");
@@ -647,7 +682,7 @@ function ProjectGroup({ group, now, filtering, layoutKey }: ProjectGroupProps): 
 				<ContextMenuContent>{items(contextKit)}</ContextMenuContent>
 			</ContextMenu>
 			<Expand open={group.open} className="relative flex flex-col gap-px pb-1">
-				<RowList chats={group.chats} now={now} projectName={project.name} />
+				<RowList chats={group.chats} projectName={project.name} />
 				{!filtering && group.total === 0 && <p className="py-1 pr-2 pl-7 text-sm text-fg-faint">{t("sidebar.noChats")}</p>}
 				{group.more > 0 && (
 					<button
@@ -873,7 +908,7 @@ function HeaderCard({ filled, open, onEmptied }: HeaderCardProps): ReactNode {
 }
 
 /** Unseen open chats appear first; manual moves change tab order within the source group. */
-function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): ReactNode {
+function CurrentChats({ chats }: { chats: CurrentChat[] }): ReactNode {
 	const { t } = useTranslation("shell");
 	const hover = useChatHover();
 	const tabs = useApp(state => state.tabs);
@@ -885,7 +920,6 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 		for (const chat of chats) (unseenChats[chat.tabId] ? unseen : seen).push(chat);
 		return { ordered: [...unseen, ...seen], unseenCount: unseen.length };
 	}, [chats, unseenChats]);
-	const showNumbers = useModifierHeld();
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [dropIndex, setDropIndex] = useState<number | null>(null);
 	const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
@@ -951,6 +985,14 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 			t(session ? "sidebar.untitled" : "chat.newTitle");
 		announce(from === to ? t("sidebar.groupBoundary") : t("sidebar.moved", { title, position: actual + 1, count: ordered.length }));
 	};
+	const orderedRef = useRef(ordered);
+	orderedRef.current = ordered;
+	const moveToRef = useRef(moveTo);
+	moveToRef.current = moveTo;
+	const onMoveRow = useCallback((tabId: string, delta: number) => {
+		const position = orderedRef.current.findIndex(entry => entry.tabId === tabId);
+		if (position >= 0) moveToRef.current(tabId, position + delta);
+	}, []);
 	// While selecting, a search with no matching chats keeps Done, Close and the hidden-selection note.
 	if (chats.length === 0 && !selecting) return null;
 	return (
@@ -1055,8 +1097,8 @@ function CurrentChats({ chats, now }: { chats: CurrentChat[]; now: number }): Re
 									dragId && dropIndex === position + 1 && position === ordered.length - 1 && "after:absolute after:-bottom-px after:inset-x-row after:h-0.5 after:bg-accent",
 								)}
 							>
-								<ChatRow variant="current" chat={chat} now={now} number={index >= 0 && index < 9 ? index + 1 : null} showNumber={showNumbers}
-									move={delta => moveTo(chat.tabId, position + delta)}
+								<ChatRow variant="current" chat={chat} number={index >= 0 && index < 9 ? index + 1 : null}
+									onMove={onMoveRow}
 									canMoveUp={position > 0 && Boolean(unseenChats[ordered[position - 1]!.tabId]) === Boolean(unseenChats[chat.tabId])}
 									canMoveDown={position < ordered.length - 1 && Boolean(unseenChats[ordered[position + 1]!.tabId]) === Boolean(unseenChats[chat.tabId])}
 								/>
@@ -1101,17 +1143,52 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 	const [showArchived, setShowArchived] = useState(false);
 	const sidebarRef = useRef<HTMLElement>(null);
 	const scrollViewportRef = useRef<HTMLDivElement>(null);
-	const now = useNow();
 	const query = search.trim().toLowerCase();
 	const filtering = query.length > 0;
 
-	// Flat lists, created ordering and search need every saved list, including collapsed projects.
+	// Toggle ⌘1-⌘9 shortcut badges via DOM attribute on #vo-sidebar to avoid React commits across rows.
+	useEffect(() => {
+		const nav = sidebarRef.current;
+		if (!nav) return;
+		const key = window.vomp.platform === "darwin" ? "Meta" : "Control";
+		const onKey = (event: globalThis.KeyboardEvent) => {
+			nav.toggleAttribute("data-mod-held", event.key === key && event.type === "keydown" && !event.shiftKey && !event.altKey);
+		};
+		const release = () => nav.removeAttribute("data-mod-held");
+		window.addEventListener("keydown", onKey);
+		window.addEventListener("keyup", release);
+		window.addEventListener("blur", release);
+		document.addEventListener("visibilitychange", release);
+		return () => {
+			release();
+			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("keyup", release);
+			window.removeEventListener("blur", release);
+			document.removeEventListener("visibilitychange", release);
+		};
+	}, []);
+
+	// Flat lists, created ordering and search need every saved list, including collapsed projects (debounced during search typing).
 	useEffect(() => {
 		const state = useApp.getState();
-		const allProjects = filtering || !sort.groupByProject || sort.by === "created";
-		const paths = [...tabs.map(tab => tab.projectPath), ...(allProjects ? projects.map(project => project.path) : [])];
-		for (const path of new Set(paths)) if (!state.sessionsByProject[path]) void state.loadSessions(path);
-	}, [filtering, tabs, projects, sort.groupByProject, sort.by]);
+		for (const path of new Set(tabs.map(tab => tab.projectPath))) {
+			if (!state.sessionsByProject[path]) void state.loadSessions(path);
+		}
+		if (!sort.groupByProject || sort.by === "created") {
+			for (const project of projects) {
+				if (!state.sessionsByProject[project.path]) void state.loadSessions(project.path);
+			}
+			return;
+		}
+		if (!filtering) return;
+		const timer = setTimeout(() => {
+			const currentState = useApp.getState();
+			for (const project of currentState.projects) {
+				if (!currentState.sessionsByProject[project.path]) void currentState.loadSessions(project.path);
+			}
+		}, 200);
+		return () => clearTimeout(timer);
+	}, [search, filtering, tabs, projects, sort.groupByProject, sort.by]);
 
 	const { groups, flat, archived, current } = useMemo(() => {
 		const input = sidebarInput({ projects, sessionsByProject, tabs, prefs, expandedProjects, expandedChatLists, search }, titles, labels);
@@ -1183,7 +1260,7 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 						</div>
 						<div className="mx-3 h-px bg-border" />
 						<ScrollArea viewportRef={scrollViewportRef} className="min-h-0 flex-1" viewportClassName="px-2 py-2">
-							<CurrentChats chats={current} now={now} />
+							<CurrentChats chats={current} />
 							<div className="flex h-7 items-center gap-1 pl-row">
 								<SectionLabel as="h2" className="flex-1">
 									{t("sidebar.projects")}
@@ -1204,9 +1281,9 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 							) : (sort.groupByProject ? groups.length === 0 : flat.length === 0) ? (
 								<p className="px-row text-sm text-fg-faint">{filtering ? t("sidebar.noResults", { q: search.trim() }) : t("sidebar.noFlatChats")}</p>
 							) : !sort.groupByProject ? (
-								<RowList chats={flat} now={now} />
+								<RowList chats={flat} />
 							) : (
-								groups.map(group => <ProjectGroup key={group.project.path} group={group} now={now} filtering={filtering} layoutKey={projectLayoutKey} />)
+								groups.map(group => <ProjectGroup key={group.project.path} group={group} filtering={filtering} layoutKey={projectLayoutKey} />)
 							)}
 							{archived.length > 0 && (
 								<div className="mt-2">
@@ -1220,7 +1297,7 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 										{t("sidebar.archived")} · {archived.length}
 									</button>
 									<Expand open={showArchived} className="relative flex flex-col gap-px">
-										<RowList chats={archived} now={now} />
+										<RowList chats={archived} />
 									</Expand>
 								</div>
 							)}

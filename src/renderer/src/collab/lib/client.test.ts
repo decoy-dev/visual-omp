@@ -915,3 +915,70 @@ describe("stream timestamp stability", () => {
 		expect(snap.stream?.timestamp).toBe(2000);
 	});
 });
+
+describe("tool tracking bounds and draft coalescing", () => {
+	it("coalesces tool_execution_update bursts across animation frames and preserves empty UI request identity", async () => {
+		const frames: Array<() => void> = [];
+		vi.stubGlobal("requestAnimationFrame", (cb: () => void) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		vi.stubGlobal("cancelAnimationFrame", vi.fn());
+		let published = 0;
+		const stop = client.subscribe(() => {
+			published++;
+		});
+		try {
+			client.setForeground(true);
+			const initialPending = client.getSnapshot().pendingUiRequests;
+			expect(initialPending).toEqual([]);
+
+			feed({ t: "event", event: { type: "tool_execution_start", toolCallId: "t-1", toolName: "bash", args: { command: "ls" } } });
+			expect(published).toBe(1);
+			const initialActive = client.getSnapshot().activeTools;
+			expect(initialActive.size).toBe(1);
+			expect(client.getSnapshot().pendingUiRequests).toBe(initialPending);
+
+			feed({ t: "event", event: { type: "tool_execution_update", toolCallId: "t-1", toolName: "bash", args: {}, partialResult: { out: "a" } } });
+			feed({ t: "event", event: { type: "tool_execution_update", toolCallId: "t-1", toolName: "bash", args: {}, partialResult: { out: "ab" } } });
+			expect(published).toBe(1);
+			expect(client.getSnapshot().activeTools).toBe(initialActive);
+
+			frames.shift()?.();
+			expect(published).toBe(2);
+			expect(client.getSnapshot().activeTools.get("t-1")?.partialResult).toEqual({ out: "ab" });
+		} finally {
+			stop();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("caps ended/background tool tracking at 500 entries and clears background state when switching session id", () => {
+		const sessionHeader = (id: string) => ({ type: "session" as const, version: 3, id, timestamp: "2026-12-01T00:00:00Z", cwd: "/p" });
+		feed({ ...welcome, header: sessionHeader("sess-1") });
+		for (let i = 0; i < 510; i++) {
+			const id = `call-${i}`;
+			feed({ t: "event", event: { type: "tool_execution_start", toolCallId: id, toolName: "bash", args: {} } });
+			feed({ t: "event", event: { type: "tool_execution_end", toolCallId: id, toolName: "bash", result: {} } });
+			feed({ t: "event", event: { type: "tool_execution_update", toolCallId: id, toolName: "bash", args: {}, partialResult: { step: i } } });
+		}
+		client.setForeground(true);
+		const bg = client.getSnapshot().backgroundTools;
+		expect(bg.size).toBe(500);
+		expect(bg.has("call-0")).toBe(false);
+		expect(bg.has("call-9")).toBe(false);
+		expect(bg.has("call-10")).toBe(true);
+		expect(bg.has("call-509")).toBe(true);
+
+		// Same session welcome retains background tracking; a new header.id resets it.
+		feed({ ...welcome, header: sessionHeader("sess-1") });
+		expect(client.getSnapshot().backgroundTools.size).toBe(500);
+
+		feed({
+			...welcome,
+			header: sessionHeader("sess-other"),
+		});
+		expect(client.getSnapshot().backgroundTools.size).toBe(0);
+	});
+});
+

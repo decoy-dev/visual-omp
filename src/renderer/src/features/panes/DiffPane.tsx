@@ -94,6 +94,9 @@ const useComments = create<CommentsState>(set => ({
 }));
 
 const NO_COMMENTS: LineComment[] = [];
+const EMPTY_EDITS: Readonly<Record<string, string>> = Object.freeze({});
+const EMPTY_COMMENTS_BY_PATH: ReadonlyMap<string, readonly LineComment[]> = new Map();
+const EMPTY_EDITS_BY_PATH: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map();
 
 /** The focused chat, or a new one in this project. */
 async function chatFor(session: SessionController | null, projectPath: string): Promise<SessionController | null> {
@@ -411,7 +414,16 @@ const Hunk = memo(function Hunk({
 
 // ── one file ────────────────────────────────────────────────────────────────────────────────────
 
-function FileSection({
+function hunkHasLine(hunk: GitDiffHunk, target: Draft): boolean {
+	for (const line of hunk.lines) {
+		const side = line.kind === "del" ? "old" : "new";
+		const number = side === "old" ? line.oldLine : line.newLine;
+		if (number === target.line && side === target.side) return true;
+	}
+	return false;
+}
+
+const FileSection = memo(function FileSection({
 	file,
 	displayPath,
 	projectPath,
@@ -453,10 +465,11 @@ function FileSection({
 	const [showAll, setShowAll] = useState(false);
 	const lang = useMemo(() => languageFor(file.path), [file.path]);
 	const fileComments = useMemo(() => comments.filter(c => c.path === displayPath), [comments, displayPath]);
+	const setSectionRef = useCallback((element: HTMLElement | null) => register(file.path, element), [register, file.path]);
 	const total = file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
 	let budget = showAll ? Number.POSITIVE_INFINITY : LINE_BUDGET;
 	return (
-		<section ref={element => register(file.path, element)} aria-label={displayPath} className="border-b border-border">
+		<section ref={setSectionRef} aria-label={displayPath} className="border-b border-border">
 			<header className="sticky top-0 z-(--z-sticky) flex h-9 items-center gap-1.5 border-b border-border bg-panel pl-1.5 pr-2">
 				<IconButton
 					size="sm"
@@ -514,7 +527,7 @@ function FileSection({
 								path={displayPath}
 								projectPath={projectPath}
 								comments={fileComments}
-								draft={draft}
+								draft={draft && hunkHasLine(hunk, draft) ? draft : null}
 								setDraft={setDraft}
 								commentEdits={commentEdits}
 								onEditStart={onEditStart}
@@ -538,7 +551,7 @@ function FileSection({
 			</Expand>
 		</section>
 	);
-}
+});
 
 /** History remains below working changes, with independent loading and recovery. */
 function CommitHistory({ state, focusOnMount, onFocusRestored, onSelect }: {
@@ -663,6 +676,42 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		});
 	}, []);
 	const sections = useRef(new Map<string, HTMLElement>());
+	const registerSection = useCallback((path: string, element: HTMLElement | null) => {
+		if (element) sections.current.set(path, element);
+		else sections.current.delete(path);
+	}, []);
+	const commentsByPath = useMemo(() => {
+		if (commit || comments.length === 0) return EMPTY_COMMENTS_BY_PATH;
+		const map = new Map<string, LineComment[]>();
+		for (const comment of comments) {
+			let list = map.get(comment.path);
+			if (!list) {
+				list = [];
+				map.set(comment.path, list);
+			}
+			list.push(comment);
+		}
+		return map;
+	}, [commit, comments]);
+	const editsByPath = useMemo(() => {
+		if (commit) return EMPTY_EDITS_BY_PATH;
+		const entries = Object.entries(commentEdits);
+		if (entries.length === 0) return EMPTY_EDITS_BY_PATH;
+		const pathById = new Map<string, string>();
+		for (const comment of comments) pathById.set(comment.id, comment.path);
+		const map = new Map<string, Record<string, string>>();
+		for (const [id, text] of entries) {
+			const path = pathById.get(id);
+			if (!path) continue;
+			let rec = map.get(path);
+			if (!rec) {
+				rec = {};
+				map.set(path, rec);
+			}
+			rec[id] = text;
+		}
+		return map;
+	}, [commit, comments, commentEdits]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const reduced = useMotionReduced();
 	const chatEditedKeys = useMemo(
@@ -987,31 +1036,31 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 							</Button>
 						</div>
 					) : (
-						files.map(file => (
-							<FileSection
-								key={`${commit?.sha ?? "working"}:${file.path}`}
-								file={file}
-								displayPath={display(file.path)}
-								projectPath={projectPath}
-								comments={commit ? NO_COMMENTS : comments}
-								absolutePath={`${diff?.root ?? projectPath}/${file.path}`}
-								draft={draft}
-								setDraft={setDraft}
-								commentEdits={commentEdits}
-								onEditStart={onEditStart}
-								onEditChange={onEditChange}
-								onEditCancel={onEditDone}
-								onEditSave={onEditDone}
-								onDeleteComment={onEditDone}
-								onDiscard={setDiscarding}
-								preferredEditor={preferredEditor}
-								readOnly={commit !== null}
-								register={(path, element) => {
-									if (element) sections.current.set(path, element);
-									else sections.current.delete(path);
-								}}
-							/>
-						))
+						files.map(file => {
+							const displayPath = display(file.path);
+							return (
+								<FileSection
+									key={`${commit?.sha ?? "working"}:${file.path}`}
+									file={file}
+									displayPath={displayPath}
+									projectPath={projectPath}
+									comments={commit ? NO_COMMENTS : (commentsByPath.get(displayPath) ?? NO_COMMENTS)}
+									absolutePath={`${diff?.root ?? projectPath}/${file.path}`}
+									draft={draft?.path === displayPath ? draft : null}
+									setDraft={setDraft}
+									commentEdits={editsByPath.get(displayPath) ?? EMPTY_EDITS}
+									onEditStart={onEditStart}
+									onEditChange={onEditChange}
+									onEditCancel={onEditDone}
+									onEditSave={onEditDone}
+									onDeleteComment={onEditDone}
+									onDiscard={setDiscarding}
+									preferredEditor={preferredEditor}
+									readOnly={commit !== null}
+									register={registerSection}
+								/>
+							);
+						})
 					)}
 					{!commit && history}
 					{commit && files.length === 0 && <EmptyState icon={<GitDiffIcon />} title={t("diff.emptyCommit")} />}

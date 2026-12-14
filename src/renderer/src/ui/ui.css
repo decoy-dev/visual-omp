@@ -122,41 +122,35 @@
 	}
 }
 
-/* §5.14 indeterminate: two segments sliding across the track. */
+/* §5.14 indeterminate: two segments sliding across the track via compositor transform only. */
 @keyframes vo-indeterminate-long {
 	0% {
-		left: -120px;
+		transform: translateX(-45%) scaleX(0.45);
 	}
 	60%,
 	100% {
-		left: 100%;
+		transform: translateX(100%) scaleX(0.25);
 	}
 }
 
 @keyframes vo-indeterminate-short {
 	0%,
 	35% {
-		left: -48px;
+		transform: translateX(-30%) scaleX(0.3);
 	}
 	100% {
-		left: 100%;
+		transform: translateX(100%) scaleX(0.18);
 	}
 }
 
-/* Working halo strength, animated by `vo-work-breathe`. */
-@property --vo-work {
-	syntax: "<percentage>";
-	inherits: false;
-	initial-value: 14%;
-}
-
+/* Working halo opacity, animated by `vo-work-breathe` on pseudo-element halos. */
 @keyframes vo-work-breathe {
 	0%,
 	100% {
-		--vo-work: 8%;
+		opacity: 0.25;
 	}
 	50% {
-		--vo-work: 22%;
+		opacity: 1;
 	}
 }
 
@@ -271,15 +265,15 @@
 .vo-indeterminate-long,
 .vo-indeterminate-short {
 	position: absolute;
-	top: 0;
-	bottom: 0;
+	inset: 0;
+	width: 100%;
+	transform-origin: left center;
+	will-change: transform;
 }
 .vo-indeterminate-long {
-	width: 120px;
 	animation: vo-indeterminate-long 1.2s var(--ease-in-out) infinite;
 }
 .vo-indeterminate-short {
-	width: 48px;
 	animation: vo-indeterminate-short 1.2s var(--ease-in-out) infinite;
 }
 
@@ -302,33 +296,45 @@
 		--vo-elev: var(--shadow-card);
 		translate: 0 -1px;
 	}
+	.vo-working,
+	.signal-working {
+		position: relative;
+	}
 }
 
 /*
  * §5.16 working state, surface form. Put `.vo-working` on a `--panel` surface with a 1px border (Card `working`).
- * The border turns accent and a 3px accent halo breathes around it. `.signal-working` is the legacy name.
+ * The border turns accent and a 3px accent halo breathes around it via compositor opacity on ::after.
+ * `.signal-working` is the legacy name.
  */
 .vo-working,
 .signal-working {
 	border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
-	animation: vo-work-breathe 2s var(--ease-in-out) infinite;
 }
 .vo-working,
 .vo-card.vo-working,
 .signal-working {
-	--vo-elev: 0 0 0 3px color-mix(in oklch, var(--accent) var(--vo-work), transparent);
-	box-shadow:
-		var(--vo-rail, 0 0 transparent),
-		0 0 0 3px color-mix(in oklch, var(--accent) var(--vo-work), transparent);
+	box-shadow: var(--vo-rail, 0 0 transparent), var(--vo-elev, 0 0 transparent);
+}
+.vo-working::after,
+.vo-card.vo-working::after,
+.signal-working::after {
+	content: "";
+	position: absolute;
+	inset: -1px;
+	border-radius: inherit;
+	pointer-events: none;
+	box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent);
+	will-change: opacity;
+	animation: vo-work-breathe 2s var(--ease-in-out) infinite;
 }
 
 /*
  * GlowBorder: the same working state for arbitrary children (composer, inputs) without touching their styles:
- * a 1px accent overlay drawn exactly over the child's own border, plus the breathing halo.
+ * a 1px accent overlay drawn exactly over the child's own border, plus the breathing halo on ::after.
  */
 .vo-glow {
 	position: relative;
-	transition: box-shadow var(--dur-slow) var(--ease-out);
 }
 .vo-glow::before {
 	content: "";
@@ -341,12 +347,24 @@
 	opacity: 0;
 	transition: opacity var(--dur-slow) var(--ease-out);
 }
-.vo-glow[data-active] {
-	animation: vo-work-breathe 2s var(--ease-in-out) infinite;
-	box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) var(--vo-work), transparent);
+.vo-glow::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	border-radius: inherit;
+	box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent);
+	pointer-events: none;
+	opacity: 0;
+	will-change: opacity;
+	transition: opacity var(--dur-slow) var(--ease-out);
 }
 .vo-glow[data-active]::before {
 	opacity: 1;
+}
+.vo-glow[data-active]::after {
+	opacity: 1;
+	animation: vo-work-breathe 2s var(--ease-in-out) infinite;
 }
 
 /* ---- Reduced motion: app setting or OS preference (unless the app forces full motion) ----
@@ -358,9 +376,17 @@
 	.vo-skeleton,
 	.vo-pulse-dot,
 	.vo-working,
+	.vo-working::after,
 	.signal-working,
-	.vo-glow[data-active] {
+	.signal-working::after,
+	.vo-glow[data-active],
+	.vo-glow[data-active]::after {
 		animation: none !important;
+	}
+	.vo-working::after,
+	.signal-working::after,
+	.vo-glow[data-active]::after {
+		opacity: 0.65;
 	}
 	.vo-ping {
 		opacity: 0;
@@ -373,8 +399,7 @@
 		animation: vo-fade-pulse 2s ease-in-out infinite !important;
 	}
 	.vo-indeterminate-long {
-		left: 0;
-		width: 100%;
+		transform: none;
 	}
 	.vo-indeterminate-short {
 		display: none;
@@ -400,9 +425,17 @@
 		.vo-skeleton,
 		.vo-pulse-dot,
 		.vo-working,
+		.vo-working::after,
 		.signal-working,
-		.vo-glow[data-active] {
+		.signal-working::after,
+		.vo-glow[data-active],
+		.vo-glow[data-active]::after {
 			animation: none !important;
+		}
+		.vo-working::after,
+		.signal-working::after,
+		.vo-glow[data-active]::after {
+			opacity: 0.65;
 		}
 		.vo-ping {
 			opacity: 0;
@@ -415,8 +448,7 @@
 			animation: vo-fade-pulse 2s ease-in-out infinite !important;
 		}
 		.vo-indeterminate-long {
-			left: 0;
-			width: 100%;
+			transform: none;
 		}
 		.vo-indeterminate-short {
 			display: none;

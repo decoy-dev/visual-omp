@@ -22,6 +22,8 @@ function mergeRanges(ranges: Range[]): Range[] {
 	return merged;
 }
 
+let lcsScratch = new Uint16Array(0);
+
 /** Changed character ranges in `before` and `after`; empty arrays when the lines are identical. */
 export function wordDiff(before: string, after: string): { removed: Range[]; added: Range[] } {
 	const a = before.match(TOKEN) ?? [];
@@ -31,7 +33,10 @@ export function wordDiff(before: string, after: string): { removed: Range[]; add
 	}
 	// LCS table over tokens, filled from the end so the walk below goes forward.
 	const width = b.length + 1;
-	const table = new Uint16Array((a.length + 1) * width);
+	const size = (a.length + 1) * width;
+	if (lcsScratch.length < size) lcsScratch = new Uint16Array(size);
+	else lcsScratch.fill(0, 0, size);
+	const table = lcsScratch;
 	for (let i = a.length - 1; i >= 0; i--) {
 		for (let j = b.length - 1; j >= 0; j--) {
 			table[i * width + j] =

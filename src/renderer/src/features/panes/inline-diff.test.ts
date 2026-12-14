@@ -64,6 +64,17 @@ describe("tokenizeLine", () => {
 	it("leaves unknown languages as plain text", () => {
 		expect(tokenizeLine("const x", null).tokens).toEqual([{ role: "text", text: "const x" }]);
 	});
+
+	it("returns a plain text token quickly for oversized minified single-line files", () => {
+		const unit = 'function a(b,c){const d="token_"+b;return d.length>3?c*2+1:0;}';
+		const huge = unit.repeat(Math.ceil(102_400 / unit.length));
+		const start = performance.now();
+		const { tokens, state } = tokenizeLine(huge, "javascript");
+		const elapsedMs = performance.now() - start;
+		expect(tokens).toEqual([{ role: "text", text: huge }]);
+		expect(state).toBeNull();
+		expect(elapsedMs).toBeLessThan(20);
+	});
 });
 
 describe("composeReviewMessage", () => {

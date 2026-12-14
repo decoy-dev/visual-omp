@@ -7,6 +7,7 @@ import type { PaneMadeFile } from "@shared/contracts/panes";
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
+import { useApp } from "../../state/app";
 import { activeBranch, type SavedParents, savedParents } from "../../state/history";
 import { liveEntries, type SessionController, type SessionView } from "../../state/session";
 import { useHomeDir } from "../projects/folders/homeDir";
@@ -30,9 +31,45 @@ export function countOutputsMount(): number {
 /** Last pane-mount generation checked for each exact session/candidate identity. */
 const scanned = new Map<string, number>();
 const SCAN_BATCH = 64;
+const MAX_SCANNED_ENTRIES = 2000;
+const MAX_MADE_ENTRIES = 2000;
 /** The scan queue: one batch in flight at a time across every chat, so main's per-request limits bound the total work. */
 let scanQueue: Promise<void> = Promise.resolve();
 const madeKey = (scope: string, candidate: MadeCandidate) => JSON.stringify([scope, candidate.id, candidate.paths, candidate.start, candidate.end]);
+
+function scopeTabId(key: string): string | null {
+	try {
+		const outer = JSON.parse(key) as unknown[];
+		if (!Array.isArray(outer) || typeof outer[0] !== "string") return null;
+		const inner = JSON.parse(outer[0]) as unknown[];
+		return Array.isArray(inner) && typeof inner[0] === "string" ? inner[0] : null;
+	} catch {
+		return null;
+	}
+}
+
+export function forgetOutputsTab(tabId: string): void {
+	for (const key of scanned.keys()) {
+		if (scopeTabId(key) === tabId) scanned.delete(key);
+	}
+	const prev = useMade.getState();
+	let next: Record<string, readonly PaneMadeFile[]> | null = null;
+	for (const key of Object.keys(prev)) {
+		if (scopeTabId(key) === tabId) {
+			next ??= { ...prev };
+			delete next[key];
+		}
+	}
+	if (next) useMade.setState(next, true);
+}
+
+useApp.subscribe((state, previous) => {
+	if (state.tabs === previous.tabs) return;
+	const open = new Set(state.tabs.map(tab => tab.id));
+	for (const tab of previous.tabs) {
+		if (!open.has(tab.id)) forgetOutputsTab(tab.id);
+	}
+});
 
 async function scanBatch(batch: readonly MadeCandidate[], scope: string): Promise<void> {
 	const keys = batch.map(candidate => madeKey(scope, candidate));
@@ -40,16 +77,34 @@ async function scanBatch(batch: readonly MadeCandidate[], scope: string): Promis
 	const files = { ...useMade.getState() };
 	batch.forEach((_, n) => {
 		const found = results[n] ?? [];
-		if (found.length > 0) files[keys[n]!] = found;
-		else delete files[keys[n]!];
+		const key = keys[n]!;
+		if (found.length > 0) {
+			delete files[key];
+			files[key] = found;
+		} else {
+			delete files[key];
+		}
 	});
+	const allKeys = Object.keys(files);
+	if (allKeys.length > MAX_MADE_ENTRIES) {
+		for (let i = 0; i < allKeys.length - MAX_MADE_ENTRIES; i++) delete files[allKeys[i]!];
+	}
 	// Replace, so calls whose files are gone lose their entry.
 	useMade.setState(files, true);
 }
 
 function requestScan(candidates: readonly MadeCandidate[], generation: number, scope: string): void {
 	const due = candidates.filter(candidate => scanned.get(madeKey(scope, candidate)) !== generation);
-	for (const candidate of due) scanned.set(madeKey(scope, candidate), generation);
+	for (const candidate of due) {
+		const key = madeKey(scope, candidate);
+		scanned.delete(key);
+		scanned.set(key, generation);
+		while (scanned.size > MAX_SCANNED_ENTRIES) {
+			const oldest = scanned.keys().next().value;
+			if (oldest === undefined) break;
+			scanned.delete(oldest);
+		}
+	}
 	for (let i = 0; i < due.length; i += SCAN_BATCH) {
 		const batch = due.slice(i, i + SCAN_BATCH);
 		// A failed scan leaves the call without made files; the next reopen tries again.

@@ -42,7 +42,15 @@ export class ThoughtChoices {
 	/** The reader clicked a thought's header while it showed `open`. Only Normal view records the choice. */
 	toggle(mode: TranscriptMode, key: string, open: boolean): void {
 		if (mode !== "normal") return;
-		this.#choices = new Map(this.#choices).set(key, !open);
+		const next = new Map(this.#choices);
+		next.delete(key);
+		next.set(key, !open);
+		while (next.size > 500) {
+			const oldest = next.keys().next().value;
+			if (oldest === undefined) break;
+			next.delete(oldest);
+		}
+		this.#choices = next;
 		for (const listener of this.#listeners) listener();
 	}
 }

@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { shallow } from "zustand/shallow";
 import type { PaneProps } from "../../registry/slots";
 import { useSessionSelection } from "../../shell/hooks";
+import { useApp } from "../../state/app";
 import type { SessionView } from "../../state/session";
 import { Badge, StatusDot } from "../../ui";
 import { usePaneVisible } from "./common";
@@ -33,6 +34,20 @@ export const DiffBadge = memo(function DiffBadge({ projectPath }: PaneProps) {
 
 /** Newest output time each chat's Outputs pane has shown, by tab; the first value is the chat's newest result when the tab badge first saw it. */
 const useOutputsSeen = create<Record<string, number>>(() => ({}));
+
+useApp.subscribe((state, previous) => {
+	if (state.tabs === previous.tabs) return;
+	const seen = useOutputsSeen.getState();
+	const open = new Set(state.tabs.map(tab => tab.id));
+	let next: Record<string, number> | null = null;
+	for (const id of Object.keys(seen)) {
+		if (!open.has(id)) {
+			next ??= { ...seen };
+			delete next[id];
+		}
+	}
+	if (next) useOutputsSeen.setState(next, true);
+});
 
 /** Outputs: how many outputs arrived (or were made again) since the pane last showed this chat. */
 export const OutputsBadge = memo(function OutputsBadge({ session }: PaneProps) {

@@ -962,9 +962,19 @@ useApp.subscribe((state, previous) => {
 	if (state.tabs !== previous.tabs) {
 		recentTabs = recentTabs.filter(id => state.tabs.some(tab => tab.id === id));
 		const openChatIds = state.tabs.map(tab => tab.id);
+		const openSet = new Set(openChatIds);
 		const docks = keepLayouts(state.docks, openChatIds);
 		const unseenChats = reconcileUnseen(state.unseenChats, { openChatIds, shownChatIds: [], focused: false });
-		if (docks !== state.docks || unseenChats !== state.unseenChats) useApp.setState({ docks, unseenChats });
+		let btwDrawers = state.btwDrawers;
+		for (const id of Object.keys(state.btwDrawers)) {
+			if (!openSet.has(id)) {
+				if (btwDrawers === state.btwDrawers) btwDrawers = { ...state.btwDrawers };
+				delete btwDrawers[id];
+			}
+		}
+		if (docks !== state.docks || unseenChats !== state.unseenChats || btwDrawers !== state.btwDrawers) {
+			useApp.setState({ docks, unseenChats, btwDrawers });
+		}
 	}
 	if (state.view === "chat" && focused) {
 		const project = state.tabs.find(tab => tab.id === focused)?.projectPath;

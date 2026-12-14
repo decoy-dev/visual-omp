@@ -94,6 +94,24 @@ import {
 } from "./pace";
 import "./transcript.css";
 
+class BoundedMap<K, V> extends Map<K, V> {
+	readonly #limit: number;
+	constructor(limit: number) {
+		super();
+		this.#limit = limit;
+	}
+	override set(key: K, value: V): this {
+		if (super.has(key)) super.delete(key);
+		super.set(key, value);
+		while (this.size > this.#limit) {
+			const oldest = this.keys().next().value;
+			if (oldest === undefined) break;
+			super.delete(oldest);
+		}
+		return this;
+	}
+}
+
 export type TranscriptMode = "normal" | "thinking" | "verbose";
 
 /** How close to the top loads the previous window, once the reader has scrolled away from the bottom. */
@@ -850,6 +868,7 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 const Row = memo(function Row(props: RowProps): ReactNode {
 	const user = props.entry.type === "message" && props.entry.message.role === "user" || props.entry.type === "custom_message" && props.entry.customType === "collab-prompt";
 	const rowMatched = props.findTarget?.row === true;
+	const settled = !props.arrived && !rowMatched;
 	return <Rise
 		data-row
 		data-entry-id={props.entry.id}
@@ -857,7 +876,7 @@ const Row = memo(function Row(props: RowProps): ReactNode {
 		play={props.arrived}
 		distance={6}
 		tempo="snappy"
-		className={cn(props.continuesTurn && "-mt-6", rowMatched && "rounded-lg bg-accent-muted/45 p-1 -m-1 ring-1 ring-accent")}
+		className={cn(settled && "tr-row-settled", props.continuesTurn && "-mt-6", rowMatched && "rounded-lg bg-accent-muted/45 p-1 -m-1 ring-1 ring-accent")}
 	>
 		{user && props.renderUser ? props.renderUser(props.entry) : <RowContent {...props} />}
 	</Rise>;
@@ -1215,7 +1234,7 @@ export function TranscriptBody({
 	 */
 	const edgeRef = useRef<{ top: number; anchor: Element | undefined; offset: number } | null>(null);
 	// Reveal state by message, so a streamed reply's saved entry continues the same reveal (`usePlayout`).
-	const [playouts] = useState(() => new Map<number | string, Playout>());
+	const [playouts] = useState(() => new BoundedMap<number | string, Playout>(500));
 	const outOfSight = useOutOfSight(rootRef);
 	const inPlaceQuestion = pendingQuestion?.inPlace === true;
 	const previousInPlaceQuestion = useRef(false);
@@ -1344,7 +1363,7 @@ export function TranscriptBody({
 	// focus or an open output (`ToolCard` and `ToolGroup` report it).
 	const [heldRows, hold] = useHeldSet();
 	const [heldGroups, holdGroup] = useHeldSet();
-	const [openGroups] = useState(() => new Map<string, boolean>());
+	const [openGroups] = useState(() => new BoundedMap<string, boolean>(500));
 	const [thoughts] = useState(() => new ThoughtChoices());
 	const layout = useMemo(
 		() =>

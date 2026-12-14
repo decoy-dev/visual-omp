@@ -50,9 +50,30 @@ interface FilesState {
 
 export const EMPTY_VIEW: ViewFiles = { expanded: [], tabs: [], active: null, treeHidden: false, treeWidth: 180, sourceTabs: [] };
 
+const MAX_FILES_VIEWS = 32;
+const MAX_FILES_CHILDREN = 256;
+
+function capRecord<T>(record: Record<string, T>, max: number, pinned?: (key: string) => boolean): Record<string, T> {
+	const keys = Object.keys(record);
+	if (keys.length <= max) return record;
+	const next = { ...record };
+	let count = keys.length;
+	for (const key of keys) {
+		if (count <= max) break;
+		if (pinned?.(key)) continue;
+		delete next[key];
+		count--;
+	}
+	return next;
+}
+
 export const useFiles = create<FilesState>((set, get) => {
 	const patch = (view: string, change: (current: ViewFiles) => ViewFiles) =>
-		set(state => ({ byView: { ...state.byView, [view]: change(state.byView[view] ?? EMPTY_VIEW) } }));
+		set(state => {
+			const openTabs = new Set(useApp.getState().tabs.map(tab => tab.id));
+			const updated = { ...state.byView, [view]: change(state.byView[view] ?? EMPTY_VIEW) };
+			return { byView: capRecord(updated, MAX_FILES_VIEWS, key => key === view || openTabs.has(key)) };
+		});
 	return {
 		byView: {},
 		children: {},
@@ -93,9 +114,9 @@ export const useFiles = create<FilesState>((set, get) => {
 		async load(dir) {
 			try {
 				const entries = await window.vomp.invoke("fs:list", dir);
-				set(state => ({ children: { ...state.children, [dir]: entries.filter(entry => !Object.hasOwn(HIDDEN, entry.name)) } }));
+				set(state => ({ children: capRecord({ ...state.children, [dir]: entries.filter(entry => !Object.hasOwn(HIDDEN, entry.name)) }, MAX_FILES_CHILDREN, key => key === dir) }));
 			} catch {
-				set(state => ({ children: { ...state.children, [dir]: "error" } }));
+				set(state => ({ children: capRecord({ ...state.children, [dir]: "error" }, MAX_FILES_CHILDREN, key => key === dir) }));
 			}
 		},
 	};

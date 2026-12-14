@@ -104,9 +104,14 @@ export function languageFor(path: string): string | null {
 	return lang && LANGS[lang] ? lang : null;
 }
 
-const NUMBER = /^(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[a-zA-Z]*|\.\d+)/;
-const IDENT = /^[A-Za-z_$@][\w$]*/;
-const OPERATOR = /^(?:=>|===|!==|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\+\+|--|[-+*/%=<>!&|^~?:])/;
+const MAX_HIGHLIGHT_LINE = 2_000;
+
+const WS_Y = /[ \t]+/y;
+const TAG_Y = /<\/?([A-Za-z][\w:.-]*)/y;
+const ATTR_Y = /[A-Za-z_:@][\w:.-]*/y;
+const NUMBER_Y = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[a-zA-Z]*|\.\d+)/y;
+const IDENT_Y = /[A-Za-z_$@][\w$]*/y;
+const OPERATOR_Y = /(?:=>|===|!==|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\+\+|--|[-+*/%=<>!&|^~?:])/y;
 const PUNCT = /^[()[\]{},;.]/;
 
 function push(tokens: SynToken[], role: SynRole, text: string): void {
@@ -144,15 +149,16 @@ function tokenizeMarkup(line: string, state: LineState): { tokens: SynToken[]; s
 			i = end + 3;
 			continue;
 		}
-		const tag = /^<\/?([A-Za-z][\w:.-]*)/.exec(line.slice(i));
+		TAG_Y.lastIndex = i;
+		const tag = TAG_Y.exec(line);
 		if (tag) {
 			push(tokens, "punct", tag[0].slice(0, tag[0].length - tag[1].length));
 			push(tokens, "keyword", tag[1]);
 			i += tag[0].length;
 			// Attributes until the tag closes on this line.
 			while (i < line.length && line[i] !== ">") {
-				const rest = line.slice(i);
-				const attr = /^[A-Za-z_:@][\w:.-]*/.exec(rest);
+				ATTR_Y.lastIndex = i;
+				const attr = ATTR_Y.exec(line);
 				if (attr) {
 					push(tokens, "function", attr[0]);
 					i += attr[0].length;
@@ -162,7 +168,7 @@ function tokenizeMarkup(line: string, state: LineState): { tokens: SynToken[]; s
 					push(tokens, "string", line.slice(i, stop));
 					i = stop;
 				} else {
-					push(tokens, /[=/]/.test(line[i]) ? "punct" : "text", line[i]);
+					push(tokens, line[i] === "=" || line[i] === "/" ? "punct" : "text", line[i]);
 					i++;
 				}
 			}
@@ -182,6 +188,7 @@ function tokenizeMarkup(line: string, state: LineState): { tokens: SynToken[]; s
 
 /** Tokenize one line. Pass the previous line's `state` to continue multi-line comments/strings. */
 export function tokenizeLine(line: string, lang: string | null, state: LineState = null): { tokens: SynToken[]; state: LineState } {
+	if (line.length > MAX_HIGHLIGHT_LINE) return { tokens: [{ role: "text", text: line }], state };
 	const spec = lang ? LANGS[lang] : undefined;
 	if (!spec) return { tokens: line ? [{ role: "text", text: line }] : [], state: null };
 	if (spec.family === "markup") return tokenizeMarkup(line, state);
@@ -211,7 +218,8 @@ export function tokenizeLine(line: string, lang: string | null, state: LineState
 	while (i < line.length) {
 		const ch = line[i];
 		if (ch === " " || ch === "\t") {
-			const ws = /^[ \t]+/.exec(line.slice(i))?.[0] ?? ch;
+			WS_Y.lastIndex = i;
+			const ws = WS_Y.exec(line)?.[0] ?? ch;
 			push(tokens, "text", ws);
 			i += ws.length;
 			continue;
@@ -252,25 +260,28 @@ export function tokenizeLine(line: string, lang: string | null, state: LineState
 			i = end;
 			continue;
 		}
-		const rest = line.slice(i);
-		const number = NUMBER.exec(rest);
+		NUMBER_Y.lastIndex = i;
+		const number = NUMBER_Y.exec(line);
 		if (number && !/[\w$]/.test(line[i - 1] ?? "")) {
 			push(tokens, "number", number[0]);
 			i += number[0].length;
 			continue;
 		}
-		const ident = IDENT.exec(rest);
+		IDENT_Y.lastIndex = i;
+		const ident = IDENT_Y.exec(line);
 		if (ident) {
 			const word = ident[0];
-			const after = line.slice(i + word.length).trimStart();
+			let afterIdx = i + word.length;
+			while (afterIdx < line.length && (line[afterIdx] === " " || line[afterIdx] === "\t")) afterIdx++;
+			const nextCh = line[afterIdx];
 			const role: SynRole =
 				keywords.has(family === "sql" ? word.toLowerCase() : word)
 					? "keyword"
 					: word.startsWith("@")
 						? "type"
-						: family === "css" && after.startsWith(":")
+						: family === "css" && nextCh === ":"
 							? "function"
-							: after.startsWith("(")
+							: nextCh === "("
 								? "function"
 								: /^[A-Z][a-z0-9]\w*$/.test(word) && family !== "sql"
 									? "type"
@@ -279,7 +290,8 @@ export function tokenizeLine(line: string, lang: string | null, state: LineState
 			i += word.length;
 			continue;
 		}
-		const operator = OPERATOR.exec(rest);
+		OPERATOR_Y.lastIndex = i;
+		const operator = OPERATOR_Y.exec(line);
 		if (operator) {
 			push(tokens, "operator", operator[0]);
 			i += operator[0].length;

@@ -47,6 +47,8 @@ const FOLDS = ["data-fold-window", "data-fold-more", "data-fold-name", "data-fol
  * after this component's effects, so the fit watches that style attribute, which changes only once
  * the new size is in place, instead of the preference value itself.
  */
+const MAX_SEEN_MODELS = 64;
+
 function useStatusBarFit(root: HTMLElement | null): void {
 	useLayoutEffect(() => {
 		const footer = root?.closest("footer");
@@ -55,6 +57,32 @@ function useStatusBarFit(root: HTMLElement | null): void {
 		let failedAt: number[] = [];
 		let current = 0;
 		let width = footer.clientWidth;
+		let rafId = 0;
+		let resetPending = false;
+		const observed = new Set<Element>();
+		const lastWidths = new WeakMap<Element, number>();
+
+		const syncObserved = (resize: ResizeObserver) => {
+			const nextTargets = new Set<Element>([footer]);
+			for (const el of footer.querySelectorAll("[data-status-item]")) {
+				// Exclude root and any element containing or inside root so folding attributes cannot re-trigger ResizeObserver.
+				if (el !== root && !el.contains(root) && !root.contains(el)) nextTargets.add(el);
+			}
+			for (const el of observed) {
+				if (!nextTargets.has(el)) {
+					resize.unobserve(el);
+					observed.delete(el);
+				}
+			}
+			for (const el of nextTargets) {
+				if (!observed.has(el)) {
+					lastWidths.set(el, el.clientWidth);
+					resize.observe(el);
+					observed.add(el);
+				}
+			}
+		};
+
 		const settle = (from: number) => {
 			let next = from;
 			for (;;) {
@@ -71,27 +99,59 @@ function useStatusBarFit(root: HTMLElement | null): void {
 			failedAt = [];
 			settle(0);
 		};
-		restart();
-		const resize = new ResizeObserver(() => {
-			const next = footer.clientWidth;
-			if (next === width) return;
-			const grew = next > width;
-			width = next;
-			let from = current;
-			while (grew && from > 0 && width > (failedAt[from - 1] ?? 0)) from--;
-			settle(from);
+		const schedule = (reset: boolean) => {
+			if (reset) resetPending = true;
+			if (rafId) return;
+			rafId = requestAnimationFrame(() => {
+				rafId = 0;
+				syncObserved(resize);
+				if (resetPending) {
+					resetPending = false;
+					width = footer.clientWidth;
+					restart();
+					return;
+				}
+				const next = footer.clientWidth;
+				if (next === width) return;
+				const grew = next > width;
+				width = next;
+				let from = current;
+				while (grew && from > 0 && width > (failedAt[from - 1] ?? 0)) from--;
+				settle(from);
+			});
+		};
+
+		const resize = new ResizeObserver(entries => {
+			const footerChanged = footer.clientWidth !== width;
+			let siblingChanged = false;
+			for (const entry of entries) {
+				const target = entry.target;
+				if (target === footer) continue;
+				const nextWidth = target.clientWidth;
+				const prevWidth = lastWidths.get(target);
+				if (prevWidth === undefined || Math.abs(nextWidth - prevWidth) >= 2) {
+					lastWidths.set(target, nextWidth);
+					siblingChanged = true;
+				}
+			}
+			if (!footerChanged && !siblingChanged) return;
+			schedule(siblingChanged);
 		});
-		resize.observe(footer);
-		const mutations = new MutationObserver(restart);
-		mutations.observe(footer, { subtree: true, childList: true, characterData: true });
-		const textSize = new MutationObserver(restart);
+		syncObserved(resize);
+		restart();
+		const scheduleReset = () => schedule(true);
+		// Watch structural child changes only (not 1s clock/working characterData ticks).
+		const mutations = new MutationObserver(scheduleReset);
+		mutations.observe(footer, { subtree: true, childList: true });
+		const textSize = new MutationObserver(scheduleReset);
 		textSize.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
-		document.fonts.addEventListener("loadingdone", restart);
+		document.fonts.addEventListener("loadingdone", scheduleReset);
 		return () => {
+			if (rafId) cancelAnimationFrame(rafId);
 			resize.disconnect();
 			mutations.disconnect();
 			textSize.disconnect();
-			document.fonts.removeEventListener("loadingdone", restart);
+			document.fonts.removeEventListener("loadingdone", scheduleReset);
 		};
 	}, [root]);
 }
@@ -174,7 +234,17 @@ export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 	useEffect(() => {
 		const next = rememberModels(seenModels, inUse);
 		if (next === seenModels) return;
-		seenModels = next;
+		if (next.size <= MAX_SEEN_MODELS) {
+			seenModels = next;
+		} else {
+			const capped = new Map(next);
+			while (capped.size > MAX_SEEN_MODELS) {
+				const oldest = capped.keys().next().value;
+				if (oldest === undefined) break;
+				capped.delete(oldest);
+			}
+			seenModels = capped;
+		}
 		for (const listener of seenListeners) listener();
 	}, [inUse]);
 	const seen = useSyncExternalStore(subscribeSeen, () => seenModels);

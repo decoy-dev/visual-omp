@@ -7,7 +7,6 @@
 		background: var(--chrome-bg);
 		color: var(--fg);
 		-webkit-font-smoothing: antialiased;
-		text-rendering: optimizeLegibility;
 		font-feature-settings: "ss01", "cv11";
 	}
 
@@ -130,6 +129,20 @@
 		background: var(--accent);
 		animation: caret-blink 1s steps(1) infinite;
 	}
+}
+
+/* Current chats shortcut hints toggle purely via #vo-sidebar[data-mod-held] attribute without React commits. */
+.vo-mod-kbd {
+	display: none;
+}
+#vo-sidebar[data-mod-held] .vo-mod-kbd {
+	display: inline-flex;
+}
+#vo-sidebar[data-mod-held] .vo-mod-meta {
+	display: none;
+}
+#vo-sidebar .group:is(:hover, :focus-within, [data-state="open"], :has([data-state="open"])) :is(.vo-mod-kbd, .vo-mod-meta) {
+	display: none;
 }
 
 @keyframes pulse-dot {
