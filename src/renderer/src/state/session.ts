@@ -134,11 +134,26 @@ function normalizeTspQueuedText(value: string): string {
 
 /** Whether a TSP `omp.queue.item` text matches an app-initiated Send-now entry (including multi-line and image-only prompts). */
 function tspQueuedMatches(queuedText: string, item: QueuedMessage): boolean {
+	const rawQueued = queuedText.trim();
+	const rawTarget = item.text.trim();
 	const normalized = normalizeTspQueuedText(queuedText);
 	const target = normalizeTspQueuedText(item.text);
-	if (normalized === target) return true;
-	if (!target && item.images.length > 0 && /^\[Image\b/.test(normalized)) return true;
-	return item.images.length > 0 && (expandedPromptTextMatches(normalized, target, item.images.length) || expandedPromptTextMatches(queuedText.trim(), item.text.trim(), item.images.length));
+	if (normalized === target || rawQueued === rawTarget) return true;
+	if (item.images.length <= 0) return false;
+	if (!target && /^\[Image\b/.test(normalized)) return true;
+	if (expandedPromptTextMatches(normalized, target, item.images.length) || expandedPromptTextMatches(rawQueued, rawTarget, item.images.length)) {
+		return true;
+	}
+	// omp themes may render attachment indicators with an icon glyph + "#N" rather than "[Image #N]".
+	let stripped = normalized;
+	let matched = 0;
+	for (let index = 1; index <= item.images.length; index++) {
+		const prefix = new RegExp(`^(?:\\[Image #${index}(?:, [^\\]]+)?\\]|(?:[^\\s#]{1,8}\\s*)?#${index}(?=\\s|$))\\s*`).exec(stripped);
+		if (!prefix) break;
+		matched++;
+		stripped = stripped.slice(prefix[0].length).trimStart();
+	}
+	return matched === item.images.length && stripped === target;
 }
 
 /** A message marked "Send now" that stays visible in the tray until omp appends it to the transcript. */
@@ -699,6 +714,9 @@ export class SessionController {
 		if (host.phase === "live") this.#hosted = true;
 		const nextSendingNow = this.#sendingNowList(host);
 		this.#set({ host, mode, error: host.error, ...(sameQueuedMessages(this.#view.sendingNow, nextSendingNow) ? {} : { sendingNow: nextSendingNow }) });
+		if (host.phase === "live" && !this.#view.working && !this.#tspQueueSettling && host.tspComposer?.queuedItems !== undefined) {
+			this.#clearSettledSendingNow();
+		}
 		this.#syncAsyncWait();
 		if (host.programStatus?.state === "blocked" && previousStatus?.state !== "blocked" && !this.#view.guest?.uiRequest) {
 			this.#emit({ kind: "needsInput" });
@@ -807,6 +825,7 @@ export class SessionController {
 			if (!working) this.#resumeQueue();
 		}
 		if (wasWorking && !working) {
+			this.#clearSettledSendingNow();
 			if (this.#view.queue.length > 0) {
 				this.#resumeQueue();
 				if (evidence) this.#reportCompletion(snapshot, 12);
@@ -1600,21 +1619,35 @@ export class SessionController {
 		if (!this.#view.working) this.#resumeQueue();
 	}
 
+	#recordSubmissionEntry(id: string): void {
+		if (this.#submissionEntries.has(id)) return;
+		while (this.#submissionEntries.size >= 500) {
+			const oldest = this.#submissionEntries.values().next().value;
+			if (oldest === undefined) break;
+			this.#submissionEntries.delete(oldest);
+		}
+		this.#submissionEntries.add(id);
+	}
+
 	/** Match delivery ownership independently of the activity that releases the queue's wait. */
 	#submissionDelivered(submission: PendingSubmission): boolean {
 		const ack = submission.ack;
 		if (ack.room !== this.#room) return false;
 		if (submission.deliveryEntry === undefined) {
 			const entries = this.#view.guest?.entries ?? [];
+			const trimmedExpected = submission.item.text.trim();
 			for (let index = ack.entries; index < entries.length; index++) {
 				const entry = entries[index]!;
 				if (this.#submissionEntries.has(entry.id) || entry.type !== "message"
 					|| entry.message.role !== "user" || entry.message.synthetic) continue;
 				const images = typeof entry.message.content === "string" ? 0
 					: entry.message.content.filter(block => block.type === "image").length;
+				const rawText = contentText(entry.message.content);
+				const trimmedText = rawText.trim();
 				if (images !== submission.item.images.length
-					|| !expandedPromptTextMatches(contentText(entry.message.content), submission.item.text, images)) continue;
-				this.#submissionEntries.add(entry.id);
+					|| (!expandedPromptTextMatches(rawText, submission.item.text, images)
+						&& !expandedPromptTextMatches(trimmedText, trimmedExpected, images))) continue;
+				this.#recordSubmissionEntry(entry.id);
 				submission.deliveryEntry = entry.id;
 				break;
 			}
@@ -1804,6 +1837,25 @@ export class SessionController {
 				this.#sendingNow.delete(id);
 				changed = true;
 			}
+		}
+		if (changed) this.#syncSendingNow();
+	}
+
+	/** Drop submitted Send-now entries once omp is idle and no longer holds them in its steering queue. */
+	#clearSettledSendingNow(): void {
+		if (this.#sendingNow.size === 0) return;
+		const steer = this.#view.host?.tspComposer?.queuedItems?.filter(item => item.kind === "steer") ?? [];
+		const used = new Set<number>();
+		let changed = false;
+		for (const [id, entry] of this.#sendingNow) {
+			if (entry.ack === undefined) continue;
+			const matchIndex = steer.findIndex((queued, index) => !used.has(index) && tspQueuedMatches(queued.text, entry.item));
+			if (matchIndex >= 0) {
+				used.add(matchIndex);
+				continue;
+			}
+			this.#sendingNow.delete(id);
+			changed = true;
 		}
 		if (changed) this.#syncSendingNow();
 	}

@@ -3028,4 +3028,61 @@ describe("visible Send now pending messages", () => {
 		expect(session.getSnapshot().sendingNow).toEqual([]);
 		await session.dispose();
 	});
+
+	it("clears image-attached steers when delivered with trimmed text and on turn completion", async () => {
+		const session = new SessionController({ tabId: "send-now-bug01", projectPath: "/p", sessionFile: null });
+		const composer = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "ed", surfaceId: "s1", blockedBy: null as null };
+		session.attach(liveHost({ transport: "tsp", tspComposer: { ...composer, queued: [], queuedItems: [] } }));
+		const guest = fakes.guests.at(-1)!;
+		guest.emit("live", [], true);
+
+		await session.steer("Theme glyph steer", [{ path: "/p/a.png", name: "a.png" }]);
+		expect(session.getSnapshot().sendingNow).toHaveLength(1);
+
+		// Theme glyph indicator matches Send-now item without duplicating it, and clearing it drops the row.
+		for (const listener of hostListeners) {
+			listener(liveHost({
+				transport: "tsp",
+				tspComposer: { ...composer, queued: ["📎 #1 Theme glyph steer"], queuedItems: [{ text: "📎 #1 Theme glyph steer", kind: "steer" }] },
+			}));
+		}
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "Theme glyph steer", images: [{ name: "a.png" }] }]);
+		for (const listener of hostListeners) {
+			listener(liveHost({ transport: "tsp", tspComposer: { ...composer, queued: [], queuedItems: [] } }));
+		}
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+
+		// Transcript entry with image block and surrounding whitespace (no "[Image #1]" text prefix) clears sendingNow while still working.
+		await session.steer("Check image steer", [{ path: "/p/a.png", name: "a.png" }]);
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "Check image steer", images: [{ name: "a.png" }] }]);
+		const imageUserEntry: MessageEntry = {
+			id: "u-img-1",
+			parentId: null,
+			timestamp: "2026-11-23T00:00:01Z",
+			type: "message",
+			message: {
+				role: "user",
+				content: [
+					{ type: "image", data: "Zm9v", mimeType: "image/png" },
+					{ type: "text", text: "\nCheck image steer\n" },
+				],
+				timestamp: 101,
+			},
+		};
+		guest.emit("live", [imageUserEntry], true);
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+
+		// Back-to-back steers: steer #2 stays visible while working even if steer #1 lands first;
+		// once working flips false without tspComposer ever listing steer #2, it clears automatically.
+		await session.steer("Steer one");
+		await session.steer("Steer two");
+		expect(session.getSnapshot().sendingNow).toHaveLength(2);
+		guest.emit("live", [imageUserEntry, userEntry("u-2", "Steer one")], true);
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "Steer two" }]);
+
+		// Turn completes without an intervening queuedItems entry for Steer two.
+		guest.emit("live", [imageUserEntry, userEntry("u-2", "Steer one")], false);
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		await session.dispose();
+	});
 });
