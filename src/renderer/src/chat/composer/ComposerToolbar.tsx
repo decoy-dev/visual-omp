@@ -1,0 +1,372 @@
+import { ArrowUp, At, BookBookmark, Command, GraduationCap, Microphone, PaperPlaneRight, Paperclip, Plus, Square } from "@phosphor-icons/react";
+import type { ComposerModelItem } from "@shared/contracts/composer";
+import { AnimatePresence, motion } from "motion/react";
+import { type RefObject, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { chatSlots } from "../../registry/slots";
+import type { SessionController } from "../../state/session";
+import { duration, Kbd, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, spring, Tooltip } from "../../ui";
+import { ModelTagMenu } from "./ComposerTags";
+import { type ComposerMode, useComposerDrafts } from "./drafts";
+import type { FuzzyMatch } from "./fuzzy";
+import { MentionPicker } from "./MentionPicker";
+import type { LibraryTab } from "./PromptLibrary";
+import { SlashMenu, type slashOptions } from "./SlashMenu";
+import { QUICK_MODES } from "./tools";
+import { useVoiceRequests, VoiceTool } from "./VoiceTool";
+
+export const IS_MAC = window.vomp.platform === "darwin";
+
+/**
+ * Motion for the action buttons as they appear and leave. Their layout animates only when the set of
+ * buttons changes (`layoutDependency` = `actionSet`): a resize of the composer, such as the side panel
+ * opening, must move them instantly instead of sliding them across the window.
+ */
+const actionMotion = {
+	layout: "position",
+	initial: { opacity: 0, scale: 0.9 },
+	animate: { opacity: 1, scale: 1 },
+	exit: { opacity: 0, scale: 0.9, transition: { duration: duration.fast, ease: "easeIn" } },
+	transition: spring.snappy,
+	className: "inline-flex",
+} as const;
+
+export function ComposerToolbar({
+	session,
+	tabId,
+	readOnly,
+	mode,
+	voiceOn,
+	working,
+	questionPending,
+	awaitingAsyncWork,
+	queueing,
+	canSend,
+	visualCanSend,
+	actionSet,
+	tspReason,
+	textarea,
+	onPickFiles,
+	onStartMention,
+	onOpenLibrary,
+	onSubmit,
+}: {
+	session: SessionController;
+	tabId: string;
+	readOnly: boolean;
+	mode: ComposerMode | null;
+	voiceOn: boolean;
+	working: boolean;
+	questionPending: boolean;
+	awaitingAsyncWork: boolean;
+	queueing: boolean;
+	canSend: boolean;
+	visualCanSend: boolean;
+	actionSet: string;
+	tspReason: string | null;
+	textarea: RefObject<HTMLTextAreaElement | null>;
+	onPickFiles(): void;
+	onStartMention(): void;
+	onOpenLibrary(tab: LibraryTab): void;
+	onSubmit(now: boolean): void;
+}) {
+	const { t } = useTranslation("composer");
+	const mod = IS_MAC ? "⌘" : "Ctrl+";
+	const sendNowKeys = `${mod}↵`;
+	/**
+	 * Plus menu items that move focus themselves (to the text box or a dialog) mark the close, so the menu
+	 * skips returning focus to the plus button for them; dismissing the menu (Esc, outside click) still returns it there.
+	 */
+	const menuRedirect = useRef(false);
+	const fromMenu = (action: () => void) => () => {
+		menuRedirect.current = true;
+		action();
+	};
+
+	return (
+		<div className="flex items-end gap-1">
+			<Menu>
+				<Tooltip content={t("plus.tip")}>
+					<MenuTrigger asChild disabled={readOnly}>
+						<button
+							type="button"
+							aria-label={t("plus.label")}
+							className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45 data-[state=open]:bg-selected"
+						>
+							<Plus className="size-4" aria-hidden />
+						</button>
+					</MenuTrigger>
+				</Tooltip>
+				<MenuContent
+					side="top"
+					align="start"
+					onCloseAutoFocus={event => {
+						if (!menuRedirect.current) return;
+						menuRedirect.current = false;
+						event.preventDefault();
+					}}
+				>
+					<MenuItem icon={<Paperclip />} onSelect={fromMenu(onPickFiles)}>
+						{t("plus.attach")}
+					</MenuItem>
+					<MenuItem icon={<At />} onSelect={fromMenu(() => requestAnimationFrame(onStartMention))}>
+						{t("plus.mention")}
+					</MenuItem>
+					<MenuSeparator />
+					<MenuItem icon={<BookBookmark />} onSelect={fromMenu(() => onOpenLibrary("saved"))}>
+						{t("plus.library")}
+					</MenuItem>
+					<MenuItem icon={<GraduationCap />} onSelect={fromMenu(() => onOpenLibrary("skills"))}>
+						{t("plus.skills")}
+					</MenuItem>
+					<MenuItem icon={<Command />} onSelect={fromMenu(() => onOpenLibrary("commands"))}>
+						{t("plus.commands")}
+					</MenuItem>
+					<MenuSeparator />
+					{QUICK_MODES.map(({ mode: quick, glyph }) => (
+						<MenuCheckboxItem
+							key={quick}
+							checked={mode === quick}
+							shortcut={glyph}
+							onSelect={fromMenu(() => {
+								useComposerDrafts.getState().setMode(tabId, mode === quick ? null : quick);
+								requestAnimationFrame(() => textarea.current?.focus());
+							})}
+						>
+							{t(`modes.${quick}.label`)}
+						</MenuCheckboxItem>
+					))}
+					<MenuItem
+						icon={<Microphone />}
+						onSelect={fromMenu(() => {
+							useVoiceRequests.getState().requestStart(tabId);
+							// With voice off the request opens the voice dialog, which takes focus itself.
+							if (voiceOn) requestAnimationFrame(() => textarea.current?.focus());
+						})}
+					>
+						{t("voice.start")}
+					</MenuItem>
+				</MenuContent>
+			</Menu>
+			<div data-composer-actions className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+				<VoiceTool session={session} />
+				<AnimatePresence initial={false} mode="popLayout">
+					{(working || questionPending) && (
+						<motion.span key="stop" layoutDependency={actionSet} {...actionMotion}>
+							<Tooltip content={t(!questionPending && awaitingAsyncWork ? "send.stopWaiting" : "send.stop")} shortcut="Esc">
+								<button
+									type="button"
+									aria-label={t(!questionPending && awaitingAsyncWork ? "send.stopWaiting" : "send.stop")}
+									onClick={() => session.abort()}
+									className="inline-flex size-8 items-center justify-center rounded-sm bg-err-bg text-err outline-none transition-[background-color,color,scale] duration-(--dur-fast) hover:bg-err hover:text-fg-inverse active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+								>
+									<Square weight="fill" className="size-3.5" aria-hidden />
+								</button>
+							</Tooltip>
+						</motion.span>
+					)}
+					{queueing && canSend && (
+						<motion.span key="now" layoutDependency={actionSet} {...actionMotion}>
+							<Tooltip content={t("send.nowTip")} shortcut={sendNowKeys}>
+								<button
+									type="button"
+									aria-label={t("send.now")}
+									aria-keyshortcuts={IS_MAC ? "Meta+Enter" : "Control+Enter"}
+									onClick={() => onSubmit(true)}
+									className="inline-flex h-8 items-center gap-1.5 rounded-sm px-2 text-sm font-medium text-fg-muted outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+								>
+									<PaperPlaneRight className="size-4 shrink-0" aria-hidden />
+									<span className="whitespace-nowrap @max-[28rem]/composer:hidden">{t("send.now")}</span>
+									<Kbd className="@max-[28rem]/composer:hidden">{sendNowKeys}</Kbd>
+								</button>
+							</Tooltip>
+						</motion.span>
+					)}
+					{queueing && canSend && (
+						<motion.span key="queue" layoutDependency={actionSet} {...actionMotion}>
+							<Tooltip content={t("send.queueTip")} shortcut="↵">
+								<button
+									type="button"
+									onClick={() => onSubmit(false)}
+									className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-sm bg-accent px-3 text-sm font-semibold text-accent-fg shadow-(--shadow-primary) outline-none transition-[background-color,scale] duration-(--dur-fast) hover:bg-accent-hover active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+								>
+									<ArrowUp className="size-4 shrink-0" aria-hidden />
+									{t("send.queue")}
+								</button>
+							</Tooltip>
+						</motion.span>
+					)}
+					{!queueing && (
+						<motion.span key="send" layoutDependency={actionSet} {...actionMotion}>
+							<Tooltip content={tspReason ?? t("send.tip")} shortcut="↵">
+								<button
+									type="button"
+									aria-label={t("send.label")}
+									disabled={!visualCanSend}
+									aria-disabled={!canSend || undefined}
+									onClick={() => onSubmit(false)}
+									className="inline-flex size-8 items-center justify-center rounded-sm bg-accent text-accent-fg shadow-(--shadow-primary) outline-none transition-[background-color,scale,opacity] duration-(--dur-fast) enabled:hover:bg-accent-hover enabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
+								>
+									<ArrowUp className="size-4" aria-hidden />
+								</button>
+							</Tooltip>
+						</motion.span>
+					)}
+				</AnimatePresence>
+			</div>
+		</div>
+	);
+}
+
+export function ComposerSettingsFooter({
+	session,
+	tspReason,
+	formQuestionBlocked,
+	btwReasonBlocked,
+	btwDraft,
+}: {
+	session: SessionController;
+	tspReason: string | null;
+	formQuestionBlocked: boolean;
+	btwReasonBlocked: boolean;
+	btwDraft: boolean;
+}) {
+	const { t } = useTranslation("composer");
+	const tools = chatSlots.use().filter(slot => slot.placement === "composerTools");
+	// Slots below order 50 sit on the left of the row under the card (folder, permission); the rest on the right.
+	const leadTools = tools.filter(slot => slot.order < 50);
+	const trailTools = tools.filter(slot => slot.order >= 50);
+
+	return (
+		<>
+			{tspReason && !formQuestionBlocked && !btwReasonBlocked && (
+				<div role="status" className="px-1 pt-2 text-sm text-fg-muted">
+					{tspReason}
+				</div>
+			)}
+			{btwDraft && !tspReason && (
+				<div role="status" className="px-1 pt-2 text-sm text-fg-muted">
+					{t("btwShortcut")}
+				</div>
+			)}
+			{/* Padding leaves the offset focus outlines inside the horizontal scroll viewport. */}
+			<div
+				className="flex items-center gap-toolbar overflow-x-auto scroll-px-1 whitespace-nowrap px-1 pt-2 pb-1"
+				data-composer-settings
+				onFocusCapture={event => {
+					if (event.currentTarget.contains(event.target)) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+				}}
+			>
+				<div className="flex shrink-0 items-center gap-1">
+					{leadTools.map(slot => (
+						<slot.component key={slot.id} session={session} />
+					))}
+				</div>
+				<div className="ml-auto flex min-w-max flex-1 items-center justify-end gap-1">
+					{trailTools.map(slot => (
+						<slot.component key={slot.id} session={session} />
+					))}
+				</div>
+			</div>
+		</>
+	);
+}
+
+export function ComposerModeBadge({
+	mode,
+	tabId,
+	textarea,
+}: {
+	mode: ComposerMode | null;
+	tabId: string;
+	textarea: RefObject<HTMLTextAreaElement | null>;
+}) {
+	const { t } = useTranslation("composer");
+	return (
+		<AnimatePresence initial={false}>
+			{mode && (
+				<motion.span
+					key="mode"
+					initial={{ opacity: 0, scale: 0.8 }}
+					animate={{ opacity: 1, scale: 1 }}
+					exit={{ opacity: 0, scale: 0.8, transition: { duration: duration.fast, ease: "easeIn" } }}
+					transition={spring.snappy}
+					className="inline-flex shrink-0"
+				>
+					<Tooltip content={t(`modes.${mode}.tip`)}>
+						<button
+							type="button"
+							onClick={() => {
+								useComposerDrafts.getState().setMode(tabId, null);
+								textarea.current?.focus();
+							}}
+							aria-label={t("modes.exit", { mode: t(`modes.${mode}.label`) })}
+							className="mt-0.5 inline-flex h-(--text-base--line-height) shrink-0 items-center rounded-sm bg-selected px-1.5 font-mono text-sm font-semibold text-fg outline-none focus-visible:outline-2 focus-visible:outline-ring"
+						>
+							{mode === "shell" ? "!" : "$"}
+						</button>
+					</Tooltip>
+				</motion.span>
+			)}
+		</AnimatePresence>
+	);
+}
+
+export function ComposerPopupMenu({
+	tagOpen,
+	tagId,
+	tagItems,
+	tagActive,
+	onTagActive,
+	onPickTag,
+	mention,
+	pickerId,
+	matches,
+	activeMatch,
+	onActiveMatch,
+	onPickMention,
+	slashOpen,
+	slashId,
+	slashMenu,
+	slashActive,
+	onSlashActive,
+	onPickSlash,
+}: {
+	tagOpen: boolean;
+	tagId: string;
+	tagItems: readonly ComposerModelItem[] | null;
+	tagActive: number;
+	onTagActive(index: number): void;
+	onPickTag(item: ComposerModelItem): void;
+	mention: boolean;
+	pickerId: string;
+	matches: readonly FuzzyMatch[] | null;
+	activeMatch: number;
+	onActiveMatch(index: number): void;
+	onPickMention(path: string): void;
+	slashOpen: boolean;
+	slashId: string;
+	slashMenu: ReturnType<typeof slashOptions> | null;
+	slashActive: number;
+	onSlashActive(index: number): void;
+	onPickSlash(item: Parameters<typeof SlashMenu>[0]["onPick"] extends (i: infer I) => void ? I : never): void;
+}) {
+	if (tagOpen) {
+		return <ModelTagMenu id={tagId} items={tagItems ? [...tagItems] : null} active={tagActive} onActive={onTagActive} onPick={onPickTag} />;
+	}
+	if (mention) {
+		return (
+			<MentionPicker
+				id={pickerId}
+				matches={matches ? [...matches] : null}
+				active={matches && matches.length > 0 ? Math.min(activeMatch, matches.length - 1) : 0}
+				onActive={onActiveMatch}
+				onPick={onPickMention}
+			/>
+		);
+	}
+	if (slashOpen) {
+		return <SlashMenu id={slashId} options={slashMenu} active={slashActive} onActive={onSlashActive} onPick={onPickSlash} />;
+	}
+	return null;
+}
