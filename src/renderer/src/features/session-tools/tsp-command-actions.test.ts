@@ -8,7 +8,7 @@ const fake = vi.hoisted(() => ({
 	commands: new Map<string, CommandSpec>(), runCommand: vi.fn(), runAndReport: vi.fn(),
 	toast: vi.fn(), openTerminal: vi.fn(), readyEditor: vi.fn(), invoke: vi.fn(), reportFailure: vi.fn(),
 }));
-vi.mock("@/ui", () => ({ Button: vi.fn(), Dialog: vi.fn(), DialogContent: vi.fn(), Input: vi.fn(), Textarea: vi.fn(), toast: fake.toast }));
+vi.mock("@/ui", () => ({ Button: vi.fn(), Dialog: vi.fn(), DialogContent: vi.fn(), Input: vi.fn(), Textarea: vi.fn(), formatShortcut: vi.fn((key: string) => key), toast: fake.toast }));
 vi.mock("../../registry/commands", () => ({ registerCommand: (spec: CommandSpec) => fake.commands.set(spec.id, spec) }));
 vi.mock("../../registry/slots", () => ({ sheets: { register: vi.fn() } }));
 vi.mock("../../registry/idle", () => ({ preloadWhenIdle: vi.fn() }));
