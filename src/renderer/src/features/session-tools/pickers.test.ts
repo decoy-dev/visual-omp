@@ -27,7 +27,7 @@ vi.mock("../../state/app", () => ({ useApp: { getState: () => ({}) } }));
 vi.mock("@/ui", async () => ({
 	...await import("../../ui/Input"), ...await import("../../ui/Popover"), ...await import("../../ui/Tooltip"),
 	...await import("../../ui/Button"), ...await import("../../ui/Spinner"), ...await import("../../ui/cn"),
-	...await import("../../ui/Menu"),
+	...await import("../../ui/Menu"), ...await import("../../ui/shortcuts"),
 	toast: (...args: unknown[]) => fake.toast(...args),
 }));
 

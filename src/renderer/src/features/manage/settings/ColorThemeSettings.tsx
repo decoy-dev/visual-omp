@@ -274,7 +274,7 @@ function ColorRow({ colorKey, value, baseValue, baseName, disabled, onChange }: 
 					value={value}
 					disabled={disabled}
 					onChange={event => onChange(event.currentTarget.value)}
-					className="size-8 cursor-pointer rounded-md border border-control-border bg-transparent p-0.5 disabled:cursor-not-allowed disabled:opacity-45 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
+					className="size-8 cursor-pointer rounded-md border border-control bg-transparent p-0.5 disabled:cursor-not-allowed disabled:opacity-45 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
 				/>
 				<Input
 					size="sm"

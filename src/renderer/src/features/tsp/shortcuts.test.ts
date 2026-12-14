@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Table } from "./nodes/Table";
 import { KeyCombinations } from "../../ui/KeyCombinations";
-import { shortcutKeyLabel, shortcutKeyName, shortcutRuns } from "../../ui/shortcuts";
+import { formatShortcut, shortcutKeyLabel, shortcutKeyName, shortcutRuns } from "../../ui/shortcuts";
 
 beforeEach(() => vi.stubGlobal("window", { vomp: { platform: "darwin" } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -35,6 +35,11 @@ describe("omp semantic shortcut cells", () => {
 		expect(shortcutKeyName("super", "linux")).toBe("Super");
 		expect(shortcutKeyName("super", "win32")).toBe("Windows");
 		expect(shortcutKeyName("unrecognized-key", "darwin")).toBe("unrecognized-key");
+		expect(formatShortcut("B", { alt: true, platform: "darwin" })).toBe("⌥⌘B");
+		expect(formatShortcut("B", { alt: true, platform: "linux" })).toBe("Ctrl+Alt+B");
+		expect(formatShortcut("M", { shift: true, platform: "win32" })).toBe("Ctrl+Shift+M");
+		expect(formatShortcut("enter", { platform: "linux" })).toBe("Ctrl+Enter");
+		expect(formatShortcut("enter", { platform: "darwin" })).toBe("⌘↵");
 	});
 	it("exposes spoken chord names once and hides the visual glyphs from assistive technology", () => {
 		const element = document.createElement("div");

@@ -175,7 +175,7 @@ export function HomeComposer(): ReactNode {
 				}}
 				onDrop={onDrop}
 				// The text box draws no outline of its own, so the card shows the focus ring while it has keyboard focus.
-				className="relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control-border has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
+				className="relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
 			>
 				<Expand open={attachments.length > 0}>
 					<ul aria-label={tc("attach.label")} className="relative flex flex-wrap gap-1.5 px-3 pt-3">

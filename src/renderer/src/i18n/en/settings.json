@@ -409,7 +409,7 @@
 		}
 	},
 	"shortcuts": {
-		"description": "Keyboard shortcuts for the app's commands. Press ⌘K (Ctrl+K on Windows) to find any command by name.",
+		"description": "Keyboard shortcuts for the app's commands. Press {{key}} to find any command by name.",
 		"search": "Search shortcuts",
 		"caption": "Keyboard shortcuts",
 		"action": "Action",

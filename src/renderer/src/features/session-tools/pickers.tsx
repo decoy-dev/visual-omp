@@ -30,6 +30,7 @@ import {
 	Spinner,
 	toast,
 	Tooltip,
+	formatShortcut,
 } from "@/ui";
 import { focusRing, menuCheckSlot, menuItem, menuItemActive, menuSeparator, rowPicker } from "@/ui/styles";
 import { useBranchEntries } from "../../chat/branch";
@@ -469,7 +470,7 @@ export function ModelButton({ session }: ChatSlotProps) {
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
 			{/* The name truncates at the button's max width, so the tooltip carries it in full. */}
-			<Tooltip content={label} shortcut="⌘⇧M">
+			<Tooltip content={label} shortcut={formatShortcut("M", { shift: true })}>
 				<PopoverTrigger asChild disabled={view.readOnly}>
 					<button
 						type="button"
@@ -562,7 +563,7 @@ export function ThinkingButton({ session }: ChatSlotProps) {
 	const label = t("thinking.aria", { level: thinkingLabel(thinking, t) || t("common.unknown") });
 	return (
 		<Menu open={open} onOpenChange={setOpen}>
-			<Tooltip content={unsupported ? t("thinking.unsupported") : label} shortcut="⇧⇥">
+			<Tooltip content={unsupported ? t("thinking.unsupported") : label}>
 				<MenuTrigger asChild disabled={disabled}>
 					<button type="button" aria-label={label} aria-busy={busy !== null} className={cn(rowPicker, "min-h-7 max-w-full shrink-0 py-1 text-left leading-tight")}>
 						{busy ? <Spinner size={12} tone="current" /> : <Brain className="size-3.5 shrink-0" aria-hidden />}

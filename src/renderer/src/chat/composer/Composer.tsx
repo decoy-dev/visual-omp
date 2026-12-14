@@ -856,14 +856,14 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 					dropColumn,
 				)}
 			<PredictionRecovery session={session} readOnly={readOnly} />
-			{view.tspEditorRestore && <div role="status" className="flex items-center gap-control text-sm text-fg-muted">
+			{view.tspEditorRestore && <div role="status" className="flex items-center gap-2 text-sm text-fg-muted">
 				<p className="flex-1">{view.tspEditorRestore.error ?? t("editorRestore.saved")}</p>
 				<Button size="sm" variant="secondary" disabled={readOnly} onClick={() => void session.retryEditorRestore().catch((error: unknown) => toast({ tone: "err", message: String(error) }))}>{t("editorRestore.retry")}</Button>
 			</div>}
 			<QueueTray session={session} queue={view.queue} sendingNow={view.sendingNow} scheduled={scheduled.prompts} scheduledTotal={scheduled.total} readOnly={readOnly} questionId={questionId} formQuestion={displayScope !== null} askWaiting={view.questionPending || formPresented} sendBlocked={Boolean(tspReason)} strandedImages={view.strandedImages} />
 			<div
 				className={cn(
-					"relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control-border has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring",
+					"relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring",
 					readOnly && "bg-inset",
 				)}
 			>

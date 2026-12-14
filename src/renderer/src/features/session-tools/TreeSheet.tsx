@@ -44,7 +44,9 @@ function MapCanvas({ map, selected, onSelect }: { map: TreeMap; selected: string
 		const element = canvasRef.current;
 		if (!element) return;
 		const key = (event: KeyboardEvent) => {
-			if (!(event.metaKey || event.ctrlKey)) return;
+			if (event.metaKey || event.ctrlKey) return;
+			const target = event.target instanceof HTMLElement ? event.target : null;
+			if (target && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
 			if (event.key === "+" || event.key === "=") { event.preventDefault(); setScale(value => Math.min(2.2, value + 0.1)); }
 			else if (event.key === "-") { event.preventDefault(); setScale(value => Math.max(0.35, value - 0.1)); }
 			else if (event.key === "0") { event.preventDefault(); setScale(0.82); setOffset({ x: 16, y: 16 }); }
@@ -186,8 +188,8 @@ function TreeSheet({ props, close }: SheetProps<TreeProps>) {
 	return (
 		<RD.Root open onOpenChange={open => !open && closeSheet()}>
 			<RD.Portal>
-				<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-scrim) bg-backdrop" />
-				<RD.Content className="vo-dialog fixed left-1/2 top-1/2 z-(--z-sheet) flex h-[min(640px,calc(100vh-64px))] w-[min(960px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-overlay text-fg shadow-(--shadow-overlay) outline-none">
+				<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-dialog-scrim) bg-backdrop" />
+				<RD.Content className="vo-dialog fixed left-1/2 top-1/2 z-(--z-dialog) flex h-[min(640px,calc(100vh-64px))] w-[min(960px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-overlay text-fg shadow-(--shadow-overlay) outline-none">
 					<header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
 						<Mark size={20} title={title} />
 						<div className="min-w-0 flex-1"><RD.Title className="text-lg font-semibold">{title}</RD.Title><RD.Description className="text-sm text-fg-muted">{t("tree.description")}</RD.Description></div>
@@ -218,7 +220,7 @@ function TreeSheet({ props, close }: SheetProps<TreeProps>) {
 							{map && !map.branched && <p className="mt-4 text-xs text-fg-faint">{t("tree.noBranches")}</p>}
 						</aside>
 					</div>
-					<footer className="flex h-8 shrink-0 items-center justify-between border-t border-border px-4 text-xs text-fg-faint"><span>{t("tree.panHint")}</span><span>⌘+/−/0 {t("tree.zoomHint")}</span></footer>
+					<footer className="flex h-8 shrink-0 items-center justify-between border-t border-border px-4 text-xs text-fg-faint"><span>{t("tree.panHint")}</span><span>+ / - / 0 {t("tree.zoomHint")}</span></footer>
 				</RD.Content>
 			</RD.Portal>
 		</RD.Root>

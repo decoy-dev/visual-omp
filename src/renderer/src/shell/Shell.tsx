@@ -184,7 +184,7 @@ export function Shell(): ReactNode {
 								{chatMounted && (
 									<div
 										inert={!showChat}
-										className={cn("absolute inset-0 flex transition-opacity duration-(--dur-base)", showChat ? "opacity-100" : "invisible opacity-0")}
+										className={cn("absolute inset-0 flex transition-opacity duration-(--dur)", showChat ? "opacity-100" : "invisible opacity-0")}
 									>
 										<PresentationVisibility visible={showChat}><ChatArea /></PresentationVisibility>
 									</div>

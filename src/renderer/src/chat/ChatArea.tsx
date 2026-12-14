@@ -32,10 +32,14 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
 	return (
 		<div
 			role={split ? "group" : undefined}
+			data-split-pane={split ? which : undefined}
 			aria-label={split ? t(which === "primary" ? "split.left" : "split.right") : undefined}
 			aria-current={split && focused ? "true" : undefined}
 			className="relative flex min-h-0 min-w-0 flex-1 flex-col"
 			onPointerDownCapture={() => {
+				if (split && !focused) useApp.getState().focusSplit(which);
+			}}
+			onFocusCapture={() => {
 				if (split && !focused) useApp.getState().focusSplit(which);
 			}}
 		>

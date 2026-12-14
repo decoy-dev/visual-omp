@@ -52,12 +52,13 @@ export function HelpView({ back, focusKey, limited = false }: HelpViewProps): Re
 	const question = query.trim();
 
 	const askOmp = async () => {
-		if (!useApp.getState().activeProject) {
+		const project = useApp.getState().activeProject;
+		if (!project) {
 			toast({ tone: "warn", message: t("help.askNeedsProject"), description: t("help.askNeedsProjectBody") });
 			return;
 		}
 		// The new chat replaces this page.
-		const controller = controllerFor(await useApp.getState().newChat());
+		const controller = controllerFor(await useApp.getState().newChat(project));
 		if (controller) void controller.send(question);
 	};
 

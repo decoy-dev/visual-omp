@@ -9,7 +9,7 @@ import { statusItems } from "../registry/slots";
 import { focusedController, focusedTabId, useApp } from "../state/app";
 import { openSettings } from "../state/navigation";
 import type { SessionView } from "../state/session";
-import { Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, StatusDot, toast } from "../ui";
+import { formatShortcut, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, StatusDot, toast } from "../ui";
 import { AppMetricsItem } from "./AppMetricsItem";
 import { useSessionSelection } from "./hooks";
 import { statusItemLocked, visibleStatusItems } from "./statusbar/layout";
@@ -107,7 +107,7 @@ function OmpItem(): ReactNode {
 				</button>
 			</MenuTrigger>
 			<MenuContent align="end" side="top">
-				<MenuItem icon={<TerminalWindow />} shortcut="⌘J" disabled={!tabId} onSelect={() => useApp.getState().openTerminal(tabId)}>
+				<MenuItem icon={<TerminalWindow />} shortcut={formatShortcut("J")} disabled={!tabId} onSelect={() => useApp.getState().openTerminal(tabId)}>
 					{t("status.openScreen")}
 				</MenuItem>
 				<MenuItem icon={<ArrowCounterClockwise />} disabled={!controller} onSelect={() => void controller?.restart()}>

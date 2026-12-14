@@ -35,3 +35,17 @@ export function shortcutKeyName(key: string, platform: string): string {
 	if (name === "alt" || name === "option") return platform === "darwin" ? "Option" : "Alt";
 	return SPOKEN_KEYS[name] ?? shortcutKeyLabel(key, platform);
 }
+
+/** Formats a platform-appropriate shortcut string for menus, tooltips, and hints. */
+export function formatShortcut(
+	key: string,
+	options: { shift?: boolean; alt?: boolean; mod?: boolean; platform?: string } = {},
+): string {
+	const platform = options.platform ?? (typeof window !== "undefined" ? window.vomp?.platform : undefined) ?? "darwin";
+	const mod = options.mod ?? true;
+	const label = shortcutKeyLabel(key, platform);
+	if (platform === "darwin") {
+		return `${options.alt ? "⌥" : ""}${options.shift ? "⇧" : ""}${mod ? "⌘" : ""}${label}`;
+	}
+	return [mod && "Ctrl", options.alt && "Alt", options.shift && "Shift", label].filter(Boolean).join("+");
+}

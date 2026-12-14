@@ -22,7 +22,8 @@ vi.mock("../features/onboarding/updates", () => ({ OMP_UPDATE_SHEET: "update", u
 vi.mock("../state/navigation", () => ({ openSettings: vi.fn() }));
 vi.mock("./AppMetricsItem", () => ({ AppMetricsItem: () => null }));
 vi.mock("../registry/lazy", () => ({ lazyView: () => () => null }));
-vi.mock("../ui", () => ({
+vi.mock("../ui", async () => ({
+	formatShortcut: (await import("../ui/shortcuts")).formatShortcut,
 	Menu: ({ children }: PropsWithChildren) => children,
 	MenuContent: ({ children }: PropsWithChildren) => children,
 	MenuTrigger: ({ children }: PropsWithChildren) => children,

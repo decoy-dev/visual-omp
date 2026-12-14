@@ -57,7 +57,7 @@ export function DialogContent({
 }: DialogContentProps) {
 	return (
 		<RD.Portal>
-			<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-scrim) bg-backdrop" />
+			<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-dialog-scrim) bg-backdrop" />
 			<RD.Content
 				{...(description ? null : { "aria-describedby": undefined })}
 				onOpenAutoFocus={event => {

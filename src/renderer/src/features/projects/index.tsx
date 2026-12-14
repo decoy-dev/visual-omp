@@ -13,13 +13,11 @@ import { useSessionSelection } from "@/shell/hooks";
 import { useApp } from "@/state/app";
 import type { SessionView } from "@/state/session";
 import { openProjectInstructions, openProjectSettings } from "@/state/navigation";
-import { cn, PageSkeleton, Tooltip } from "@/ui";
+import { cn, formatShortcut, PageSkeleton, Tooltip } from "@/ui";
 import { focusRing } from "@/ui/styles";
 import { chooseFolder, openFolder } from "./actions";
 import { FolderChip } from "./folders/FolderChip";
 import { useShares } from "./share-store";
-
-const MAC = window.vomp.platform === "darwin";
 
 /** The overview's scroll column while its chunk loads, so the swap keeps the layout. */
 function OverviewLoading(): ReactNode {
@@ -91,7 +89,7 @@ registerCommand({
 	keywords: "projects:commands.new.keywords",
 	group: "actions",
 	icon: FolderPlus,
-	shortcut: MAC ? "⇧⌘N" : "Ctrl+Shift+N",
+	shortcut: formatShortcut("N", { shift: true }),
 	run: () => useApp.getState().openSheet("project-new"),
 });
 
@@ -102,7 +100,7 @@ registerCommand({
 	keywords: "projects:commands.open.keywords",
 	group: "actions",
 	icon: FolderOpen,
-	shortcut: MAC ? "⌘O" : "Ctrl+O",
+	shortcut: formatShortcut("O"),
 	run: () => openFolder(),
 });
 

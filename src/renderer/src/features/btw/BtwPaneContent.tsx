@@ -227,7 +227,7 @@ export function BottomDrawer({ open, children, onDismiss, label }: { open: boole
 			exit={{ opacity: 0, transition: { duration: duration.slow, ease: "easeIn" } }} />
 		<Rise as="section" animateOnMount distance={reduced ? 0 : "100%"} data-btw-drawer role="dialog" aria-label={label}
 			exit={{ opacity: 0, ...(reduced ? {} : { y: "100%" }), transition: { duration: duration.slow, ease: "easeIn" } }}
-			className="relative mx-3 mb-3 flex h-[min(75%,42rem)] min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel text-fg shadow-overlay"
+			className="relative mx-3 mb-3 flex h-[min(75%,42rem)] min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel text-fg shadow-(--shadow-overlay)"
 			onKeyDown={event => {
 				if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
 					event.preventDefault(); event.stopPropagation(); onDismiss();

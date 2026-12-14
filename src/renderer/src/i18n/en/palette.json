@@ -162,6 +162,11 @@
 			"hint": "Show one chat again.",
 			"keywords": "split, side by side, two chats, close, unsplit"
 		},
+		"focusSplit": {
+			"title": "Switch focus between split chats",
+			"hint": "Move focus between the two chats shown side by side.",
+			"keywords": "split, focus, switch pane, side by side"
+		},
 		"openSideBySide": {
 			"title": "Open side by side",
 			"hint": "Show another open chat next to this one, or a new chat when no other chat is open.",

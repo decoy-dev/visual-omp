@@ -8,14 +8,15 @@ import { Command, useCommandState } from "cmdk";
 import { CaretRight, ChatCenteredText, FileText, GearSix, type Icon, MagnifyingGlass, PaperPlaneRight } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useComposerDrafts } from "../../chat/composer/drafts";
+import { HOME_DRAFT, useComposerDrafts } from "../../chat/composer/drafts";
 import { formatFileMention } from "../../chat/fileMentions";
 import { type CommandSpec, useCommands } from "../../registry/commands";
 import { routeSlash } from "../session-tools/slash";
 import { sendSlashCommand } from "../session-tools/typed";
+import { addProject } from "../projects/actions";
 import { shortAgo } from "../../shell/hooks";
 import { controllerFor, focusedController, focusedTabId, useApp } from "../../state/app";
-import { cn, toast } from "../../ui";
+import { cn, formatShortcut, shortcutKeyLabel, toast } from "../../ui";
 import { SessionTitle } from "../../ui/SessionTitle";
 import { menuShortcut } from "../../ui/styles";
 import { commandContext, runCommand } from "./run";
@@ -24,7 +25,8 @@ import { mostUsed } from "./usage";
 
 /** Suggestions for someone who has not used the palette yet. */
 const STARTER_COMMANDS = ["chat.new", "chat.compact", "chat.model", "view.terminal", "app.settings"];
-const MOD = window.vomp.platform === "darwin" ? "⌘" : "Ctrl";
+const ENTER = shortcutKeyLabel("enter", window.vomp.platform);
+const MOD_ENTER = formatShortcut("enter");
 
 let chatCache: SessionSummary[] = [];
 const fileCache = new Map<string, string[]>();
@@ -86,14 +88,23 @@ function useProjectFiles(projectPath: string | null, enabled: boolean): readonly
  */
 async function askOmp(text: string): Promise<void> {
 	let controller = focusedController();
+	let savedHomeDraft = false;
 	if (!controller) {
-		if (!useApp.getState().activeProject) {
-			runCommand("project.new");
-			return;
+		let project = useApp.getState().activeProject;
+		if (!project) {
+			useComposerDrafts.getState().setDraft(HOME_DRAFT, text);
+			savedHomeDraft = true;
+			const picked = await window.vomp.invoke("app:pickFolder");
+			if (!picked) {
+				runCommand("project.new");
+				return;
+			}
+			project = await addProject(picked);
 		}
-		controller = controllerFor(await useApp.getState().newChat());
+		controller = controllerFor(await useApp.getState().newChat(project));
 	}
 	if (!controller) return;
+	if (savedHomeDraft) useComposerDrafts.getState().setDraft(HOME_DRAFT, "");
 	if (!text.startsWith("/")) await controller.send(text);
 	else if (!(await routeSlash(controller, text))) await sendSlashCommand(controller, text);
 }
@@ -161,13 +172,13 @@ function Footer({ dangerValues }: FooterProps) {
 			<span>↑↓ {t("footer.move")}</span>
 			<span aria-hidden>·</span>
 			<span>
-				{danger ? `${MOD}⏎` : "⏎"} {t("footer.run")}
+				{danger ? MOD_ENTER : ENTER} {t("footer.run")}
 			</span>
 			{chat && (
 				<>
 					<span aria-hidden>·</span>
 					<span>
-						{MOD}⏎ {t("footer.split")}
+						{MOD_ENTER} {t("footer.split")}
 					</span>
 				</>
 			)}
@@ -257,7 +268,7 @@ function PaletteBody() {
 				slash={spec.slash}
 				shortcut={spec.shortcut}
 				danger={spec.danger}
-				notice={armed === value ? t("confirmDanger", { keys: `${MOD}⏎` }) : null}
+				notice={armed === value ? t("confirmDanger", { keys: MOD_ENTER }) : null}
 				onSelect={() => selectCommand(spec, value)}
 			/>
 		);
@@ -356,7 +367,7 @@ function PaletteBody() {
 							icon={PaperPlaneRight}
 							title={t("ask")}
 							hint={`“${query.trim()}”`}
-							shortcut="⏎"
+							shortcut={ENTER}
 							onSelect={() => {
 								close();
 								void askOmp(query.trim()).catch((error: unknown) =>

@@ -7,16 +7,44 @@ import "./commands";
 
 const fake = vi.hoisted(() => {
 	Object.assign(window, { vomp: { platform: "darwin" } });
-	return { open: vi.fn(), terminalTabId: null as string | null, tabs: [] as { id: string }[], closeAll: vi.fn(), activate: vi.fn(), focused: "tab" };
+	return {
+		open: vi.fn(),
+		terminalTabId: null as string | null,
+		tabs: [] as { id: string }[],
+		closeAll: vi.fn(),
+		activate: vi.fn(),
+		focused: "tab",
+		view: "chat",
+		splitTabId: null as string | null,
+		focusedSplit: "primary" as "primary" | "secondary",
+		focusSplit: vi.fn(),
+		focusDraft: vi.fn(),
+	};
 });
 vi.mock("../../state/app", () => ({
 	canReopenChat: () => false, closeAllChats: fake.closeAll, closeChat: vi.fn(), closeIdleChats: vi.fn(),
 	controllerFor: () => ({ tabId: "tab", getSnapshot: () => ({ host: { transport: "tsp" } }) }),
 	focusedTabId: () => fake.focused,
-	useApp: { getState: () => ({ terminalTabId: fake.terminalTabId, openTerminal: fake.open, tabs: fake.tabs, activateTab: fake.activate }) },
+	useApp: {
+		getState: () => ({
+			terminalTabId: fake.terminalTabId,
+			openTerminal: fake.open,
+			tabs: fake.tabs,
+			activeTabId: fake.focused,
+			activateTab: fake.activate,
+			view: fake.view,
+			splitTabId: fake.splitTabId,
+			focusedSplit: fake.focusedSplit,
+			focusSplit: (which: "primary" | "secondary") => {
+				fake.focusedSplit = which;
+				fake.focusSplit(which);
+			},
+		}),
+	},
 }));
+vi.mock("../../chat/composer/drafts", () => ({ useComposerDrafts: { getState: () => ({ focus: fake.focusDraft }) } }));
 vi.mock("../../shell/hooks", () => ({ chatStatus: () => "idle" }));
-vi.mock("../../ui", () => ({ toast: vi.fn() }));
+vi.mock("../../ui", async () => ({ formatShortcut: (await import("../../ui/shortcuts")).formatShortcut, toast: vi.fn() }));
 vi.mock("./run", () => ({ runCommand: vi.fn() }));
 vi.mock("./TerminalSheet", () => ({ terminalSheet: { requestClose: null } }));
 
@@ -50,4 +78,23 @@ it("cycles chats in the reordered tabs sequence", () => {
 	expect(fake.activate).toHaveBeenLastCalledWith("second");
 	getCommand("view.prevTab")!.run({ session: null, projectPath: null });
 	expect(fake.activate).toHaveBeenLastCalledWith("third");
+});
+
+it("toggles focus between split panes via view.focusSplit", () => {
+	fake.focusSplit.mockClear();
+	fake.focusDraft.mockClear();
+	fake.view = "chat";
+	fake.splitTabId = null;
+	const command = getCommand("view.focusSplit")!;
+	expect(command.when?.({ session: null, projectPath: null })).toBe(false);
+	fake.splitTabId = "second-tab";
+	fake.focusedSplit = "primary";
+	fake.focused = "first-tab";
+	expect(command.when?.({ session: null, projectPath: null })).toBe(true);
+	command.run({ session: null, projectPath: null });
+	expect(fake.focusSplit).toHaveBeenLastCalledWith("secondary");
+	expect(fake.focusDraft).toHaveBeenLastCalledWith("second-tab");
+	command.run({ session: null, projectPath: null });
+	expect(fake.focusSplit).toHaveBeenLastCalledWith("primary");
+	expect(fake.focusDraft).toHaveBeenLastCalledWith("first-tab");
 });

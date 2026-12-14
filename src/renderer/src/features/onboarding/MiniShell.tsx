@@ -71,7 +71,7 @@ function ShellArtwork({ ompLine, providers, model, permission, markFlash, celebr
 							<NotePencil className="size-4" />
 							{shell("sidebar.newChat")}
 						</div>
-						<div className="flex h-8 items-center gap-2 rounded-md border border-control-border bg-bg-inset px-row text-sm text-fg-faint">
+						<div className="flex h-8 items-center gap-2 rounded-md border border-control bg-inset px-row text-sm text-fg-faint">
 							<MagnifyingGlass className="size-3.5" />
 							{shell("sidebar.search")}
 						</div>

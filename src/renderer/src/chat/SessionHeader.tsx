@@ -25,6 +25,7 @@ import {
 	PresenceSwap,
 	StatusDot,
 	Tooltip,
+	formatShortcut,
 } from "../ui";
 import { SessionTitle } from "../ui/SessionTitle";
 import { useBranchEntries } from "./branch";
@@ -202,10 +203,10 @@ export const SessionHeader = memo(function SessionHeader({ session, fallbackTitl
 			<StateMark state={state} status={view.status} />
 			<div className="flex min-w-0 flex-1 flex-col">
 				<PresenceSwap swapKey={title} variant="rise" className="min-w-0">
-					<h1 className="flex min-w-0 items-center text-base leading-5 font-semibold text-fg">
+					<div className="flex min-w-0 items-center text-base leading-5 font-semibold text-fg">
 						{helperOpen && <span className="shrink-0 whitespace-pre">{t("chat:header.parentTitle")} </span>}
 						<SessionTitle title={title} />
-					</h1>
+					</div>
 				</PresenceSwap>
 				<p role="status" className="truncate text-sm text-fg-muted">
 					{/* Parent-scoped work and commands retain their meaning while a helper covers the chat. */}
@@ -227,7 +228,7 @@ export const SessionHeader = memo(function SessionHeader({ session, fallbackTitl
 				</span>
 				<IconButton
 					label={t("chat:header.inspector")}
-					shortcut="⌥⌘B"
+					shortcut={formatShortcut("B", { alt: true })}
 					icon={<SidebarSimple mirrored />}
 					size="md"
 					pressed={ownDockVisible}
@@ -288,7 +289,7 @@ export const SessionHeader = memo(function SessionHeader({ session, fallbackTitl
 							}}
 						>
 							{TRANSCRIPT_MODES.map(mode => (
-								<MenuRadioItem key={mode} value={mode} shortcut={mode === "normal" ? "⌘O" : undefined}>
+								<MenuRadioItem key={mode} value={mode}>
 									{t(`chat:header.views.${mode}`)}
 								</MenuRadioItem>
 							))}

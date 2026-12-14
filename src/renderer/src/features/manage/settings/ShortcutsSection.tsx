@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDeferredTranslation } from "@/i18n";
 import { useCommands } from "@/registry/commands";
-import { Cell, EmptyState, HeaderCell, Kbd, PageHeader, SearchInput, Table, TableHead, TableRow } from "@/ui";
+import { Cell, EmptyState, formatShortcut, HeaderCell, Kbd, PageHeader, SearchInput, Table, TableHead, TableRow } from "@/ui";
 
 /** Splits "⌘⇧R" / "Ctrl+Shift+R" into keycaps. */
 function keycaps(shortcut: string): string[] {
@@ -24,7 +24,7 @@ export function ShortcutsSection() {
 
 	return (
 		<>
-			<PageHeader title={t("settings.sections.shortcuts")} description={t("shortcuts.description")} />
+			<PageHeader title={t("settings.sections.shortcuts")} description={t("shortcuts.description", { key: formatShortcut("K") })} />
 			<SearchInput value={query} onValueChange={setQuery} placeholder={t("shortcuts.search")} aria-label={t("shortcuts.search")} />
 			{rows.length === 0 ? (
 				<EmptyState title={t("shortcuts.empty")} />

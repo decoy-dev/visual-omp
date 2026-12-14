@@ -33,10 +33,12 @@ vi.mock("./ContinueAction", () => ({ ContinueAction: () => createElement("span",
 vi.mock("./branch", () => ({ useBranchEntries: () => [] }));
 vi.mock("../features/palette/run", () => ({ runCommand: vi.fn() }));
 vi.mock("../features/palette/TerminalSheet", () => ({ terminalSheet: {} }));
-vi.mock("../ui", () => {
+vi.mock("../ui", async () => {
+	const { formatShortcut } = await import("../ui/shortcuts");
 	const wrapper = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
 	return {
 		cn: (...values: unknown[]) => values.filter(Boolean).join(" "),
+		formatShortcut,
 		Button: ({ children, onClick, "aria-label": label }: { children?: ReactNode; onClick?: () => void; "aria-label"?: string }) => {
 			if (label && onClick) env.labelledButtons.set(label, onClick);
 			return createElement("button", { "aria-label": label }, children);

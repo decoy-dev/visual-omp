@@ -46,7 +46,13 @@ function onKeyDown(event: KeyboardEvent): void {
 		return;
 	}
 	const mod = window.vomp.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-	if (!mod || event.altKey || event.repeat) return;
+	if (!mod || event.repeat) return;
+	if (event.altKey) {
+		if (!event.shiftKey && (event.code === "Backslash" || event.key === "\\") && runCommand("view.focusSplit")) {
+			event.preventDefault();
+		}
+		return;
+	}
 	if (!event.shiftKey && event.code === "KeyF" && !layerOpen()) {
 		if (runCommand("chat.find")) event.preventDefault();
 		return;

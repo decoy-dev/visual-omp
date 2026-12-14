@@ -152,6 +152,10 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
 /** Renders only the rows near the page's viewport; the list scrolls with the page. */
 function VirtualSettings({ rows, omp }: { rows: readonly AdvancedRow[]; omp: OmpSettings }) {
 	const { t } = useDeferredTranslation("settings");
+	const textScale = useApp(state => state.prefs?.textScale ?? 100);
+	const scale = textScale / 100;
+	const groupHeight = Math.round(GROUP_HEIGHT * scale);
+	const rowHeight = Math.round(ROW_HEIGHT * scale);
 	const list = useRef<HTMLDivElement>(null);
 	// The page viewport, in list coordinates.
 	const [view, setView] = useState({ top: 0, height: 800 });
@@ -180,11 +184,11 @@ function VirtualSettings({ rows, omp }: { rows: readonly AdvancedRow[]; omp: Omp
 		let top = 0;
 		for (const row of rows) {
 			list.push(top);
-			top += row.kind === "group" ? GROUP_HEIGHT : ROW_HEIGHT;
+			top += row.kind === "group" ? groupHeight : rowHeight;
 		}
 		list.push(top);
 		return list;
-	}, [rows]);
+	}, [rows, groupHeight, rowHeight]);
 	const total = offsets[offsets.length - 1] ?? 0;
 
 	const from = view.top - OVERSCAN_PX;
@@ -198,7 +202,7 @@ function VirtualSettings({ rows, omp }: { rows: readonly AdvancedRow[]; omp: Omp
 		<div ref={list} id="manage-advanced-list" role="list" aria-label={t("advanced.listLabel")} style={{ height: total }} className="relative">
 			{visible.map(index => {
 				const row = rows[index];
-				const style = { top: offsets[index], height: row.kind === "group" ? GROUP_HEIGHT : ROW_HEIGHT };
+				const style = { top: offsets[index], height: row.kind === "group" ? groupHeight : rowHeight };
 				return row.kind === "group" ? (
 					<div key={`g:${row.domain}`} role="listitem" style={style} className="absolute inset-x-0 flex items-end pb-2">
 						<h2 className="text-sm font-medium text-fg-muted">

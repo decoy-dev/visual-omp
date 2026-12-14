@@ -20,17 +20,15 @@ import { i18n } from "../../i18n";
 import { registerCommand } from "../../registry/commands";
 import { chatStatus } from "../../shell/hooks";
 import { nextWaitingChat, stepChat } from "../../shell/sidebarRows";
+import { useComposerDrafts } from "../../chat/composer/drafts";
 import { canReopenChat, closeAllChats, closeChat, closeIdleChats, controllerFor, focusedTabId, useApp } from "../../state/app";
-import { toast } from "../../ui";
+import { formatShortcut, toast } from "../../ui";
 import { runCommand } from "./run";
 import { terminalSheet } from "./TerminalSheet";
 
-const MAC = window.vomp.platform === "darwin";
-
-/** Display label for a ⌘/Ctrl shortcut: "⌘⇧L" on macOS, "Ctrl+Shift+L" elsewhere. */
+/** Display label for a Mod shortcut via the shared shortcut formatter. */
 function keys(key: string, options: { shift?: boolean; alt?: boolean } = {}): string {
-	if (MAC) return `${options.alt ? "⌥" : ""}${options.shift ? "⇧" : ""}⌘${key}`;
-	return ["Ctrl", options.alt && "Alt", options.shift && "Shift", key].filter(Boolean).join("+");
+	return formatShortcut(key, options);
 }
 
 const TEXT_SCALE = { min: 90, max: 130, step: 10, default: 100 };
@@ -134,6 +132,33 @@ registerCommand({
 		const state = useApp.getState();
 		if (ctx.session) state.closeSplit(ctx.session.tabId === state.splitTabId ? "secondary" : "primary");
 		else state.toggleSplit();
+	},
+});
+
+registerCommand({
+	id: "view.focusSplit",
+	title: "palette:cmd.focusSplit.title",
+	hint: "palette:cmd.focusSplit.hint",
+	keywords: "palette:cmd.focusSplit.keywords",
+	group: "navigation",
+	icon: Columns,
+	shortcut: keys("\\", { alt: true }),
+	when: () => {
+		const state = useApp.getState();
+		return state.view === "chat" && state.splitTabId !== null;
+	},
+	run: () => {
+		const state = useApp.getState();
+		if (!state.splitTabId) return;
+		const next = state.focusedSplit === "secondary" ? "primary" : "secondary";
+		state.focusSplit(next);
+		const targetTabId = next === "secondary" ? state.splitTabId : state.activeTabId;
+		if (targetTabId) useComposerDrafts.getState().focus(targetTabId);
+		const pane = document.querySelector<HTMLElement>(`[data-split-pane="${next}"]`);
+		if (pane && !pane.contains(document.activeElement)) {
+			const focusable = pane.querySelector<HTMLElement>("[contenteditable='true'], textarea, input, button, [tabindex]:not([tabindex='-1'])");
+			focusable?.focus();
+		}
 	},
 });
 

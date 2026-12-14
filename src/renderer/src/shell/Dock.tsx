@@ -6,7 +6,7 @@ import { type PaneSpec, panes } from "../registry/slots";
 import { controllerFor, useApp } from "../state/app";
 import { layoutFor } from "../state/dockLayout";
 import { useSessionSelection } from "./hooks";
-import { cn, IconButton, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger, PresenceSwap } from "../ui";
+import { cn, formatShortcut, IconButton, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger, PresenceSwap } from "../ui";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { focusRingInset } from "../ui/styles";
 
@@ -136,7 +136,7 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 					</Menu>
 				)}
 				<span className="flex-1" />
-				<IconButton label={t("dock.close")} shortcut="⌥⌘B" icon={<X />} size="sm" onClick={() => useApp.getState().toggleDock(false, chatKey)} />
+				<IconButton label={t("dock.close")} shortcut={formatShortcut("B", { alt: true })} icon={<X />} size="sm" onClick={() => useApp.getState().toggleDock(false, chatKey)} />
 			</div>
 			<div role="region" aria-labelledby={pane ? `${scope}-title` : undefined} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 				{/* A chat switch fades the previous pane out, then the next pane in; within a chat, choosing a pane slides. */}
