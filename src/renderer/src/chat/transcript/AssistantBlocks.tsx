@@ -342,6 +342,7 @@ export function AssistantBlocks({
 								index={index}
 								timestamp={message.timestamp}
 								open={isOpen(index)}
+								localToggle={mode !== "normal"}
 								forceOpen={targeted}
 								forceOpenNonce={findTarget?.revealNonce}
 								findActive={targeted}

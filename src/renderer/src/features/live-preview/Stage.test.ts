@@ -372,3 +372,26 @@ it.each([{ height: 100, minimum: 0, expected: 100 }, { height: 600, minimum: 224
 	await render();
 	expect((element.querySelector("[data-live-subject]") as HTMLElement).style.height).toBe(`${size.expected}px`);
 });
+
+it("stops Frame intervals once a preview is saved and flushes the final frame immediately", async () => {
+	const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+	const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+
+	env.subjects = [{ ...subject("live", "v1", "writing"), revision: 1 }];
+	useLivePreview.getState().update("chat", env.subjects, []);
+	await render();
+	expect(element.textContent).toContain("v1");
+	// Active "writing" preview runs the frame coalescing interval.
+	expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+	const clearedBefore = clearIntervalSpy.mock.calls.length;
+
+	// Transitioning to "saved" flushes the final text immediately and clears the interval timer without starting a new one.
+	await act(async () => {
+		useLivePreview.getState().update("chat", [{ ...subject("live", "v2-saved", "saved"), revision: 2 }], []);
+	});
+	expect(element.textContent).toContain("v2-saved");
+	expect(clearIntervalSpy.mock.calls.length).toBe(clearedBefore + 1);
+	expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+	setIntervalSpy.mockRestore();
+	clearIntervalSpy.mockRestore();
+});

@@ -130,3 +130,50 @@ it("ignores sub-percent float jitter in ContextStatusItem and unrelated HostStat
 	expect(cacheCommits).toBe(initialCache + 1);
 	expect(element.textContent).toContain("Context 64%");
 });
+
+function ClockProbe({ ticks, slot, dummy = 0, useClock }: { ticks: { a: number; b: number }; slot: "a" | "b"; dummy?: number; useClock: (ms: number) => number }) {
+	void dummy;
+	ticks[slot] = useClock(1000);
+	return createElement("span", null, String(ticks[slot]));
+}
+
+it("shares one setInterval across useNow(1000) consumers, pauses while hidden, and cleans up on unmount", async () => {
+	const { useNow } = await import("../hooks");
+	vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+	vi.setSystemTime(100_000);
+	const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+	const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+
+	const ticks = { a: 0, b: 0 };
+
+	await act(async () => root.render(createElement("div", null, createElement(ClockProbe, { ticks, slot: "a", dummy: 1, useClock: useNow }), createElement(ClockProbe, { ticks, slot: "b", useClock: useNow }))));
+	expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+	expect(ticks.a).toBe(100_000);
+	expect(ticks.b).toBe(100_000);
+
+	// Re-rendering ClockProbe must not churn or recreate the shared interval.
+	await act(async () => root.render(createElement("div", null, createElement(ClockProbe, { ticks, slot: "a", dummy: 2, useClock: useNow }), createElement(ClockProbe, { ticks, slot: "b", useClock: useNow }))));
+	expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+	await act(async () => vi.advanceTimersByTimeAsync(1000));
+	expect(ticks.a).toBe(101_000);
+	expect(ticks.b).toBe(101_000);
+
+	// Pausing on visibility hidden stops active clock timers until visible again.
+	Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+	await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+	expect(vi.getTimerCount()).toBe(0);
+
+	Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+	vi.setSystemTime(105_000);
+	await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+	expect(ticks.a).toBe(105_000);
+	expect(ticks.b).toBe(105_000);
+	expect(vi.getTimerCount()).toBe(1);
+
+	await act(async () => root.unmount());
+	expect(clearIntervalSpy).toHaveBeenCalled();
+	expect(vi.getTimerCount()).toBe(0);
+	setIntervalSpy.mockRestore();
+	clearIntervalSpy.mockRestore();
+});

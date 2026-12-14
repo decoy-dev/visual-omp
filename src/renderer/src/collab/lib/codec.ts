@@ -10,8 +10,8 @@ import type { WireFrame } from "@oh-my-pi/pi-wire";
 const AES_ALGORITHM = "AES-GCM";
 const IV_LENGTH = 12;
 const KEY_LENGTH = 32;
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
+const TEXT_ENCODER = /* @__PURE__ */ new TextEncoder();
+const TEXT_DECODER = /* @__PURE__ */ new TextDecoder();
 
 export function generateRoomKey(): Uint8Array {
 	const key = new Uint8Array(KEY_LENGTH);

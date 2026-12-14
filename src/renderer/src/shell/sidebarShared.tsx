@@ -2,7 +2,6 @@ import {
 	createContext,
 	memo,
 	type ReactNode,
-	useSyncExternalStore,
 } from "react";
 import { DEFAULT_SIDEBAR_SORT } from "@shared/ipc";
 import type { SessionView } from "../state/session";
@@ -21,7 +20,7 @@ import {
 	MenuSeparator,
 	MenuSub,
 } from "../ui";
-import { chatStatus, chatTitle, shortAgo } from "./hooks";
+import { chatStatus, chatTitle, shortAgo, useNow } from "./hooks";
 import type { SidebarChat, SidebarInput } from "./sidebarRows";
 
 // Title-editing dialogs and their helpers load on demand or during idle preloading, keeping them out of the entry chunk.
@@ -41,30 +40,8 @@ export const MAC = window.vomp.platform === "darwin";
 /** Display prefix for Cmd/Ctrl shortcuts. */
 export const MOD = MAC ? "⌘" : "Ctrl+";
 
-let sharedSidebarNow = Date.now();
-let sharedSidebarNowTimer: ReturnType<typeof setInterval> | null = null;
-const sharedSidebarNowListeners = new Set<() => void>();
-
-function subscribeSharedSidebarNow(listener: () => void): () => void {
-	sharedSidebarNowListeners.add(listener);
-	if (sharedSidebarNowTimer === null) {
-		sharedSidebarNow = Date.now();
-		sharedSidebarNowTimer = setInterval(() => {
-			sharedSidebarNow = Date.now();
-			for (const notify of sharedSidebarNowListeners) notify();
-		}, 30_000);
-	}
-	return () => {
-		sharedSidebarNowListeners.delete(listener);
-		if (sharedSidebarNowListeners.size === 0 && sharedSidebarNowTimer !== null) {
-			clearInterval(sharedSidebarNowTimer);
-			sharedSidebarNowTimer = null;
-		}
-	};
-}
-
 export const RelativeTime = memo(function RelativeTime({ at }: { at: number }): ReactNode {
-	const now = useSyncExternalStore(subscribeSharedSidebarNow, () => sharedSidebarNow);
+	const now = useNow(30_000);
 	return <>{shortAgo(at, now)}</>;
 });
 

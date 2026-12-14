@@ -168,3 +168,31 @@ it("keeps sameChatOutputsInput equal across same-branch plain-text appends", () 
 
 	expect(sameChatOutputsInput(selectChatOutputs(liveView(beforeEntries, null)), selectChatOutputs(liveView(afterEntries, null)))).toBe(true);
 });
+
+it("does not re-render unrelated chats when another chat finishes scanning", async () => {
+	const renders = { a: 0, b: 0 };
+	function CountingProbe({ idKey, session, view }: { idKey: "a" | "b"; session: SessionController; view: SessionView }) {
+		renders[idKey]++;
+		snapshots.set(session.tabId, useChatOutputs(session, view));
+		return null;
+	}
+	const a = chat(`iso-a-${sequence}`, "/iso-a");
+	const b = chat(`iso-b-${sequence}`, "/iso-b");
+	await act(async () =>
+		root.render(
+			createElement(
+				Fragment,
+				null,
+				createElement(CountingProbe, { idKey: "a", ...a }),
+				createElement(CountingProbe, { idKey: "b", ...b }),
+			),
+		),
+	);
+	await flush();
+	expect(requests).toHaveLength(1);
+	const rendersBeforeB = renders.b;
+	requests[0]!.resolve([[file("/iso-a/out.mp4")]]);
+	await flush();
+	expect(snapshots.get(a.session.tabId)?.made["same-id"]?.[0]?.path).toBe("/iso-a/out.mp4");
+	expect(renders.b).toBe(rendersBeforeB);
+});

@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { anchorRow, tailStart, WINDOW, WINDOW_STEP, windowOnScroll } from "./window";
+import {
+	anchorRow,
+	clampWindowRange,
+	shiftWindowEarlier,
+	shiftWindowLater,
+	tailStart,
+	WINDOW,
+	WINDOW_MAX,
+	WINDOW_STEP,
+	windowForFind,
+	windowForScrollJump,
+	windowOnScroll,
+} from "./window";
 
 describe("tailStart", () => {
 	it("draws the whole chat until it outgrows a window and a step", () => {
@@ -73,5 +85,102 @@ describe("anchorRow", () => {
 	it("finds nothing when no drawn row is in view", () => {
 		expect(anchorRow([row(-300, 200), row(800, 100)], 0, 684)).toBe(-1);
 		expect(anchorRow([], 0, 684)).toBe(-1);
+	});
+});
+
+describe("bidirectional windowing", () => {
+	it("caps shifted windows at WINDOW_MAX when stepping earlier or later", () => {
+		const up = shiftWindowEarlier({ start: 480, end: 620 }, 620);
+		expect(up).toEqual({ start: 440, end: 600 });
+		expect(up.end - up.start).toBe(WINDOW_MAX);
+
+		const upAgain = shiftWindowEarlier(up, 620);
+		expect(upAgain).toEqual({ start: 400, end: 560 });
+
+		const down = shiftWindowLater({ start: 400, end: 560 }, 620);
+		expect(down).toEqual({ start: 440, end: 600 });
+
+		const downEnd = shiftWindowLater(down, 620);
+		expect(downEnd).toEqual({ start: 460, end: 620 });
+	});
+
+	it("clamps ranges cleanly when entry count shrinks or stays small", () => {
+		expect(clampWindowRange({ start: 10, end: 180 }, 100)).toEqual({ start: 0, end: 100 });
+		expect(clampWindowRange({ start: 500, end: 700 }, 620)).toEqual({ start: 500, end: 620 });
+		expect(clampWindowRange({ start: 550, end: 700 }, 620)).toEqual({ start: 460, end: 620 });
+	});
+
+	it("handles top, middle spacer, bottom spacer, and incremental edge jumps", () => {
+		const count = 620;
+		const avgEntryPx = 100;
+		const scrollHeight = count * avgEntryPx;
+		expect(
+			windowForScrollJump({
+				count,
+				scrollTop: 0,
+				scrollHeight,
+				clientHeight: 600,
+				avgEntryPx,
+				current: { start: 480, end: 620 },
+				edgePx: 240,
+			}),
+		).toEqual({ start: 0, end: WINDOW_MAX });
+
+		const mid = windowForScrollJump({
+			count,
+			scrollTop: scrollHeight * 0.5,
+			scrollHeight,
+			clientHeight: 600,
+			avgEntryPx,
+			current: { start: 480, end: 620 },
+			edgePx: 240,
+		});
+		expect(mid).not.toBeNull();
+		expect(mid!.end - mid!.start).toBe(WINDOW_MAX);
+		expect(mid!.start).toBeLessThan(310);
+		expect(mid!.end).toBeGreaterThan(310);
+
+		const bottomJump = windowForScrollJump({
+			count,
+			scrollTop: scrollHeight - 600,
+			scrollHeight,
+			clientHeight: 600,
+			avgEntryPx,
+			current: { start: 0, end: WINDOW_MAX },
+			edgePx: 240,
+		});
+		expect(bottomJump).toEqual({ start: count - WINDOW_MAX, end: count });
+
+		const edgeUp = windowForScrollJump({
+			count,
+			scrollTop: 48_100,
+			scrollHeight,
+			clientHeight: 600,
+			avgEntryPx,
+			current: { start: 480, end: 620 },
+			edgePx: 240,
+		});
+		expect(edgeUp).toEqual({ start: 440, end: 600 });
+
+		expect(
+			windowForScrollJump({
+				count: 150,
+				scrollTop: 0,
+				scrollHeight: 15_000,
+				clientHeight: 600,
+				avgEntryPx,
+				current: { start: 0, end: 150 },
+				edgePx: 240,
+			}),
+		).toBeNull();
+	});
+
+	it("centers Find jumps while bounding window size to WINDOW_MAX", () => {
+		expect(windowForFind(620, 4, 4)).toEqual({ start: 0, end: WINDOW_MAX });
+		expect(windowForFind(620, 300, 305)).toEqual({ start: 260, end: 260 + WINDOW_MAX });
+		const bigTurn = windowForFind(620, 10, 210);
+		expect(bigTurn.end - bigTurn.start).toBe(WINDOW_MAX);
+		expect(bigTurn.start).toBeLessThanOrEqual(210);
+		expect(bigTurn.end).toBeGreaterThan(210);
 	});
 });

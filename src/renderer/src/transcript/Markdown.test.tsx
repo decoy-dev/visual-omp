@@ -287,4 +287,38 @@ describe("StreamingMarkdown mount-scoped hydration", () => {
 		expect(afterSlot.hasAttribute("data-drawn")).toBe(true);
 		expect(afterSlot.hasAttribute("data-pending")).toBe(false);
 	});
+
+	it("shares an in-flight Mermaid render when a second slot mounts before completion without setting data-pending again", async () => {
+		const pending = Promise.withResolvers<string | null>();
+		mermaidMock.renderMermaid.mockImplementation(() => pending.promise);
+
+		const text = "```mermaid\nflowchart LR\nA --> B\n```";
+		const first = createMount();
+		first.render(text);
+		await vi.waitFor(() => expect(mermaidMock.renderMermaid).toHaveBeenCalledTimes(1));
+
+		const firstSlot = first.host.querySelector<HTMLElement>("[data-diagram='mermaid']");
+		expect(firstSlot).not.toBeNull();
+		expect(firstSlot?.hasAttribute("data-pending")).toBe(true);
+
+		const second = createMount();
+		second.render(text);
+		await Promise.resolve();
+
+		const secondSlot = second.host.querySelector<HTMLElement>("[data-diagram='mermaid']");
+		expect(secondSlot).not.toBeNull();
+		expect(secondSlot?.hasAttribute("data-pending")).toBe(false);
+		expect(mermaidMock.renderMermaid).toHaveBeenCalledTimes(1);
+
+		await act(async () => {
+			pending.resolve(SAMPLE_SVG);
+			await pending.promise;
+		});
+
+		await vi.waitFor(() => {
+			expect(firstSlot?.querySelector("img")).not.toBeNull();
+			expect(secondSlot?.querySelector("img")).not.toBeNull();
+		});
+		expect(mermaidMock.renderMermaid).toHaveBeenCalledTimes(1);
+	});
 });

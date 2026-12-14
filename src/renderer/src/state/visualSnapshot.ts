@@ -2,6 +2,29 @@ import { useMemo, useSyncExternalStore } from "react";
 
 type Subscribe = (listener: () => void) => () => void;
 
+const visibilityListeners = new Set<() => void>();
+let visibilityAttached = false;
+
+function handleVisibilityChange(): void {
+	for (const listener of [...visibilityListeners]) listener();
+}
+
+/** Share a single `document` `visibilitychange` subscription across active renderer hooks and stores. */
+export function subscribeVisibility(listener: () => void): () => void {
+	visibilityListeners.add(listener);
+	if (!visibilityAttached && typeof document !== "undefined") {
+		document.addEventListener("visibilitychange", handleVisibilityChange);
+		visibilityAttached = true;
+	}
+	return () => {
+		visibilityListeners.delete(listener);
+		if (visibilityListeners.size === 0 && visibilityAttached && typeof document !== "undefined") {
+			document.removeEventListener("visibilitychange", handleVisibilityChange);
+			visibilityAttached = false;
+		}
+	};
+}
+
 /** Pause only React's view of a store. Semantic subscribers and the source remain live. */
 export function useVisualSnapshot<T>(subscribe: Subscribe, getSnapshot: () => T): T {
 	const visual = useMemo(() => {
@@ -13,12 +36,12 @@ export function useVisualSnapshot<T>(subscribe: Subscribe, getSnapshot: () => T)
 				return snapshot;
 			},
 			subscribe: (listener: () => void) => {
-				const notify = () => { if (document.visibilityState !== "hidden") listener(); };
+				const notify = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") listener(); };
 				const off = subscribe(notify);
-				document.addEventListener("visibilitychange", notify);
+				const offVisibility = subscribeVisibility(notify);
 				return () => {
 					off();
-					document.removeEventListener("visibilitychange", notify);
+					offVisibility();
 				};
 			},
 		};

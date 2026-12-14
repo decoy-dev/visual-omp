@@ -15,8 +15,11 @@ import { type ChatOutput, chatOutputs, type MadeCandidate, type MadeFiles, madeC
 
 // ── files made by commands ──────────────────────────────────────────────────────────────────────
 
-/** Files main found, keyed by session and the exact candidate paths/time window. */
-const useMade = create<Record<string, readonly PaneMadeFile[]>>(() => ({}));
+type ScopedMade = Readonly<Record<string, readonly PaneMadeFile[]>>;
+const EMPTY_SCOPE_MADE: ScopedMade = Object.freeze({});
+
+/** Files main found, partitioned by session scope then candidate key so other chats ignore unrelated scans. */
+const useMade = create<Record<string, ScopedMade>>(() => ({}));
 /**
  * Outputs pane mounts so far. It also numbers the scans: reopening the pane checks every call again (files that are
  * gone drop out), and its image cache starts over.
@@ -35,14 +38,23 @@ const MAX_SCANNED_ENTRIES = 2000;
 const MAX_MADE_ENTRIES = 2000;
 /** The scan queue: one batch in flight at a time across every chat, so main's per-request limits bound the total work. */
 let scanQueue: Promise<void> = Promise.resolve();
-const madeKey = (scope: string, candidate: MadeCandidate) => JSON.stringify([scope, candidate.id, candidate.paths, candidate.start, candidate.end]);
+const candidateKey = (candidate: MadeCandidate) => JSON.stringify([candidate.id, candidate.paths, candidate.start, candidate.end]);
+const scannedKey = (scope: string, candidate: MadeCandidate) => JSON.stringify([scope, candidate.id, candidate.paths, candidate.start, candidate.end]);
 
-function scopeTabId(key: string): string | null {
+function parseTabFromScope(scope: string): string | null {
+	try {
+		const inner = JSON.parse(scope) as unknown[];
+		return Array.isArray(inner) && typeof inner[0] === "string" ? inner[0] : null;
+	} catch {
+		return null;
+	}
+}
+
+function scannedTabId(key: string): string | null {
 	try {
 		const outer = JSON.parse(key) as unknown[];
 		if (!Array.isArray(outer) || typeof outer[0] !== "string") return null;
-		const inner = JSON.parse(outer[0]) as unknown[];
-		return Array.isArray(inner) && typeof inner[0] === "string" ? inner[0] : null;
+		return parseTabFromScope(outer[0]);
 	} catch {
 		return null;
 	}
@@ -50,14 +62,14 @@ function scopeTabId(key: string): string | null {
 
 export function forgetOutputsTab(tabId: string): void {
 	for (const key of scanned.keys()) {
-		if (scopeTabId(key) === tabId) scanned.delete(key);
+		if (scannedTabId(key) === tabId) scanned.delete(key);
 	}
 	const prev = useMade.getState();
-	let next: Record<string, readonly PaneMadeFile[]> | null = null;
-	for (const key of Object.keys(prev)) {
-		if (scopeTabId(key) === tabId) {
+	let next: Record<string, ScopedMade> | null = null;
+	for (const scope of Object.keys(prev)) {
+		if (parseTabFromScope(scope) === tabId) {
 			next ??= { ...prev };
-			delete next[key];
+			delete next[scope];
 		}
 	}
 	if (next) useMade.setState(next, true);
@@ -72,31 +84,54 @@ useApp.subscribe((state, previous) => {
 });
 
 async function scanBatch(batch: readonly MadeCandidate[], scope: string): Promise<void> {
-	const keys = batch.map(candidate => madeKey(scope, candidate));
+	const keys = batch.map(candidate => candidateKey(candidate));
 	const results = await window.vomp.invoke("panes:scanMade", batch.map(({ paths, start, end }) => ({ paths, start, end })));
-	const files = { ...useMade.getState() };
+	const prevAll = useMade.getState();
+	const nextScope: Record<string, readonly PaneMadeFile[]> = { ...(prevAll[scope] ?? EMPTY_SCOPE_MADE) };
 	batch.forEach((_, n) => {
 		const found = results[n] ?? [];
 		const key = keys[n]!;
 		if (found.length > 0) {
-			delete files[key];
-			files[key] = found;
+			delete nextScope[key];
+			nextScope[key] = found;
 		} else {
-			delete files[key];
+			delete nextScope[key];
 		}
 	});
-	const allKeys = Object.keys(files);
-	if (allKeys.length > MAX_MADE_ENTRIES) {
-		for (let i = 0; i < allKeys.length - MAX_MADE_ENTRIES; i++) delete files[allKeys[i]!];
+	const nextAll: Record<string, ScopedMade> = { ...prevAll };
+	if (Object.keys(nextScope).length > 0) {
+		delete nextAll[scope];
+		nextAll[scope] = nextScope;
+	} else {
+		delete nextAll[scope];
 	}
-	// Replace, so calls whose files are gone lose their entry.
-	useMade.setState(files, true);
+	let total = 0;
+	for (const bucket of Object.values(nextAll)) total += Object.keys(bucket).length;
+	if (total > MAX_MADE_ENTRIES) {
+		let excess = total - MAX_MADE_ENTRIES;
+		for (const scopeKey of Object.keys(nextAll)) {
+			if (excess <= 0) break;
+			const bucket = nextAll[scopeKey]!;
+			const bucketKeys = Object.keys(bucket);
+			if (bucketKeys.length <= excess) {
+				excess -= bucketKeys.length;
+				delete nextAll[scopeKey];
+			} else {
+				const trimmed = { ...bucket };
+				for (let i = 0; i < excess; i++) delete trimmed[bucketKeys[i]!];
+				nextAll[scopeKey] = trimmed;
+				excess = 0;
+			}
+		}
+	}
+	// Replace only modified scopes so unrelated chat views keep exact object identity.
+	useMade.setState(nextAll, true);
 }
 
 function requestScan(candidates: readonly MadeCandidate[], generation: number, scope: string): void {
-	const due = candidates.filter(candidate => scanned.get(madeKey(scope, candidate)) !== generation);
+	const due = candidates.filter(candidate => scanned.get(scannedKey(scope, candidate)) !== generation);
 	for (const candidate of due) {
-		const key = madeKey(scope, candidate);
+		const key = scannedKey(scope, candidate);
 		scanned.delete(key);
 		scanned.set(key, generation);
 		while (scanned.size > MAX_SCANNED_ENTRIES) {
@@ -133,7 +168,7 @@ export interface Derived {
 
 /** Keyed by the session's entry list (then the branch), so the pane and its tab badge share one derivation per update. */
 const branches = new WeakMap<readonly SessionEntry[], Branch>();
-const derived = new WeakMap<Branch, { source: MadeFiles; value: Derived }>();
+const derived = new WeakMap<Branch, { source: ScopedMade; value: Derived }>();
 
 export interface ChatOutputsInput {
 	readonly kind: "chat-outputs-input";
@@ -247,7 +282,7 @@ export function useChatOutputs(session: SessionController | null, viewOrInput: S
 		branches.set(source, next);
 		return next;
 	}, [input, source, leaf, saved, cwd, home, scope]);
-	const made = useMade();
+	const scopeMade = useMade(state => state[scope] ?? EMPTY_SCOPE_MADE);
 	// Read during render: the pane counts its mount before this hook runs, so its first scan already uses it.
 	const generation = paneMounts;
 	useEffect(() => {
@@ -256,10 +291,10 @@ export function useChatOutputs(session: SessionController | null, viewOrInput: S
 	return useMemo(() => {
 		if (!branch) return null;
 		const cached = derived.get(branch);
-		if (cached && cached.source === made) return cached.value;
+		if (cached && cached.source === scopeMade) return cached.value;
 		const scoped: Record<string, readonly PaneMadeFile[]> = Object.create(null);
 		for (const candidate of branch.candidates) {
-			const found = made[madeKey(branch.scope, candidate)];
+			const found = scopeMade[candidateKey(candidate)];
 			if (found) scoped[candidate.id] = found;
 		}
 		const outputs = chatOutputs(branch.entries, { cwd: branch.cwd, home: branch.home, platform: window.vomp.platform }, scoped);
@@ -267,7 +302,7 @@ export function useChatOutputs(session: SessionController | null, viewOrInput: S
 		for (const candidate of branch.candidates) latest = Math.max(latest, candidate.end);
 		for (const output of outputs) latest = Math.max(latest, output.time);
 		const next = { made: scoped, outputs, latest };
-		derived.set(branch, { source: made, value: next });
+		derived.set(branch, { source: scopeMade, value: next });
 		return next;
-	}, [branch, made]);
+	}, [branch, scopeMade]);
 }

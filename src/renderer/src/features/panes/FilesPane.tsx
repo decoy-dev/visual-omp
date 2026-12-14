@@ -6,7 +6,7 @@
 import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneFilePreview } from "@shared/contracts/panes";
 import type { DirEntry } from "@shared/ipc";
@@ -26,6 +26,7 @@ import {
 	Segmented,
 	Spinner,
 	spring,
+	useMotionReduced,
 } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
 import { copyText, mentionInChat, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
@@ -44,9 +45,12 @@ import { useGit } from "./git-store";
 import { languageFor, SYN_CLASS, tokenizeLines } from "./highlight";
 import { ExpandPreview, loadFileImage, MediaPlayer, PdfFrame, PreviewImage, ThumbnailFrame, Unavailable, useNearView, ZoomImage } from "./media";
 import { useFileSource } from "./file-source";
+import { useVirtualLines } from "./virtualLines";
 
 /** Lines rendered before "Show all" in the viewer. */
 const VIEW_LINE_BUDGET = 4000;
+const CODE_VIRTUAL_THRESHOLD = 200;
+const LONG_LINE_PREVIEW_CHARS = 4_000;
 /** Folder entries a folder tab lists before "Show all". */
 const FOLDER_LIMIT = 200;
 
@@ -78,8 +82,8 @@ const PREFETCH_MAX = 8;
 const PREFETCH_TTL_MS = 2_000;
 const prefetchedInspect = new Map<string, PrefetchedInspect>();
 
-function prefetchInspect(path: string, version: number): void {
-	if (typeof window === "undefined" || !window.vomp?.invoke) return;
+function prefetchInspect(path: string, version: number): { entry: PrefetchedInspect; done: Promise<void> } | null {
+	if (typeof window === "undefined" || !window.vomp?.invoke) return null;
 	const promise = window.vomp.invoke("panes:inspect", path);
 	const entry: PrefetchedInspect = { version, promise, settled: null, at: Date.now() };
 	prefetchedInspect.delete(path);
@@ -88,10 +92,11 @@ function prefetchInspect(path: string, version: number): void {
 		const oldest = prefetchedInspect.keys().next().value;
 		if (oldest !== undefined) prefetchedInspect.delete(oldest);
 	}
-	void promise.then(
+	const done = promise.then(
 		value => { entry.settled = { ok: true, value }; },
 		error => { entry.settled = { ok: false, error }; },
 	);
+	return { entry, done };
 }
 
 function freshPrefetch(path: string, version: number): PrefetchedInspect | null {
@@ -239,47 +244,68 @@ function formatSize(bytes: number): string {
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const CodeView = memo(function CodeView({ path, text }: { path: string; text: string }) {
+const CodeView = memo(function CodeView({ path, text, scrollContainerRef }: { path: string; text: string; scrollContainerRef: RefObject<HTMLDivElement | null> }) {
 	const { t } = useTranslation("panes");
 	const [showAll, setShowAll] = useState(false);
+	const contentRef = useRef<HTMLPreElement>(null);
 	const lines = useMemo(
 		() => (text.includes("\r") ? text.replace(/\r\n/g, "\n").split("\n") : text.includes("\n") ? text.split("\n") : [text]),
 		[text],
 	);
+	const { shownLines, hasTruncatedLongLine } = useMemo(() => {
+		const base = showAll ? lines : lines.slice(0, VIEW_LINE_BUDGET);
+		if (showAll || !base.some(line => line.length > LONG_LINE_PREVIEW_CHARS)) {
+			return { shownLines: base, hasTruncatedLongLine: false };
+		}
+		return {
+			shownLines: base.map(line => (line.length > LONG_LINE_PREVIEW_CHARS ? `${line.slice(0, LONG_LINE_PREVIEW_CHARS)}\u2026` : line)),
+			hasTruncatedLongLine: true,
+		};
+	}, [lines, showAll]);
 	const tokens = useMemo(
-		() => tokenizeLines(showAll ? lines : lines.slice(0, VIEW_LINE_BUDGET), languageFor(path)),
-		[lines, showAll, path],
+		() => tokenizeLines(shownLines, languageFor(path)),
+		[shownLines, path],
 	);
+	const virtual = useVirtualLines(scrollContainerRef, contentRef, tokens.length, {
+		threshold: CODE_VIRTUAL_THRESHOLD,
+	});
+	const visibleTokens = virtual.virtualized ? tokens.slice(virtual.start, virtual.end) : tokens;
 	const gutter = String(lines.length).length;
 	return (
 		<div className="selectable min-h-full bg-inset py-2 font-mono text-code leading-5">
-			<pre className="m-0">
+			<pre ref={contentRef} className="m-0">
 				<code>
-					{tokens.map((line, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: line numbers are the identity
-						<div key={index} className="flex">
-							<span aria-hidden className="shrink-0 select-none px-3 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 3}ch` }}>
-								{index + 1}
-							</span>
-							<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-all pr-3", SYN_CLASS.text)}>
-								{line.length === 1 && line[0]!.role === "text"
-									? line[0]!.text
-									: line.map((token, i) => (
-										// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
-										<span key={i} className={SYN_CLASS[token.role]}>
-											{token.text}
-										</span>
-									))}
-								{"\n"}
-							</span>
-						</div>
-					))}
+					{virtual.topPx > 0 && <div aria-hidden style={{ height: virtual.topPx }} />}
+					{visibleTokens.map((line, offset) => {
+						const index = virtual.start + offset;
+						const only = line[0];
+						return (
+							// biome-ignore lint/suspicious/noArrayIndexKey: line numbers are the identity
+							<div key={index} className="flex">
+								<span aria-hidden className="shrink-0 select-none px-3 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 3}ch` }}>
+									{index + 1}
+								</span>
+								<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-all pr-3", SYN_CLASS.text)}>
+									{line.length === 1 && only && only.role === "text"
+										? only.text
+										: line.map((token, i) => (
+											// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
+											<span key={i} className={SYN_CLASS[token.role]}>
+												{token.text}
+											</span>
+										))}
+									{"\n"}
+								</span>
+							</div>
+						);
+					})}
+					{virtual.bottomPx > 0 && <div aria-hidden style={{ height: virtual.bottomPx }} />}
 				</code>
 			</pre>
-			{!showAll && lines.length > VIEW_LINE_BUDGET && (
+			{!showAll && (lines.length > VIEW_LINE_BUDGET || hasTruncatedLongLine) && (
 				<div className="flex justify-center py-2 font-ui">
 					<Button size="sm" variant="secondary" onClick={() => setShowAll(true)}>
-						{t("files.showAll", { count: lines.length })}
+						{lines.length > VIEW_LINE_BUDGET ? t("files.showAll", { count: lines.length }) : t("files.showFullFile")}
 					</Button>
 				</div>
 			)}
@@ -399,6 +425,7 @@ function Viewer({
 	onOpenFile(path: string): void;
 }) {
 	const { t } = useTranslation("panes");
+	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	// The viewer is keyed by its view, not its file, so what loaded is kept with the path it belongs to: while another
 	// path loads, the previous file's text is never shown, copied or acted on under the new path.
 	const [loaded, setLoaded] = useState<{ path: string; version: number; reload: number; content: Shown | null; error: string | null } | null>(() => {
@@ -421,10 +448,15 @@ function Viewer({
 		progress: null, sequence: null, size: null, startedAt: 0, updatedAt: 0,
 	}), [path, version, reload]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `version`/`reload` are refetch triggers
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const prefetched = freshPrefetch(path, version);
 		if (loaded !== null && loaded.path === path && loaded.version === version && loaded.reload === reload) {
 			if (prefetched && prefetchedInspect.get(path) === prefetched) prefetchedInspect.delete(path);
+			return;
+		}
+		if (prefetched?.settled?.ok) {
+			if (prefetchedInspect.get(path) === prefetched) prefetchedInspect.delete(path);
+			setLoaded({ path, version, reload, content: prefetched.settled.value, error: null });
 			return;
 		}
 		let cancelled = false;
@@ -540,7 +572,7 @@ function Viewer({
 					) : <Spinner />}
 				</div>
 			) : (
-				<div className="min-h-0 flex-1 overflow-auto">
+				<div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto">
 					{error ? (
 						<EmptyState icon={<FileIcon />} title={t("files.cantOpenTitle")} body={error} />
 					) : !content ? (
@@ -555,7 +587,7 @@ function Viewer({
 								<p className="flex-1">{t("files.tooLarge", { size: formatSize(content.size) })}</p>
 								<Button size="sm" variant="secondary" onClick={() => openWithDefaultApp(path, t)}>{t("outputs.openDefault")}</Button>
 							</div>}
-							<CodeView path={path} text={content.text} />
+							<CodeView path={path} text={content.text} scrollContainerRef={scrollContainerRef} />
 						</>
 					) : (
 						<EmptyState
@@ -579,12 +611,24 @@ function Viewer({
 
 export const FilesPane = memo(function FilesPane({ session, projectPath }: PaneProps) {
 	const { t } = useTranslation("panes");
+	const tabId = session?.tabId ?? null;
 	if (!projectPath) return <EmptyState icon={<Folder />} title={t("files.noProjectTitle")} body={t("files.noProject")} />;
-	return <FilesView projectPath={projectPath} tabId={session?.tabId ?? null} />;
+	return (
+		<TargetContextMenu projectPath={projectPath} tabId={tabId}>
+			<FilesView projectPath={projectPath} tabId={tabId} />
+		</TargetContextMenu>
+	);
 });
 
 const MAX_FILTER_RESULTS = 200;
 const projectFilesCache = new Map<string, { version: number; files: readonly string[] }>();
+
+interface FilteredFileItem {
+	rel: string;
+	dir: string;
+	name: string;
+	fullPath: string;
+}
 
 function joinProjectFile(projectPath: string, relative: string): string {
 	const sep = projectPath.includes("\\") ? "\\" : "/";
@@ -610,26 +654,98 @@ function collectLoadedFiles(dir: string, children: Record<string, DirEntry[] | "
 	return found;
 }
 
-function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string | null }) {
+const FilteredFileList = memo(function FilteredFileList({
+	items,
+	viewKey,
+	projectPath,
+	tabId,
+	focusedPath,
+	onFocusPath,
+	onOpenFile,
+}: {
+	items: readonly FilteredFileItem[];
+	viewKey: string;
+	projectPath: string;
+	tabId: string | null;
+	focusedPath: string | null;
+	onFocusPath(path: string): void;
+	onOpenFile(path: string): void;
+}) {
+	const activePath = useFiles(s => s.byView[viewKey]?.active ?? null);
+	const rovingFilteredPath =
+		items.length > 0
+			? focusedPath && items.some(item => item.fullPath === focusedPath)
+				? focusedPath
+				: activePath && items.some(item => item.fullPath === activePath)
+					? activePath
+					: (items[0]?.fullPath ?? null)
+			: null;
+	return (
+		<>
+			{items.map(item => {
+				const Icon = languageFor(item.name) ? FileCode : FileIcon;
+				const active = activePath === item.fullPath;
+				return (
+					<li key={item.fullPath} role="none">
+						<button
+							type="button"
+							role="treeitem"
+							tabIndex={item.fullPath === rovingFilteredPath ? 0 : -1}
+							aria-selected={active}
+							data-path={item.fullPath}
+							data-context-path={item.fullPath}
+							data-context-kind="file"
+							title={item.rel}
+							onFocus={() => onFocusPath(item.fullPath)}
+							onClick={event => {
+								if (event.metaKey || event.ctrlKey) {
+									void mentionInChat(projectPath, item.fullPath, tabId);
+									return;
+								}
+								onOpenFile(item.fullPath);
+							}}
+							className={cn(
+								"flex h-7 w-full items-center gap-1.5 px-2 text-left text-sm transition-colors duration-(--dur-fast)",
+								active ? "bg-selected text-fg" : "text-fg hover:bg-hover",
+								focusRingInset,
+							)}
+						>
+							<Icon aria-hidden className="size-3.5 shrink-0 text-fg-faint" />
+							<span className="min-w-0 truncate">{item.name}</span>
+							{item.dir && <span className="min-w-0 truncate text-xs text-fg-faint">{item.dir}</span>}
+						</button>
+					</li>
+				);
+			})}
+		</>
+	);
+});
+
+const FilesTreePanel = memo(function FilesTreePanel({
+	projectPath,
+	tabId,
+	viewKey,
+	gitVersion,
+	visible,
+	refreshGeneration,
+	onOpenFile,
+}: {
+	projectPath: string;
+	tabId: string | null;
+	viewKey: string;
+	gitVersion: number;
+	visible: boolean;
+	refreshGeneration: number;
+	onOpenFile(path: string): void;
+}) {
 	const { t } = useTranslation("panes");
-	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
-	const viewKey = filesView(tabId, projectPath);
-	const state = useFiles(s => s.byView[viewKey] ?? EMPTY_VIEW);
-	const children = useFiles(s => s.children);
-	const roots = children[projectPath];
-	const visible = usePaneVisible("files");
-	const home = useHomeDir();
-	const git = useGit(visible ? projectPath : null);
-	const gitVersionRef = useRef(git.version);
-	gitVersionRef.current = git.version;
+	const roots = useFiles(s => s.children[projectPath]);
+	const expanded = useFiles(s => (s.byView[viewKey] ?? EMPTY_VIEW).expanded);
 	const treeRef = useRef<HTMLUListElement>(null);
-	const treeWidth = state.treeWidth;
 	const [filter, setFilter] = useState("");
 	const [focusedFilteredPath, setFocusedFilteredPath] = useState<string | null>(null);
 	const [fileIndex, setFileIndex] = useState<{ projectPath: string; version: number; files: readonly string[] } | null>(null);
 	const [indexReload, setIndexReload] = useState(0);
-
-	useEffect(() => () => { prefetchedInspect.clear(); }, []);
 
 	useEffect(() => {
 		setFilter("");
@@ -637,41 +753,20 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		setFileIndex(null);
 	}, [projectPath]);
 
-	const openFile = useCallback(
-		(path: string) => {
-			if (useFiles.getState().byView[viewKey]?.active !== path) {
-				prefetchInspect(path, gitVersionRef.current);
-			}
-			useFiles.getState().open(viewKey, path);
-		},
-		[viewKey],
-	);
-
 	useEffect(() => {
-		if (visible && !useFiles.getState().children[projectPath]) void useFiles.getState().load(projectPath);
-	}, [visible, projectPath]);
-
-	// Refresh the loaded folders when files change on disk (git:changed covers edits by omp).
-	useEffect(() => {
-		if (git.version === 0) return;
-		prefetchedInspect.clear();
-		projectFilesCache.delete(projectPath);
-		setFileIndex(null);
-		const { children, byView, load } = useFiles.getState();
-		const open = [projectPath, ...(byView[viewKey]?.expanded ?? [])];
-		for (const dir of open) if (children[dir]) void load(dir);
-	}, [git.version, projectPath, viewKey]);
+		if (refreshGeneration > 0) setFileIndex(null);
+	}, [refreshGeneration]);
 
 	const filterQuery = filter.trim().toLowerCase();
 
 	useEffect(() => {
 		if (!visible || !filterQuery) return;
 		const cached = projectFilesCache.get(projectPath);
-		if (cached && cached.version === git.version) {
+		if (cached && cached.version === gitVersion) {
 			setFileIndex(current =>
-				current && current.projectPath === projectPath && current.version === git.version
+				current && current.projectPath === projectPath && current.version === gitVersion
 					? current
-					: { projectPath, version: git.version, files: cached.files },
+					: { projectPath, version: gitVersion, files: cached.files },
 			);
 			return;
 		}
@@ -680,27 +775,27 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 			.invoke("fs:files", projectPath)
 			.then(list => {
 				if (!active || !Array.isArray(list)) return;
-				projectFilesCache.set(projectPath, { version: git.version, files: list });
-				setFileIndex({ projectPath, version: git.version, files: list });
+				projectFilesCache.set(projectPath, { version: gitVersion, files: list });
+				setFileIndex({ projectPath, version: gitVersion, files: list });
 			})
 			.catch(() => undefined);
 		return () => {
 			active = false;
 		};
-	}, [visible, filterQuery, projectPath, git.version, indexReload]);
+	}, [visible, filterQuery, projectPath, gitVersion, indexReload]);
 
 	const filteredFiles = useMemo(() => {
 		if (!filterQuery) return null;
 		const cached = projectFilesCache.get(projectPath);
 		const indexed =
-			fileIndex && fileIndex.projectPath === projectPath && fileIndex.version === git.version
+			fileIndex && fileIndex.projectPath === projectPath && fileIndex.version === gitVersion
 				? fileIndex.files
-				: cached && cached.version === git.version
+				: cached && cached.version === gitVersion
 					? cached.files
 					: null;
-		const source = indexed ?? collectLoadedFiles(projectPath, children, projectPath);
+		const source = indexed ?? collectLoadedFiles(projectPath, useFiles.getState().children, projectPath);
 		const normalizedQuery = filterQuery.replaceAll("\\", "/");
-		const matches: Array<{ rel: string; dir: string; name: string; fullPath: string }> = [];
+		const matches: FilteredFileItem[] = [];
 		for (const rel of source) {
 			if (!rel.replaceAll("\\", "/").toLowerCase().includes(normalizedQuery)) continue;
 			const slash = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
@@ -710,18 +805,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 			if (matches.length >= MAX_FILTER_RESULTS) break;
 		}
 		return matches;
-	}, [filterQuery, projectPath, fileIndex, git.version, children]);
-
-	const rovingFilteredPath =
-		filteredFiles && filteredFiles.length > 0
-			? focusedFilteredPath && filteredFiles.some(item => item.fullPath === focusedFilteredPath)
-				? focusedFilteredPath
-				: state.active && filteredFiles.some(item => item.fullPath === state.active)
-					? state.active
-					: (filteredFiles[0]?.fullPath ?? null)
-			: null;
-
-	const treeShown = !state.treeHidden || state.tabs.length === 0;
+	}, [filterQuery, projectPath, fileIndex, gitVersion, roots]);
 
 	// Keep exactly one tree row in the tab order.
 	useEffect(() => {
@@ -729,10 +813,157 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		const tree = treeRef.current;
 		if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
 		const items = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
-		const activeItem = state.active ? items.find(item => item.dataset.path === state.active) : undefined;
+		const active = useFiles.getState().byView[viewKey]?.active;
+		const activeItem = active ? items.find(item => item.dataset.path === active) : undefined;
 		const target = activeItem ?? items[0];
 		if (target) target.tabIndex = 0;
-	}, [roots, state.expanded, state.active, treeShown, filteredFiles]);
+	}, [roots, expanded, viewKey, filteredFiles]);
+
+	return (
+		<>
+			<PaneToolbar>
+				<span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={projectPath}>
+					{fileName(projectPath)}
+				</span>
+				<IconButton
+					size="sm"
+					label={t("files.refresh")}
+					icon={<ArrowsClockwise />}
+					onClick={() => {
+						projectFilesCache.delete(projectPath);
+						setFileIndex(null);
+						setIndexReload(n => n + 1);
+						void useFiles.getState().load(projectPath);
+					}}
+				/>
+			</PaneToolbar>
+			<div className="border-b border-border px-2 py-1.5">
+				<SearchInput
+					size="sm"
+					value={filter}
+					onValueChange={setFilter}
+					placeholder={t("files.filterPlaceholder")}
+					aria-label={t("files.filterLabel")}
+				/>
+			</div>
+			<ul
+				ref={treeRef}
+				role="tree"
+				aria-label={t("files.tree")}
+				className="min-h-0 flex-1 overflow-y-auto py-1"
+				onKeyDown={event => onTreeKeyDown(event, viewKey)}
+			>
+				{filteredFiles !== null ? (
+					filteredFiles.length === 0 ? (
+						<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.filterEmpty")}</li>
+					) : (
+						<FilteredFileList
+							items={filteredFiles}
+							viewKey={viewKey}
+							projectPath={projectPath}
+							tabId={tabId}
+							focusedPath={focusedFilteredPath}
+							onFocusPath={setFocusedFilteredPath}
+							onOpenFile={onOpenFile}
+						/>
+					)
+				) : roots === undefined ? (
+					<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
+				) : roots === "error" ? (
+					<li role="none" className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>
+				) : (
+					roots.map(entry => <TreeRow key={entry.path} entry={entry} depth={0} projectPath={projectPath} tabId={tabId} onOpenFile={onOpenFile} />)
+				)}
+			</ul>
+			<p className="border-t border-border px-3 py-1.5 text-xs text-fg-faint">{t("files.mentionHint", { key: CLICK_MOD })}</p>
+		</>
+	);
+});
+
+function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string | null }) {
+	const { t } = useTranslation("panes");
+	const reduced = useMotionReduced();
+	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
+	const viewKey = filesView(tabId, projectPath);
+	const state = useFiles(s => s.byView[viewKey] ?? EMPTY_VIEW);
+	const folderTabSignature = useFiles(s => state.tabs.map(path => (Array.isArray(s.children[path]) ? "1" : "0")).join(""));
+	const visible = usePaneVisible("files");
+	const home = useHomeDir();
+	const git = useGit(visible ? projectPath : null);
+	const gitVersionRef = useRef(git.version);
+	gitVersionRef.current = git.version;
+	const lastRefreshedGitRef = useRef(0);
+	const treeWidth = state.treeWidth;
+	const [refreshGeneration, setRefreshGeneration] = useState(0);
+
+	const openSeqRef = useRef(0);
+	const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => () => {
+		openSeqRef.current++;
+		if (openTimerRef.current !== null) {
+			clearTimeout(openTimerRef.current);
+			openTimerRef.current = null;
+		}
+		prefetchedInspect.clear();
+	}, []);
+
+	useEffect(() => {
+		lastRefreshedGitRef.current = 0;
+	}, [projectPath]);
+
+	const openFile = useCallback(
+		(path: string) => {
+			const seq = ++openSeqRef.current;
+			if (openTimerRef.current !== null) {
+				clearTimeout(openTimerRef.current);
+				openTimerRef.current = null;
+			}
+			if (useFiles.getState().byView[viewKey]?.active === path) {
+				useFiles.getState().open(viewKey, path);
+				return;
+			}
+			const prefetched = prefetchInspect(path, gitVersionRef.current);
+			if (!prefetched || prefetched.entry.settled) {
+				useFiles.getState().open(viewKey, path);
+				return;
+			}
+			let opened = false;
+			const openNow = () => {
+				if (opened || openSeqRef.current !== seq) return;
+				opened = true;
+				if (openTimerRef.current !== null) {
+					clearTimeout(openTimerRef.current);
+					openTimerRef.current = null;
+				}
+				useFiles.getState().open(viewKey, path);
+			};
+			openTimerRef.current = setTimeout(openNow, 16);
+			void prefetched.done.finally(openNow);
+		},
+		[viewKey],
+	);
+
+	useEffect(() => {
+		if (visible && !useFiles.getState().children[projectPath]) void useFiles.getState().load(projectPath);
+	}, [visible, projectPath]);
+
+	// Refresh the loaded folders when files change on disk (git:changed covers edits by omp), debounced while visible.
+	useEffect(() => {
+		if (git.version === 0 || !visible || git.version === lastRefreshedGitRef.current) return;
+		const timer = setTimeout(() => {
+			lastRefreshedGitRef.current = git.version;
+			prefetchedInspect.clear();
+			projectFilesCache.delete(projectPath);
+			setRefreshGeneration(n => n + 1);
+			const { children, byView, load } = useFiles.getState();
+			const open = [projectPath, ...(byView[viewKey]?.expanded ?? [])];
+			for (const dir of open) if (children[dir]) void load(dir);
+		}, 200);
+		return () => clearTimeout(timer);
+	}, [git.version, visible, projectPath, viewKey]);
+
+	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
 	const startResize = useCallback(
 		(event: ReactPointerEvent) => {
@@ -750,148 +981,101 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	);
 
 	const tabs = useMemo(
-		() => state.tabs.map(path => ({ id: path, path, kind: Array.isArray(children[path]) ? "folder" as const : "file" as const, label: fileName(path), title: viewerPath(projectPath, path, home, canonicalProjectPath) })),
-		[state.tabs, children, projectPath, home, canonicalProjectPath],
+		() => state.tabs.map((path, index) => ({
+			id: path,
+			path,
+			kind: folderTabSignature[index] === "1" ? "folder" as const : "file" as const,
+			label: fileName(path),
+			title: viewerPath(projectPath, path, home, canonicalProjectPath),
+		})),
+		[state.tabs, folderTabSignature, projectPath, home, canonicalProjectPath],
+	);
+	// Next to an open file the tree keeps at most 45% of the pane, so the viewer's toolbar fits a narrow dock.
+	const treeStyle = { width: state.tabs.length ? `min(${treeWidth}px, 45%)` : "100%" };
+	const treeContent = (
+		<FilesTreePanel
+			projectPath={projectPath}
+			tabId={tabId}
+			viewKey={viewKey}
+			gitVersion={git.version}
+			visible={visible}
+			refreshGeneration={refreshGeneration}
+			onOpenFile={openFile}
+		/>
+	);
+	const viewerContent = (
+		<>
+			{treeShown && (
+				<div aria-hidden className="w-1 shrink-0 cursor-col-resize hover:bg-accent/40" onPointerDown={startResize} />
+			)}
+			<div className="flex min-w-0 flex-1 flex-col">
+				<TabStrip
+					label={t("files.openFiles")}
+					tabs={tabs}
+					active={state.active}
+					onSelect={path => useFiles.getState().activate(viewKey, path)}
+					onClose={path => useFiles.getState().close(viewKey, path)}
+					closeLabel={tab => t("files.closeTab", { name: tab.label })}
+					leading={
+						<IconButton
+							className="m-0.5"
+							size="sm"
+							label={treeShown ? t("files.hideTree") : t("files.showTree")}
+							icon={<SidebarSimple />}
+							onClick={() => useFiles.getState().setTreeHidden(viewKey, treeShown)}
+						/>
+					}
+				/>
+				{state.active && (
+					<Viewer key={viewKey} path={state.active} projectPath={projectPath} canonicalProjectPath={canonicalProjectPath} viewKey={viewKey} home={home} version={git.version} onOpenFile={openFile} />
+				)}
+			</div>
+		</>
 	);
 	return (
-		<TargetContextMenu projectPath={projectPath} tabId={tabId}>
 		<div className="relative flex min-h-0 flex-1">
-			<AnimatePresence initial={false}>
-				{treeShown && (
-					<motion.div
-						key="tree"
-						initial={{ opacity: 0, x: -12 }}
-						animate={{ opacity: 1, x: 0 }}
-						exit={{ opacity: 0, x: -12, transition: { duration: duration.fast, ease: "easeIn" } }}
-						transition={{ x: spring.snappy, opacity: { duration: duration.base, ease: ease.outQuart } }}
-						className="flex shrink-0 flex-col border-r border-border bg-panel"
-						// Next to an open file the tree keeps at most 45% of the pane, so the viewer's toolbar fits a narrow dock.
-						style={{ width: state.tabs.length ? `min(${treeWidth}px, 45%)` : "100%" }}
-					>
-						<PaneToolbar>
-							<span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={projectPath}>
-								{fileName(projectPath)}
-							</span>
-							<IconButton
-								size="sm"
-								label={t("files.refresh")}
-								icon={<ArrowsClockwise />}
-								onClick={() => {
-									projectFilesCache.delete(projectPath);
-									setFileIndex(null);
-									setIndexReload(n => n + 1);
-									void useFiles.getState().load(projectPath);
-								}}
-							/>
-						</PaneToolbar>
-						<div className="border-b border-border px-2 py-1.5">
-							<SearchInput
-								size="sm"
-								value={filter}
-								onValueChange={setFilter}
-								placeholder={t("files.filterPlaceholder")}
-								aria-label={t("files.filterLabel")}
-							/>
-						</div>
-						<ul
-							ref={treeRef}
-							role="tree"
-							aria-label={t("files.tree")}
-							className="min-h-0 flex-1 overflow-y-auto py-1"
-							onKeyDown={event => onTreeKeyDown(event, viewKey)}
+			{reduced ? (
+				treeShown && (
+					<div className="flex shrink-0 flex-col border-r border-border bg-panel" style={treeStyle}>
+						{treeContent}
+					</div>
+				)
+			) : (
+				<AnimatePresence initial={false}>
+					{treeShown && (
+						<motion.div
+							key="tree"
+							initial={{ opacity: 0, x: -12 }}
+							animate={{ opacity: 1, x: 0 }}
+							exit={{ opacity: 0, x: -12, transition: { duration: duration.fast, ease: "easeIn" } }}
+							transition={{ x: spring.snappy, opacity: { duration: duration.base, ease: ease.outQuart } }}
+							className="flex shrink-0 flex-col border-r border-border bg-panel"
+							style={treeStyle}
 						>
-							{filteredFiles !== null ? (
-								filteredFiles.length === 0 ? (
-									<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.filterEmpty")}</li>
-								) : (
-									filteredFiles.map(item => {
-										const Icon = languageFor(item.name) ? FileCode : FileIcon;
-										const active = state.active === item.fullPath;
-										return (
-											<li key={item.fullPath} role="none">
-												<button
-													type="button"
-													role="treeitem"
-													tabIndex={item.fullPath === rovingFilteredPath ? 0 : -1}
-													aria-selected={active}
-													data-path={item.fullPath}
-													data-context-path={item.fullPath}
-													data-context-kind="file"
-													title={item.rel}
-													onFocus={() => setFocusedFilteredPath(item.fullPath)}
-													onClick={event => {
-														if (event.metaKey || event.ctrlKey) {
-															void mentionInChat(projectPath, item.fullPath, tabId);
-															return;
-														}
-														openFile(item.fullPath);
-													}}
-													className={cn(
-														"flex h-7 w-full items-center gap-1.5 px-2 text-left text-sm transition-colors duration-(--dur-fast)",
-														active ? "bg-selected text-fg" : "text-fg hover:bg-hover",
-														focusRingInset,
-													)}
-												>
-													<Icon aria-hidden className="size-3.5 shrink-0 text-fg-faint" />
-													<span className="min-w-0 truncate">{item.name}</span>
-													{item.dir && <span className="min-w-0 truncate text-xs text-fg-faint">{item.dir}</span>}
-												</button>
-											</li>
-										);
-									})
-								)
-							) : roots === undefined ? (
-								<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
-							) : roots === "error" ? (
-								<li role="none" className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>
-							) : (
-								roots.map(entry => <TreeRow key={entry.path} entry={entry} depth={0} projectPath={projectPath} tabId={tabId} onOpenFile={openFile} />)
-							)}
-						</ul>
-						<p className="border-t border-border px-3 py-1.5 text-xs text-fg-faint">{t("files.mentionHint", { key: CLICK_MOD })}</p>
-					</motion.div>
-				)}
-			</AnimatePresence>
+							{treeContent}
+						</motion.div>
+					)}
+				</AnimatePresence>
+			)}
 			{/* Fade out the viewer cleanly when the last tab closes without popLayout scroll measurements on open. */}
-			<AnimatePresence initial={false}>
-				{state.tabs.length > 0 && (
-					<motion.div
-						key="viewer"
-						initial={{ opacity: 0 }}
-						animate={{ opacity: 1 }}
-						exit={{ opacity: 0, transition: { duration: duration.fast, ease: "easeIn" } }}
-						transition={{ duration: duration.base, ease: ease.outQuart }}
-						className="flex min-w-0 flex-1"
-					>
-						{treeShown && (
-							<div aria-hidden className="w-1 shrink-0 cursor-col-resize hover:bg-accent/40" onPointerDown={startResize} />
-						)}
-						<div className="flex min-w-0 flex-1 flex-col">
-							<TabStrip
-								label={t("files.openFiles")}
-								tabs={tabs}
-								active={state.active}
-								onSelect={path => useFiles.getState().activate(viewKey, path)}
-								onClose={path => useFiles.getState().close(viewKey, path)}
-								closeLabel={tab => t("files.closeTab", { name: tab.label })}
-								leading={
-									<IconButton
-										className="m-0.5"
-										size="sm"
-										label={treeShown ? t("files.hideTree") : t("files.showTree")}
-										icon={<SidebarSimple />}
-										onClick={() => useFiles.getState().setTreeHidden(viewKey, treeShown)}
-									/>
-								}
-							/>
-							{state.active && (
-								<Viewer key={viewKey} path={state.active} projectPath={projectPath} canonicalProjectPath={canonicalProjectPath} viewKey={viewKey} home={home} version={git.version} onOpenFile={openFile} />
-							)}
-						</div>
-					</motion.div>
-				)}
-			</AnimatePresence>
+			{reduced ? (
+				state.tabs.length > 0 && <div className="flex min-w-0 flex-1">{viewerContent}</div>
+			) : (
+				<AnimatePresence initial={false}>
+					{state.tabs.length > 0 && (
+						<motion.div
+							key="viewer"
+							initial={{ opacity: 0 }}
+							animate={{ opacity: 1 }}
+							exit={{ opacity: 0, transition: { duration: duration.fast, ease: "easeIn" } }}
+							transition={{ duration: duration.base, ease: ease.outQuart }}
+							className="flex min-w-0 flex-1"
+						>
+							{viewerContent}
+						</motion.div>
+					)}
+				</AnimatePresence>
+			)}
 		</div>
-		</TargetContextMenu>
 	);
 }

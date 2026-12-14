@@ -9,6 +9,7 @@ import {
 	turnWindowStart,
 } from "./find";
 import { useTranscriptFind } from "./findStore";
+import { WINDOW_MAX, windowForFind, type WindowRange } from "./window";
 
 const NO_MATCHES: readonly TranscriptFindMatch[] = [];
 
@@ -113,7 +114,7 @@ export function useTranscriptFindState({
 	};
 }
 
-/** Expand the transcript window past the tail when Find targets an earlier entry, then scroll that match into view. */
+/** Move the virtualized transcript window when Find targets an entry outside it, then scroll that match into view. */
 export function useTranscriptFindJump({
 	findOpen,
 	findJumpNonce,
@@ -122,8 +123,9 @@ export function useTranscriptFindJump({
 	activeFindRowKey,
 	entries,
 	start,
-	pinnedStart,
-	setPinnedStart,
+	end,
+	pinnedRange,
+	setPinnedRange,
 	pinnedRef,
 	rootRef,
 	follow,
@@ -135,8 +137,9 @@ export function useTranscriptFindJump({
 	activeFindRowKey: string | null;
 	entries: readonly SessionEntry[];
 	start: number;
-	pinnedStart: number | null;
-	setPinnedStart(next: number | null): void;
+	end: number;
+	pinnedRange: WindowRange | null;
+	setPinnedRange(next: WindowRange | null): void;
 	pinnedRef: MutableRefObject<boolean>;
 	rootRef: RefObject<HTMLDivElement | null>;
 	follow: ReturnType<typeof useScrollFollow>;
@@ -147,11 +150,17 @@ export function useTranscriptFindJump({
 			return;
 		}
 		if (pendingJumpRef.current === 0 || pendingJumpRef.current !== findJumpNonce) return;
-		const neededStart = turnWindowStart(entries, activeFindMatch.entryIndex);
-		if (neededStart < start) {
-			pinnedRef.current = false;
-			setPinnedStart(neededStart);
-			return;
+		const matchIndex = activeFindMatch.entryIndex;
+		const neededStart = turnWindowStart(entries, matchIndex);
+		const outsideWindow = matchIndex < start || matchIndex >= end;
+		const needTurnStart = neededStart < start && matchIndex - neededStart < WINDOW_MAX;
+		if (outsideWindow || needTurnStart) {
+			const nextRange = windowForFind(entries.length, neededStart, matchIndex);
+			if (nextRange.start !== start || nextRange.end !== end) {
+				pinnedRef.current = false;
+				setPinnedRange(nextRange);
+				return;
+			}
 		}
 		const el = rootRef.current;
 		if (!el) return;
@@ -167,7 +176,7 @@ export function useTranscriptFindJump({
 		pendingJumpRef.current = 0;
 		if (!target) return;
 		pinnedRef.current = false;
-		if (pinnedStart === null) setPinnedStart(start);
+		if (pinnedRange === null) setPinnedRange({ start, end });
 		const rootRect = el.getBoundingClientRect();
 		const targetRect = target.getBoundingClientRect();
 		if (rootRect.height > 0) {
@@ -177,5 +186,5 @@ export function useTranscriptFindJump({
 			target.scrollIntoView({ block: "center" });
 		}
 		follow.onScroll();
-	}, [findOpen, findJumpNonce, pendingJumpRef, activeFindMatch, activeFindRowKey, entries, start, pinnedStart, setPinnedStart, pinnedRef, rootRef, follow]);
+	}, [findOpen, findJumpNonce, pendingJumpRef, activeFindMatch, activeFindRowKey, entries, start, end, pinnedRange, setPinnedRange, pinnedRef, rootRef, follow]);
 }

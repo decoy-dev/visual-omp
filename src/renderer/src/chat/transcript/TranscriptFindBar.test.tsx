@@ -363,4 +363,51 @@ describe("TranscriptBody Find in chat", () => {
 		await act(async () => { useTranscriptFind.getState().close("tab-handoff-find"); });
 		expect(row().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
 	});
+
+	it("collapses and re-expands thinking blocks locally in thinking mode and lets Find reveal them again", async () => {
+		const entries: SessionEntry[] = [
+			userEntry("u1", "Investigate", 1000),
+			assistantEntry(
+				"a1",
+				[
+					{ type: "thinking", thinking: "secret-thinking-needle inside reasoning block" },
+					{ type: "text", text: "Final answer." },
+				],
+				2000,
+			),
+		];
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(TranscriptBody, {
+							scope: { tabId: "tab-thinking-toggle", projectPath: "/repo" },
+							entries,
+							mode: "thinking",
+							ready: true,
+							identity: "session-thinking-toggle",
+							findEnabled: true,
+						}),
+					),
+				),
+			);
+		});
+		const toggle = () => element.querySelector<HTMLButtonElement>('[data-find-thought="2000:0"] button');
+		expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+
+		await act(async () => { toggle()?.click(); });
+		expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+		await act(async () => { toggle()?.click(); });
+		expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+
+		await act(async () => { toggle()?.click(); });
+		expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+		await act(async () => { useTranscriptFind.getState().open("tab-thinking-toggle"); });
+		const input = element.querySelector<HTMLInputElement>('[data-transcript-find] input[type="search"]');
+		expect(input).not.toBeNull();
+		if (input) await act(async () => { setInputValue(input, "secret-thinking-needle"); });
+		expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+	});
 });

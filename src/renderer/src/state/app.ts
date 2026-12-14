@@ -5,7 +5,7 @@
  * Layout, open chats and each chat's side panel (`docks`, see `dockLayout.ts`) persist to localStorage so the
  * window comes back the way it was left.
  */
-import type { AppPreferences, SessionsSnapshot } from "@shared/ipc";
+import type { AppPreferences, OmpStatus, SessionsSnapshot } from "@shared/ipc";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useComposerDrafts } from "../chat/composer/drafts";
@@ -137,6 +137,9 @@ export const useApp = create<AppState>()(
 					startupListenersAttached = true;
 					window.vomp.on("omp:status", next => {
 						ompStatusSeq++;
+						const current = get().omp;
+						const usable = (s: OmpStatus | null) => Boolean(s?.found && s.supported && !s.refused);
+						if (current !== null && !usable(current) && usable(next)) return;
 						set({ omp: next });
 					});
 					window.vomp.on("app:prefs", next => {

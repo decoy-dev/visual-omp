@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { activityKey, friendlySummary, isReplyWrite, resolveToolCall } from "../chat/friendly";
 import { replyText } from "../chat/transcript/turns";
 import { helpersAtWork } from "../features/panes/derive";
 import { questionPresentation, type SessionController, type SessionView } from "../state/session";
-import { useVisualSelection, useVisualSnapshot } from "../state/visualSnapshot";
+import { subscribeVisibility, useVisualSelection, useVisualSnapshot } from "../state/visualSnapshot";
 
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
@@ -74,14 +74,91 @@ export function chatActivityKey(view: SessionView): string {
 	return last && (replyText(last)?.trim() ?? "") !== "" ? "chat:activity.writing" : "chat:activity.thinking";
 }
 
-/** Re-render every `ms` (relative timestamps, elapsed timers). */
+interface ClockBucket {
+	ms: number;
+	now: number;
+	listeners: Set<() => void>;
+	timer: ReturnType<typeof setInterval> | null;
+}
+
+const clockBuckets = new Map<number, ClockBucket>();
+let offClockVisibility: (() => void) | null = null;
+
+function isDocumentHidden(): boolean {
+	return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+function startBucketTimer(bucket: ClockBucket): void {
+	if (bucket.timer !== null || isDocumentHidden()) return;
+	bucket.timer = setInterval(() => {
+		bucket.now = Date.now();
+		for (const notify of [...bucket.listeners]) notify();
+	}, bucket.ms);
+}
+
+function stopBucketTimer(bucket: ClockBucket): void {
+	if (bucket.timer === null) return;
+	clearInterval(bucket.timer);
+	bucket.timer = null;
+}
+
+function handleClockVisibility(): void {
+	if (isDocumentHidden()) {
+		for (const bucket of clockBuckets.values()) stopBucketTimer(bucket);
+		return;
+	}
+	const now = Date.now();
+	for (const bucket of clockBuckets.values()) {
+		bucket.now = now;
+		startBucketTimer(bucket);
+		for (const notify of [...bucket.listeners]) notify();
+	}
+}
+
+interface ClockStore {
+	subscribe: (listener: () => void) => () => void;
+	getSnapshot: () => number;
+}
+
+const clockStores = new Map<number, ClockStore>();
+
+function getClockStore(ms: number): ClockStore {
+	let store = clockStores.get(ms);
+	if (store) return store;
+	store = {
+		subscribe: listener => {
+			let bucket = clockBuckets.get(ms);
+			if (!bucket) {
+				bucket = { ms, now: Date.now(), listeners: new Set(), timer: null };
+				clockBuckets.set(ms, bucket);
+				if (!offClockVisibility) offClockVisibility = subscribeVisibility(handleClockVisibility);
+			}
+			bucket.listeners.add(listener);
+			startBucketTimer(bucket);
+			return () => {
+				const active = clockBuckets.get(ms);
+				if (!active) return;
+				active.listeners.delete(listener);
+				if (active.listeners.size === 0) {
+					stopBucketTimer(active);
+					clockBuckets.delete(ms);
+					if (clockBuckets.size === 0 && offClockVisibility) {
+						offClockVisibility();
+						offClockVisibility = null;
+					}
+				}
+			};
+		},
+		getSnapshot: () => clockBuckets.get(ms)?.now ?? Date.now(),
+	};
+	clockStores.set(ms, store);
+	return store;
+}
+
+/** Re-render every `ms` using one shared timer per interval bucket, pausing while hidden. */
 export function useNow(ms = 30_000): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), ms);
-		return () => clearInterval(timer);
-	}, [ms]);
-	return now;
+	const store = getClockStore(ms);
+	return useSyncExternalStore(store.subscribe, store.getSnapshot, Date.now);
 }
 
 /** True while ⌘ (macOS) or Ctrl (elsewhere) is held down on its own, for showing ⌘1-⌘9 hints. */

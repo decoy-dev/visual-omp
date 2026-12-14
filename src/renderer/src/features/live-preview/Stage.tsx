@@ -28,6 +28,16 @@ function officeCacheFor(tabId: string, subject: LiveSubject | undefined) {
 		clear: () => useLivePreview.getState().discardOffice(tabId, id, path, format),
 	};
 }
+function frameChanged(previous: LiveFrameProps, next: LiveFrameProps): boolean {
+	return (
+		next.subject.revision > previous.subject.revision
+		|| next.subject.state !== previous.subject.state
+		|| next.related !== previous.related
+		|| next.turnImages !== previous.turnImages
+		|| next.availableHeight !== previous.availableHeight
+	);
+}
+
 /** Coalesce revisions while an adapter loads and between its permitted frame updates. */
 function Frame(props: LiveFrameProps) {
 	const latest = useRef(props);
@@ -36,6 +46,7 @@ function Frame(props: LiveFrameProps) {
 	const [shown, setShown] = useState(props);
 	const [failed, setFailed] = useState(false);
 	const [attempt, setAttempt] = useState(0);
+	const active = props.subject.state === "writing" || props.subject.state === "running";
 	useEffect(() => {
 		if (adapter) return;
 		setFailed(false);
@@ -49,14 +60,16 @@ function Frame(props: LiveFrameProps) {
 	}, [adapter, props.subject.format, props.subject.revision, attempt]);
 	useEffect(() => {
 		if (!adapter) return;
-		const update = () => setShown(previous => {
-			const next = latest.current;
-			return next.subject.revision > previous.subject.revision || next.subject.state !== previous.subject.state || next.related !== previous.related || next.turnImages !== previous.turnImages || next.availableHeight !== previous.availableHeight ? next : previous;
-		});
+		const update = () => setShown(previous => (frameChanged(previous, latest.current) ? latest.current : previous));
 		update();
+		if (!active) return;
 		const timer = setInterval(update, 1000 / adapter.maxFps);
 		return () => clearInterval(timer);
-	}, [adapter]);
+	}, [adapter, active]);
+	useEffect(() => {
+		if (!adapter || active) return;
+		setShown(previous => (frameChanged(previous, latest.current) ? latest.current : previous));
+	}, [adapter, active, props.subject.revision, props.subject.state, props.related, props.turnImages, props.availableHeight]);
 	const { t } = useTranslation("panes");
 	if (failed) return <LoadFailedNotice retry={() => setAttempt(value => value + 1)} className="m-3" />;
 	return adapter ? <adapter.Frame {...shown} /> : <p role="status" className="p-3 text-sm text-fg-muted">{t("live.loading")}</p>;

@@ -71,6 +71,31 @@ function FileRow({ file, projectPath, canonicalProjectPath, scale, onOpen }: { f
 	);
 }
 
+export function sameEditTotals(a: EditTotals, b: EditTotals): boolean {
+	if (a === b) return true;
+	if (a.added !== b.added || a.removed !== b.removed || a.partial !== b.partial) return false;
+	if (a.files.length !== b.files.length) return false;
+	for (let i = 0; i < a.files.length; i++) {
+		const fa = a.files[i]!;
+		const fb = b.files[i]!;
+		if (fa === fb) continue;
+		if (fa.path !== fb.path || fa.action !== fb.action || fa.added !== fb.added || fa.removed !== fb.removed) return false;
+	}
+	return true;
+}
+
+function turnSummaryEqual(
+	prev: { totals: EditTotals; projectPath: string; tabId: string; onOpen(path: string): void },
+	next: { totals: EditTotals; projectPath: string; tabId: string; onOpen(path: string): void },
+): boolean {
+	return (
+		prev.projectPath === next.projectPath
+		&& prev.tabId === next.tabId
+		&& prev.onOpen === next.onOpen
+		&& sameEditTotals(prev.totals, next.totals)
+	);
+}
+
 export const TurnSummary = memo(function TurnSummary({ totals, projectPath, tabId, onOpen }: { totals: EditTotals; projectPath: string; tabId: string; onOpen(path: string): void }): ReactNode {
 	const { t } = useTranslation("panes");
 	const [open, setOpen] = useState(false);
@@ -118,4 +143,4 @@ export const TurnSummary = memo(function TurnSummary({ totals, projectPath, tabI
 			</Expand>
 		</div>
 	);
-});
+}, turnSummaryEqual);

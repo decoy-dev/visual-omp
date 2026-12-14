@@ -302,6 +302,7 @@
 		"htmlRestrictedAssets": "Some assets may be unavailable. This folder is too broad to grant access to its other files.",
 		"htmlUnavailable": "This HTML preview could not be displayed. Reload the file, view its source or open it in your browser.",
 		"showAll": "Show all {{count}} lines",
+		"showFullFile": "Show full file",
 		"cantOpenTitle": "Couldn't open this file",
 		"binaryTitle": "Can't preview this file",
 		"binary": "This file format can't be displayed here. Open it in another app to view it.",

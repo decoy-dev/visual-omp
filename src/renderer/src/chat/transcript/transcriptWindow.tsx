@@ -11,19 +11,34 @@ import {
 	useState,
 } from "react";
 import type { ActiveTool } from "../../collab/lib/client";
-import { type Helper, transcriptHelperStates } from "../../features/panes/derive";
+import { type EditTotals, type Helper, transcriptHelperStates } from "../../features/panes/derive";
 import { useApp } from "../../state/app";
+import { subscribeVisibility } from "../../state/visualSnapshot";
 import { useScrollFollow } from "../../ui";
 import { waitingAskCalls } from "./askSeries";
 import type { TranscriptMode, WorkView } from "./AssistantBlocks";
 import { ThoughtChoices } from "./thoughtChoices";
+import { sameEditTotals } from "./TurnSummary";
 import { liveLayoutEntries, transcriptLayout } from "./turns";
-import { anchorRow, tailStart, WINDOW, windowOnScroll } from "./window";
+import {
+	anchorRow,
+	clampWindowRange,
+	shiftWindowEarlier,
+	tailStart,
+	WINDOW,
+	WINDOW_MAX,
+	windowForScrollJump,
+	windowOnScroll,
+	type WindowRange,
+} from "./window";
 
 /** How close to the top loads the previous window, once the reader has scrolled away from the bottom. */
 export const EARLIER_TRIGGER_PX = 240;
 /** How close to the bottom still counts as pinned there, so the view keeps following new content. */
 export const PINNED_PX = 48;
+const DEFAULT_ENTRY_PX = 96;
+const MIN_CALIBRATED_ENTRY_PX = 48;
+const MAX_CALIBRATED_ENTRY_PX = 200;
 
 export class BoundedMap<K, V> extends Map<K, V> {
 	readonly #limit: number;
@@ -45,18 +60,19 @@ export class BoundedMap<K, V> extends Map<K, V> {
 
 interface WindowEdgeProps {
 	start: number;
-	/** Records where the view is; called just before React changes the DOM for a new `start`. */
+	end: number;
+	/** Records where the view is; called just before React changes the DOM for a new window range. */
 	onBefore: () => void;
 }
 
 /**
- * Calls `onBefore` just before a commit that moves the window's start changes the DOM. `getSnapshotBeforeUpdate` is
+ * Calls `onBefore` just before a commit that moves the window's start or end changes the DOM. `getSnapshotBeforeUpdate` is
  * React's only hook between a render and its DOM changes, and it exists only on class components. The transcript's
  * layout effect compares the view after the commit with that record.
  */
 export class WindowEdge extends Component<WindowEdgeProps> {
 	getSnapshotBeforeUpdate(previous: Readonly<WindowEdgeProps>): null {
-		if (previous.start !== this.props.start) this.props.onBefore();
+		if (previous.start !== this.props.start || previous.end !== this.props.end) this.props.onBefore();
 		return null;
 	}
 
@@ -77,6 +93,28 @@ export interface Arrivals {
 	streamed: boolean;
 }
 
+const inertListeners = new Set<() => void>();
+let inertObserver: MutationObserver | null = null;
+
+function notifyInertChange(): void {
+	for (const listener of [...inertListeners]) listener();
+}
+
+function subscribeInert(listener: () => void): () => void {
+	inertListeners.add(listener);
+	if (!inertObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined" && document.body) {
+		inertObserver = new MutationObserver(notifyInertChange);
+		inertObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+	}
+	return () => {
+		inertListeners.delete(listener);
+		if (inertListeners.size === 0 && inertObserver) {
+			inertObserver.disconnect();
+			inertObserver = null;
+		}
+	};
+}
+
 /**
  * True while the chat is out of sight: under a page it opened or the hidden half of a narrow split (both make an
  * ancestor `inert`), or in a hidden window. Presentation animation pauses then; state keeps arriving.
@@ -86,12 +124,11 @@ export function useOutOfSight(ref: RefObject<HTMLElement | null>): boolean {
 	useEffect(() => {
 		const check = () => setHidden(document.visibilityState === "hidden" || ref.current?.closest("[inert]") != null);
 		check();
-		const observer = new MutationObserver(check);
-		observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
-		document.addEventListener("visibilitychange", check);
+		const offInert = subscribeInert(check);
+		const offVisibility = subscribeVisibility(check);
 		return () => {
-			observer.disconnect();
-			document.removeEventListener("visibilitychange", check);
+			offInert();
+			offVisibility();
 		};
 	}, [ref]);
 	return hidden;
@@ -123,13 +160,18 @@ export function useTranscriptScrollAnchor({
 	previousInPlaceQuestion: MutableRefObject<boolean>;
 	onSent?: (listener: () => void) => () => void;
 }) {
-	const [pinnedStart, setPinnedStart] = useState<number | null>(null);
+	const [pinnedRange, setPinnedRange] = useState<WindowRange | null>(null);
 	const tail = tailStart(entriesLength);
-	const start = pinnedStart === null ? tail : Math.min(pinnedStart, tail);
+	const clamped = pinnedRange === null ? null : clampWindowRange(pinnedRange, entriesLength);
+	const start = clamped ? clamped.start : tail;
+	const end = clamped ? clamped.end : entriesLength;
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const pinnedRef = useRef(true);
 	const [unseen, setUnseen] = useState(false);
+	const [avgEntryPx, setAvgEntryPx] = useState(DEFAULT_ENTRY_PX);
+	const calibratedRef = useRef(false);
+	const jumpToTopRef = useRef(false);
 	const edgeRef = useRef<{ top: number; anchor: Element | undefined; offset: number } | null>(null);
 	const outOfSight = useOutOfSight(rootRef);
 	// Pinned to the bottom, the view follows new rows and the content column's own growth in one eased write per frame.
@@ -140,6 +182,25 @@ export function useTranscriptScrollAnchor({
 		instant: inPlaceQuestion || previousInPlaceQuestion.current,
 	});
 
+	useLayoutEffect(() => {
+		if (calibratedRef.current) return;
+		const el = rootRef.current;
+		const count = end - start;
+		if (!el || el.clientHeight <= 0 || count <= 0) return;
+		const rows = el.querySelectorAll<HTMLElement>("[data-row]");
+		if (rows.length === 0) return;
+		const first = rows[0]!.getBoundingClientRect();
+		const last = rows[rows.length - 1]!.getBoundingClientRect();
+		const span = last.bottom - first.top;
+		if (span <= 0) return;
+		calibratedRef.current = true;
+		const measured = Math.round(Math.min(MAX_CALIBRATED_ENTRY_PX, Math.max(MIN_CALIBRATED_ENTRY_PX, (span + 24) / count)));
+		if (start > 0 && Math.abs(measured - avgEntryPx) >= 8) setAvgEntryPx(measured);
+	}, [start, end, avgEntryPx]);
+
+	const topSpacerPx = start > 0 ? start * avgEntryPx : 0;
+	const bottomSpacerPx = end < entriesLength ? (entriesLength - end) * avgEntryPx : 0;
+
 	const recordEdge = () => {
 		const el = rootRef.current;
 		if (!el) return;
@@ -149,25 +210,34 @@ export function useTranscriptScrollAnchor({
 		edgeRef.current = { top: el.scrollTop, anchor, offset: anchor ? anchor.getBoundingClientRect().top - view.top : 0 };
 	};
 
-	// Every window change mounts or drops rows above the view. Restore anchor drift after commit.
+	// Every window change mounts or drops rows above or below the view. Restore anchor drift after commit.
 	useLayoutEffect(() => {
 		const el = rootRef.current;
 		const edge = edgeRef.current;
 		edgeRef.current = null;
+		if (jumpToTopRef.current && start === 0) {
+			jumpToTopRef.current = false;
+			if (el) {
+				el.scrollTop = 0;
+				follow.shift(edge ? el.scrollTop - edge.top : 0);
+			}
+			return;
+		}
+		jumpToTopRef.current = false;
 		if (!el || !edge) return;
 		const drift = edge.anchor?.isConnected ? edge.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - edge.offset : 0;
 		if (Math.abs(drift) >= 0.5) el.scrollTop += drift;
 		follow.shift(el.scrollTop - edge.top);
-	}, [follow, start]);
+	}, [follow, start, end]);
 
 	const showEarlier = () => {
-		if (start > 0) setPinnedStart(Math.max(0, start - WINDOW));
+		if (start > 0) setPinnedRange(shiftWindowEarlier({ start, end }, entriesLength, WINDOW));
 	};
 
 	const [jumps, setJumps] = useState(0);
 	const jumpToEnd = useCallback(() => {
 		setUnseen(false);
-		setPinnedStart(null);
+		setPinnedRange(null);
 		setJumps(count => count + 1);
 	}, []);
 	useLayoutEffect(() => {
@@ -180,22 +250,52 @@ export function useTranscriptScrollAnchor({
 		if (!el) return;
 		const wasPinned = pinnedRef.current;
 		follow.onScroll();
-		if (pinnedRef.current) setUnseen(false);
-		const move = windowOnScroll({
-			wasPinned,
-			pinned: pinnedRef.current,
-			held: pinnedStart !== null,
-			nearTop: el.scrollTop <= EARLIER_TRIGGER_PX,
+		const atEnd = end >= entriesLength;
+		if (atEnd && pinnedRef.current) setUnseen(false);
+		if (entriesLength <= WINDOW_MAX) {
+			const move = windowOnScroll({
+				wasPinned,
+				pinned: pinnedRef.current,
+				held: pinnedRange !== null,
+				nearTop: el.scrollTop <= EARLIER_TRIGGER_PX,
+			});
+			if (move.release) setPinnedRange(null);
+			else if (move.hold) setPinnedRange({ start, end });
+			if (move.earlier) showEarlier();
+			return;
+		}
+		if (pinnedRef.current && (atEnd ? !wasPinned && pinnedRange !== null : el.scrollHeight - el.scrollTop - el.clientHeight <= PINNED_PX)) {
+			setUnseen(false);
+			setPinnedRange(null);
+			return;
+		}
+		if (pinnedRef.current && wasPinned && pinnedRange === null) {
+			return;
+		}
+		const next = windowForScrollJump({
+			count: entriesLength,
+			scrollTop: el.scrollTop,
+			scrollHeight: el.scrollHeight,
+			clientHeight: el.clientHeight,
+			avgEntryPx,
+			current: { start, end },
+			edgePx: EARLIER_TRIGGER_PX,
 		});
-		if (move.release) setPinnedStart(null);
-		else if (move.hold) setPinnedStart(start);
-		if (move.earlier) showEarlier();
+		if (next) {
+			if (el.scrollTop <= 4 && next.start === 0) jumpToTopRef.current = true;
+			setPinnedRange(next);
+		} else if (pinnedRange === null && !pinnedRef.current) {
+			setPinnedRange({ start, end });
+		}
 	};
 
 	return {
 		start,
-		pinnedStart,
-		setPinnedStart,
+		end,
+		topSpacerPx,
+		bottomSpacerPx,
+		pinnedRange,
+		setPinnedRange,
 		rootRef,
 		contentRef,
 		pinnedRef,
@@ -213,7 +313,9 @@ export function useTranscriptScrollAnchor({
 export function useTranscriptTailFollow({
 	rootRef,
 	pinnedRef,
-	setPinnedStart,
+	end,
+	entriesLength,
+	setPinnedRange,
 	setUnseen,
 	follow,
 	inPlaceQuestion,
@@ -230,7 +332,9 @@ export function useTranscriptTailFollow({
 }: {
 	rootRef: RefObject<HTMLDivElement | null>;
 	pinnedRef: MutableRefObject<boolean>;
-	setPinnedStart(next: number | null): void;
+	end: number;
+	entriesLength: number;
+	setPinnedRange(next: WindowRange | null): void;
 	setUnseen(next: boolean): void;
 	follow: ReturnType<typeof useScrollFollow>;
 	inPlaceQuestion: boolean;
@@ -258,9 +362,9 @@ export function useTranscriptTailFollow({
 		const formCommit = inPlaceQuestion || previousInPlaceQuestion.current;
 		previousInPlaceQuestion.current = inPlaceQuestion;
 		const el = rootRef.current;
-		if (!formCommit && !pinnedRef.current && el && el.scrollHeight - el.scrollTop - el.clientHeight <= 1) {
+		if (!formCommit && !pinnedRef.current && end >= entriesLength && el && el.scrollHeight - el.scrollTop - el.clientHeight <= 1) {
 			pinnedRef.current = true;
-			setPinnedStart(null);
+			setPinnedRange(null);
 		}
 		if (!pinnedRef.current) {
 			setUnseen(true);
@@ -286,12 +390,33 @@ export function useTranscriptTailFollow({
 		tspNotices,
 		localRuns,
 		footer,
+		end,
+		entriesLength,
 		previousInPlaceQuestion,
 		pinnedRef,
 		rootRef,
-		setPinnedStart,
+		setPinnedRange,
 		setUnseen,
 	]);
+}
+
+function stabilizeSummaries(
+	previous: ReadonlyMap<string, EditTotals>,
+	next: ReadonlyMap<string, EditTotals>,
+): ReadonlyMap<string, EditTotals> {
+	if (previous === next || (previous.size === 0 && next.size === 0)) return previous.size === 0 ? previous : next;
+	let changed = previous.size !== next.size;
+	const merged = new Map<string, EditTotals>();
+	for (const [id, totals] of next) {
+		const prev = previous.get(id);
+		if (prev && sameEditTotals(prev, totals)) {
+			merged.set(id, prev);
+		} else {
+			changed = true;
+			merged.set(id, totals);
+		}
+	}
+	return changed ? merged : previous;
 }
 
 export function useTranscriptWorkView({
@@ -334,7 +459,8 @@ export function useTranscriptWorkView({
 	const [heldGroups, holdGroup] = useHeldSet();
 	const [openGroups] = useState(() => new BoundedMap<string, boolean>(500));
 	const [thoughts] = useState(() => new ThoughtChoices());
-	const layout = useMemo(
+	const prevSummariesRef = useRef<ReadonlyMap<string, EditTotals>>(new Map());
+	const rawLayout = useMemo(
 		() =>
 			transcriptLayout(laidOut, {
 				live,
@@ -347,6 +473,13 @@ export function useTranscriptWorkView({
 			}),
 		[laidOut, live, grouped, projectPath, home, start, heldRows, heldGroups, activeTools],
 	);
+	const layout = useMemo(() => {
+		const summaries = stabilizeSummaries(prevSummariesRef.current, rawLayout.summaries);
+		return summaries === rawLayout.summaries ? rawLayout : { ...rawLayout, summaries };
+	}, [rawLayout]);
+	useEffect(() => {
+		prevSummariesRef.current = layout.summaries;
+	}, [layout.summaries]);
 	const shownWorkRef = useRef<{ live: boolean; grouped: boolean; start: number; keys: ReadonlySet<string> } | null>(null);
 	const shownWork = shownWorkRef.current;
 	const workKeys = useMemo(() => {

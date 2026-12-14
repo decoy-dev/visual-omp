@@ -394,6 +394,94 @@ export function foldHelpers(helpers: readonly Helper[], expanded: boolean, jobs?
 	return { shown: expanded ? helpers : kept, earlier: helpers.length - kept.length };
 }
 
+export const EMPTY_HELPERS_BY_CALL: ReadonlyMap<string, readonly Helper[]> = new Map();
+
+function sameWidgetValue(a: JobWidgetView["headline"], b: JobWidgetView["headline"]): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		a.label === b.label
+		&& a.text === b.text
+		&& a.tone === b.tone
+		&& a.trend?.direction === b.trend?.direction
+		&& a.trend?.text === b.trend?.text
+		&& a.trend?.tone === b.trend?.tone
+	);
+}
+
+function sameJobWidget(a: JobWidgetView | null | undefined, b: JobWidgetView | null | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	if (a.title !== b.title || a.stage !== b.stage || !sameWidgetValue(a.headline, b.headline)) return false;
+	if (a.blocks.length !== b.blocks.length) return false;
+	return JSON.stringify(a.blocks) === JSON.stringify(b.blocks);
+}
+
+function sameHelper(a: Helper, b: Helper): boolean {
+	if (a === b) return true;
+	return (
+		a.id === b.id
+		&& a.name === b.name
+		&& a.status === b.status
+		&& a.agentType === b.agentType
+		&& a.currentTool === b.currentTool
+		&& a.activity === b.activity
+		&& a.completionPercent === b.completionPercent
+		&& a.tokens === b.tokens
+		&& a.toolCount === b.toolCount
+		&& a.durationMs === b.durationMs
+		&& a.durationAt === b.durationAt
+		&& a.contextTokens === b.contextTokens
+		&& a.contextWindow === b.contextWindow
+		&& a.model === b.model
+		&& a.hasTranscript === b.hasTranscript
+		&& a.messageable === b.messageable
+		&& sameJobWidget(a.widget, b.widget)
+	);
+}
+
+/**
+ * Preserve previous `Helper`, per-call array, and outer Map identities when a new
+ * derivation produces identical call helpers, avoiding redundant `Row` / tool-card renders.
+ */
+export function stabilizeHelpersByCall(
+	previous: ReadonlyMap<string, readonly Helper[]>,
+	next: ReadonlyMap<string, readonly Helper[]>,
+): ReadonlyMap<string, readonly Helper[]> {
+	if (previous === next) return previous;
+	if (previous.size === 0 && next.size === 0) return previous;
+	if (next.size === 0) return EMPTY_HELPERS_BY_CALL;
+	let mapChanged = previous.size !== next.size;
+	const merged = new Map<string, readonly Helper[]>();
+	for (const [callId, nextList] of next) {
+		const prevList = previous.get(callId);
+		if (prevList && prevList.length === nextList.length) {
+			let listChanged = false;
+			const nextMerged: Helper[] = [];
+			for (let i = 0; i < nextList.length; i++) {
+				const prevItem = prevList[i]!;
+				const nextItem = nextList[i]!;
+				if (sameHelper(prevItem, nextItem)) {
+					nextMerged.push(prevItem);
+				} else {
+					listChanged = true;
+					nextMerged.push(nextItem);
+				}
+			}
+			if (!listChanged) {
+				merged.set(callId, prevList);
+			} else {
+				mapChanged = true;
+				merged.set(callId, nextMerged);
+			}
+		} else {
+			mapChanged = true;
+			merged.set(callId, nextList);
+		}
+	}
+	return mapChanged ? merged : previous;
+}
+
 /**
  * The helpers each `task` call started, by tool call id, in the order the call listed them. omp tags progress and
  * lifecycle events with the spawning call (`parentToolCallId`); helpers without that tag are left out. This is the
@@ -403,7 +491,7 @@ export function buildHelpersByCall(
 	guest: HelperSources | null | undefined,
 	ompLive: boolean,
 ): ReadonlyMap<string, readonly Helper[]> {
-	if (!guest) return new Map();
+	if (!guest) return EMPTY_HELPERS_BY_CALL;
 	const parents = new Map<string, { call: string; index: number }>();
 	for (const payload of guest.progress.values()) {
 		if (payload.parentToolCallId) parents.set(payload.progress.id, { call: payload.parentToolCallId, index: payload.index });
@@ -411,13 +499,14 @@ export function buildHelpersByCall(
 	for (const event of guest.lifecycle.values()) {
 		if (event.parentToolCallId && !parents.has(event.id)) parents.set(event.id, { call: event.parentToolCallId, index: event.index });
 	}
-	if (parents.size === 0) return new Map();
+	if (parents.size === 0) return EMPTY_HELPERS_BY_CALL;
 	const byCall = new Map<string, { helper: Helper; index: number }[]>();
 	for (const helper of buildHelpersOf(guest, ompLive)) {
 		const parent = parents.get(helper.id);
 		if (!parent) continue;
 		byCall.set(parent.call, [...(byCall.get(parent.call) ?? []), { helper, index: parent.index }]);
 	}
+	if (byCall.size === 0) return EMPTY_HELPERS_BY_CALL;
 	const result = new Map<string, readonly Helper[]>();
 	for (const [call, list] of byCall) result.set(call, list.sort((a, b) => a.index - b.index).map(item => item.helper));
 	return result;

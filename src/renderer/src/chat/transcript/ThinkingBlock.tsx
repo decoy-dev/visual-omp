@@ -25,6 +25,7 @@ export function ThinkingBlock({
 	redacted,
 	duration: durationMs,
 	open,
+	localToggle = false,
 	forceOpen = false,
 	forceOpenNonce = 0,
 	findActive = false,
@@ -39,6 +40,7 @@ export function ThinkingBlock({
 	redacted?: boolean;
 	duration?: number;
 	open: boolean;
+	localToggle?: boolean;
 	forceOpen?: boolean;
 	forceOpenNonce?: number;
 	findActive?: boolean;
@@ -47,6 +49,19 @@ export function ThinkingBlock({
 	timestamp?: TranscriptTimestamp;
 }): ReactNode {
 	const { t } = useTranslation("chat");
+	const [localState, setLocalState] = useState<{ active: boolean; nonce: number; closed: boolean }>({
+		active: localToggle,
+		nonce: forceOpenNonce,
+		closed: false,
+	});
+	if (localState.active !== localToggle || (forceOpen && localState.nonce !== forceOpenNonce)) {
+		setLocalState({
+			active: localToggle,
+			nonce: forceOpenNonce,
+			closed: forceOpen ? false : localToggle && localState.closed,
+		});
+	}
+	const effectiveOpen = localToggle ? open && !localState.closed : open;
 	const [forcedState, setForcedState] = useState<{ active: boolean; nonce: number; collapsed: boolean; wasForced: boolean }>({
 		active: forceOpen,
 		nonce: forceOpenNonce,
@@ -54,19 +69,24 @@ export function ThinkingBlock({
 		wasForced: false,
 	});
 	if (forcedState.active !== forceOpen || (forceOpen && forcedState.nonce !== forceOpenNonce)) {
-		const previouslyForced = forcedState.active && !forcedState.collapsed && !open;
+		const previouslyForced = forcedState.active && !forcedState.collapsed && !effectiveOpen;
 		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: !forceOpen && previouslyForced });
 	}
-	const shownOpen = open || (forceOpen && !forcedState.collapsed);
-	const instant = !open && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
+	const shownOpen = effectiveOpen || (forceOpen && !forcedState.collapsed);
+	const instant = !effectiveOpen && ((forceOpen && !forcedState.collapsed) || (!forceOpen && forcedState.wasForced));
 	const handleToggle = () => {
 		if (shownOpen) {
 			setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: forceOpen, wasForced: false });
-			if (open) onToggle?.();
+			if (localToggle) {
+				if (effectiveOpen) setLocalState({ active: true, nonce: forceOpenNonce, closed: true });
+			} else if (effectiveOpen) {
+				onToggle?.();
+			}
 			return;
 		}
 		setForcedState({ active: forceOpen, nonce: forceOpenNonce, collapsed: false, wasForced: false });
-		onToggle?.();
+		if (localToggle) setLocalState({ active: true, nonce: forceOpenNonce, closed: false });
+		else onToggle?.();
 	};
 	const shown = useRevealed(shownOpen ? playout : null, index, text.length);
 	const timed = !redacted && typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;

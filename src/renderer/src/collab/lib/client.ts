@@ -33,7 +33,6 @@ import type {
 	TranscriptFileIdentity,
 } from "@oh-my-pi/pi-wire";
 import { takeAutoRejoin } from "@oh-my-pi/pi-wire";
-import { importRoomKey } from "./codec";
 import { COLLAB_PROTO, encodeBase64Url, parseCollabLink } from "./link";
 import { CollabSocket } from "./socket";
 
@@ -247,7 +246,7 @@ export class GuestClient {
 		if ("error" in parsed) throw new Error(parsed.error);
 		this.#name = displayName;
 		this.#writeToken = parsed.writeToken ? encodeBase64Url(parsed.writeToken) : undefined;
-		this.#socket = new CollabSocket({ wsUrl: parsed.wsUrl, role: "guest", key: importRoomKey(parsed.key) });
+		this.#socket = new CollabSocket({ wsUrl: parsed.wsUrl, role: "guest", rawKey: parsed.key });
 		this.#socket.onOpen = () => this.#handleOpen();
 		this.#socket.onFrame = frame => this.#applyFrameSafe(frame);
 		this.#socket.onClose = (reason, willReconnect) => this.#handleClose(reason, willReconnect);

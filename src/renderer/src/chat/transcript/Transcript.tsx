@@ -10,7 +10,7 @@ import { type KeyboardEvent, type MouseEvent, memo, type ReactNode, useCallback,
 import { useTranslation } from "react-i18next";
 import type { ActiveTool } from "../../collab/lib/client";
 import { continuesAssistantModel, modelFallbacks } from "../../collab/lib/modelFallback";
-import { type Helper, helpersByCall, helpersMayRun as mayRunHelpers, type MadeFiles } from "../../features/panes/derive";
+import { type Helper, helpersByCall, helpersMayRun as mayRunHelpers, type MadeFiles, stabilizeHelpersByCall } from "../../features/panes/derive";
 import { openInFiles } from "../../features/panes/files-store";
 import { openHelper } from "../../features/panes/helperFocus";
 import { useChatOutputs } from "../../features/panes/outputs-store";
@@ -145,10 +145,15 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	const progress = guest?.progress;
 	const lifecycle = guest?.lifecycle;
 	const helpersMayRun = mayRunHelpers(view);
-	const helpers = useMemo(
+	const prevHelpersRef = useRef<ReadonlyMap<string, readonly Helper[]>>(NO_HELPERS);
+	const rawHelpers = useMemo(
 		() => helpersByCall(agents && progress && lifecycle ? { agents, progress, lifecycle } : null, helpersMayRun),
 		[agents, progress, lifecycle, helpersMayRun],
 	);
+	const helpers = useMemo(() => stabilizeHelpersByCall(prevHelpersRef.current, rawHelpers), [rawHelpers]);
+	useEffect(() => {
+		prevHelpersRef.current = helpers;
+	}, [helpers]);
 	const pinned = usePinnedHelpers(view).ids;
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
@@ -218,7 +223,7 @@ export function TranscriptBody({
 	const inPlaceQuestion = pendingQuestion?.inPlace === true;
 	const previousInPlaceQuestion = useRef(false);
 	const {
-		start, pinnedStart, setPinnedStart, rootRef, contentRef, pinnedRef, unseen, setUnseen,
+		start, end, topSpacerPx, bottomSpacerPx, pinnedRange, setPinnedRange, rootRef, contentRef, pinnedRef, unseen, setUnseen,
 		outOfSight, follow, recordEdge, showEarlier, jumpToEnd, handleScroll,
 	} = useTranscriptScrollAnchor({ entriesLength: entries.length, inPlaceQuestion, previousInPlaceQuestion, onSent });
 
@@ -237,15 +242,25 @@ export function TranscriptBody({
 		previousGuestPhase.current = phase;
 	}, [phase]);
 
-	const visible = useMemo(() => entries.slice(start), [entries, start]);
+	const visible = useMemo(() => entries.slice(start, end), [entries, start, end]);
 	const visibleEntryIds = useMemo(() => new Set(visible.map(entry => entry.id)), [visible]);
+	const initialSeenUser = useMemo(() => {
+		for (let i = 0; i < start; i++) {
+			const entry = entries[i];
+			if (!entry) continue;
+			if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt")) {
+				return true;
+			}
+		}
+		return false;
+	}, [entries, start]);
 	const placedResults = useMemo(() => placeResults(entries.map(entry => entry.id), start, commandResults, room), [entries, start, commandResults, room]);
 	const placedNotices = useMemo(() => placeTspNotices(entries, start, tspNotices), [entries, start, tspNotices]);
 	const results = useMemo(() => {
 		const map = new Map<string, ToolResultMessage>();
-		for (const entry of visible) if (entry.type === "message" && entry.message.role === "toolResult") map.set(entry.message.toolCallId, entry.message);
+		for (const entry of entries) if (entry.type === "message" && entry.message.role === "toolResult") map.set(entry.message.toolCallId, entry.message);
 		return map;
-	}, [visible]);
+	}, [entries]);
 	const committedToolIds = useMemo(() => {
 		const ids = new Set<string>();
 		for (const entry of entries) {
@@ -322,15 +337,15 @@ export function TranscriptBody({
 
 	// LayoutEffect #3: tail-follow / instant snap for in-place forms (runs before Find jump effect #4).
 	useTranscriptTailFollow({
-		rootRef, pinnedRef, setPinnedStart, setUnseen, follow, inPlaceQuestion, previousInPlaceQuestion, loaded,
+		rootRef, pinnedRef, end, entriesLength: entries.length, setPinnedRange, setUnseen, follow, inPlaceQuestion, previousInPlaceQuestion, loaded,
 		entries, stream, activeTools, pendingQuestion, working, tspNotices, localRuns, footer,
 	});
-	// LayoutEffect #4: expand window when Find targets an earlier entry and scroll match into view.
-	useTranscriptFindJump({ findOpen, findJumpNonce, pendingJumpRef, activeFindMatch, activeFindRowKey, entries, start, pinnedStart, setPinnedStart, pinnedRef, rootRef, follow });
+	// LayoutEffect #4: move window when Find targets an entry outside it and scroll match into view.
+	useTranscriptFindJump({ findOpen, findJumpNonce, pendingJumpRef, activeFindMatch, activeFindRowKey, entries, start, end, pinnedRange, setPinnedRange, pinnedRef, rootRef, follow });
 
 	const { rows, previousAssistant } = buildTranscriptRows({
-		visible, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
-		placedAfterResults: placedResults.after, placedEndResults: placedResults.end, placedAfterNotices: placedNotices.after,
+		visible, initialSeenUser, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
+		placedAfterResults: placedResults.after, placedEndResults: end >= entries.length ? placedResults.end : NO_RESULTS, placedAfterNotices: placedNotices.after,
 		results, activeTools, mode, working, onCommand, layout, work, fallbacks, renderUser, replyFiles,
 		activeFindRowKey, activeFindReveal, readOnly, onRetry, forming, projectPath: scope.projectPath, tabId: scope.tabId,
 		openFile, onDismissResult,
@@ -352,12 +367,13 @@ export function TranscriptBody({
 							layoutScroll ref={rootRef} onClick={onClick} onKeyDown={onKeyDown} onScroll={handleScroll}
 							className="absolute inset-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]" role="log" aria-live="off"
 						>
-							<WindowEdge start={start} onBefore={recordEdge} />
+							<WindowEdge start={start} end={end} onBefore={recordEdge} />
 							<PlayoutRegistry.Provider value={playouts}>
 								<PlayoutPaused.Provider value={outOfSight}>
 									<FileRefContext.Provider value={fileRefScope}>
 										<div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-(--chat-max) flex-col gap-6 px-6 pt-6 pb-4">
 											{empty && emptyState}
+											{topSpacerPx > 0 && <div aria-hidden data-transcript-spacer="top" style={{ height: topSpacerPx, flexShrink: 0 }} />}
 											{start > 0 && (
 												<Button variant="ghost" size="sm" className="self-center" onClick={showEarlier}>
 													{t("showEarlier", { count: start })}
@@ -366,6 +382,8 @@ export function TranscriptBody({
 											{renderResultRows(placedResults.top, onDismissResult)}
 											{renderNoticeRows(placedNotices.top, mode)}
 											{rows}
+											{bottomSpacerPx > 0 && <div aria-hidden data-transcript-spacer="bottom" style={{ height: bottomSpacerPx, flexShrink: 0 }} />}
+											{end < entries.length && renderResultRows(placedResults.end, onDismissResult)}
 											{stream && (
 												<Rise data-row play={arrivals.armed && !arrivals.streamed} distance={6} tempo="snappy"
 													className={cn("flex flex-col gap-2", continuesAssistantModel(previousAssistant, stream) && "-mt-6")}>

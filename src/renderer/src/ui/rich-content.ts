@@ -41,6 +41,7 @@ function markTableTokens(root: HTMLElement, nodes?: readonly Node[]): void {
 }
 let homeDirectory: Promise<string | null> | null = null;
 let mermaidRenderer: Promise<typeof import("./mermaid-render")> | null = null;
+const mermaidInFlight = new Map<string, Promise<string | null>>();
 const LOCAL_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|svg\+xml);base64,/i;
 const IMAGE_DIMENSION = /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|vw|vh|ch|em)$/i;
 
@@ -294,10 +295,12 @@ export function createRichContentHydrator(root: HTMLElement, initial?: { streami
 			const source = slot.querySelector("pre code")?.textContent || "";
 			const revision = `${language ?? ""}\0${partial ? "1" : "0"}\0${source}\0${paletteJson}`;
 			if (slot.dataset.revision === revision) continue;
+			const cacheKey = language === "mermaid" ? `${source}\0${paletteJson}` : "";
 			const start = () => {
 				if (!live || !root.contains(slot) || slot.dataset.revision === revision) return;
+				const existing = language === "mermaid" ? mermaidInFlight.get(cacheKey) : undefined;
 				slot.dataset.revision = revision;
-				slot.dataset.pending = "";
+				if (!existing) slot.dataset.pending = "";
 				const fail = (message = i18n.t("chat:visual.failed")) => {
 					delete slot.dataset.drawn;
 					delete slot.dataset.pending;
@@ -310,9 +313,18 @@ export function createRichContentHydrator(root: HTMLElement, initial?: { streami
 						// Keep Mermaid and its layout engines outside the initial renderer chunk.
 						let svg: string | null;
 						if (language === "mermaid") {
-							const { renderMermaid } = await loadMermaidRenderer();
+							if (existing) {
+								svg = await existing;
+							} else {
+								const request = loadMermaidRenderer().then(({ renderMermaid }) => renderMermaid(source, resolvedPalette));
+								mermaidInFlight.set(cacheKey, request);
+								try {
+									svg = await request;
+								} finally {
+									if (mermaidInFlight.get(cacheKey) === request) mermaidInFlight.delete(cacheKey);
+								}
+							}
 							if (!live || !root.contains(slot) || slot.dataset.revision !== revision) return;
-							svg = await renderMermaid(source, resolvedPalette);
 						} else {
 							svg = partial ? closePartialSvg(source) : source;
 						}

@@ -6,7 +6,17 @@ import { type ITheme, Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand, StatusDot } from "../../ui";
-import { onTerminalData, shouldPassTerminalKeyToXterm, type TerminalTab, terminalBuffer } from "./terminal";
+import { onTerminalClosed, onTerminalData, shouldPassTerminalKeyToXterm, type TerminalTab, terminalBuffer } from "./terminal";
+
+interface LiveTerminalEntry {
+	host: HTMLDivElement;
+	term: Terminal;
+	fit: FitAddon;
+	lastSize: string;
+	dispose: () => void;
+}
+
+const liveTerminals = new Map<string, LiveTerminalEntry>();
 
 function xtermTheme(): ITheme {
 	const css = getComputedStyle(document.documentElement);
@@ -37,6 +47,53 @@ function xtermTheme(): ITheme {
 	};
 }
 
+function getOrCreateTerminal(termId: string): LiveTerminalEntry {
+	const cached = liveTerminals.get(termId);
+	if (cached) return cached;
+
+	const host = document.createElement("div");
+	host.className = "h-full w-full";
+	const css = getComputedStyle(document.documentElement);
+	const term = new Terminal({
+		fontFamily: css.getPropertyValue("--font-mono").trim() || "monospace",
+		fontSize: 12.5,
+		lineHeight: 1.2,
+		cursorBlink: true,
+		allowProposedApi: true,
+		scrollback: 5000,
+		theme: xtermTheme(),
+	});
+	const fit = new FitAddon();
+	term.loadAddon(fit);
+	term.loadAddon(new WebLinksAddon((_event, uri) => void window.vomp.invoke("app:openExternal", uri)));
+	// Cmd shortcuts and non-AltGr Ctrl+Alt app shortcuts belong to the app (palette, dock panes, split focus).
+	term.attachCustomKeyEventHandler(event => shouldPassTerminalKeyToXterm(event));
+	term.open(host);
+	term.write(terminalBuffer(termId));
+
+	const offData = onTerminalData(termId, data => term.write(data));
+	const input = term.onData(data => void window.vomp.invoke("term:write", termId, data));
+	const themeObserver = new MutationObserver(() => {
+		term.options.theme = xtermTheme();
+	});
+	themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "class", "style"] });
+
+	const dispose = () => {
+		if (liveTerminals.get(termId) !== entry) return;
+		liveTerminals.delete(termId);
+		offClose();
+		themeObserver.disconnect();
+		offData();
+		input.dispose();
+		term.dispose();
+		host.remove();
+	};
+	const offClose = onTerminalClosed(termId, dispose);
+	const entry: LiveTerminalEntry = { host, term, fit, lastSize: "", dispose };
+	liveTerminals.set(termId, entry);
+	return entry;
+}
+
 export function XTermView({ tab }: { tab: TerminalTab }) {
 	const { t } = useTranslation("panes");
 	const container = useRef<HTMLDivElement>(null);
@@ -45,50 +102,30 @@ export function XTermView({ tab }: { tab: TerminalTab }) {
 	useEffect(() => {
 		const element = container.current;
 		if (!element) return;
-		const css = getComputedStyle(document.documentElement);
-		const term = new Terminal({
-			fontFamily: css.getPropertyValue("--font-mono").trim() || "monospace",
-			fontSize: 12.5,
-			lineHeight: 1.2,
-			cursorBlink: true,
-			allowProposedApi: true,
-			scrollback: 5000,
-			theme: xtermTheme(),
-		});
-		const fit = new FitAddon();
-		term.loadAddon(fit);
-		term.loadAddon(new WebLinksAddon((_event, uri) => void window.vomp.invoke("app:openExternal", uri)));
-		// Cmd shortcuts and non-AltGr Ctrl+Alt app shortcuts belong to the app (palette, dock panes, split focus).
-		term.attachCustomKeyEventHandler(event => shouldPassTerminalKeyToXterm(event));
-		term.open(element);
-		term.write(terminalBuffer(tab.termId));
-		const offData = onTerminalData(tab.termId, data => term.write(data));
-		const input = term.onData(data => void window.vomp.invoke("term:write", tab.termId, data));
+		const entry = getOrCreateTerminal(tab.termId);
+		entry.term.options.theme = xtermTheme();
+		if (entry.host.parentElement !== element) {
+			element.replaceChildren(entry.host);
+		}
 
-		let lastSize = "";
 		const resize = () => {
 			if (element.clientWidth === 0 || element.clientHeight === 0) return;
-			fit.fit();
-			const size = `${term.cols}x${term.rows}`;
-			if (size === lastSize) return;
-			lastSize = size;
-			void window.vomp.invoke("term:resize", tab.termId, term.cols, term.rows);
+			entry.fit.fit();
+			const size = `${entry.term.cols}x${entry.term.rows}`;
+			if (size === entry.lastSize) return;
+			entry.lastSize = size;
+			void window.vomp.invoke("term:resize", tab.termId, entry.term.cols, entry.term.rows);
 		};
 		const observer = new ResizeObserver(resize);
 		observer.observe(element);
 		resize();
-		term.focus();
+		entry.term.focus();
 
-		const themeObserver = new MutationObserver(() => {
-			term.options.theme = xtermTheme();
-		});
-		themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "class", "style"] });
 		return () => {
 			observer.disconnect();
-			themeObserver.disconnect();
-			offData();
-			input.dispose();
-			term.dispose();
+			if (entry.host.parentElement === element) {
+				entry.host.remove();
+			}
 		};
 	}, [tab.termId]);
 

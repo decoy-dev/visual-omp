@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkout, prepareScenario } from './scenario.mjs';
+import { SCENARIO_IDS, checkout, prepareScenario } from './scenario.mjs';
 import { resolveChromeBinary } from './chrome.mjs';
 import { parseMeasureArgs } from './cli.mjs';
 import { startWsReplayServer } from './ws-replay-server.mjs';
@@ -761,6 +761,7 @@ async function runScenario(scenarioId, sharedServer, hostMeta, chromeBinary) {
     report.root = data.root;
     report.scenario = {
       id: scenarioId,
+      availableScenarios: SCENARIO_IDS,
       mainTabId: data.mainTabId ?? 'speed-heavy',
       entries: data.entries.length,
       helperEntries: 350,

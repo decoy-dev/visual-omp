@@ -23,7 +23,7 @@ import { NoticeRow } from "./NoticeRow";
 import { noticeIsStep, noticeVisible, parseNotice } from "./notices";
 import { isExecutionMessage, SavedRunRow } from "./RunRow";
 import { TranscriptTime } from "./TranscriptTime";
-import { TurnSummary } from "./TurnSummary";
+import { sameEditTotals, TurnSummary } from "./TurnSummary";
 import { type ContentBlock, type EntryLayout, replyText, type TranscriptLayout } from "./turns";
 import { Notice, UserMessage } from "./UserMessage";
 
@@ -215,25 +215,37 @@ export const Row = memo(function Row(props: RowProps): ReactNode {
 	);
 }, rowEqual);
 
+interface SummaryRowProps {
+	totals: EditTotals;
+	projectPath: string;
+	tabId: string;
+	onOpen(path: string): void;
+	arrived: boolean;
+}
+
+function summaryRowEqual(prev: SummaryRowProps, next: SummaryRowProps): boolean {
+	return (
+		prev.arrived === next.arrived
+		&& prev.projectPath === next.projectPath
+		&& prev.tabId === next.tabId
+		&& prev.onOpen === next.onOpen
+		&& sameEditTotals(prev.totals, next.totals)
+	);
+}
+
 export const SummaryRow = memo(function SummaryRow({
 	totals,
 	projectPath,
 	tabId,
 	onOpen,
 	arrived,
-}: {
-	totals: EditTotals;
-	projectPath: string;
-	tabId: string;
-	onOpen(path: string): void;
-	arrived: boolean;
-}): ReactNode {
+}: SummaryRowProps): ReactNode {
 	return (
 		<Rise play={arrived} distance={6} tempo="snappy" className="-mt-4">
 			<TurnSummary totals={totals} projectPath={projectPath} tabId={tabId} onOpen={onOpen} />
 		</Rise>
 	);
-});
+}, summaryRowEqual);
 
 export function EmptyChat({ session }: { session: SessionController }): ReactNode {
 	const { t } = useTranslation("chat");
@@ -291,6 +303,7 @@ export function renderNoticeRows(list: readonly TspNotice[] | undefined, mode: T
 
 export function buildTranscriptRows({
 	visible,
+	initialSeenUser = false,
 	arrivalsSeen,
 	arrivalsArmed,
 	arrivalsStreamed,
@@ -318,6 +331,7 @@ export function buildTranscriptRows({
 	onDismissResult,
 }: {
 	visible: readonly SessionEntry[];
+	initialSeenUser?: boolean;
 	arrivalsSeen: ReadonlySet<string>;
 	arrivalsArmed: boolean;
 	arrivalsStreamed: boolean;
@@ -352,7 +366,7 @@ export function buildTranscriptRows({
 		}
 	}
 
-	let seenUser = false;
+	let seenUser = initialSeenUser;
 	let previousAssistant: AssistantMessage | null = null;
 	const rows: ReactNode[] = [];
 	// Consecutive step-style notices share one flex child, so they stack like a tool group's rows.

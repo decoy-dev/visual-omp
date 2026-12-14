@@ -120,70 +120,89 @@ export function TabStrip({
 		onSelect(next.id);
 		event.currentTarget.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(next.id)}"]`)?.focus();
 	};
+	const tabClass = (selected: boolean) =>
+		cn(
+			"group relative flex min-w-[5.5rem] max-w-44 shrink items-center border-r border-border",
+			selected ? "bg-panel text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
+		);
+	const tabContent = (tab: StripTab, selected: boolean) => (
+		<>
+			<button
+				type="button"
+				role="tab"
+				data-tab-id={tab.id}
+				data-context-path={tab.path}
+				data-context-kind={tab.kind}
+				aria-selected={selected}
+				tabIndex={selected ? 0 : -1}
+				title={tab.title ?? tab.label}
+				onClick={() => onSelect(tab.id)}
+				onAuxClick={event => {
+					if (event.button === 1) onClose(tab.id);
+				}}
+				className={cn(
+					"flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-1 text-sm [&_svg]:size-3.5 [&_svg]:shrink-0",
+					focusRingInset,
+				)}
+			>
+				{tab.icon}
+				<span className="truncate">{tab.label}</span>
+			</button>
+			<button
+				type="button"
+				aria-label={closeLabel(tab)}
+				title={closeLabel(tab)}
+				onClick={() => onClose(tab.id)}
+				className={cn(
+					"mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-faint hover:bg-hover hover:text-fg",
+					selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+					focusRingInset,
+				)}
+			>
+				<X className="size-3" aria-hidden />
+			</button>
+		</>
+	);
 	return (
 		<div className="flex h-8 shrink-0 items-stretch border-b border-border bg-inset">
 			{leading}
 			<div role="tablist" aria-label={label} className="flex min-w-0 flex-1 items-stretch overflow-x-auto" onKeyDown={onKeyDown}>
-				<AnimatePresence initial={false}>
-					{tabs.map(tab => {
+				{reduced ? (
+					tabs.map(tab => {
 						const selected = tab.id === active;
 						return (
-							<motion.div
-								key={tab.id}
-								layout={reduced || tabs.length <= 1 ? false : "position"}
-								layoutDependency={layoutKey}
-								{...listRowMotion}
-								className={cn(
-									"group relative flex min-w-[5.5rem] max-w-44 shrink items-center border-r border-border",
-									selected ? "bg-panel text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
-								)}
-							>
-								<button
-									type="button"
-									role="tab"
-									data-tab-id={tab.id}
-									data-context-path={tab.path}
-									data-context-kind={tab.kind}
-									aria-selected={selected}
-									tabIndex={selected ? 0 : -1}
-									title={tab.title ?? tab.label}
-									onClick={() => onSelect(tab.id)}
-									onAuxClick={event => {
-										if (event.button === 1) onClose(tab.id);
-									}}
-									className={cn(
-										"flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-1 text-sm [&_svg]:size-3.5 [&_svg]:shrink-0",
-										focusRingInset,
-									)}
-								>
-									{tab.icon}
-									<span className="truncate">{tab.label}</span>
-								</button>
-								<button
-									type="button"
-									aria-label={closeLabel(tab)}
-									title={closeLabel(tab)}
-									onClick={() => onClose(tab.id)}
-									className={cn(
-										"mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-faint hover:bg-hover hover:text-fg",
-										selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-										focusRingInset,
-									)}
-								>
-									<X className="size-3" aria-hidden />
-								</button>
-								{selected && (
-									<motion.span
-										aria-hidden
-										layoutId={tabs.length > 1 ? `${indicatorId}-tab` : undefined}
-										transition={spring.snappy}
-										className="absolute inset-x-0 top-0 h-0.5 bg-accent"
-									/>
-								)}
-							</motion.div>
+							<div key={tab.id} className={tabClass(selected)}>
+								{tabContent(tab, selected)}
+								{selected && <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-accent" />}
+							</div>
 						);
-					})}
-				</AnimatePresence>
+					})
+				) : (
+					<AnimatePresence initial={false}>
+						{tabs.map(tab => {
+							const selected = tab.id === active;
+							return (
+								<motion.div
+									key={tab.id}
+									layout={tabs.length <= 1 ? false : "position"}
+									layoutDependency={layoutKey}
+									{...listRowMotion}
+									className={tabClass(selected)}
+								>
+									{tabContent(tab, selected)}
+									{selected && (
+										<motion.span
+											aria-hidden
+											layoutId={tabs.length > 1 ? `${indicatorId}-tab` : undefined}
+											transition={spring.snappy}
+											className="absolute inset-x-0 top-0 h-0.5 bg-accent"
+										/>
+									)}
+								</motion.div>
+							);
+						})}
+					</AnimatePresence>
+				)}
 			</div>
 			{trailing}
 		</div>

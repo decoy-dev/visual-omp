@@ -7,7 +7,7 @@ import copy from "../../i18n/en/panes.json";
 const env = vi.hoisted(() => {
 	const invoke = vi.fn();
 	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
-	return { invoke, kind: "text", livePreview: false, canonical: null as string | null, gitVersion: 0 };
+	return { invoke, kind: "text", livePreview: false, canonical: null as string | null, gitVersion: 0, visible: true };
 });
 vi.mock("../../state/app", () => {
 	const getState = () => ({ tabs: [{ id: "chat" }], prefs: { livePreview: env.livePreview, preferredEditor: null }, showPane() {} });
@@ -36,6 +36,7 @@ vi.mock("../../ui", () => ({
 	Expand: ({ children, open }: { children: ReactNode; open: boolean }) => open ? children : null,
 	PresenceSwap: ({ children }: { children: ReactNode }) => children,
 	Spinner: () => null,
+	useMotionReduced: () => false,
 }));
 vi.mock("../../ui/toast", () => ({ toast: vi.fn() }));
 vi.mock("../../ui/contextActions", () => ({ mentionInChat: vi.fn(), revealLabel: () => "Show in folder", openWithDefaultApp: (path: string, _t: unknown, target?: string) => env.invoke("app:openFile", path, target), copyText: (text: string) => navigator.clipboard.writeText(text) }));
@@ -56,7 +57,7 @@ vi.mock("./media", () => ({
 vi.mock("./common", () => ({
 	PaneToolbar: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 	TabStrip: () => null, Section: () => null, SectionCount: () => null,
-	usePaneVisible: () => true,
+	usePaneVisible: () => env.visible,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => {
 	let value: unknown = copy;
@@ -93,6 +94,7 @@ beforeEach(() => {
 	env.livePreview = false;
 	env.canonical = null;
 	env.gitVersion = 0;
+	env.visible = true;
 	env.invoke.mockReset().mockImplementation(async (channel: string) => {
 		if (channel === "panes:inspect") {
 			if (env.kind === "folder") throw new Error("Not a file");
@@ -395,5 +397,63 @@ describe("Viewer refresh and prefetch isolation", () => {
 		// Windows backslash-separated fallback paths match forward-slash filter queries.
 		await setSearch("win/nest");
 		expect(host.querySelector('[role="tree"]')?.textContent).toContain("nested.ts");
+	});
+
+	it("debounces rapid git.version folder reloads by 200ms and defers reloads while hidden", async () => {
+		const debounceProject = "/project-debounce";
+		const roots = [{ name: "file.ts", path: `${debounceProject}/file.ts`, kind: "file" as const }];
+		env.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "fs:list") return roots;
+			return undefined;
+		});
+		useFiles.setState({ byView: { chat: { ...EMPTY_VIEW } }, children: { [debounceProject]: roots } });
+
+		const listCalls = () => env.invoke.mock.calls.filter(call => call[0] === "fs:list").length;
+
+		env.visible = false;
+		env.gitVersion = 1;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: debounceProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+		expect(listCalls()).toBe(0);
+
+		// Rapid version bursts while visible collapse into one reload after 200ms.
+		env.visible = true;
+		env.gitVersion = 2;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: debounceProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(listCalls()).toBe(0);
+
+		env.gitVersion = 3;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: debounceProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+		expect(listCalls()).toBe(0);
+
+		await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+		expect(listCalls()).toBe(1);
+	});
+
+	it("caps ultra-long minified lines on initial render, expands on Show full file, and copies full text", async () => {
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+		const unit = "const v0=0;function f0(a){return a+1}";
+		const hugeLine = `${unit.repeat(600)}/*END*/`;
+		env.invoke.mockImplementation(async (channel: string) =>
+			channel === "panes:inspect" ? { kind: "text", text: hugeLine, size: hugeLine.length } : undefined,
+		);
+		await show("/project/bundle.min.js");
+		expect(host.textContent).toContain("const v0=0");
+		expect(host.textContent).not.toContain("/*END*/");
+		const copyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Copy file text"]');
+		expect(copyBtn).not.toBeNull();
+		await act(async () => copyBtn?.click());
+		expect(writeText).toHaveBeenCalledWith(hugeLine);
+		await act(async () => button(copy.files.showFullFile).click());
+		expect(host.textContent).toContain("/*END*/");
 	});
 });

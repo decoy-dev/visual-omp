@@ -1,6 +1,6 @@
 import { Plus } from "@phosphor-icons/react";
 import type { GitDiffHunk, GitDiffLine, GitFileStatus } from "@shared/contracts/git";
-import { memo, useMemo } from "react";
+import { memo, type RefObject, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { cn, Rise } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
@@ -8,9 +8,11 @@ import type { LineComment } from "./comments";
 import { CommentEditor, type Draft, SavedComment, useComments } from "./diffComments";
 import { SYN_CLASS, type SynToken, tokenizeLines } from "./highlight";
 import { hunkEmphasis, type Range } from "./inline-diff";
+import { useVirtualLines } from "./virtualLines";
 
 /** Lines rendered per file before a "Show all" button (keeps huge generated diffs responsive). */
 export const LINE_BUDGET = 1500;
+const HUNK_VIRTUAL_THRESHOLD = 150;
 export const MOD_KEY = window.vomp?.platform === "darwin" ? "⌘" : "Ctrl+";
 
 export interface Segment {
@@ -115,6 +117,7 @@ export const Hunk = memo(function Hunk({
 	onDeleteComment,
 	limit,
 	readOnly = false,
+	scrollContainerRef,
 }: {
 	hunk: GitDiffHunk;
 	lang: string | null;
@@ -135,11 +138,19 @@ export const Hunk = memo(function Hunk({
 	onDeleteComment(id: string): void;
 	limit: number;
 	readOnly?: boolean;
+	scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation("panes");
 	const lines = useMemo(() => hunk.lines.slice(0, limit), [hunk, limit]);
 	const tokens = useMemo(() => tokenizeLines(lines.map(line => line.text), lang), [lines, lang]);
 	const emphasis = useMemo(() => hunkEmphasis(lines), [lines]);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const hasActiveEditor = draft !== null || Object.keys(editingComments).length > 0;
+	const virtual = useVirtualLines(scrollContainerRef, bodyRef, lines.length, {
+		threshold: HUNK_VIRTUAL_THRESHOLD,
+		disabled: hasActiveEditor,
+	});
+	const visibleLines = virtual.virtualized ? lines.slice(virtual.start, virtual.end) : lines;
 	return (
 		<>
 			<div className="flex h-6 items-center bg-diff-hunk-bg px-3 font-mono text-xs text-diff-hunk-text">
@@ -148,87 +159,92 @@ export const Hunk = memo(function Hunk({
 					{hunk.section && <span className="ml-2 text-fg-faint">{hunk.section}</span>}
 				</span>
 			</div>
-			{lines.map((line, index) => {
-				const side = line.kind === "del" ? "old" : "new";
-				const number = side === "old" ? line.oldLine : line.newLine;
-				const lineComments = number === null ? [] : comments.filter(c => c.line === number && c.side === side);
-				const drafting = draft !== null && draft.path === path && draft.line === number && draft.side === side;
-				const commentLabel = t("diff.commentOnLine", { line: number });
-				return (
-					<div key={`${hunk.header}:${index}`}>
-						<div className={cn("group/line flex min-h-5 font-mono text-code leading-5", ROW_BG[line.kind])}>
-							<span className="relative w-10 shrink-0 select-none pr-1.5 text-right text-fg-faint tabular-nums">
-								{line.oldLine ?? ""}
-								{number !== null && !readOnly && (
-									<button
-										type="button"
-										aria-label={commentLabel}
-										title={commentLabel}
-										onClick={() => openDraft({ path, line: number, side })}
-										className={cn(
-											"absolute inset-y-0 left-0.5 my-auto inline-flex size-4 items-center justify-center rounded-sm bg-accent text-accent-fg",
-											"opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100",
-											focusRingInset,
-										)}
-									>
-										<Plus className="size-3" weight="bold" aria-hidden />
-									</button>
-								)}
-							</span>
-							<span className="w-10 shrink-0 select-none pr-1.5 text-right text-fg-faint tabular-nums">{line.newLine ?? ""}</span>
-							<span
-								aria-hidden
-								className={cn(
-									"w-4 shrink-0 select-none text-center",
-									line.kind === "add" ? "text-diff-add-text" : line.kind === "del" ? "text-diff-del-text" : "text-fg-faint",
-								)}
-							>
-								{MARKER[line.kind]}
-							</span>
-							<span className="sr-only">{t(`diff.lineKind.${line.kind}`)}</span>
-							<code className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
-								{segments(tokens[index] ?? [], emphasis.get(index)).map(segment => (
-									<span
-										key={segment.offset}
-										className={cn(SYN_CLASS[segment.role], segment.emphasis && cn(EMPHASIS_BG[line.kind], "rounded-sm"))}
-									>
-										{segment.text}
-									</span>
-								))}
-								{line.noNewline && <span className="ml-2 font-ui text-xs text-fg-faint">{t("diff.noNewline")}</span>}
-							</code>
-						</div>
-						{lineComments.map(comment => (
-							<SavedComment
-								key={comment.id}
-								comment={comment}
-								projectPath={projectPath}
-								editing={Boolean(editingComments[comment.id])}
-								readEditText={readEditText}
-								onEditStart={onEditStart}
-								onEditChange={onEditChange}
-								onEditCancel={onEditCancel}
-								onEditSave={onEditSave}
-								onDelete={onDeleteComment}
-							/>
-						))}
-						{drafting && number !== null && (
-							<Rise distance={4}>
-								<CommentEditor
-									key={`${path}:${number}:${side}`}
-									initialValue={readDraftText()}
-									onDraftChange={onDraftTextChange}
-									onCancel={closeDraft}
-									onSave={text => {
-										useComments.getState().add(projectPath, { path, line: number, side, excerpt: line.text, text: text.trim() });
-										closeDraft();
-									}}
+			<div ref={bodyRef}>
+				{virtual.topPx > 0 && <div aria-hidden style={{ height: virtual.topPx }} />}
+				{visibleLines.map((line, offset) => {
+					const index = virtual.start + offset;
+					const side = line.kind === "del" ? "old" : "new";
+					const number = side === "old" ? line.oldLine : line.newLine;
+					const lineComments = number === null ? [] : comments.filter(c => c.line === number && c.side === side);
+					const drafting = draft !== null && draft.path === path && draft.line === number && draft.side === side;
+					const commentLabel = t("diff.commentOnLine", { line: number });
+					return (
+						<div key={`${hunk.header}:${index}`}>
+							<div className={cn("group/line flex min-h-5 font-mono text-code leading-5", ROW_BG[line.kind])}>
+								<span className="relative w-10 shrink-0 select-none pr-1.5 text-right text-fg-faint tabular-nums">
+									{line.oldLine ?? ""}
+									{number !== null && !readOnly && (
+										<button
+											type="button"
+											aria-label={commentLabel}
+											title={commentLabel}
+											onClick={() => openDraft({ path, line: number, side })}
+											className={cn(
+												"absolute inset-y-0 left-0.5 my-auto inline-flex size-4 items-center justify-center rounded-sm bg-accent text-accent-fg",
+												"opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100",
+												focusRingInset,
+											)}
+										>
+											<Plus className="size-3" weight="bold" aria-hidden />
+										</button>
+									)}
+								</span>
+								<span className="w-10 shrink-0 select-none pr-1.5 text-right text-fg-faint tabular-nums">{line.newLine ?? ""}</span>
+								<span
+									aria-hidden
+									className={cn(
+										"w-4 shrink-0 select-none text-center",
+										line.kind === "add" ? "text-diff-add-text" : line.kind === "del" ? "text-diff-del-text" : "text-fg-faint",
+									)}
+								>
+									{MARKER[line.kind]}
+								</span>
+								<span className="sr-only">{t(`diff.lineKind.${line.kind}`)}</span>
+								<code className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
+									{segments(tokens[index] ?? [], emphasis.get(index)).map(segment => (
+										<span
+											key={segment.offset}
+											className={cn(SYN_CLASS[segment.role], segment.emphasis && cn(EMPHASIS_BG[line.kind], "rounded-sm"))}
+										>
+											{segment.text}
+										</span>
+									))}
+									{line.noNewline && <span className="ml-2 font-ui text-xs text-fg-faint">{t("diff.noNewline")}</span>}
+								</code>
+							</div>
+							{lineComments.map(comment => (
+								<SavedComment
+									key={comment.id}
+									comment={comment}
+									projectPath={projectPath}
+									editing={Boolean(editingComments[comment.id])}
+									readEditText={readEditText}
+									onEditStart={onEditStart}
+									onEditChange={onEditChange}
+									onEditCancel={onEditCancel}
+									onEditSave={onEditSave}
+									onDelete={onDeleteComment}
 								/>
-							</Rise>
-						)}
-					</div>
-				);
-			})}
+							))}
+							{drafting && number !== null && (
+								<Rise distance={4}>
+									<CommentEditor
+										key={`${path}:${number}:${side}`}
+										initialValue={readDraftText()}
+										onDraftChange={onDraftTextChange}
+										onCancel={closeDraft}
+										onSave={text => {
+											useComments.getState().add(projectPath, { path, line: number, side, excerpt: line.text, text: text.trim() });
+											closeDraft();
+										}}
+									/>
+								</Rise>
+							)}
+						</div>
+					);
+				})}
+				{virtual.bottomPx > 0 && <div aria-hidden style={{ height: virtual.bottomPx }} />}
+			</div>
 		</>
 	);
 });

@@ -24,6 +24,7 @@ import {
 	RECENT_HELPERS,
 	runningHelpers,
 	settleHelper,
+	stabilizeHelpersByCall,
 	stripAssignmentPreamble,
 	todoChanges,
 	todoCounts,
@@ -2053,6 +2054,25 @@ describe("WeakMap derivation caches and startedAt fallback", () => {
 		expect(candidates.find(item => item.id === "c-empty")?.start).toBe(fallbackTime);
 		expect(candidates.find(item => item.id === "c-invalid")?.start).toBe(fallbackTime);
 		expect(candidates.find(item => item.id === "c-valid")?.start).toBe(validStartTime);
+	});
+
+	it("preserves unchanged helpersByCall references across equal helper snapshots", () => {
+		const guest1 = {
+			agents: [{ id: "h1", kind: "sub", status: "running", displayName: "One", hasSessionFile: false, createdAt: 0, lastActivity: 0 }],
+			progress: new Map([["h1", { parentToolCallId: "call-1", index: 0, receivedAt: 1000, progress: { id: "h1", status: "running", agent: "explore", tokens: 10, toolCount: 1 } }]]),
+			lifecycle: new Map(),
+		} as unknown as Pick<GuestSnapshot, "agents" | "progress" | "lifecycle">;
+		const guest2 = {
+			agents: [{ id: "h1", kind: "sub", status: "running", displayName: "One", hasSessionFile: false, createdAt: 0, lastActivity: 0 }],
+			progress: new Map([["h1", { parentToolCallId: "call-1", index: 0, receivedAt: 1000, progress: { id: "h1", status: "running", agent: "explore", tokens: 10, toolCount: 1 } }]]),
+			lifecycle: new Map(),
+		} as unknown as Pick<GuestSnapshot, "agents" | "progress" | "lifecycle">;
+
+		const map1 = stabilizeHelpersByCall(new Map(), helpersByCall(guest1, true));
+		const map2 = stabilizeHelpersByCall(map1, helpersByCall(guest2, true));
+		expect(map2).toBe(map1);
+		expect(map2.get("call-1")).toBe(map1.get("call-1"));
+		expect(map2.get("call-1")?.[0]).toBe(map1.get("call-1")?.[0]);
 	});
 });
 

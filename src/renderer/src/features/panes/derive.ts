@@ -18,6 +18,7 @@ export { editTotals, type EditTotals, type FileEdit, type FileEditTotal } from "
 export {
 	type ActivitySource,
 	activityOf,
+	EMPTY_HELPERS_BY_CALL,
 	foldHelpers,
 	type Helper,
 	type HelperFold,
@@ -31,6 +32,7 @@ export {
 	RECENT_HELPERS,
 	runningHelpers,
 	settleHelper,
+	stabilizeHelpersByCall,
 	stripAssignmentPreamble,
 	taskIdLabel,
 	taskResultStatus,

@@ -1,35 +1,122 @@
 /**
- * Browser WebSocket wrapper for collab live-session sharing (vendored mirror
- * of `@oh-my-pi/pi-coding-agent/src/collab/relay-client.ts` semantics).
+ * Browser WebSocket wrapper for collab live-session sharing.
  *
- * Connects to a relay room, seals/opens AES-GCM frames, and reconnects with
- * exponential backoff. Guests survive host-drop teardown while the host recreates the room.
+ * Lazily loads the Web Worker offload transport (or direct socket fallback when
+ * Workers or raw keys are unavailable) outside unit tests so the initial
+ * renderer bundle stays minimal.
  */
 
 import type { GuestFrame, HostFrame, RelayControlMessage } from "@oh-my-pi/pi-wire";
-import { open, seal } from "./codec";
-import { packEnvelope, unpackEnvelope } from "./link";
+import { type CollabSocketOptions, type CollabTransport, DirectCollabSocket } from "./socket-core";
+import { WorkerCollabTransport } from "./socket-worker";
 
-type Timer = ReturnType<typeof setTimeout>;
+export type { CollabSocketOptions } from "./socket-core";
 
-const RELAY_CLOSE_REASONS: Record<number, string> = {
-	4001: "room closed",
-	4004: "no such room",
-	4009: "a host is already connected for this room",
-	4029: "room is full",
-};
+class AsyncCollabTransport implements CollabTransport {
+	onOpen?: () => void;
+	onFrame?: (frame: HostFrame, fromPeer: number) => void;
+	onControl?: (msg: RelayControlMessage) => void;
+	onClose?: (reason: string, willReconnect: boolean) => void;
 
-const BACKOFF_BASE_MS = 1_000;
-const BACKOFF_MAX_MS = 30_000;
-/** Max enveloped frames buffered while a reconnect is pending; overflow is dropped. */
-const MAX_PENDING_SENDS = 256;
+	readonly #opts: CollabSocketOptions;
+	#inner: CollabTransport | null = null;
+	#loading: Promise<CollabTransport> | null = null;
+	#active = false;
+	#closed = false;
 
-export interface CollabSocketOptions {
-	/** wss://host[:port]/r/<roomId> — no query string. */
-	wsUrl: string;
-	role: "host" | "guest";
-	/** Room key; a pending import promise is awaited inside the seal/open chains. */
-	key: CryptoKey | PromiseLike<CryptoKey>;
+	constructor(opts: CollabSocketOptions) {
+		this.#opts = opts;
+	}
+
+	get isOpen(): boolean {
+		return this.#inner?.isOpen ?? false;
+	}
+
+	connect(): void {
+		this.#closed = false;
+		this.#active = true;
+		if (this.#inner) {
+			this.#inner.connect();
+			return;
+		}
+		void this.#ensureInner().then(
+			inner => {
+				if (!this.#closed && this.#active) inner.connect();
+			},
+			() => {},
+		);
+	}
+
+	send(frame: GuestFrame, targetPeer = 0): void {
+		if (this.#closed) return;
+		if (this.#inner) {
+			this.#inner.send(frame, targetPeer);
+			return;
+		}
+		void this.#ensureInner().then(
+			inner => {
+				if (!this.#closed) inner.send(frame, targetPeer);
+			},
+			() => {},
+		);
+	}
+
+	async sendConnected(frame: GuestFrame, beforeSend: () => void, dispatched?: () => void): Promise<void> {
+		if (this.#closed) throw new Error("The chat disconnected before the message was sent.");
+		const inner = await this.#ensureInner();
+		if (this.#closed) throw new Error("The chat disconnected before the message was sent.");
+		return inner.sendConnected(frame, beforeSend, dispatched);
+	}
+
+	close(): void {
+		const hadActivity = this.#active;
+		const wasClosed = this.#closed;
+		this.#closed = true;
+		this.#active = false;
+		if (this.#inner) {
+			this.#inner.close();
+			return;
+		}
+		if (hadActivity && !wasClosed) this.onClose?.("closed", false);
+	}
+
+	#ensureInner(): Promise<CollabTransport> {
+		if (this.#inner) return Promise.resolve(this.#inner);
+		if (!this.#loading) {
+			const opts = this.#opts;
+			const rawKey = opts.rawKey;
+			const loader =
+				typeof Worker !== "undefined" && rawKey !== undefined
+					? import("./socket-worker").then(
+							({ WorkerCollabTransport: WorkerTransport }) =>
+								new WorkerTransport({ wsUrl: opts.wsUrl, role: opts.role, rawKey }),
+						)
+					: import("./socket-core").then(({ DirectCollabSocket: Core }) => new Core(opts));
+			this.#loading = loader
+				.then(inner => {
+					inner.onOpen = () => this.onOpen?.();
+					inner.onFrame = (frame, fromPeer) => this.onFrame?.(frame, fromPeer);
+					inner.onControl = msg => this.onControl?.(msg);
+					inner.onClose = (reason, willReconnect) => {
+						if (!willReconnect) this.#active = false;
+						this.onClose?.(reason, willReconnect);
+					};
+					this.#inner = inner;
+					return inner;
+				})
+				.catch(err => {
+					this.#loading = null;
+					const hadActivity = this.#active;
+					this.#active = false;
+					if (hadActivity && !this.#closed) {
+						this.#closed = true;
+						this.onClose?.("worker error", false);
+					}
+					throw err;
+				});
+		}
+		return this.#loading;
+	}
 }
 
 export class CollabSocket {
@@ -40,209 +127,41 @@ export class CollabSocket {
 	/** Fires on each close; `willReconnect` distinguishes retries from terminal shutdown. */
 	onClose?: (reason: string, willReconnect: boolean) => void;
 
-	readonly #opts: CollabSocketOptions;
-	#ws: WebSocket | null = null;
-	#retryTimer: Timer | undefined;
-	#attempt = 0;
-	/** Terminal state: intentional close or fatal failure. Cleared by connect(). */
-	#closed = false;
-	/** Allows a previously joined guest to outlive room recreation races. */
-	#retryMissingRoom = false;
-	/** Serializes seal() so frames hit the wire in send() order. */
-	#sendChain: Promise<void> = Promise.resolve();
-	/** Serializes open() so frames are delivered in arrival order. */
-	#recvChain: Promise<void> = Promise.resolve();
-	/** Envelopes sealed while disconnected, flushed on the next open. */
-	#pendingSends: Uint8Array<ArrayBuffer>[] = [];
+	readonly #transport: CollabTransport;
 
 	constructor(opts: CollabSocketOptions) {
-		this.#opts = opts;
+		const transport: CollabTransport =
+			import.meta.env.MODE === "test"
+				? typeof Worker !== "undefined" && opts.rawKey !== undefined
+					? new WorkerCollabTransport({ wsUrl: opts.wsUrl, role: opts.role, rawKey: opts.rawKey })
+					: new DirectCollabSocket(opts)
+				: new AsyncCollabTransport(opts);
+		transport.onOpen = () => this.onOpen?.();
+		transport.onFrame = (frame, fromPeer) => this.onFrame?.(frame, fromPeer);
+		transport.onControl = msg => this.onControl?.(msg);
+		transport.onClose = (reason, willReconnect) => this.onClose?.(reason, willReconnect);
+		this.#transport = transport;
 	}
 
 	get isOpen(): boolean {
-		return this.#ws?.readyState === WebSocket.OPEN;
+		return this.#transport.isOpen;
 	}
 
 	connect(): void {
-		if (this.#ws || this.#retryTimer) return;
-		this.#closed = false;
-		this.#retryMissingRoom = false;
-		this.#attempt = 0;
-		this.#openSocket();
+		this.#transport.connect();
 	}
 
 	send(frame: GuestFrame, targetPeer = 0): void {
-		this.#sendChain = this.#sendChain
-			.then(async () => {
-				if (this.#closed) return;
-				const sealed = await seal(await this.#opts.key, frame);
-				const envelope = packEnvelope(targetPeer, sealed);
-				const ws = this.#ws;
-				if (ws && ws.readyState === WebSocket.OPEN) {
-					ws.send(envelope);
-					return;
-				}
-				if (this.#pendingSends.length >= MAX_PENDING_SENDS) return;
-				this.#pendingSends.push(envelope);
-			})
-			.catch(() => {
-				// dropped frame; the socket-level close path reports actionable failures
-			});
+		this.#transport.send(frame, targetPeer);
 	}
 
 	/** A prompt belongs to this connection. It is never buffered or replayed after reconnect. */
 	sendConnected(frame: GuestFrame, beforeSend: () => void, dispatched?: () => void): Promise<void> {
-		const ws = this.#ws;
-		const sending = this.#sendChain.then(async () => {
-			if (this.#closed || !ws || ws !== this.#ws || ws.readyState !== WebSocket.OPEN) throw new Error("The chat disconnected before the message was sent.");
-			const sealed = await seal(await this.#opts.key, frame);
-			if (this.#closed || ws !== this.#ws || ws.readyState !== WebSocket.OPEN) throw new Error("The chat disconnected before the message was sent.");
-			beforeSend();
-			ws.send(packEnvelope(0, sealed));
-			dispatched?.();
-		});
-		this.#sendChain = sending.catch(() => undefined);
-		return sending;
+		return this.#transport.sendConnected(frame, beforeSend, dispatched);
 	}
 
 	/** Intentional close: clears any retry timer, suppresses reconnect. A later connect() starts fresh. */
 	close(): void {
-		const hadActivity = this.#ws !== null || this.#retryTimer !== undefined;
-		this.#clearRetry();
-		const wasClosed = this.#closed;
-		this.#closed = true;
-		this.#retryMissingRoom = false;
-		this.#pendingSends.length = 0;
-		const ws = this.#ws;
-		this.#ws = null;
-		if (ws) {
-			try {
-				ws.close(1000);
-			} catch {
-				// already closing/closed
-			}
-		}
-		if (hadActivity && !wasClosed) this.onClose?.("closed", false);
-	}
-
-	#openSocket(): void {
-		const ws = new WebSocket(`${this.#opts.wsUrl}?role=${this.#opts.role}`);
-		ws.binaryType = "arraybuffer";
-		this.#ws = ws;
-		ws.onopen = () => {
-			if (this.#ws !== ws) return;
-			if (!this.#retryMissingRoom) this.#attempt = 0;
-			for (const envelope of this.#pendingSends) ws.send(envelope);
-			this.#pendingSends.length = 0;
-			this.onOpen?.();
-		};
-		ws.onmessage = (event: MessageEvent) => {
-			if (this.#ws !== ws) return;
-			this.#handleMessage(ws, event.data);
-		};
-		ws.onerror = () => {
-			// The paired close event carries the actionable state; nothing to do here.
-		};
-		ws.onclose = (event: CloseEvent) => {
-			if (this.#ws !== ws) return;
-			this.#ws = null;
-			this.#handleClose(event.code, event.reason);
-		};
-	}
-
-	#handleMessage(ws: WebSocket, data: unknown): void {
-		if (typeof data === "string") {
-			try {
-				this.onControl?.(JSON.parse(data) as RelayControlMessage);
-			} catch {
-				console.warn("collab: ignoring malformed control message");
-			}
-			return;
-		}
-		const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data instanceof Uint8Array ? data : null;
-		if (!bytes) {
-			console.warn("collab: ignoring binary message of unexpected shape");
-			return;
-		}
-		const envelope = unpackEnvelope(bytes);
-		if (!envelope) {
-			console.warn("collab: ignoring truncated envelope");
-			return;
-		}
-		this.#recvChain = this.#recvChain
-			.then(async () => {
-				if (this.#ws !== ws) return;
-				let frame: HostFrame;
-				try {
-					frame = (await open(await this.#opts.key, envelope.payload)) as HostFrame;
-				} catch {
-					this.#failFatal("bad key or corrupted frame");
-					return;
-				}
-				if (this.#ws !== ws) return;
-				this.#retryMissingRoom = false;
-				this.#attempt = 0;
-				this.onFrame?.(frame, envelope.peerId);
-			})
-			.catch(() => {
-				// listener threw; keep the receive chain alive
-			});
-	}
-
-	#handleClose(code: number, reason: string): void {
-		if (this.#closed) return;
-		const fatalReason = RELAY_CLOSE_REASONS[code];
-		const closeReason = fatalReason ?? (reason || `connection lost (code ${code})`);
-		const retryRoom = this.#opts.role === "guest" && (code === 4001 || (code === 4004 && this.#retryMissingRoom));
-		if (retryRoom) {
-			this.#retryMissingRoom = true;
-			this.onClose?.(closeReason, true);
-			this.#scheduleRetry();
-			return;
-		}
-		if (fatalReason !== undefined) {
-			this.#closed = true;
-			this.#pendingSends.length = 0;
-			this.onClose?.(fatalReason, false);
-			return;
-		}
-		this.onClose?.(closeReason, true);
-		this.#scheduleRetry();
-	}
-
-	/** Decryption failure: wrong key or corrupted frame. Never reconnect. */
-	#failFatal(reason: string): void {
-		if (this.#closed) return;
-		this.#closed = true;
-		this.#clearRetry();
-		this.#pendingSends.length = 0;
-		const ws = this.#ws;
-		this.#ws = null;
-		if (ws) {
-			try {
-				ws.close(1000);
-			} catch {
-				// already closing/closed
-			}
-		}
-		this.onClose?.(reason, false);
-	}
-
-	#scheduleRetry(): void {
-		const base = Math.min(BACKOFF_BASE_MS * 2 ** this.#attempt, BACKOFF_MAX_MS);
-		this.#attempt++;
-		const delay = base * (0.75 + Math.random() * 0.5);
-		this.#retryTimer = setTimeout(() => {
-			this.#retryTimer = undefined;
-			if (this.#closed) return;
-			this.#openSocket();
-		}, delay);
-	}
-
-	#clearRetry(): void {
-		if (this.#retryTimer !== undefined) {
-			clearTimeout(this.#retryTimer);
-			this.#retryTimer = undefined;
-		}
+		this.#transport.close();
 	}
 }

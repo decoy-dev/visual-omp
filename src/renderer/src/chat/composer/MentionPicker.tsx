@@ -57,6 +57,8 @@ export function useProjectFiles(projectPath: string, enabled: boolean, query = "
 	const loadedProjectRef = useRef<string | null>(null);
 	const sessionOpenRef = useRef(false);
 	const lastCompleteRef = useRef<{ projectPath: string; query: string; files: string[]; at: number } | null>(null);
+	const activeRef = useRef({ projectPath, enabled, query: "" });
+	activeRef.current = { projectPath, enabled, query: query.trim().toLowerCase() };
 
 	useEffect(() => {
 		if (loadedProjectRef.current !== projectPath) {
@@ -84,7 +86,9 @@ export function useProjectFiles(projectPath: string, enabled: boolean, query = "
 			}
 			let cancelled = false;
 			void hit.files.then(list => {
-				if (!cancelled) applyFiles(list);
+				if (!cancelled || (list.length < limit && activeRef.current.enabled && activeRef.current.projectPath === projectPath && activeRef.current.query.startsWith(trimmed))) {
+					applyFiles(list);
+				}
 			});
 			return () => {
 				cancelled = true;
@@ -128,7 +132,9 @@ export function useProjectFiles(projectPath: string, enabled: boolean, query = "
 				entry = request;
 			}
 			void entry.files.then(list => {
-				if (!cancelled) applyFiles(list);
+				if (!cancelled || (list.length < limit && activeRef.current.enabled && activeRef.current.projectPath === projectPath && activeRef.current.query.startsWith(trimmed))) {
+					applyFiles(list);
+				}
 			});
 		};
 
@@ -184,7 +190,7 @@ export function MentionPicker({ id, matches, active, onActive, onPick }: Mention
 		list.current?.querySelector(`#${CSS.escape(`${id}-${active}`)}`)?.scrollIntoView({ block: "nearest" });
 	}, [id, active]);
 	return (
-		<div className={cn(menuContent, "absolute inset-x-2 bottom-full mb-1.5")}>
+		<div data-mention-picker="" className={cn(menuContent, "absolute inset-x-2 bottom-full mb-1.5")}>
 			<p className={menuLabel}>{t("mention.header")}</p>
 			{matches === null ? (
 				<p className="px-row py-3 text-sm text-fg-muted">{t("mention.loading")}</p>

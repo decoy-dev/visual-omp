@@ -28,9 +28,17 @@ interface TerminalState {
 
 /** Replay cap per terminal (older output is dropped from the replay buffer). */
 const BUFFER_LIMIT = 2 * 1024 * 1024;
+const COMPACT_HEAD_THRESHOLD = 256;
 
-const buffers = new Map<string, { chunks: string[]; size: number }>();
+interface RingBuffer {
+	chunks: string[];
+	head: number;
+	size: number;
+}
+
+const buffers = new Map<string, RingBuffer>();
 const dataListeners = new Map<string, Set<(data: string) => void>>();
+const closeListeners = new Map<string, Set<() => void>>();
 const seqByProject = new Map<string, number>();
 
 export const useTerminals = create<TerminalState>((set, get) => ({
@@ -49,6 +57,11 @@ export const useTerminals = create<TerminalState>((set, get) => ({
 		if (tab.exitCode === null) void window.vomp.invoke("term:kill", termId).catch(() => {});
 		buffers.delete(termId);
 		dataListeners.delete(termId);
+		const onClosed = closeListeners.get(termId);
+		if (onClosed) {
+			closeListeners.delete(termId);
+			for (const listener of [...onClosed]) listener();
+		}
 		const sameProjectBefore = tabs.filter(entry => entry.cwd === tab.cwd);
 		const projectIndex = sameProjectBefore.findIndex(entry => entry.termId === termId);
 		const next = tabs.filter(entry => entry.termId !== termId);
@@ -69,7 +82,16 @@ function append(termId: string, data: string): void {
 	if (!buffer) return;
 	buffer.chunks.push(data);
 	buffer.size += data.length;
-	while (buffer.size > BUFFER_LIMIT && buffer.chunks.length > 1) buffer.size -= buffer.chunks.shift()?.length ?? 0;
+	while (buffer.size > BUFFER_LIMIT && buffer.chunks.length - buffer.head > 1) {
+		const dropped = buffer.chunks[buffer.head] ?? "";
+		buffer.chunks[buffer.head] = "";
+		buffer.head++;
+		buffer.size -= dropped.length;
+	}
+	if (buffer.head >= COMPACT_HEAD_THRESHOLD && buffer.head * 2 >= buffer.chunks.length) {
+		buffer.chunks = buffer.chunks.slice(buffer.head);
+		buffer.head = 0;
+	}
 	for (const listener of dataListeners.get(termId) ?? []) listener(data);
 }
 
@@ -89,7 +111,7 @@ async function start(cwd: string, command: string | null): Promise<string> {
 	const termId = await window.vomp.invoke("term:start", { cwd, ...(command ? { command } : {}) });
 	// Main replies to `term:start` before the PTY emits anything and IPC keeps message order, so the
 	// buffer exists before the first `term:data` for this id arrives.
-	buffers.set(termId, { chunks: [], size: 0 });
+	buffers.set(termId, { chunks: [], head: 0, size: 0 });
 	const nextSeq = (seqByProject.get(cwd) ?? 0) + 1;
 	seqByProject.set(cwd, nextSeq);
 	const tab: TerminalTab = { termId, cwd, command, seq: nextSeq, exitCode: null };
@@ -127,7 +149,9 @@ export async function runInTerminal(cwd: string, command: string, scope?: string
 
 /** Everything the terminal printed so far (capped), for replay into a new xterm view. */
 export function terminalBuffer(termId: string): string {
-	return buffers.get(termId)?.chunks.join("") ?? "";
+	const buffer = buffers.get(termId);
+	if (!buffer || buffer.head >= buffer.chunks.length) return "";
+	return (buffer.head === 0 ? buffer.chunks : buffer.chunks.slice(buffer.head)).join("");
 }
 
 /** Live output after the replay point. */
@@ -139,6 +163,22 @@ export function onTerminalData(termId: string, listener: (data: string) => void)
 	}
 	set.add(listener);
 	return () => set.delete(listener);
+}
+
+/** Fires once when `useTerminals.close(termId)` permanently closes the terminal. */
+export function onTerminalClosed(termId: string, listener: () => void): () => void {
+	let set = closeListeners.get(termId);
+	if (!set) {
+		set = new Set();
+		closeListeners.set(termId, set);
+	}
+	set.add(listener);
+	return () => {
+		const listeners = closeListeners.get(termId);
+		if (!listeners) return;
+		listeners.delete(listener);
+		if (listeners.size === 0) closeListeners.delete(termId);
+	};
 }
 
 const APP_MOD_ALT_CODES = new Set(["Backslash", "Digit1", "Digit2", "Digit3", "Digit4", "KeyB"]);

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneProps } from "../../registry/slots";
 import { TooltipProvider } from "../../ui";
-import { newShell, onTerminalData, shouldPassTerminalKeyToXterm, terminalBuffer, useTerminals } from "./terminal";
+import { newShell, onTerminalClosed, onTerminalData, shouldPassTerminalKeyToXterm, terminalBuffer, useTerminals } from "./terminal";
 import "../../i18n";
 
 const invoke = vi.fn();
@@ -143,5 +143,28 @@ describe("project-scoped TerminalPane and store (A-33)", () => {
 		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "\\", code: "Backslash", ctrlKey: true, altKey: true }), "linux")).toBe(false);
 		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }), "win32")).toBe(false);
 		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "b", code: "KeyB", ctrlKey: true, altKey: true }), "linux")).toBe(false);
+	});
+
+	it("evicts old chunks past 2 MB with O(1) ring-buffer head trimming and notifies close listeners", async () => {
+		const termId = await newShell("/proj-ring", "tab-ring");
+		const closedSpy = vi.fn();
+		onTerminalClosed(termId, closedSpy);
+
+		// Emit 300 chunks of 10 KB each (~3 MB total > 2 MB BUFFER_LIMIT), exceeding compaction threshold (256).
+		const chunkSize = 10 * 1024;
+		for (let i = 0; i < 300; i++) {
+			const tag = String(i).padStart(4, "0");
+			emitData(termId, `${tag}:${"x".repeat(chunkSize - 5)}`);
+		}
+
+		const retained = terminalBuffer(termId);
+		expect(retained.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+		expect(retained).not.toContain("0000:");
+		expect(retained).toContain("0299:");
+		expect(closedSpy).not.toHaveBeenCalled();
+
+		useTerminals.getState().close(termId);
+		expect(closedSpy).toHaveBeenCalledTimes(1);
+		expect(terminalBuffer(termId)).toBe("");
 	});
 });

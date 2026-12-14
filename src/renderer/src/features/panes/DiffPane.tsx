@@ -15,7 +15,7 @@ import {
 	SidebarSimple,
 } from "@phosphor-icons/react";
 import { editorName, type EditorId } from "@shared/editors";
-import { type KeyboardEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import type { GitDiff, GitFileDiff, GitLogCommit } from "@shared/contracts/git";
@@ -76,6 +76,7 @@ const FileSection = memo(function FileSection({
 	register,
 	preferredEditor,
 	readOnly = false,
+	scrollContainerRef,
 }: {
 	file: GitFileDiff;
 	displayPath: string;
@@ -98,6 +99,7 @@ const FileSection = memo(function FileSection({
 	register(path: string, element: HTMLElement | null): void;
 	preferredEditor: EditorId | null;
 	readOnly?: boolean;
+	scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation("panes");
 	const [open, setOpen] = useState(true);
@@ -184,6 +186,7 @@ const FileSection = memo(function FileSection({
 								onDeleteComment={onDeleteComment}
 								limit={limit}
 								readOnly={readOnly}
+								scrollContainerRef={scrollContainerRef}
 							/>
 						);
 					})
@@ -561,6 +564,7 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 										preferredEditor={preferredEditor}
 										readOnly={commit !== null}
 										register={registerSection}
+										scrollContainerRef={scroller}
 									/>
 								);
 							})
