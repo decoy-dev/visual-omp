@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closePredictions, predictFeedback, predictWord, releasePredictionFolder, retainPredictionFolder } from "./predict";
+import { closePredictions, IDLE_TTL_MS, MAX_ACTIVE_WORKERS, predictFeedback, predictWord, releasePredictionFolder, retainPredictionFolder } from "./predict";
 import { PersistentRpc } from "./rpc";
 import { OMP_DISCOVERY_ISOLATION } from "./discovery-isolation";
 
@@ -130,5 +130,118 @@ describe("folder word prediction", () => {
 		fake.children[0]!.emit("error", new Error("duplicate exit"));
 		expect(terminated).toHaveBeenCalledOnce();
 		client.close();
+	});
+
+	async function waitUntil(predicate: () => boolean, limit = 500): Promise<void> {
+		for (let i = 0; i < limit; i++) {
+			if (predicate()) return;
+			await new Promise<void>(resolve => setImmediate(resolve));
+		}
+		throw new Error("Timed out waiting for fake omp child I/O");
+	}
+
+	it("caps active RPC workers via LRU and respawns transparently on next retained request", async () => {
+		expect(MAX_ACTIVE_WORKERS).toBe(4);
+		for (let i = 1; i <= 5; i++) retainPredictionFolder(`/p${i}`, `owner-${i}`);
+		for (let i = 1; i <= 4; i++) {
+			const req = predictWord(`/p${i}`, "hello ", 6);
+			await vi.waitFor(() => expect(fake.children[i - 1]?.sent).toHaveLength(1));
+			fake.children[i - 1]?.respond(0, { suffix: `s${i}` });
+			await expect(req).resolves.toBe(`s${i}`);
+		}
+		// Refresh /p1 so /p2 becomes the least recently used worker.
+		const refreshReq = predictWord("/p1", "refresh ", 8);
+		await vi.waitFor(() => expect(fake.children[0]?.sent).toHaveLength(2));
+		fake.children[0]?.respond(1, { suffix: "s1b" });
+		await expect(refreshReq).resolves.toBe("s1b");
+
+		// Starting /p5 evicts /p2 (children[1]) while keeping /p1, /p3, /p4 open.
+		const req5 = predictWord("/p5", "hello ", 6);
+		await vi.waitFor(() => expect(fake.children[4]?.sent).toHaveLength(1));
+		fake.children[4]?.respond(0, { suffix: "s5" });
+		await expect(req5).resolves.toBe("s5");
+		expect(fake.children[1]?.stdin.writableEnded).toBe(true);
+		expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+		expect(fake.children[2]?.stdin.writableEnded).toBe(false);
+		expect(fake.children[3]?.stdin.writableEnded).toBe(false);
+		expect(fake.children[4]?.stdin.writableEnded).toBe(false);
+
+		// /p2 remains retained in owners, so predicting on /p2 respawns transparently and evicts /p3.
+		const respawned = predictWord("/p2", "again ", 6);
+		await vi.waitFor(() => expect(fake.children[5]?.sent).toHaveLength(1));
+		fake.children[5]?.respond(0, { suffix: "s2b" });
+		await expect(respawned).resolves.toBe("s2b");
+		expect(fake.children[2]?.stdin.writableEnded).toBe(true);
+	});
+
+	it("evicts idle workers after IDLE_TTL_MS and respawns transparently", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			const req1 = predictWord("/one", "hello ", 6);
+			await waitUntil(() => (fake.children[0]?.sent.length ?? 0) === 1);
+			fake.children[0]?.respond(0, { suffix: "world" });
+			await expect(req1).resolves.toBe("world");
+
+			await vi.advanceTimersByTimeAsync(IDLE_TTL_MS - 1);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+
+			await vi.advanceTimersByTimeAsync(1);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(true);
+
+			const req2 = predictWord("/one", "next ", 5);
+			await waitUntil(() => (fake.children[1]?.sent.length ?? 0) === 1);
+			fake.children[1]?.respond(0, { suffix: "step" });
+			await expect(req2).resolves.toBe("step");
+			closePredictions(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes MRU order and resets the idle timer on predictFeedback", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			for (const dir of ["/three", "/four", "/five"]) retainPredictionFolder(dir, dir);
+			const initialDirs = ["/one", "/two", "/three", "/four"];
+			for (let i = 0; i < initialDirs.length; i++) {
+				const dir = initialDirs[i];
+				if (!dir) continue;
+				const req = predictWord(dir, "test ", 5);
+				await waitUntil(() => (fake.children[i]?.sent.length ?? 0) === 1);
+				fake.children[i]?.respond(0, { suffix: "ing" });
+				await req;
+			}
+
+			const halfTtl = Math.floor(IDLE_TTL_MS / 2);
+			await vi.advanceTimersByTimeAsync(halfTtl);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+
+			const fb = predictFeedback("/one", "test ", 5, "ing", true);
+			await waitUntil(() => (fake.children[0]?.sent.length ?? 0) === 2);
+			fake.children[0]?.respond(1);
+			await fb;
+
+			// Predict /five to verify /one was moved to MRU and /two was evicted instead.
+			const req5 = predictWord("/five", "test ", 5);
+			await waitUntil(() => (fake.children[4]?.sent.length ?? 0) === 1);
+			fake.children[4]?.respond(0, { suffix: "th" });
+			await req5;
+			expect(fake.children[1]?.stdin.writableEnded).toBe(true);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+
+			// Advance past the initial IDLE_TTL_MS deadline: /one remains open while /three expires.
+			await vi.advanceTimersByTimeAsync(IDLE_TTL_MS - halfTtl + 1);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+			expect(fake.children[2]?.stdin.writableEnded).toBe(true);
+
+			// Advance to 1ms before feedback's IDLE_TTL_MS, then across it.
+			await vi.advanceTimersByTimeAsync(halfTtl - 2);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(fake.children[0]?.stdin.writableEnded).toBe(true);
+			closePredictions(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
