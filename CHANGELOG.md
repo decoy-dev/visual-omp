@@ -4,6 +4,61 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries and speeds up streaming, navigation and long chats. It supports omp 19.4.0 through 19.4.11.
+
+### Highlights
+
+> [!IMPORTANT]
+> visual-omp 0.9.0 requires omp 19.4.0 or later and removes the legacy Classic omp terminal mode.
+
+- **Security:** **Packaged origin isolation and schema checks.** visual-omp serves the packaged renderer over `vomp-app://`, enforces strict preload and IPC Zod validation, and disables extra `file://` protocol fuse privileges.
+- **New:** The composer ring shows context breakdowns and `/shake` trims beside inline `/fast`, `/ultrafast` and `/slow` controls, a **Schedule message…** popover, `/pause` controls, **Learned** skills, **Mental models**, `/session info`, `/secrets`, `/resume @agy`, `/tan`, `/annotate`, multi-root folders and chat-scoped `/commit`.
+- **Improved:** **Faster streaming and long transcripts.** Virtualized transcripts, a collaboration Web Worker, idle host hibernation and background file and database offloading cut frame times and main-process stalls.
+- **Changed:** Minimum supported omp moves to `19.4.0` alongside synced `19.4.11` chart and formula adapters and `noUncheckedIndexedAccess` TypeScript checking.
+- **Fixed:** Steering prompts sent with **Send now** clear their **Sending next** banner and badge once delivery finishes, and strict error boundaries contain pane failures.
+- **Removed:** visual-omp removes Classic omp terminal presentation and its pre-`19.4.0` adapters.
+
+### Detailed changes
+
+#### Security
+
+- visual-omp serves packaged builds over the custom `vomp-app://` protocol, rejects raw or percent-encoded path traversal with HTTP 403, excludes source maps and build chunk JSON reports with HTTP 404, removes `file://` app origin trust, and disables `GrantFileProtocolExtraPrivileges` in packaged Electron fuses.
+- Main-process IPC handlers validate arguments with strict Zod schemas behind a frozen preload allowlist, verify session and preview file containment on Linux and macOS, reject private or non-HTTP URLs in remote image fetching, and harden Content Security Policy rules (`base-uri`, `form-action` and `object-src`).
+- Release documentation in [docs/RELEASING.md](docs/RELEASING.md) records follow-up readiness steps for Apple Developer ID signing and notarization, `EnableCookieEncryption`, Windows Authenticode signing and Linux or Windows ARM64 packaging.
+
+#### New
+
+- The composer context ring adds a breakdown by system prompt, tool definitions, conversation, thinking blocks and media alongside inline **Trim context now** (`/shake`) toggles for **Elide tool results**, **Drop images** and **Drop thinking**.
+- Composer runtime option controls adjust `/fast`, `/ultrafast` and `/slow` tiers, and a new **Schedule message…** popover schedules delayed, timed, idle, rate-limit-reset and recurring idle prompts without typing raw `/schedule` syntax.
+- Transcript action bars on assistant messages offer a **Copy** submenu (**Copy message**, **Copy code**, **Copy command** and **Copy link**), **Rewind to here**, **Fork from here** and inline **Retry** on aborted or failed replies.
+- Side panels gain one-click tabs, a quick filter box in **Files**, multi-root folder display from `/add-dir`, **Only this chat's changes** scoping in `/commit` dialogs and persistent `/annotate` margin notes.
+- Native dialogs and views expose `/pause` (**Agents paused.** banner with **Resume**), `/session info`, `/secrets` masked handles, `/resume @agy`, `/tan`, **Settings > Skills > Learned**, **Settings > Memory > Mental models**, React error boundaries and opt-in redacted diagnostics.
+
+#### Improved
+
+- Transcript messages, tool card code and diff blocks and terminal views virtualize long histories, decrypt collab streams inside a dedicated Web Worker (`collab.worker.ts`) and share compositor-backed working indicators.
+- Heavy JSONL session parsing, SQLite recap lookups, spend scanning and fuzzy workspace file indexing run inside a bounded main-process worker (`main-data-runtime`) with gated stat caches, batched watcher notifications and hidden-window polling backoff.
+- Startup defers heavy environment probes and hydrates restored tabs cleanly, while idle hosts hibernate when inactive and per-folder word prediction processes apply a four-worker LRU cap and idle TTL eviction.
+- Direct NDJSON socket and named-pipe discovery, `ExtensionAPI` host hooks and `sdk.settings.reloadFromDisk()` replace legacy long-polling delays, and accessibility adds consistent keyboard focus order, 130% text scaling and high-contrast (`forced-colors`) styling.
+
+#### Changed
+
+- `MIN_OMP_VERSION` rises to `"19.4.0"`, and Setup gates older binaries behind the in-app updater.
+- Vendored chart kinds (`ChartKind`), `MathSpans` math delimiters and `forge.tsx` align with `omp 19.4.11` under CI checksum checks and strict `noUncheckedIndexedAccess` verification, and Biome linting enforces repository checks with zero runtime circular module cycles.
+- Architecture documentation in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) splits into subsystem guides, reconciles [docs/SPEC.md](docs/SPEC.md) and specifies six upstream `oh-my-pi` pull request proposals in [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
+
+#### Fixed
+
+- Reconciling **Send now** steering queues clears completed image and text submissions promptly across collab transcripts.
+- Main-process transport bounds preview pools, serializes sender cleanup across renderer reloads and closes leaked file watchers and PTY handles on shutdown.
+- Stacked modal scrims preserve pointer z-index ordering, `DiffPane` isolates draft comments across chats and `FilesPane` handles missing paths cleanly on macOS, Windows and Linux.
+
+#### Removed
+
+- Settings > Advanced removes **Classic omp terminal**, and main removes pre-`19.4.0` session fallback bridges.
+
 ## [0.8.15] - 2026-12-10
 
 visual-omp 0.8.15 adds support for omp 19.4.9 through 19.4.11, including published background bash jobs, live `/compact` mode completion, `ask` result images, `enabledExtensions` settings and updated slash commands. It supports omp 18.15.0 through 19.4.11.
