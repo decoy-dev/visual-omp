@@ -1,339 +1,52 @@
 /**
  * App-wide UI state: projects and their sessions, open chats (`tabs`, with an optional split), layout,
- * and overlays. Chat behaviour lives in `SessionController`s keyed by open-chat id (see `controllers`).
+ * and overlays. Chat behaviour lives in `SessionController`s keyed by open-chat id (see `controllerRegistry.ts`).
  * Open chats keep running while another one shows; the sidebar lists them and switches between them.
  * Layout, open chats and each chat's side panel (`docks`, see `dockLayout.ts`) persist to localStorage so the
  * window comes back the way it was left.
  */
-import { useSyncExternalStore } from "react";
+import type { AppPreferences, SessionsSnapshot } from "@shared/ipc";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AppPreferences, OmpStatus, ProjectSummary, SessionsSnapshot, SessionSummary } from "@shared/ipc";
 import { useComposerDrafts } from "../chat/composer/drafts";
-import { reconcileUnseen, type UnseenChats } from "../features/onboarding/attention";
+import { reconcileUnseen } from "../features/onboarding/attention";
 import { usableNewChatFolderWith } from "../features/projects/newChatFolderCheck";
-import { type BulkCloseScope, confirmBulkClose, confirmTabClose, preparePaneLeave } from "../registry/guards";
-import { chatTitle } from "../shell/hooks";
-import { normalizeRestoredChatSelection, releaseKeepsNumbers } from "./chatSelection";
-import { workInFlight } from "./chatWork";
-import { type ClosedChat, pushClosed, takeReopenable } from "./closedChats";
-import { type DockLayout, type DockLayouts, dockScope, keepLayouts, keepsChatOpen, layoutFor, moveLayout, OVERVIEW_DOCK, withLayout } from "./dockLayout";
+import type { BulkCloseScope } from "../registry/guards";
+import { closeChatWith, closeChatsWith } from "./appClosing";
+import type { AppState, ChatTab, MainView, OpenPage, OpenSheet } from "./appTypes";
+import { normalizeRestoredChatSelection } from "./chatSelection";
+import {
+	allControllers, archiveClosedTab, canReopenChat, canRetarget, controllerFor, ensureController,
+	isHostsAdopted, newTabId, recentOtherTab, reconcileRemovedTabState, releaseIfUnused,
+	resolvePathsAndAdoptHosts, restoreClosedChat, retargetTabControllerAndDrafts, showTab,
+	syncForegroundControllers, takeNextReopenableChat, trackFocusedTab, whenHostsAdopted,
+} from "./controllerRegistry";
+import { keepLayouts, layoutFor, moveLayout, withLayout } from "./dockLayout";
+import {
+	currentDock, DOCK_INSET, dockKey, dockTooNarrow, dockVisible, focusedTabId,
+	followSidebarNavFocus, MAIN_ID, MIN_CHAT_WIDTH, requestDock, SIDEBAR_ID, useWindowWidth, viewHidesDock,
+} from "./dockSelectors";
 import { whenLeaving } from "./leaveGuard";
 import { migrateSavedLayout, readSavedLayout } from "./savedLayout";
-import { SessionController } from "./session";
+import type { SessionController } from "./session";
 
-/** Id of the main area; focus lands here when Back cannot return it to the control that opened a page. */
-export const MAIN_ID = "vo-main";
-/** Id of the sidebar. */
-export const SIDEBAR_ID = "vo-sidebar";
-
-/** An open chat: it has a SessionController and may have omp running, whether or not it is showing. */
-export interface ChatTab {
-	id: string;
-	projectPath: string;
-	/** Saved session file; null for a brand-new chat until omp creates it. */
-	sessionFile: string | null;
-	/** Title known when the chat was opened (sidebar title); live titles come from the controller. */
-	title: string | null;
-}
-
-/**
- * `home`: the app's Home screen (where the app opens). `project`: a project's overview. `chat`: the open chats.
- * `page`: a full page (`page`), with Back returning to `pageReturn`.
- */
-export type MainView = "home" | "project" | "chat" | "page";
-
-/** Home and full pages are not about one chat, so the side panel stands aside while they show. */
-export function viewHidesDock(view: MainView): boolean {
-	return view === "home" || view === "page";
-}
-
-export interface OpenSheet {
-	id: string;
-	props: unknown;
-}
-
-export interface OpenPage {
-	id: string;
-	props: unknown;
-	/** Increments on every `openPage`, so a page can apply a new deep link while it is already open. */
-	seq: number;
-}
+export {
+	allControllers, type AppState, canReopenChat, canRetarget, type ChatTab, controllerFor, currentDock,
+	DOCK_INSET, dockKey, dockTooNarrow, dockVisible, focusedTabId, MAIN_ID, type MainView, MIN_CHAT_WIDTH,
+	type OpenPage, type OpenSheet, SIDEBAR_ID, useWindowWidth, viewHidesDock, whenHostsAdopted,
+};
 
 /** Where New chat and Home start a chat: the folder chosen in Settings, else omp's unscoped folder. */
 export function newChatFolder(state: Pick<AppState, "prefs" | "defaultChatFolder">): string | null {
 	return state.prefs?.newChatFolder ?? state.defaultChatFolder;
 }
 
-export interface AppState {
-	prefs: AppPreferences | null;
-	omp: OmpStatus | null;
-	/** Main's platform-specific working folder for chats started without a project. */
-	defaultChatFolder: string | null;
-	/** User's home directory from startup `app:info`; null until `init()` finishes. */
-	homeDir: string | null;
-	projects: ProjectSummary[];
-	sessionsByProject: Record<string, SessionSummary[]>;
-	/** The latest saved chats across every project, newest first, archived ones left out (Home lists them). */
-	recentSessions: SessionSummary[] | null;
-	activeProject: string | null;
-	view: MainView;
-	/** Open chats, in manually adjustable order, also used by numbered shortcuts and cycling. */
-	tabs: ChatTab[];
-	/** Unopened results, saved with their open chats and cleared when those chats are shown with focus. */
-	unseenChats: UnseenChats;
-	activeTabId: string | null;
-	/** Chat shown in the right half of a split, or null when not split. */
-	splitTabId: string | null;
-	focusedSplit: "primary" | "secondary";
-	sidebarOpen: boolean;
-	sidebarWidth: number;
-	/**
-	 * Persisted: the side panel's layout per open chat, plus the one Home and project overviews share (`dockLayout.ts`).
-	 * Read the layout on show with `currentDock`. At narrow widths an open panel may stand aside for the chat (`chatOverDock`).
-	 */
-	docks: DockLayouts;
-	/** Chat-local side-question drawers, including the first frame before omp replies. Not persisted. */
-	btwDrawers: Record<string, boolean>;
-	sheet: OpenSheet | null;
-	/** Full page shown while `view` is `page`. */
-	page: OpenPage | null;
-	/** Where Back on a page returns. */
-	pageReturn: Exclude<MainView, "page">;
-	paletteOpen: boolean;
-	/** Chat whose omp terminal sheet is open. */
-	terminalTabId: string | null;
-	/** Sidebar search (filters the sidebar only). */
-	search: string;
-	expandedProjects: string[];
-	/** Projects whose whole chat list shows in the sidebar ("Show N more chats"). */
-	expandedChatLists: string[];
-	/**
-	 * When the window is too narrow for the chat and the side panel together (`dockTooNarrow`), show the chat
-	 * and keep the panel open for wider windows. Set by explicit chat navigation and "Back to chat"; cleared when
-	 * the panel is opened or a pane is chosen. Not persisted.
-	 */
-	chatOverDock: boolean;
-
-	init(): Promise<void>;
-	refreshProjects(selectFirst?: boolean): Promise<void>;
-	loadSessions(projectPath: string): Promise<void>;
-	setPrefs(patch: Partial<AppPreferences>): Promise<void>;
-	refreshOmp(): Promise<void>;
-	openProject(path: string): void;
-	/** Show the Home screen (leaving a page asks first when it has unsaved edits). */
-	goHome(): void;
-	toggleProjectExpanded(path: string): void;
-	/**
-	 * Start a chat in `projectPath`, or the platform's default chat folder when omitted. `extraArgs`
-	 * are omp launch flags for its first start; `split` opens it beside the chat that is showing.
-	 * Resolves to the new chat id, or null when the user kept editing a page with unsaved changes.
-	 */
-	newChat(projectPath?: string, options?: { extraArgs?: string[]; split?: boolean }): Promise<string | null>;
-	/**
-	 * Move a chat that has not sent anything yet to another folder: its omp stops and a fresh one
-	 * starts in `projectPath` in the same place, keeping the composer draft. Returns the new chat id,
-	 * or null when the chat can no longer move (see `canRetarget`).
-	 */
-	retargetChat(tabId: string, projectPath: string): string | null;
-	openSession(session: SessionSummary, options?: { split?: boolean }): void;
-	/**
-	 * Show an open chat (or focus its half of a split). The chat that was showing keeps running. `split`
-	 * shows it beside the chat on the left instead.
-	 */
-	activateTab(tabId: string, options?: { split?: boolean }): void;
-	/** Move an open chat to a zero-based index in the persisted tab order. */
-	moveTab(tabId: string, toIndex: number): void;
-	/**
-	 * Close an open chat and stop its omp. `closeChat` asks first while it is working. A saved chat goes on the
-	 * "Reopen closed chat" stack with its unsent text.
-	 */
-	closeTab(tabId: string): Promise<void>;
-	/**
-	 * Show the most recently closed chat that is not open again and whose file still exists, with its unsent text,
-	 * without starting omp. Resolves false when there is none or the user kept editing a page.
-	 */
-	reopenClosedChat(): Promise<boolean>;
-	/**
-	 * Split view on or off. Turning it off keeps the focused chat. Turning it on shows the most recently
-	 * viewed other open chat beside the focused one, or starts a new chat there when no other chat is open.
-	 */
-	toggleSplit(): void;
-	/** Leave split view with this half's chat full width; both chats remain open with their own layouts and drafts. */
-	closeSplit(keep: "primary" | "secondary"): void;
-	focusSplit(which: "primary" | "secondary"): void;
-	toggleSidebar(): void;
-	setSidebarWidth(width: number): void;
-	/**
-	 * Open, close or toggle a side panel. `scope` is where the request came from: a chat's open-chat id (a header
-	 * button, a file link) or `OVERVIEW_DOCK` for Home and project overviews; without it, the panel on show. A toggle
-	 * closes only the panel on screen; any other (another chat's, or one standing aside for the chat at a narrow width)
-	 * comes into view. A panel that opens for the other half of a split focuses that half so it shows; a chat that is
-	 * not showing keeps the change for when it is.
-	 */
-	toggleDock(open?: boolean, scope?: string | null): void;
-	/**
-	 * Open a side panel on `paneId`; `scope` as for `toggleDock`. `keepFocus` is for a request that finishes later (a
-	 * terminal that took a while to start): the panel opens in its chat without taking focus from where the user is now.
-	 */
-	showPane(paneId: string, scope?: string | null, options?: { keepFocus?: boolean }): void;
-	/** Narrow window: show the chat in place of the expanded side panel, which stays open for wider windows. */
-	returnToChat(): void;
-	setDockWidth(width: number): void;
-	openSheet(id: string, props?: unknown): void;
-	closeSheet(): void;
-	/** Show a full page in the main area; Back (`closePage`) returns to the chat or project it replaced. */
-	openPage(id: string, props?: unknown): void;
-	closePage(): void;
-	setPaletteOpen(open: boolean): void;
-	openTerminal(tabId?: string | null): void;
-	closeTerminal(): void;
-	setSearch(search: string): void;
-	/** Show every chat of a project in the sidebar. */
-	showMoreChats(projectPath: string): void;
-}
-
-const controllers = new Map<string, SessionController>();
-
-/** The SessionController behind an open chat. */
-export function controllerFor(tabId: string | null | undefined): SessionController | null {
-	return tabId ? (controllers.get(tabId) ?? null) : null;
-}
-
-function ensureController(tab: ChatTab, extraArgs?: string[]): SessionController {
-	let controller = controllers.get(tab.id);
-	if (!controller) {
-		controller = new SessionController({ tabId: tab.id, projectPath: tab.projectPath, sessionFile: tab.sessionFile, extraArgs });
-		controllers.set(tab.id, controller);
-		controller.setForeground(onScreen(useApp.getState(), tab.id));
-		if (tab.sessionFile) {
-			void controller.loadHistory();
-			void controller.checkOwnership();
-		}
-		const synced = controller;
-		synced.subscribe(() => {
-			const file = synced.sessionFile;
-			const current = useApp.getState().tabs.find(entry => entry.id === tab.id);
-			if (current && (current.sessionFile !== file || current.projectPath !== synced.projectPath)) {
-				useApp.setState(state => ({ tabs: state.tabs.map(entry => (entry.id === tab.id ? { ...entry, sessionFile: file, projectPath: synced.projectPath } : entry)) }));
-			}
-		});
-	}
-	return controller;
-}
-
-let tabSeq = 0;
-function newTabId(): string {
-	return `t${Date.now().toString(36)}${(tabSeq++).toString(36)}`;
-}
-
 let pageSeq = 0;
 /** Focused element when the current page opened. */
 let pageOpener: HTMLElement | null = null;
-
-/** Open chats, most recently shown first (picks the chat that "Open side by side" puts beside the focused one). */
-let recentTabs: string[] = [];
-/** Chats closed in this window, newest first, for "Reopen closed chat". */
-let closedChats: ClosedChat[] = [];
-/** Set once init() has adopted running omp hosts; before that a restored chat may still have one. */
-let hostsAdopted = false;
-const adoption = Promise.withResolvers<void>();
-
 let startupListenersAttached = false;
 let ompStatusSeq = 0;
 
-/** Resolves once init() has adopted running omp hosts, so a quit asked as the window opens sees every running chat. */
-export function whenHostsAdopted(): Promise<void> {
-	return adoption.promise;
-}
-
-/** The most recently shown open chat other than `exclude`. */
-function recentOtherTab(tabs: readonly ChatTab[], exclude: (string | null)[]): string | null {
-	const open = tabs.filter(tab => !exclude.includes(tab.id));
-	return recentTabs.find(id => open.some(tab => tab.id === id)) ?? open.at(-1)?.id ?? null;
-}
-
-/**
- * Release rule: an open chat the user moved away from goes back to being a saved row when omp never started for
- * it (it only showed the saved transcript), nothing was sent, its composer holds no text or files, its side panel is
- * closed at the default width (`keepsChatOpen`), and removing it renumbers no chat that was already open
- * (`releaseKeepsNumbers`; `before` is the list before this change).
- */
-function releaseIfUnused(tabId: string, before: readonly ChatTab[]): void {
-	const state = useApp.getState();
-	const controller = controllers.get(tabId);
-	if (!controller || tabId === state.activeTabId || tabId === state.splitTabId || tabId === state.terminalTabId) return;
-	if (state.unseenChats[tabId]) return;
-	if (!releaseKeepsNumbers(tabId, state.tabs, before)) return;
-	if (controller.getSnapshot().mode !== "history" || controller.hostId || controller.inputSent) return;
-	if (keepsChatOpen(layoutFor(state.docks, tabId))) return;
-	const drafts = useComposerDrafts.getState();
-	if (drafts.drafts[tabId]?.trim() || (drafts.attachments[tabId]?.length ?? 0) > 0) return;
-	controllers.delete(tabId);
-	recentTabs = recentTabs.filter(id => id !== tabId);
-	useApp.setState(current => ({ tabs: current.tabs.filter(tab => tab.id !== tabId) }));
-	drafts.forget(tabId);
-	void controller.dispose();
-}
-
-/** Show an open chat, or focus its half of a split. */
-function showTab(tabId: string): void {
-	const tab = useApp.getState().tabs.find(entry => entry.id === tabId);
-	if (!tab) return;
-	ensureController(tab);
-	useApp.setState(state => ({
-		...(state.splitTabId === tabId ? { focusedSplit: "secondary" as const } : { activeTabId: tabId, focusedSplit: "primary" as const }),
-		activeProject: tab.projectPath,
-		view: "chat",
-		chatOverDock: true,
-	}));
-}
-
-/**
- * The state change for `patch` on the side panel of `scope` (see `toggleDock`). A panel left open shows: a chat in the
- * other half of a split takes focus (unless `keepFocus`), and a panel on show takes its place again at a narrow width
- * (`chatOverDock` cleared). Closing a panel moves no focus.
- */
-function changeDock(state: AppState, scope: string | null | undefined, patch: Partial<DockLayout>, keepFocus = false): Partial<AppState> {
-	// A chat that has closed since it asked (a terminal that took a while to start) gets nothing.
-	if (scope && scope !== OVERVIEW_DOCK && !state.tabs.some(tab => tab.id === scope)) return {};
-	const key = scope ?? dockKey(state);
-	const docks = withLayout(state.docks, key, patch);
-	if (!layoutFor(docks, key).open) return { docks };
-	const moveFocus = state.view === "chat" && !keepFocus;
-	const focusedSplit = moveFocus && key === state.splitTabId ? "secondary" : moveFocus && key === state.activeTabId ? "primary" : state.focusedSplit;
-	return key === dockKey({ ...state, focusedSplit }) ? { docks, focusedSplit, chatOverDock: false } : { docks };
-}
-
-const dockRequests = new Map<string, symbol>();
-
-/** Apply a panel request only after its current pane has finished its omp-owned interaction. */
-function requestDock(key: string, patch: Partial<DockLayout>, keepFocus = false): void {
-	const state = useApp.getState();
-	const owner = Symbol();
-	dockRequests.set(key, owner);
-	const apply = () => useApp.setState(current => {
-		if (dockRequests.get(key) !== owner) return {};
-		const navigated = current.view !== state.view || current.activeTabId !== state.activeTabId
-			|| current.splitTabId !== state.splitTabId || current.focusedSplit !== state.focusedSplit;
-		return changeDock(current, key, patch, keepFocus || navigated);
-	});
-	const finish = () => { if (dockRequests.get(key) === owner) dockRequests.delete(key); };
-	const ready = patch.open === false || patch.pane !== undefined && patch.pane !== layoutFor(state.docks, key).pane ? preparePaneLeave(key) : undefined;
-	if (ready) void ready.then(allowed => { if (allowed) apply(); }).finally(finish);
-	else { apply(); finish(); }
-}
-
-/** Narrowest the chat may get beside the side panel before the panel takes the main area instead. */
-export const MIN_CHAT_WIDTH = 480;
-
-/**
- * Window layout widths (DESIGN §3), the one definition Shell draws and the fit math reads. The floating side panel
- * sits on a strip of canvas with `DOCK_INSET` on each side; the sheet has a 1px seam against the sidebar. The resize
- * handles overlap their neighbours (-mx-0.5 on a 4px handle), so they take no width.
- */
-export const DOCK_INSET = 8;
-const SHEET_SEAM = 1;
 /** How many recent chats `refreshProjects` keeps for Home: enough to fill its list after chats of missing folders drop out. */
 const RECENT_SESSIONS = 24;
 
@@ -347,47 +60,6 @@ function isSessionsSnapshot(value: unknown): value is SessionsSnapshot {
 		typeof candidate.byProject === "object" &&
 		!Array.isArray(candidate.byProject)
 	);
-}
-
-type DockSelection = Pick<AppState, "docks" | "view" | "pageReturn" | "activeTabId" | "splitTabId" | "focusedSplit">;
-
-/** Key of the side panel layout on show: the focused chat's, or the overview's (`dockScope`). */
-export function dockKey(state: Omit<DockSelection, "docks">): string {
-	return dockScope(state.view, state.pageReturn, state.focusedSplit === "secondary" && state.splitTabId ? state.splitTabId : state.activeTabId);
-}
-
-/** The side panel layout on show. The same object until it changes, so it works as a selector. */
-export function currentDock(state: DockSelection): DockLayout {
-	return layoutFor(state.docks, dockKey(state));
-}
-
-/**
- * The side panel is open but the window is too narrow for it beside the chat, so it takes the main area
- * (with "Back to chat") unless the user went back to the chat (`chatOverDock`). Home and full pages hide the panel.
- * Everything beside the chat counts: sidebar and seam, panel and its gutters.
- */
-export function dockTooNarrow(state: DockSelection & Pick<AppState, "sidebarOpen" | "sidebarWidth">, windowWidth: number): boolean {
-	const dock = currentDock(state);
-	const occupied = (state.sidebarOpen ? state.sidebarWidth + SHEET_SEAM : 0) + dock.width + 2 * DOCK_INSET;
-	return dock.open && !viewHidesDock(state.view) && windowWidth - occupied < MIN_CHAT_WIDTH;
-}
-
-function subscribeResize(listener: () => void): () => void {
-	window.addEventListener("resize", listener);
-	return () => window.removeEventListener("resize", listener);
-}
-
-/** The window's width in CSS px, re-rendering on resize. */
-export function useWindowWidth(): number {
-	return useSyncExternalStore(subscribeResize, () => window.innerWidth);
-}
-
-/**
- * Whether the side panel is on screen: open, not hidden by a full page, and, when the window is too narrow for it
- * beside the chat, not standing aside for the chat.
- */
-export function dockVisible(state: DockSelection & Pick<AppState, "sidebarOpen" | "sidebarWidth" | "chatOverDock">, windowWidth: number): boolean {
-	return currentDock(state).open && !viewHidesDock(state.view) && (!state.chatOverDock || !dockTooNarrow(state, windowWidth));
 }
 
 /** `dockVisible` for controls that show or toggle the panel (header toggle, work chip), following window resizes. */
@@ -406,22 +78,6 @@ export function peekDock(): () => void {
 	if (layoutFor(state.docks, key).open) return () => undefined;
 	state.toggleDock(true, key);
 	return () => useApp.getState().toggleDock(false, key);
-}
-
-/**
- * The page's back link or selected section where it shows now inside `scope`: the selected rail item, the narrow
- * rail's select (NavRail marks both `data-nav-target`), else the back link. Only a visible, non-inert control counts.
- */
-function pageNavFocusTarget(scope: HTMLElement | null): HTMLElement | null {
-	if (!scope) return null;
-	const usable = (element: HTMLElement | null): element is HTMLElement =>
-		element !== null && element.getClientRects().length > 0 && !element.closest("[inert]");
-	for (const marked of scope.querySelectorAll<HTMLElement>("[data-nav-target]")) {
-		const control = marked.matches("button") ? marked : marked.querySelector<HTMLElement>("button");
-		if (usable(control)) return control;
-	}
-	for (const back of scope.querySelectorAll<HTMLElement>("[data-page-back] button")) if (usable(back)) return back;
-	return null;
 }
 
 export const useApp = create<AppState>()(
@@ -486,52 +142,12 @@ export const useApp = create<AppState>()(
 				set({ prefs, defaultChatFolder: info.defaultChatFolder, homeDir: info.homeDir ?? null });
 				if (info.tourLayout) {
 					const layout = readSavedLayout(info.tourLayout, { allowUnsaved: true });
-					for (const tab of layout.tabs ?? []) ensureController(tab);
+					for (const tab of layout.tabs ?? []) ensureController(useApp, tab);
 					set({ ...layout, view: "chat", pageReturn: "chat" });
 				}
 				// localStorage restores synchronously, but only main can match omp's filesystem spelling.
 				// Resolve saved references before discovery or host adoption can group their chats.
-				const restored = get();
-				const afterTourPaths = [...new Set([
-					...restored.tabs.map(tab => tab.projectPath), ...restored.expandedProjects,
-					...(restored.activeProject ? [restored.activeProject] : []),
-				])];
-				const resolvedPaths = new Map(initialPaths.map((path, index) => [path, initialCanonical[index] ?? path]));
-				const extraPaths = afterTourPaths.filter(path => !resolvedPaths.has(path));
-				if (extraPaths.length) {
-					const extraCanonical = await window.vomp.invoke("project:paths", extraPaths);
-					for (let i = 0; i < extraPaths.length; i++) {
-						resolvedPaths.set(extraPaths[i]!, extraCanonical[i] ?? extraPaths[i]!);
-					}
-				}
-				if (afterTourPaths.length) {
-					const tabs = get().tabs.map(tab => {
-						const path = resolvedPaths.get(tab.projectPath) ?? tab.projectPath;
-						if (path === tab.projectPath) return tab;
-						controllers.get(tab.id)?.restoreProjectPath(path);
-						return { ...tab, projectPath: path };
-					});
-					set(state => ({
-						tabs: tabs.every((tab, index) => tab === state.tabs[index]) ? state.tabs : tabs,
-						activeProject: state.activeProject ? resolvedPaths.get(state.activeProject) ?? state.activeProject : null,
-						expandedProjects: [...new Set(state.expandedProjects.map(path => resolvedPaths.get(path) ?? path))],
-					}));
-				}
-				// Controllers for restored tabs. omp processes survive a renderer reload (and a closed
-				// macOS window): adopt the one already running for each tab instead of starting a second
-				// writer on the same session, and stop hosts no tab owns any more.
-				const adopted = new Set<string>();
-				for (const tab of get().tabs) {
-					const controller = ensureController(tab);
-					const host = running.find(entry => entry.phase !== "exited" && entry.sessionFile === tab.sessionFile && !adopted.has(entry.hostId));
-					if (host) {
-						adopted.add(host.hostId);
-						controller.attach(host);
-					}
-				}
-				for (const host of running) if (host.phase !== "exited" && !adopted.has(host.hostId)) void window.vomp.invoke("host:stop", host.hostId);
-				hostsAdopted = true;
-				adoption.resolve();
+				await resolvePathsAndAdoptHosts(useApp, initialPaths, initialCanonical, running);
 				await get().refreshProjects();
 			},
 
@@ -562,7 +178,7 @@ export const useApp = create<AppState>()(
 				set(state => ({ sessionsByProject: { ...state.sessionsByProject, [projectPath]: sessions } }));
 			},
 
-			async setPrefs(patch) {
+			async setPrefs(patch: Partial<AppPreferences>) {
 				set({ prefs: await window.vomp.invoke("app:prefs:set", patch) });
 			},
 
@@ -604,7 +220,7 @@ export const useApp = create<AppState>()(
 				if (!path) return null;
 				const result = await whenLeaving(() => {
 					const tab: ChatTab = { id: newTabId(), projectPath: path, sessionFile: null, title: null };
-					const controller = ensureController(tab, options?.extraArgs);
+					const controller = ensureController(useApp, tab, options?.extraArgs);
 					set(state => ({
 						tabs: [...state.tabs, tab],
 						activeProject: path,
@@ -623,17 +239,11 @@ export const useApp = create<AppState>()(
 
 			retargetChat(tabId, projectPath) {
 				const old = get().tabs.find(entry => entry.id === tabId);
-				const previous = controllers.get(tabId);
+				const previous = controllerFor(tabId);
 				if (!old || !previous || !canRetarget(previous)) return null;
 				if (old.projectPath === projectPath) return tabId;
 				const tab: ChatTab = { id: newTabId(), projectPath, sessionFile: null, title: null };
-				const controller = ensureController(tab);
-				controllers.delete(tabId);
-				const drafts = useComposerDrafts.getState();
-				drafts.setDraft(tab.id, drafts.drafts[tabId] ?? "");
-				drafts.addAttachments(tab.id, drafts.attachments[tabId] ?? []);
-				drafts.setMode(tab.id, drafts.modes[tabId] ?? null);
-				drafts.forget(tabId);
+				const controller = retargetTabControllerAndDrafts(tabId, tab, useApp);
 				const swap = (id: string | null) => (id === tabId ? tab.id : id);
 				set(state => ({
 					tabs: state.tabs.map(entry => (entry.id === tabId ? tab : entry)),
@@ -647,7 +257,7 @@ export const useApp = create<AppState>()(
 				}));
 				void previous.dispose();
 				void controller.ensureLive();
-				drafts.focus(tab.id);
+				useComposerDrafts.getState().focus(tab.id);
 				return tab.id;
 			},
 
@@ -659,11 +269,11 @@ export const useApp = create<AppState>()(
 					const split = options?.split === true && state.activeTabId !== null && state.activeTabId !== existing?.id;
 					if (existing) {
 						if (split) set({ splitTabId: existing.id, focusedSplit: "secondary", view: "chat", activeProject: session.cwd, chatOverDock: true });
-						else showTab(existing.id);
+						else showTab(useApp, existing.id);
 						return;
 					}
 					const tab: ChatTab = { id: newTabId(), projectPath: session.cwd, sessionFile: session.file, title: session.title };
-					ensureController(tab);
+					ensureController(useApp, tab);
 					set(current => ({
 						tabs: [...current.tabs, tab],
 						view: "chat",
@@ -680,7 +290,7 @@ export const useApp = create<AppState>()(
 					const tab = tabs.find(entry => entry.id === tabId);
 					if (options?.split && tab && activeTabId && activeTabId !== tabId) {
 						set({ splitTabId: tabId, focusedSplit: "secondary", view: "chat", activeProject: tab.projectPath, chatOverDock: true });
-					} else showTab(tabId);
+					} else showTab(useApp, tabId);
 				});
 			},
 
@@ -696,21 +306,8 @@ export const useApp = create<AppState>()(
 			},
 
 			async closeTab(tabId) {
-				const controller = controllers.get(tabId);
-				controllers.delete(tabId);
 				const closing = get().tabs.find(tab => tab.id === tabId);
-				const drafts = useComposerDrafts.getState();
-				if (closing?.sessionFile) {
-					const title = chatTitle(controller?.getSnapshot() ?? null, closing.title);
-					closedChats = pushClosed(closedChats, {
-						projectPath: closing.projectPath,
-						sessionFile: closing.sessionFile,
-						title,
-						draft: drafts.drafts[tabId] ?? "",
-						dock: get().docks[tabId],
-					});
-				}
-				drafts.forget(tabId);
+				const controller = archiveClosedTab(tabId, closing, get().docks[tabId]);
 				set(state => {
 					const tabs = state.tabs.filter(tab => tab.id !== tabId);
 					let activeTabId = state.activeTabId;
@@ -737,22 +334,16 @@ export const useApp = create<AppState>()(
 			},
 
 			async reopenClosedChat() {
-				const { chat, skipped } = await takeReopenable(
-					closedChats,
-					file => get().tabs.some(tab => tab.sessionFile === file),
-					file => window.vomp.invoke("fs:exists", file),
-				);
-				const taken = chat ? [chat, ...skipped] : skipped;
-				closedChats = closedChats.filter(entry => !taken.includes(entry));
+				const chat = await takeNextReopenableChat(file => get().tabs.some(tab => tab.sessionFile === file));
 				if (!chat) return false;
 				const result = await whenLeaving(() => {
 					const existing = get().tabs.find(tab => tab.sessionFile === chat.sessionFile);
 					if (existing) {
-						showTab(existing.id);
+						showTab(useApp, existing.id);
 						return;
 					}
 					const tab: ChatTab = { id: newTabId(), projectPath: chat.projectPath, sessionFile: chat.sessionFile, title: chat.title };
-					ensureController(tab);
+					ensureController(useApp, tab);
 					if (chat.draft) useComposerDrafts.getState().setDraft(tab.id, chat.draft);
 					set(state => ({
 						tabs: [...state.tabs, tab],
@@ -764,7 +355,7 @@ export const useApp = create<AppState>()(
 						chatOverDock: true,
 					}));
 				});
-				if (!result.left) closedChats = pushClosed(closedChats, chat);
+				if (!result.left) restoreClosedChat(chat);
 				return result.left;
 			},
 
@@ -797,24 +388,12 @@ export const useApp = create<AppState>()(
 
 			toggleSidebar() {
 				const showing = !get().sidebarOpen;
-				// A page's back link and section nav change sides with the sidebar (they render inline while it is hidden).
-				// Focus on them, or anywhere in a sidebar that is going away, follows them to where they show next.
 				const focused = document.activeElement;
 				const inSidebar = focused?.closest(`#${SIDEBAR_ID}`) != null;
 				const onPage = get().view === "page";
 				const onMoving = onPage && focused?.closest(`#${MAIN_ID} :is([data-nav-rail], [data-page-back])`) != null;
 				set({ sidebarOpen: showing });
-				if (showing ? !onMoving : !inSidebar) return;
-				// They move once the sidebar has mounted or played its exit, so look for them for up to a second.
-				const scopeId = showing ? SIDEBAR_ID : MAIN_ID;
-				const until = performance.now() + 1000;
-				const follow = () => {
-					const target = onPage ? pageNavFocusTarget(document.getElementById(scopeId)) : null;
-					if (target) target.focus();
-					else if (onPage && performance.now() < until) requestAnimationFrame(follow);
-					else if (!showing) document.getElementById(MAIN_ID)?.focus();
-				};
-				requestAnimationFrame(follow);
+				followSidebarNavFocus(showing, onPage, inSidebar, onMoving);
 			},
 
 			setSidebarWidth(width) {
@@ -825,11 +404,11 @@ export const useApp = create<AppState>()(
 				const state = get();
 				const key = scope ?? dockKey(state);
 				const next = open ?? !(key === dockKey(state) && dockVisible(state, window.innerWidth));
-				requestDock(key, { open: next });
+				requestDock(useApp, key, { open: next });
 			},
 
 			showPane(paneId, scope, options) {
-				requestDock(scope ?? dockKey(get()), { open: true, pane: paneId }, options?.keepFocus);
+				requestDock(useApp, scope ?? dockKey(get()), { open: true, pane: paneId }, options?.keepFocus);
 			},
 
 			returnToChat() {
@@ -883,7 +462,7 @@ export const useApp = create<AppState>()(
 				const target = tabId ?? focusedTabId(get());
 				if (!target) return;
 				// Anything typed in the raw terminal bypasses the composer; treat the chat as used.
-				controllers.get(target)?.markInput();
+				controllerFor(target)?.markInput();
 				set({ terminalTabId: target });
 			},
 
@@ -936,22 +515,9 @@ export const useApp = create<AppState>()(
 // session header look controllers up while rendering and get no signal when one appears later, so a
 // chat restored into view would otherwise stay blank until the user switched away and back. Hydration
 // from localStorage is synchronous, so the chats are already here; init() adopts running hosts.
-for (const tab of useApp.getState().tabs) ensureController(tab);
+for (const tab of useApp.getState().tabs) ensureController(useApp, tab);
 
-/**
- * A chat in the chat area of a visible window publishes visual updates once per display frame. Every other open
- * chat publishes them about once a second; questions, turn ends and errors still arrive at once.
- */
-function onScreen(state: Pick<AppState, "view" | "activeTabId" | "splitTabId">, tabId: string): boolean {
-	if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
-	return state.view === "chat" && (tabId === state.activeTabId || tabId === state.splitTabId);
-}
-
-function syncForeground(): void {
-	const state = useApp.getState();
-	for (const [tabId, controller] of controllers) controller.setForeground(onScreen(state, tabId));
-}
-
+const syncForeground = () => syncForegroundControllers(useApp.getState());
 syncForeground();
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", syncForeground);
 
@@ -962,96 +528,37 @@ if (typeof document !== "undefined") document.addEventListener("visibilitychange
 useApp.subscribe((state, previous) => {
 	if (state.view !== previous.view || state.activeTabId !== previous.activeTabId || state.splitTabId !== previous.splitTabId || state.tabs !== previous.tabs) syncForeground();
 	const focused = state.focusedSplit === "secondary" && state.splitTabId ? state.splitTabId : state.activeTabId;
-	if (focused && recentTabs[0] !== focused) recentTabs = [focused, ...recentTabs.filter(id => id !== focused)];
+	trackFocusedTab(focused);
 	if (state.tabs !== previous.tabs) {
-		recentTabs = recentTabs.filter(id => state.tabs.some(tab => tab.id === id));
-		const openChatIds = state.tabs.map(tab => tab.id);
-		const openSet = new Set(openChatIds);
-		const docks = keepLayouts(state.docks, openChatIds);
-		const unseenChats = reconcileUnseen(state.unseenChats, { openChatIds, shownChatIds: [], focused: false });
-		let btwDrawers = state.btwDrawers;
-		for (const id of Object.keys(state.btwDrawers)) {
-			if (!openSet.has(id)) {
-				if (btwDrawers === state.btwDrawers) btwDrawers = { ...state.btwDrawers };
-				delete btwDrawers[id];
-			}
-		}
-		if (docks !== state.docks || unseenChats !== state.unseenChats || btwDrawers !== state.btwDrawers) {
-			useApp.setState({ docks, unseenChats, btwDrawers });
-		}
+		const patch = reconcileRemovedTabState(state);
+		if (patch) useApp.setState(patch);
 	}
 	if (state.view === "chat" && focused) {
 		const project = state.tabs.find(tab => tab.id === focused)?.projectPath;
 		if (project && project !== state.activeProject) useApp.setState({ activeProject: project });
 	}
-	if (!hostsAdopted) return;
+	if (!isHostsAdopted()) return;
 	// Leaving split view returns its partner to Current chats, including a saved chat that was only viewed.
 	if (previous.splitTabId && !state.splitTabId && state.tabs === previous.tabs) return;
 	for (const left of [previous.activeTabId, previous.splitTabId]) {
-		if (left && left !== state.activeTabId && left !== state.splitTabId) releaseIfUnused(left, previous.tabs);
+		if (left && left !== state.activeTabId && left !== state.splitTabId) releaseIfUnused(useApp, left, previous.tabs);
 	}
 });
-
-/** The chat that keyboard commands act on: the focused half of a split, else the active chat. */
-export function focusedTabId(state: Pick<AppState, "activeTabId" | "splitTabId" | "focusedSplit" | "view">): string | null {
-	if (state.view !== "chat") return null;
-	return state.focusedSplit === "secondary" && state.splitTabId ? state.splitTabId : state.activeTabId;
-}
 
 /** Controller for the chat keyboard commands act on. */
 export function focusedController(): SessionController | null {
 	return controllerFor(focusedTabId(useApp.getState()));
 }
 
-/** A closed chat is waiting on the "Reopen closed chat" stack (its file may since have gone). */
-export function canReopenChat(): boolean {
-	return closedChats.length > 0;
-}
-
-/** Every live controller (quit warnings, notifications). */
-export function allControllers(): SessionController[] {
-	return [...controllers.values()];
-}
-
 /** Close an open chat, asking first while omp is replying or helpers are working in it (`registry/guards.ts`). */
-export async function closeChat(tabId: string): Promise<void> {
-	if (workInFlight(controllers.get(tabId)?.getSnapshot() ?? null) && !(await confirmTabClose(tabId))) return;
-	await useApp.getState().closeTab(tabId);
+export function closeChat(tabId: string): Promise<void> {
+	return closeChatWith(useApp, tabId);
 }
 
-/**
- * Close `tabIds` in that order once the bulk close dialog approves, awaiting each omp worktree decision before the
- * next close. An idle approval checks each chat again just before closing it, so one that started working stays open.
- * The same request made again while it runs shares its result; a different one waits for it to finish and then asks
- * about its own chats. Resolves with how many chats closed, or null when the dialog was cancelled or nothing was open.
- */
+/** Close `tabIds` in that order once the bulk close dialog approves. */
 export function closeChats(tabIds: readonly string[], scope: BulkCloseScope): Promise<number | null> {
-	const key = `${scope}\0${tabIds.join("\0")}`;
-	if (closingMany?.key === key) return closingMany.promise;
-	const run = async (): Promise<number | null> => {
-		const open = new Set(useApp.getState().tabs.map(tab => tab.id));
-		const targets = tabIds.filter(id => open.has(id));
-		if (targets.length === 0) return null;
-		const approval = await confirmBulkClose(targets, scope);
-		if (!approval) return null;
-		const isOpen = (tabId: string) => useApp.getState().tabs.some(tab => tab.id === tabId);
-		let closed = 0;
-		for (const tabId of approval.tabIds) {
-			if (!isOpen(tabId) || (approval.stillIdle && !approval.stillIdle(tabId))) continue;
-			await useApp.getState().closeTab(tabId);
-			if (!isOpen(tabId)) closed++;
-		}
-		approval.done?.(closed, targets.filter(isOpen).length);
-		return closed;
-	};
-	const promise = (closingMany ? closingMany.promise.then(run, run) : run()).finally(() => {
-		if (closingMany?.promise === promise) closingMany = null;
-	});
-	closingMany = { key, promise };
-	return promise;
+	return closeChatsWith(useApp, tabIds, scope);
 }
-
-let closingMany: { key: string; promise: Promise<number | null> } | null = null;
 
 /** Close every open chat, in tab order, once approved. */
 export function closeAllChats(): Promise<number | null> {
@@ -1061,15 +568,4 @@ export function closeAllChats(): Promise<number | null> {
 /** Close the open chats with no reply or helper work running, once approved; working chats stay open. */
 export function closeIdleChats(): Promise<number | null> {
 	return closeChats(useApp.getState().tabs.map(tab => tab.id), "idle");
-}
-
-/**
- * A chat can still move to another folder while nothing has been sent: no input sent or on its
- * way (recorded synchronously by the controller, so delayed collab frames cannot hide it), no saved
- * session file, no conversation entries, nothing queued, not working, and not read-only.
- */
-export function canRetarget(controller: SessionController): boolean {
-	const view = controller.getSnapshot();
-	if (controller.inputSent || controller.sessionFile || view.readOnly || view.working || view.queue.length > 0) return false;
-	return !view.guest?.entries.some(entry => entry.type === "message" || entry.type === "custom_message");
 }
