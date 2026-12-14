@@ -7,7 +7,7 @@ import copy from "../../i18n/en/panes.json";
 const env = vi.hoisted(() => {
 	const invoke = vi.fn();
 	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
-	return { invoke, kind: "text", livePreview: false, canonical: null as string | null };
+	return { invoke, kind: "text", livePreview: false, canonical: null as string | null, gitVersion: 0 };
 });
 vi.mock("../../state/app", () => {
 	const getState = () => ({ tabs: [{ id: "chat" }], prefs: { livePreview: env.livePreview, preferredEditor: null }, showPane() {} });
@@ -38,7 +38,7 @@ vi.mock("../../registry/lazy", async () => {
 	return { lazyView: () => Frame, LoadFailed: () => null };
 });
 vi.mock("../projects/folders/homeDir", () => ({ useHomeDir: () => null }));
-vi.mock("./git-store", () => ({ useGit: () => ({ version: 0 }) }));
+vi.mock("./git-store", () => ({ useGit: () => ({ version: env.gitVersion }) }));
 vi.mock("./media", () => ({
 	ExpandPreview: () => null, PdfFrame: () => createElement("iframe", { title: "PDF" }),
 	MediaPlayer: ({ kind }: { kind: string }) => createElement(kind),
@@ -74,6 +74,7 @@ beforeEach(() => {
 	env.kind = "text";
 	env.livePreview = false;
 	env.canonical = null;
+	env.gitVersion = 0;
 	env.invoke.mockReset().mockImplementation(async (channel: string) => {
 		if (channel === "panes:inspect") {
 			if (env.kind === "folder") throw new Error("Not a file");
@@ -186,4 +187,82 @@ it.each([
 	expect(label.textContent).toBe("Large Media Files/Large video.mp4");
 	expect(env.invoke).toHaveBeenCalledWith("panes:inspect", path);
 	expect(env.invoke).toHaveBeenCalledWith("fs:resolveRefs", { refs: [projectPath], bases: [] });
+});
+
+describe("Viewer refresh and prefetch isolation", () => {
+	it("keeps active file content mounted without a spinner flash while git.version increments", async () => {
+		const refetch = Promise.withResolvers<unknown>();
+		let versionOne = false;
+		env.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "fs:list") return [];
+			if (channel === "fs:resolveRefs") return [];
+			if (channel === "panes:inspect") {
+				return versionOne ? refetch.promise : { kind: "text", text: "first revision", size: 14 };
+			}
+			return undefined;
+		});
+		await show("/project/a.ts");
+		const initialPre = host.querySelector("pre");
+		expect(initialPre).not.toBeNull();
+		expect(initialPre?.textContent).toContain("first revision");
+
+		versionOne = true;
+		env.gitVersion = 1;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: "/project" } as Parameters<typeof FilesPane>[0]));
+		});
+		expect(host.querySelector('[role="status"]')).toBeNull();
+		expect(host.querySelector("pre")).toBe(initialPre);
+		expect(host.textContent).toContain("first revision");
+
+		await act(async () => {
+			refetch.resolve({ kind: "text", text: "second revision", size: 15 });
+		});
+		expect(host.textContent).toContain("second revision");
+	});
+
+	it("skips prefetching an already-active row and ignores stale prefetches after git.version changes", async () => {
+		const files = [
+			{ name: "a.ts", path: "/project/a.ts", kind: "file" as const },
+			{ name: "b.ts", path: "/project/b.ts", kind: "file" as const },
+		];
+		let phase: "v0" | "v1" = "v0";
+		env.invoke.mockImplementation(async (channel: string, path: string) => {
+			if (channel === "fs:list") return files;
+			if (channel === "fs:resolveRefs") return [];
+			if (channel === "panes:inspect") {
+				return { kind: "text", text: `${phase}:${path}`, size: 12 };
+			}
+			return undefined;
+		});
+		useFiles.setState({
+			byView: { chat: { ...EMPTY_VIEW, tabs: ["/project/a.ts"], active: "/project/a.ts", treeHidden: false } },
+			children: { "/project": files },
+		});
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: "/project" } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(host.textContent).toContain("v0:/project/a.ts");
+
+		// Clicking the already-active row must not invoke panes:inspect redundantly.
+		const inspectBefore = env.invoke.mock.calls.filter(call => call[0] === "panes:inspect").length;
+		const activeRow = host.querySelector<HTMLButtonElement>('button[role="treeitem"][data-path="/project/a.ts"]')!;
+		await act(async () => { activeRow.click(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		const inspectAfter = env.invoke.mock.calls.filter(call => call[0] === "panes:inspect").length;
+		expect(inspectAfter).toBe(inspectBefore);
+
+		// Switching to b.ts while git.version advances synchronously must discard the v0 prefetch and fetch v1.
+		const otherRow = host.querySelector<HTMLButtonElement>('button[role="treeitem"][data-path="/project/b.ts"]')!;
+		await act(async () => {
+			otherRow.click();
+			phase = "v1";
+			env.gitVersion = 1;
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: "/project" } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(host.textContent).toContain("v1:/project/b.ts");
+		expect(host.textContent).not.toContain("v0:/project/b.ts");
+	});
 });

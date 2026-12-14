@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from "react";
+import { act, Component, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../i18n";
+import { LoadError } from "../registry/loadError";
 
 const fake = vi.hoisted(() => ({
 	reportRendererError: vi.fn(),
@@ -97,5 +98,40 @@ describe("ErrorBoundary", () => {
 			);
 		});
 		expect(container.textContent).toContain("Healthy");
+	});
+
+	it("rethrows LoadError to outer load boundaries without reporting telemetry", () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+
+		class OuterLoadCatcher extends Component<{ children: ReactNode }, { caught: unknown }> {
+			override state: { caught: unknown } = { caught: null };
+			static getDerivedStateFromError(caught: unknown): { caught: unknown } {
+				return { caught };
+			}
+			override render(): ReactNode {
+				if (this.state.caught instanceof LoadError) {
+					return <div data-outer-load-error>{this.state.caught.message}</div>;
+				}
+				return this.props.children;
+			}
+		}
+
+		function ChunkFailChild(): ReactNode {
+			throw new LoadError("chunk failed");
+		}
+
+		act(() => {
+			root.render(
+				<OuterLoadCatcher>
+					<ErrorBoundary scope="chat" resetKey="tab-1">
+						<ChunkFailChild />
+					</ErrorBoundary>
+				</OuterLoadCatcher>,
+			);
+		});
+
+		expect(container.querySelector("[data-outer-load-error]")?.textContent).toBe("chunk failed");
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		expect(fake.reportRendererError).not.toHaveBeenCalled();
 	});
 });

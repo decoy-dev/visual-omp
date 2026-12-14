@@ -94,9 +94,9 @@ const useComments = create<CommentsState>(set => ({
 }));
 
 const NO_COMMENTS: LineComment[] = [];
-const EMPTY_EDITS: Readonly<Record<string, string>> = Object.freeze({});
+const EMPTY_EDITS: Readonly<Record<string, true>> = Object.freeze({});
 const EMPTY_COMMENTS_BY_PATH: ReadonlyMap<string, readonly LineComment[]> = new Map();
-const EMPTY_EDITS_BY_PATH: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map();
+const EMPTY_EDITS_BY_PATH: ReadonlyMap<string, Readonly<Record<string, true>>> = new Map();
 
 /** The focused chat, or a new one in this project. */
 async function chatFor(session: SessionController | null, projectPath: string): Promise<SessionController | null> {
@@ -174,17 +174,18 @@ function baseName(path: string): string {
 // ── comment editor ──────────────────────────────────────────────────────────────────────────────
 
 function CommentEditor({
-	value,
-	onChange,
+	initialValue,
+	onDraftChange,
 	onSave,
 	onCancel,
 }: {
-	value: string;
-	onChange(text: string): void;
+	initialValue: string;
+	onDraftChange?(text: string): void;
 	onSave(text: string): void;
 	onCancel(): void;
 }) {
 	const { t } = useTranslation("panes");
+	const [value, setValue] = useState(initialValue);
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.key === "Escape") {
 			event.stopPropagation();
@@ -206,7 +207,11 @@ function CommentEditor({
 				maxRows={8}
 				aria-label={t("diff.commentLabel")}
 				placeholder={t("diff.commentPlaceholder")}
-				onChange={event => onChange(event.target.value)}
+				onChange={event => {
+					const next = event.target.value;
+					setValue(next);
+					onDraftChange?.(next);
+				}}
 				onKeyDown={onKeyDown}
 			/>
 			<div className="mt-2 flex items-center justify-end gap-2">
@@ -225,7 +230,8 @@ function CommentEditor({
 function SavedComment({
 	comment,
 	projectPath,
-	editText,
+	editing,
+	readEditText,
 	onEditStart,
 	onEditChange,
 	onEditCancel,
@@ -234,24 +240,26 @@ function SavedComment({
 }: {
 	comment: LineComment;
 	projectPath: string;
-	editText: string | undefined;
+	editing: boolean;
+	readEditText(id: string, fallback: string): string;
 	onEditStart(id: string, text: string): void;
 	onEditChange(id: string, text: string): void;
 	onEditCancel(id: string): void;
-	onEditSave(id: string, text: string): void;
+	onEditSave(id: string): void;
 	onDelete(id: string): void;
 }) {
 	const { t } = useTranslation("panes");
 	const { update, remove } = useComments.getState();
-	if (editText !== undefined) {
+	if (editing) {
 		return (
 			<CommentEditor
-				value={editText}
-				onChange={text => onEditChange(comment.id, text)}
+				key={comment.id}
+				initialValue={readEditText(comment.id, comment.text)}
+				onDraftChange={text => onEditChange(comment.id, text)}
 				onCancel={() => onEditCancel(comment.id)}
 				onSave={text => {
 					update(projectPath, comment.id, text.trim());
-					onEditSave(comment.id, text.trim());
+					onEditSave(comment.id);
 				}}
 			/>
 		);
@@ -280,7 +288,6 @@ interface Draft {
 	path: string;
 	line: number;
 	side: "new" | "old";
-	text: string;
 }
 
 const Hunk = memo(function Hunk({
@@ -290,8 +297,12 @@ const Hunk = memo(function Hunk({
 	projectPath,
 	comments,
 	draft,
-	setDraft,
-	commentEdits,
+	openDraft,
+	closeDraft,
+	readDraftText,
+	onDraftTextChange,
+	editingComments,
+	readEditText,
 	onEditStart,
 	onEditChange,
 	onEditCancel,
@@ -306,12 +317,16 @@ const Hunk = memo(function Hunk({
 	projectPath: string;
 	comments: readonly LineComment[];
 	draft: Draft | null;
-	setDraft(draft: Draft | null | ((prev: Draft | null) => Draft | null)): void;
-	commentEdits: Readonly<Record<string, string>>;
+	openDraft(draft: Draft): void;
+	closeDraft(): void;
+	readDraftText(): string;
+	onDraftTextChange(text: string): void;
+	editingComments: Readonly<Record<string, true>>;
+	readEditText(id: string, fallback: string): string;
 	onEditStart(id: string, text: string): void;
 	onEditChange(id: string, text: string): void;
 	onEditCancel(id: string): void;
-	onEditSave(id: string, text: string): void;
+	onEditSave(id: string): void;
 	onDeleteComment(id: string): void;
 	limit: number;
 	readOnly?: boolean;
@@ -344,7 +359,7 @@ const Hunk = memo(function Hunk({
 										type="button"
 										aria-label={commentLabel}
 										title={commentLabel}
-										onClick={() => setDraft(prev => (prev && prev.path === path && prev.line === number && prev.side === side ? prev : { path, line: number, side, text: "" }))}
+										onClick={() => openDraft({ path, line: number, side })}
 										className={cn(
 											"absolute inset-y-0 left-0.5 my-auto inline-flex size-4 items-center justify-center rounded-sm bg-accent text-accent-fg",
 											"opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100",
@@ -384,7 +399,8 @@ const Hunk = memo(function Hunk({
 								key={comment.id}
 								comment={comment}
 								projectPath={projectPath}
-								editText={commentEdits[comment.id]}
+								editing={Boolean(editingComments[comment.id])}
+								readEditText={readEditText}
 								onEditStart={onEditStart}
 								onEditChange={onEditChange}
 								onEditCancel={onEditCancel}
@@ -395,12 +411,13 @@ const Hunk = memo(function Hunk({
 						{drafting && number !== null && (
 							<Rise distance={4}>
 								<CommentEditor
-									value={draft.text}
-									onChange={text => setDraft(prev => (prev ? { ...prev, text } : prev))}
-									onCancel={() => setDraft(null)}
+									key={`${path}:${number}:${side}`}
+									initialValue={readDraftText()}
+									onDraftChange={onDraftTextChange}
+									onCancel={closeDraft}
 									onSave={text => {
 										useComments.getState().add(projectPath, { path, line: number, side, excerpt: line.text, text: text.trim() });
-										setDraft(null);
+										closeDraft();
 									}}
 								/>
 							</Rise>
@@ -430,8 +447,12 @@ const FileSection = memo(function FileSection({
 	absolutePath,
 	comments,
 	draft,
-	setDraft,
-	commentEdits,
+	openDraft,
+	closeDraft,
+	readDraftText,
+	onDraftTextChange,
+	editingComments,
+	readEditText,
 	onEditStart,
 	onEditChange,
 	onEditCancel,
@@ -448,12 +469,16 @@ const FileSection = memo(function FileSection({
 	absolutePath: string;
 	comments: readonly LineComment[];
 	draft: Draft | null;
-	setDraft(draft: Draft | null | ((prev: Draft | null) => Draft | null)): void;
-	commentEdits: Readonly<Record<string, string>>;
+	openDraft(draft: Draft): void;
+	closeDraft(): void;
+	readDraftText(): string;
+	onDraftTextChange(text: string): void;
+	editingComments: Readonly<Record<string, true>>;
+	readEditText(id: string, fallback: string): string;
 	onEditStart(id: string, text: string): void;
 	onEditChange(id: string, text: string): void;
 	onEditCancel(id: string): void;
-	onEditSave(id: string, text: string): void;
+	onEditSave(id: string): void;
 	onDeleteComment(id: string): void;
 	onDiscard(file: GitFileDiff): void;
 	register(path: string, element: HTMLElement | null): void;
@@ -528,8 +553,12 @@ const FileSection = memo(function FileSection({
 								projectPath={projectPath}
 								comments={fileComments}
 								draft={draft && hunkHasLine(hunk, draft) ? draft : null}
-								setDraft={setDraft}
-								commentEdits={commentEdits}
+								openDraft={openDraft}
+								closeDraft={closeDraft}
+								readDraftText={readDraftText}
+								onDraftTextChange={onDraftTextChange}
+								editingComments={editingComments}
+								readEditText={readEditText}
 								onEditStart={onEditStart}
 								onEditChange={onEditChange}
 								onEditCancel={onEditCancel}
@@ -657,18 +686,38 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 	const listId = useId();
 	const [selected, setSelected] = useState<string | null>(null);
 	const [draft, setDraft] = useState<Draft | null>(null);
-	const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
+	const draftTextRef = useRef("");
+	const openDraft = useCallback((target: Draft) => {
+		setDraft(prev => {
+			if (prev && prev.path === target.path && prev.line === target.line && prev.side === target.side) return prev;
+			draftTextRef.current = "";
+			return target;
+		});
+	}, []);
+	const closeDraft = useCallback(() => {
+		draftTextRef.current = "";
+		setDraft(null);
+	}, []);
+	const readDraftText = useCallback(() => draftTextRef.current, []);
+	const onDraftTextChange = useCallback((text: string) => {
+		draftTextRef.current = text;
+	}, []);
+	const [editingCommentIds, setEditingCommentIds] = useState<Readonly<Record<string, true>>>({});
+	const commentEditTextRef = useRef<Record<string, string>>({});
 	const [discarding, setDiscarding] = useState<GitFileDiff | null>(null);
 	const [busy, setBusy] = useState(false);
 	const comments = useComments(state => state.byProject[projectPath] ?? NO_COMMENTS);
 	const onEditStart = useCallback((id: string, text: string) => {
-		setCommentEdits(prev => (id in prev ? prev : { ...prev, [id]: text }));
+		if (!(id in commentEditTextRef.current)) commentEditTextRef.current[id] = text;
+		setEditingCommentIds(prev => (id in prev ? prev : { ...prev, [id]: true }));
 	}, []);
 	const onEditChange = useCallback((id: string, text: string) => {
-		setCommentEdits(prev => ({ ...prev, [id]: text }));
+		commentEditTextRef.current[id] = text;
 	}, []);
+	const readEditText = useCallback((id: string, fallback: string) => commentEditTextRef.current[id] ?? fallback, []);
 	const onEditDone = useCallback((id: string) => {
-		setCommentEdits(prev => {
+		delete commentEditTextRef.current[id];
+		setEditingCommentIds(prev => {
 			if (!(id in prev)) return prev;
 			const next = { ...prev };
 			delete next[id];
@@ -695,12 +744,12 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 	}, [commit, comments]);
 	const editsByPath = useMemo(() => {
 		if (commit) return EMPTY_EDITS_BY_PATH;
-		const entries = Object.entries(commentEdits);
-		if (entries.length === 0) return EMPTY_EDITS_BY_PATH;
+		const ids = Object.keys(editingCommentIds);
+		if (ids.length === 0) return EMPTY_EDITS_BY_PATH;
 		const pathById = new Map<string, string>();
 		for (const comment of comments) pathById.set(comment.id, comment.path);
-		const map = new Map<string, Record<string, string>>();
-		for (const [id, text] of entries) {
+		const map = new Map<string, Record<string, true>>();
+		for (const id of ids) {
 			const path = pathById.get(id);
 			if (!path) continue;
 			let rec = map.get(path);
@@ -708,10 +757,10 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 				rec = {};
 				map.set(path, rec);
 			}
-			rec[id] = text;
+			rec[id] = true;
 		}
 		return map;
-	}, [commit, comments, commentEdits]);
+	}, [commit, comments, editingCommentIds]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const reduced = useMotionReduced();
 	const chatEditedKeys = useMemo(
@@ -806,8 +855,9 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		setLoadError(null);
 		setDiff(null);
 		setSelected(null);
-		setDraft(null);
-		setCommentEdits({});
+		closeDraft();
+		commentEditTextRef.current = {};
+		setEditingCommentIds({});
 		setCommit(next);
 	};
 	useEffect(() => {
@@ -825,8 +875,9 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 		try {
 			await target.send(composeReviewMessage(pending));
 			useComments.getState().clear(projectPath);
-			setDraft(null);
-			setCommentEdits({});
+			closeDraft();
+			commentEditTextRef.current = {};
+			setEditingCommentIds({});
 			toast({ tone: "ok", message: t("diff.sent", { count: pending.length }) });
 		} catch (error) {
 			toast({ tone: "err", message: t("diff.sendFailed"), description: error instanceof Error ? error.message : String(error) });
@@ -1047,8 +1098,12 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 									comments={commit ? NO_COMMENTS : (commentsByPath.get(displayPath) ?? NO_COMMENTS)}
 									absolutePath={`${diff?.root ?? projectPath}/${file.path}`}
 									draft={draft?.path === displayPath ? draft : null}
-									setDraft={setDraft}
-									commentEdits={editsByPath.get(displayPath) ?? EMPTY_EDITS}
+									openDraft={openDraft}
+									closeDraft={closeDraft}
+									readDraftText={readDraftText}
+									onDraftTextChange={onDraftTextChange}
+									editingComments={editsByPath.get(displayPath) ?? EMPTY_EDITS}
+									readEditText={readEditText}
 									onEditStart={onEditStart}
 									onEditChange={onEditChange}
 									onEditCancel={onEditDone}
@@ -1082,7 +1137,8 @@ function DiffView({ session, projectPath }: { session: SessionController | null;
 					variant="ghost"
 					onClick={() => {
 						useComments.getState().clear(projectPath);
-						setCommentEdits({});
+						commentEditTextRef.current = {};
+						setEditingCommentIds({});
 					}}
 				>
 					{t("diff.clearComments")}

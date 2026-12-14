@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { InvokeChannel, IpcInvokeMap } from "@shared/ipc";
-import { completionDiagnosticSchema } from "@shared/completion-diagnostics";
 import { AdvisorDocSchema, AdvisorScopeSchema } from "@shared/contracts/advisor";
 import {
 	ModeRequestSchema,
@@ -150,7 +149,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"agents:writeRaw": z.tuple([str, str]),
 
 	"app:attention": z.tuple([attentionState]),
-	"app:completionDiagnostic": z.tuple([completionDiagnosticSchema]),
+	"app:completionDiagnostic": z.tuple([z.unknown()]),
 	"app:confirmQuit": z.tuple([bool]),
 	"app:copyImage": z.tuple([str]),
 	"app:diagnosticsTest": z.tuple([z.enum(["event", "renderer-crash"])]),
@@ -158,7 +157,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"app:emojiPanelSupported": emptyArgs,
 	"app:fetchRemoteImage": z.tuple([str]),
 	"app:info": emptyArgs,
-	"app:metrics": z.tuple([bool]),
+	"app:metrics": z.tuple([z.boolean({ error: "Invalid app metrics request" })]),
 	"app:notify": z.tuple([str, str, str.optional()]),
 	"app:openExternal": z.tuple([str]),
 	"app:openFile": z.tuple([str, z.literal("browser").optional()]),

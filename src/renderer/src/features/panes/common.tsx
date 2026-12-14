@@ -130,7 +130,7 @@ export function TabStrip({
 						return (
 							<motion.div
 								key={tab.id}
-								layout={reduced ? false : "position"}
+								layout={reduced || tabs.length <= 1 ? false : "position"}
 								layoutDependency={layoutKey}
 								{...listRowMotion}
 								className={cn(
@@ -175,7 +175,7 @@ export function TabStrip({
 								{selected && (
 									<motion.span
 										aria-hidden
-										layoutId={`${indicatorId}-tab`}
+										layoutId={tabs.length > 1 ? `${indicatorId}-tab` : undefined}
 										transition={spring.snappy}
 										className="absolute inset-x-0 top-0 h-0.5 bg-accent"
 									/>

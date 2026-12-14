@@ -92,5 +92,9 @@ describe("IPC channel allowlist and Zod schemas", () => {
 		const saved = validateInvokeArgs("composer:saveTemp", [bytes, "png"]);
 		expect(saved[0]).toBe(bytes);
 		expect(validateInvokeArgs("app:rendererError", [{ kind: "boundary", errorType: "TypeError", message: "boom", scope: "pane" }])).toHaveLength(1);
+		expect(() => validateInvokeArgs("app:metrics", ["false"])).toThrow(/Invalid app metrics request/);
+		expect(validateInvokeArgs("app:completionDiagnostic", [null])).toEqual([null]);
+		expect(() => validateInvokeArgs("app:completionDiagnostic", [])).toThrow(/Invalid IPC arguments/);
+		expect(() => validateInvokeArgs("app:completionDiagnostic", [null, "extra"])).toThrow(/Invalid IPC arguments/);
 	});
 });

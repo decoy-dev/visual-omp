@@ -6,7 +6,7 @@
 import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneFilePreview } from "@shared/contracts/panes";
 import type { DirEntry } from "@shared/ipc";
@@ -22,7 +22,6 @@ import {
 	ease,
 	Expand,
 	IconButton,
-	PresenceSwap,
 	Segmented,
 	Spinner,
 	spring,
@@ -67,6 +66,42 @@ function fileName(path: string): string {
 	return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || path;
 }
 
+interface PrefetchedInspect {
+	version: number;
+	promise: Promise<PaneFilePreview>;
+	settled: { ok: true; value: PaneFilePreview } | { ok: false; error: unknown } | null;
+	at: number;
+}
+
+const PREFETCH_MAX = 8;
+const PREFETCH_TTL_MS = 2_000;
+const prefetchedInspect = new Map<string, PrefetchedInspect>();
+
+function prefetchInspect(path: string, version: number): void {
+	if (typeof window === "undefined" || !window.vomp?.invoke) return;
+	const promise = window.vomp.invoke("panes:inspect", path);
+	const entry: PrefetchedInspect = { version, promise, settled: null, at: Date.now() };
+	prefetchedInspect.delete(path);
+	prefetchedInspect.set(path, entry);
+	if (prefetchedInspect.size > PREFETCH_MAX) {
+		const oldest = prefetchedInspect.keys().next().value;
+		if (oldest !== undefined) prefetchedInspect.delete(oldest);
+	}
+	void promise.then(
+		value => { entry.settled = { ok: true, value }; },
+		error => { entry.settled = { ok: false, error }; },
+	);
+}
+
+function freshPrefetch(path: string, version: number): PrefetchedInspect | null {
+	const entry = prefetchedInspect.get(path);
+	if (!entry) return null;
+	if (entry.version !== version || Date.now() - entry.at > PREFETCH_TTL_MS) {
+		prefetchedInspect.delete(path);
+		return null;
+	}
+	return entry;
+}
 
 // ── tree ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,13 +110,10 @@ interface RowProps {
 	depth: number;
 	projectPath: string;
 	tabId: string | null;
+	onOpenFile(path: string): void;
 }
 
-function FileMenu({ entry, projectPath, tabId, children }: RowProps & { children: ReactNode }) {
-	return <TargetContextMenu projectPath={projectPath} tabId={tabId} target={{ kind: entry.kind === "dir" ? "folder" : "file", path: entry.path }}>{children}</TargetContextMenu>;
-}
-
-const TreeRow = memo(function TreeRow({ entry, depth, projectPath, tabId }: RowProps) {
+const TreeRow = memo(function TreeRow({ entry, depth, projectPath, tabId, onOpenFile }: RowProps) {
 	const { t } = useTranslation("panes");
 	const viewKey = filesView(tabId, projectPath);
 	const expanded = useFiles(state => (state.byView[viewKey] ?? EMPTY_VIEW).expanded.includes(entry.path));
@@ -94,39 +126,39 @@ const TreeRow = memo(function TreeRow({ entry, depth, projectPath, tabId }: RowP
 			return;
 		}
 		if (isDir) useFiles.getState().toggle(viewKey, entry.path);
-		else useFiles.getState().open(viewKey, entry.path);
+		else onOpenFile(entry.path);
 	};
 	const Icon = isDir ? (expanded ? FolderOpen : Folder) : IMAGE_EXT.test(entry.name) ? FileImage : languageFor(entry.name) ? FileCode : FileIcon;
 	return (
 		<li role="none">
-			<FileMenu entry={entry} depth={depth} projectPath={projectPath} tabId={tabId}>
-				<button
-					type="button"
-					role="treeitem"
-					aria-expanded={isDir ? expanded : undefined}
-					aria-selected={active}
-					aria-level={depth + 1}
-					data-path={entry.path}
-					data-kind={entry.kind}
-					tabIndex={-1}
-					onClick={onClick}
-					title={t("files.rowHint", { name: entry.name, key: CLICK_MOD })}
-					style={{ paddingLeft: 6 + depth * 12 }}
-					className={cn(
-						"flex h-6 w-full items-center gap-1 pr-2 text-left text-sm",
-						active ? "bg-selected text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
-						focusRingInset,
+			<button
+				type="button"
+				role="treeitem"
+				aria-expanded={isDir ? expanded : undefined}
+				aria-selected={active}
+				aria-level={depth + 1}
+				data-path={entry.path}
+				data-kind={entry.kind}
+				data-context-path={entry.path}
+				data-context-kind={entry.kind}
+				tabIndex={-1}
+				onClick={onClick}
+				title={t("files.rowHint", { name: entry.name, key: CLICK_MOD })}
+				style={{ paddingLeft: 6 + depth * 12 }}
+				className={cn(
+					"flex h-6 w-full items-center gap-1 pr-2 text-left text-sm",
+					active ? "bg-selected text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
+					focusRingInset,
+				)}
+			>
+				<span aria-hidden className="inline-flex size-3.5 shrink-0 items-center justify-center text-fg-faint">
+					{isDir && (
+						<CaretRight className={cn("size-3.5 transition-transform duration-(--dur) ease-(--ease-out-quart)", expanded && "rotate-90")} />
 					)}
-				>
-					<span aria-hidden className="inline-flex size-3.5 shrink-0 items-center justify-center text-fg-faint">
-						{isDir && (
-							<CaretRight className={cn("size-3.5 transition-transform duration-(--dur) ease-(--ease-out-quart)", expanded && "rotate-90")} />
-						)}
-					</span>
-					<Icon aria-hidden className={cn("size-3.5 shrink-0", isDir ? "text-accent" : "text-fg-faint")} />
-					<span className="truncate">{entry.name}</span>
-				</button>
-			</FileMenu>
+				</span>
+				<Icon aria-hidden className={cn("size-3.5 shrink-0", isDir ? "text-accent" : "text-fg-faint")} />
+				<span className="truncate">{entry.name}</span>
+			</button>
 			{isDir && (
 				<Expand open={expanded}>
 					<ul role="group">
@@ -143,7 +175,7 @@ const TreeRow = memo(function TreeRow({ entry, depth, projectPath, tabId }: RowP
 								{t("files.emptyFolder")}
 							</li>
 						) : (
-							children.map(child => <TreeRow key={child.path} entry={child} depth={depth + 1} projectPath={projectPath} tabId={tabId} />)
+							children.map(child => <TreeRow key={child.path} entry={child} depth={depth + 1} projectPath={projectPath} tabId={tabId} onOpenFile={onOpenFile} />)
 						)}
 					</ul>
 				</Expand>
@@ -209,7 +241,10 @@ function formatSize(bytes: number): string {
 const CodeView = memo(function CodeView({ path, text }: { path: string; text: string }) {
 	const { t } = useTranslation("panes");
 	const [showAll, setShowAll] = useState(false);
-	const lines = useMemo(() => text.replace(/\r\n/g, "\n").split("\n"), [text]);
+	const lines = useMemo(
+		() => (text.includes("\r") ? text.replace(/\r\n/g, "\n").split("\n") : text.includes("\n") ? text.split("\n") : [text]),
+		[text],
+	);
 	const tokens = useMemo(
 		() => tokenizeLines(showAll ? lines : lines.slice(0, VIEW_LINE_BUDGET), languageFor(path)),
 		[lines, showAll, path],
@@ -225,13 +260,15 @@ const CodeView = memo(function CodeView({ path, text }: { path: string; text: st
 							<span aria-hidden className="shrink-0 select-none px-3 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 3}ch` }}>
 								{index + 1}
 							</span>
-							<span className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
-								{line.map((token, i) => (
-									// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
-									<span key={i} className={SYN_CLASS[token.role]}>
-										{token.text}
-									</span>
-								))}
+							<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-all pr-3", SYN_CLASS.text)}>
+								{line.length === 1 && line[0]!.role === "text"
+									? line[0]!.text
+									: line.map((token, i) => (
+										// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
+										<span key={i} className={SYN_CLASS[token.role]}>
+											{token.text}
+										</span>
+									))}
 								{"\n"}
 							</span>
 						</div>
@@ -253,7 +290,7 @@ const CodeView = memo(function CodeView({ path, text }: { path: string; text: st
 let folderViews = 0;
 
 /** A folder tab: images and PDFs as a thumbnail grid, then the other entries as rows; each opens as another tab. */
-function FolderView({ dir, viewKey, revision }: { dir: string; viewKey: string; revision: number }) {
+function FolderView({ dir, viewKey, revision, onOpenFile }: { dir: string; viewKey: string; revision: number; onOpenFile(path: string): void }) {
 	const { t } = useTranslation("panes");
 	const entries = useFiles(state => state.children[dir]);
 	const [showAll, setShowAll] = useState(false);
@@ -265,7 +302,10 @@ function FolderView({ dir, viewKey, revision }: { dir: string; viewKey: string; 
 	const isPreview = (entry: DirEntry) => entry.kind === "file" && (IMAGE_EXT.test(entry.name) || PDF_EXT.test(entry.name));
 	const previews = shown.filter(isPreview);
 	const others = shown.filter(entry => !isPreview(entry));
-	const open = (entry: DirEntry) => useFiles.getState().open(viewKey, entry.path);
+	const open = (entry: DirEntry) => {
+		if (entry.kind === "dir") useFiles.getState().open(viewKey, entry.path);
+		else onOpenFile(entry.path);
+	};
 	return (
 		<div className="min-h-full bg-panel">
 			{previews.length > 0 && (
@@ -340,15 +380,35 @@ function FolderTile({ entry, sourceKey, onOpen }: { entry: DirEntry; sourceKey: 
 /** What a viewer tab shows: a file's content, or a folder whose listing is in the store. */
 type Shown = PaneFilePreview | { kind: "folder" };
 
-function Viewer({ path, projectPath, viewKey, home, version }: { path: string; projectPath: string; viewKey: string; home: string | null; version: number }) {
+function Viewer({
+	path,
+	projectPath,
+	canonicalProjectPath,
+	viewKey,
+	home,
+	version,
+	onOpenFile,
+}: {
+	path: string;
+	projectPath: string;
+	canonicalProjectPath: string | null;
+	viewKey: string;
+	home: string | null;
+	version: number;
+	onOpenFile(path: string): void;
+}) {
 	const { t } = useTranslation("panes");
-	const canonicalProjectPath = useCanonicalProjectPath(projectPath);
 	// The viewer is keyed by its view, not its file, so what loaded is kept with the path it belongs to: while another
 	// path loads, the previous file's text is never shown, copied or acted on under the new path.
-	const [loaded, setLoaded] = useState<{ path: string; content: Shown | null; error: string | null } | null>(null);
-	const content = loaded?.path === path ? loaded.content : null;
-	const error = loaded?.path === path ? loaded.error : null;
+	const [loaded, setLoaded] = useState<{ path: string; version: number; reload: number; content: Shown | null; error: string | null } | null>(() => {
+		const hit = freshPrefetch(path, version);
+		return hit?.settled?.ok ? { path, version, reload: 0, content: hit.settled.value, error: null } : null;
+	});
 	const [reload, setReload] = useState(0);
+	const samePath = loaded !== null && loaded.path === path;
+	const prefetchedHit = samePath ? null : freshPrefetch(path, version);
+	const content = samePath ? loaded.content : prefetchedHit?.settled?.ok ? prefetchedHit.settled.value : null;
+	const error = samePath ? loaded.error : null;
 	/** The image source that failed to render (an SVG that isn't well-formed, say); a reload with new bytes tries again. */
 	const [broken, setBroken] = useState<string | null>(null);
 	const listing = useFiles(state => state.children[path]);
@@ -361,20 +421,27 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 	}), [path, version, reload]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `version`/`reload` are refetch triggers
 	useEffect(() => {
+		const prefetched = freshPrefetch(path, version);
+		if (loaded !== null && loaded.path === path && loaded.version === version && loaded.reload === reload) {
+			if (prefetched && prefetchedInspect.get(path) === prefetched) prefetchedInspect.delete(path);
+			return;
+		}
 		let cancelled = false;
-		window.vomp
-			.invoke("panes:inspect", path)
+		const req = prefetched ? prefetched.promise : window.vomp.invoke("panes:inspect", path);
+		req
 			.then(next => {
+				if (prefetched && prefetchedInspect.get(path) === prefetched) prefetchedInspect.delete(path);
 				if (cancelled) return;
-				setLoaded({ path, content: next, error: null });
+				setLoaded({ path, version, reload, content: next, error: null });
 			})
 			.catch(async (reason: unknown) => {
+				if (prefetched && prefetchedInspect.get(path) === prefetched) prefetchedInspect.delete(path);
 				// Not a readable file: list it as a folder, through the tree's loader so the same entries are skipped.
 				await useFiles.getState().load(path);
 				if (cancelled) return;
 				if (Array.isArray(useFiles.getState().children[path])) {
-					setLoaded({ path, content: { kind: "folder" }, error: null });
-				} else setLoaded({ path, content: null, error: errorText(reason) });
+					setLoaded({ path, version, reload, content: { kind: "folder" }, error: null });
+				} else setLoaded({ path, version, reload, content: null, error: errorText(reason) });
 			});
 		return () => {
 			cancelled = true;
@@ -439,7 +506,15 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 						onClick={reveal}
 					/>
 				)}
-				<IconButton size="sm" label={t(folder ? "files.reloadFolder" : "files.reload")} icon={<ArrowsClockwise />} onClick={() => setReload(reload + 1)} />
+				<IconButton
+					size="sm"
+					label={t(folder ? "files.reloadFolder" : "files.reload")}
+					icon={<ArrowsClockwise />}
+					onClick={() => {
+						prefetchedInspect.delete(path);
+						setReload(reload + 1);
+					}}
+				/>
 			</PaneToolbar>
 			{html && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-2 py-1.5">
 				<Segmented size="sm" aria-label={t("files.htmlView")} value={source ? "source" : "preview"} onValueChange={value => useFiles.getState().setSource(viewKey, path, value === "source")}
@@ -472,7 +547,7 @@ function Viewer({ path, projectPath, viewKey, home, version }: { path: string; p
 							<Spinner /> {t("files.loading")}
 						</div>
 					) : content.kind === "folder" ? (
-						<FolderView dir={path} viewKey={viewKey} revision={version + reload} />
+						<FolderView dir={path} viewKey={viewKey} revision={version + reload} onOpenFile={onOpenFile} />
 					) : content.kind === "text" ? (
 						<>
 							{content.truncated && <div role="status" className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-sm text-fg-muted">
@@ -517,8 +592,22 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const visible = usePaneVisible("files");
 	const home = useHomeDir();
 	const git = useGit(visible ? projectPath : null);
+	const gitVersionRef = useRef(git.version);
+	gitVersionRef.current = git.version;
 	const treeRef = useRef<HTMLUListElement>(null);
 	const treeWidth = state.treeWidth;
+
+	useEffect(() => () => { prefetchedInspect.clear(); }, []);
+
+	const openFile = useCallback(
+		(path: string) => {
+			if (useFiles.getState().byView[viewKey]?.active !== path) {
+				prefetchInspect(path, gitVersionRef.current);
+			}
+			useFiles.getState().open(viewKey, path);
+		},
+		[viewKey],
+	);
 
 	useEffect(() => {
 		if (visible && !useFiles.getState().children[projectPath]) void useFiles.getState().load(projectPath);
@@ -527,10 +616,13 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	// Refresh the loaded folders when files change on disk (git:changed covers edits by omp).
 	useEffect(() => {
 		if (git.version === 0) return;
+		prefetchedInspect.clear();
 		const { children, byView, load } = useFiles.getState();
 		const open = [projectPath, ...(byView[viewKey]?.expanded ?? [])];
 		for (const dir of open) if (children[dir]) void load(dir);
 	}, [git.version, projectPath, viewKey]);
+
+	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
 	// Keep exactly one tree row in the tab order.
 	useEffect(() => {
@@ -538,7 +630,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
 		const first = tree.querySelector<HTMLElement>('[role="treeitem"]');
 		if (first) first.tabIndex = 0;
-	});
+	}, [roots, state.expanded, treeShown]);
 
 	const startResize = useCallback(
 		(event: ReactPointerEvent) => {
@@ -555,8 +647,10 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		[treeWidth, viewKey],
 	);
 
-	const tabs = state.tabs.map(path => ({ id: path, path, kind: Array.isArray(children[path]) ? "folder" as const : "file" as const, label: fileName(path), title: viewerPath(projectPath, path, home, canonicalProjectPath) }));
-	const treeShown = !state.treeHidden || state.tabs.length === 0;
+	const tabs = useMemo(
+		() => state.tabs.map(path => ({ id: path, path, kind: Array.isArray(children[path]) ? "folder" as const : "file" as const, label: fileName(path), title: viewerPath(projectPath, path, home, canonicalProjectPath) })),
+		[state.tabs, children, projectPath, home, canonicalProjectPath],
+	);
 	return (
 		<TargetContextMenu projectPath={projectPath} tabId={tabId}>
 		<div className="relative flex min-h-0 flex-1">
@@ -590,15 +684,15 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 							) : roots === "error" ? (
 								<li className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>
 							) : (
-								roots.map(entry => <TreeRow key={entry.path} entry={entry} depth={0} projectPath={projectPath} tabId={tabId} />)
+								roots.map(entry => <TreeRow key={entry.path} entry={entry} depth={0} projectPath={projectPath} tabId={tabId} onOpenFile={openFile} />)
 							)}
 						</ul>
 						<p className="border-t border-border px-3 py-1.5 text-xs text-fg-faint">{t("files.mentionHint", { key: CLICK_MOD })}</p>
 					</motion.div>
 				)}
 			</AnimatePresence>
-			{/* popLayout: when the last tab closes, the viewer keeps its box and fades out while the tree widens. */}
-			<AnimatePresence initial={false} mode="popLayout">
+			{/* Fade out the viewer cleanly when the last tab closes without popLayout scroll measurements on open. */}
+			<AnimatePresence initial={false}>
 				{state.tabs.length > 0 && (
 					<motion.div
 						key="viewer"
@@ -631,9 +725,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 								}
 							/>
 							{state.active && (
-								<PresenceSwap swapKey={state.active} className="flex min-h-0 flex-1 flex-col">
-									<Viewer key={viewKey} path={state.active} projectPath={projectPath} viewKey={viewKey} home={home} version={git.version} />
-								</PresenceSwap>
+								<Viewer key={viewKey} path={state.active} projectPath={projectPath} canonicalProjectPath={canonicalProjectPath} viewKey={viewKey} home={home} version={git.version} onOpenFile={openFile} />
 							)}
 						</div>
 					</motion.div>
