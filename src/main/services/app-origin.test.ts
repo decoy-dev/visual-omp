@@ -3,13 +3,19 @@ import { readFileSync } from "node:fs";
 import { allowsAppPermission, allowsClipboardWrite, allowsMicrophone, isAppOrigin, isAppUrl, setAppRendererUrl } from "./app-origin";
 
 describe("app document permissions", () => {
-	it("accepts only the configured document, retaining hash routing", () => {
-		setAppRendererUrl("file:///Applications/visual-omp.app/Contents/Resources/app.asar/out/renderer/index.html");
-		expect(isAppUrl("file:///Applications/visual-omp.app/Contents/Resources/app.asar/out/renderer/index.html#settings")).toBe(true);
+	it("accepts only the configured vomp-app document, retaining hash routing", () => {
+		setAppRendererUrl("vomp-app://app/index.html");
+		expect(isAppUrl("vomp-app://app/index.html#settings")).toBe(true);
+		expect(isAppUrl("vomp-app://app/index.html")).toBe(true);
+		expect(isAppUrl("vomp-app://evil/index.html")).toBe(false);
+		expect(isAppUrl("vomp-app://user@app/index.html")).toBe(false);
+		expect(isAppUrl("file:///Applications/visual-omp.app/Contents/Resources/app.asar/out/renderer/index.html#settings")).toBe(false);
 		expect(isAppUrl("file:///tmp/index.html")).toBe(false);
 		expect(isAppUrl("https://hostile.example")).toBe(false);
 		expect(isAppUrl("invalid")).toBe(false);
-		expect(isAppOrigin("file://")).toBe(true);
+		expect(isAppOrigin("vomp-app://app")).toBe(true);
+		expect(isAppOrigin("vomp-app://evil")).toBe(false);
+		expect(isAppOrigin("file://")).toBe(false);
 		expect(isAppOrigin("null")).toBe(false);
 	});
 

@@ -8,7 +8,7 @@ visual-omp keeps startup cost bounded by isolating heavy features, schemas, icon
 
 Every side panel pane (`Changes`, `Files`, `Preview`, `Outputs`, `Tasks`, `Plan`, `Terminal`, Side questions), the main transcript (`Transcript`), helper focus view (`HelperFocusView`), release-notes Markdown viewer (`ReleaseNotesViewer`), two-stage update sheets (`UpdateSheets.tsx`), `SetupWizard`, `HelpPage`, `ProjectOverview`, folder chooser, session mode sheets (`ModeSheets.tsx`) and inline preview/chart/Mermaid/KaTeX adapters load on demand outside the initial renderer entry. Lightweight state and badges (`features/panes/paneVisible.ts`, `paneMotion.ts`, `badges.tsx`, `plan-review.ts`, `features/projects/folders/homeDir.ts`) stay separate from pane UI chunks so entry code never pulls in panel implementations or `panes/common.tsx`.
 
-Translation namespaces (`src/renderer/src/i18n/index.ts`) keep startup keys in synchronous namespaces while loading larger bodies (`settings`, `context`, `projectDetails`, `helperFocus`, `shellVisualization`) lazily via `useDeferredTranslation` backed by the idle scheduler. `i18n` tests enforce disjoint keys between synchronous and deferred namespaces. Because i18next caches failed loads, `i18n/index.ts` tracks failed namespaces independently and throws `LoadError` so `LoadBoundary` shows uniform retry recovery across Settings sections, pages, `Dock`, `SheetHost` (`LoadFailedDialog`, `DialogLoadFailed`), compact inline notices (`LoadFailedNotice`), silent background fallbacks (`LoadFailedSilently`), large-resume confirmation dialogs, and a root `App` boundary.
+Translation namespaces (`src/renderer/src/i18n/index.ts`) keep startup keys in synchronous namespaces while loading larger bodies (`settings`, `context`, `projectDetails`, `helperFocus`, `shellVisualization`, `sessionDialogs`) lazily via `useDeferredTranslation` backed by the idle scheduler. `i18n` tests enforce disjoint keys between synchronous and deferred namespaces. Because i18next caches failed loads, `i18n/index.ts` tracks failed namespaces independently and throws `LoadError` so `LoadBoundary` shows uniform retry recovery across Settings sections, pages, `Dock`, `SheetHost` (`LoadFailedDialog`, `DialogLoadFailed`), compact inline notices (`LoadFailedNotice`), silent background fallbacks (`LoadFailedSilently`), large-resume confirmation dialogs, and a root `App` boundary.
 
 ## Bundle guard, Phosphor pruning and schema split
 
@@ -37,7 +37,8 @@ On Windows, `scripts/stage-conpty.mjs` copies `conpty.dll` and `OpenConsole.exe`
 
 `scripts/after-pack.mjs` configures Electron fuses before macOS signing (`mac.identity: "-"` ad-hoc signing with notarization readiness flags; see [RELEASING.md](../RELEASING.md) for signing and cask quarantine details):
 
-- Disables `RunAsNode` on macOS while keeping it enabled on Windows only where `node-pty` console cleanup forks helper processes.
+- Disables `RunAsNode` on macOS while keeping it enabled on Windows only where `node-pty`'s `child_process.fork` console descendant cleanup needs Electron's Node mode until `node-pty` provides a non-fork path.
+- Disables `GrantFileProtocolExtraPrivileges` across platforms because packaged builds serve the renderer over `vomp-app://` rather than `file://`.
 - Disables `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` across platforms.
 - Enables `OnlyLoadAppFromAsar` and `EnableEmbeddedAsarIntegrityValidation`, leaving unpacked native `node-pty` binaries outside the ASAR integrity check.
 - Windows CI validates TSP APC and OSC 877 transport health via `scripts/windows-tsp-ci.mjs` before packaging and verifies both x64 and arm64 package layouts.

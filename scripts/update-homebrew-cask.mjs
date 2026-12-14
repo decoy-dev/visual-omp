@@ -24,8 +24,9 @@ const contents = `cask "visual-omp" do
 
   app "visual-omp.app"
 
-  # visual-omp is ad-hoc signed without notarization, and macOS can reject a quarantined copy as
-  # damaged with no way to approve it. Clearing the quarantine attribute lets the installed app open.
+  # visual-omp is signed with the project's self-signed certificate without notarization, so macOS
+  # can reject a quarantined copy as damaged. Remove this postflight step once Apple Developer ID
+  # signing and notarization ship (see docs/RELEASING.md).
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/visual-omp.app"]
   end

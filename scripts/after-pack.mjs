@@ -52,5 +52,7 @@ export default async function afterPack(context) {
 		[FuseV1Options.EnableNodeCliInspectArguments]: false,
 		[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
 		[FuseV1Options.OnlyLoadAppFromAsar]: true,
+		// Packaged builds load the renderer from vomp-app:// rather than file://.
+		[FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
 	});
 }

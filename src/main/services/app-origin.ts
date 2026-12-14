@@ -6,20 +6,39 @@ export function setAppRendererUrl(raw: string): void {
 	rendererUrl.hash = "";
 }
 
+function expectedOrigin(url: URL): string | null {
+	if (url.protocol === "vomp-app:") return url.host ? `vomp-app://${url.host.toLowerCase()}` : null;
+	if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
+	return null;
+}
+
 export function isAppUrl(raw: string): boolean {
 	if (!rendererUrl) return false;
 	try {
 		const url = new URL(raw);
 		url.hash = "";
+		if (rendererUrl.protocol === "vomp-app:") {
+			return (
+				url.protocol === "vomp-app:"
+				&& url.hostname.toLowerCase() === rendererUrl.hostname.toLowerCase()
+				&& url.port === rendererUrl.port
+				&& url.username === ""
+				&& url.password === ""
+				&& url.pathname === rendererUrl.pathname
+				&& url.search === rendererUrl.search
+			);
+		}
 		return url.href === rendererUrl.href;
 	} catch {
 		return false;
 	}
 }
 
-/** Chromium uses file:// as the WebSocket Origin for a file-backed app document. */
+/** Match the app origin for loopback WebSocket and HTTP checks (custom vomp-app:// in packaged builds). */
 export function isAppOrigin(raw: string): boolean {
-	return rendererUrl !== null && raw === (rendererUrl.protocol === "file:" ? "file://" : rendererUrl.origin);
+	if (!rendererUrl) return false;
+	const origin = expectedOrigin(rendererUrl);
+	return origin !== null && raw === origin;
 }
 
 export function allowsMicrophone(permission: string, details: { isMainFrame: boolean; requestingUrl?: string; mediaType?: string; mediaTypes?: string[] }): boolean {

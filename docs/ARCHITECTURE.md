@@ -42,6 +42,7 @@ Each open chat has a `SessionController` (`src/renderer/src/state/session.ts`) t
 | [Live previews, panes and git review](architecture/previews-and-panes.md) | Per-chat Dock layouts, status bar, `vomp-preview:` protocol, streaming media and Office viewers, editor and browser launches, live handoffs and linked worktree management |
 | [Renderer loading, performance and packaging](architecture/renderer-loading-and-packaging.md) | Lazy chunks, deferred i18n namespaces, `LoadBoundary` recovery, bundle guard ceiling, Phosphor pruning, hidden-window snapshots, Windows ConPTY and Electron fuses |
 | [Updates, rollback and diagnostics](architecture/updates-and-diagnostics.md) | Release checks, SHA-256 verification, anonymous check counts, Homebrew and Scoop switching, rollback skips, Crashpad, redacted logs, opt-out Sentry reports and streaming benchmarks |
+| [Upstream oh-my-pi PR blueprints](architecture/upstream-omp-prs.md) | Focused upstream PR specifications to retire local registry, fork, save-path, localhost encryption, internal subpath, and RPC polling workarounds |
 
 Related project documents:
 

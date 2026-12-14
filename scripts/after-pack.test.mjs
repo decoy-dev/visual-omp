@@ -53,8 +53,9 @@ for (const platform of ["darwin", "win32"]) {
 				arch: Arch.x64,
 				packager: { appInfo: { productFilename: "visual-omp" } },
 			});
+			// Fuse wire indices 0..8 correspond to FuseV1Options; index 7 is GrantFileProtocolExtraPrivileges ("0").
 			assert.deepEqual(await readFile(executable), Buffer.concat([
-				prefix, sentinel, Buffer.from([1, 9]), Buffer.from(platform === "darwin" ? "010011111" : "110011111"), suffix,
+				prefix, sentinel, Buffer.from([1, 9]), Buffer.from(platform === "darwin" ? "010011101" : "110011101"), suffix,
 			]));
 		} finally {
 			await rm(appOutDir, { recursive: true, force: true });

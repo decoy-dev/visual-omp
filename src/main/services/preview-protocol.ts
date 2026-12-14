@@ -162,10 +162,13 @@ function encodedPath(path: string): string {
 	return path.split(sep).map(encodeURIComponent).join("/");
 }
 
+export const PREVIEW_SCHEME_PRIVILEGES = {
+	scheme: PREVIEW_SCHEME,
+	privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
+} as const;
+
 export function registerPreviewScheme(): void {
-	protocol.registerSchemesAsPrivileged([{ scheme: PREVIEW_SCHEME, privileges: {
-		standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true,
-	} }]);
+	protocol.registerSchemesAsPrivileged([PREVIEW_SCHEME_PRIVILEGES]);
 }
 
 export async function grantPreview(request: PreviewGrantRequest, owner: number | null = null): Promise<PreviewGrant> {

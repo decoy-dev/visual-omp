@@ -2,7 +2,6 @@ import "./profile";
 import { attachWindowDiagnostics, crashReportingReady, startDiagnostics } from "./services/diagnostics/runtime";
 import { userEnv } from "./env";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, shell } from "electron";
 import { attachAttentionWindow, setAppUserModelId } from "./attention";
 import { buildTextContextMenu } from "./contextMenu";
@@ -21,8 +20,9 @@ import { getPrefs } from "./prefs";
 import { quitAction } from "./quitFlow";
 import { killAllTerminals } from "./terminals";
 import { allowsAppPermission, isAppUrl, setAppRendererUrl } from "./services/app-origin";
+import { APP_DOCUMENT_URL, registerAppProtocol, registerPrivilegedSchemes } from "./services/app-protocol";
 import { parseSafeExternalUrl } from "./services/external-url";
-import { previewDocumentUrl, previewNavigationRule, registerPreviewScheme, revokeAllPreviews } from "./services/preview-protocol";
+import { previewDocumentUrl, previewNavigationRule, revokeAllPreviews } from "./services/preview-protocol";
 import { flushDiagnostics } from "./services/diagnostics/events";
 import { startPreviewIsolationInspector } from "./services/preview-isolation-test";
 import { stopPreviewOffice } from "./services/preview-office";
@@ -35,7 +35,7 @@ startDiagnostics({
 setNeutralCwd(join(app.getPath("userData"), "neutral-cwd"));
 void userEnv();
 
-registerPreviewScheme();
+registerPrivilegedSchemes();
 startPreviewIsolationInspector();
 
 let mainWindow: BrowserWindow | null = null;
@@ -72,7 +72,7 @@ function createWindow(): void {
 	});
 	const rendererUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
 		? process.env.ELECTRON_RENDERER_URL
-		: pathToFileURL(join(__dirname, "../renderer/index.html")).href;
+		: APP_DOCUMENT_URL;
 	setAppRendererUrl(rendererUrl);
 	const contents = mainWindow.webContents;
 	contents.session.setPermissionCheckHandler((requester, permission, _origin, details) =>
@@ -163,8 +163,7 @@ function createWindow(): void {
 		followSessions([]);
 		void revokeAllPreviews();
 	});
-	if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
-	else void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
+	void mainWindow.loadURL(rendererUrl);
 }
 
 async function shutdown(): Promise<void> {
@@ -204,6 +203,7 @@ app.whenReady().then(async () => {
 	// Crashpad must start before renderer creation; after 1.5 seconds preparation is abandoned for this launch.
 	await crashReportingReady;
 	initMainDataWorker();
+	registerAppProtocol(join(__dirname, "../renderer"));
 	registerHandlers(allow => {
 		if (!allow) return;
 		quitApproved = true;

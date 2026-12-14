@@ -7,6 +7,7 @@ const fake = vi.hoisted(() => ({
 	approve: null as ((allow: boolean) => void) | null,
 	openExternal: vi.fn(),
 	quit: vi.fn(), stopHosts: vi.fn(), stopOffice: vi.fn(), stopHandoffs: vi.fn(), quitError: vi.fn(), flush: vi.fn(), broadcast: vi.fn(), loaded: vi.fn(),
+	registerAppProtocol: vi.fn(), registerPrivilegedSchemes: vi.fn(),
 	initWorker: vi.fn(), stopWorker: vi.fn(),
 }));
 vi.mock("./profile", () => ({}));
@@ -26,7 +27,7 @@ vi.mock("electron", () => ({
 				on: vi.fn(),
 			},
 			on: (name: string, listener: (event: { preventDefault(): void }) => void) => fake.windowEvents.set(name, listener),
-			once: vi.fn(), loadFile: fake.loaded,
+			once: vi.fn(), loadURL: fake.loaded, loadFile: fake.loaded,
 		};
 	}),
 	Menu: {}, nativeTheme: { shouldUseDarkColors: false }, shell: { openExternal: fake.openExternal }, dialog: { showErrorBox: fake.quitError },
@@ -44,7 +45,8 @@ vi.mock("./omp/sessions", () => ({ stopWatchingSessions: vi.fn(), watchSessions:
 vi.mock("./prefs", () => ({ getPrefs: () => ({}) }));
 vi.mock("./terminals", () => ({ killAllTerminals: vi.fn() }));
 vi.mock("./services/app-origin", () => ({ allowsAppPermission: vi.fn(), isAppUrl: vi.fn(), setAppRendererUrl: vi.fn() }));
-vi.mock("./services/preview-protocol", () => ({ previewDocumentUrl: vi.fn(), previewNavigationRule: vi.fn(), registerPreviewScheme: vi.fn(), revokeAllPreviews: vi.fn() }));
+vi.mock("./services/app-protocol", () => ({ APP_DOCUMENT_URL: "vomp-app://app/index.html", registerAppProtocol: fake.registerAppProtocol, registerPrivilegedSchemes: fake.registerPrivilegedSchemes }));
+vi.mock("./services/preview-protocol", () => ({ previewDocumentUrl: vi.fn(), previewNavigationRule: vi.fn(), revokeAllPreviews: vi.fn() }));
 vi.mock("./services/diagnostics/events", () => ({ flushDiagnostics: fake.flush }));
 vi.mock("./services/preview-isolation-test", () => ({ startPreviewIsolationInspector: vi.fn() }));
 vi.mock("./services/preview-office", () => ({ stopPreviewOffice: fake.stopOffice }));
@@ -62,7 +64,9 @@ beforeEach(async () => {
 	fake.flush.mockReset().mockResolvedValue(undefined);
 	// Reload startup registration to exercise Electron's actual quit handlers without opening a window.
 	await import("./index");
-	await vi.waitFor(() => expect(fake.loaded).toHaveBeenCalledOnce());
+	await vi.waitFor(() => expect(fake.loaded).toHaveBeenCalledExactlyOnceWith("vomp-app://app/index.html"));
+	expect(fake.registerPrivilegedSchemes).toHaveBeenCalledOnce();
+	expect(fake.registerAppProtocol).toHaveBeenCalledOnce();
 });
 
 it("leaves Office previews running when the user cancels Quit", async () => {
