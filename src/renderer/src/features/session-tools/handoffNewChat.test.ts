@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import type * as ShellHooks from "../../shell/hooks";
 import type { SessionController, SessionView } from "../../state/session";
@@ -9,7 +9,11 @@ import { LargeHandoffRow, useLargeHandoffs } from "./largeHandoff";
 import { startHandoffToNewChat } from "./handoffNewChat";
 import { canHandoffToNewChat, isLiveHandoffRunning } from "./handoffState";
 import { TextActionSheet } from "./ModeSheets";
-import "../../i18n";
+import { i18n } from "../../i18n";
+
+beforeAll(async () => {
+	await i18n.loadNamespaces("sessionDialogs");
+});
 
 const app = vi.hoisted(() => ({
 	state: { tabs: [] as { id: string; title: string }[], newChat: vi.fn<(folder: string) => Promise<string | null>>() },

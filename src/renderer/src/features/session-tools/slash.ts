@@ -39,7 +39,7 @@ const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins
  * `routeSlash` starts omp first and waits for it, so a declined large-chat warning rejects to the composer, which puts
  * the typed line back. The commands themselves report their own failures and would leave the composer empty.
  */
-const NEEDS_OMP: ReadonlySet<string> = new Set(["restart", "plan", "vibe", "export"]);
+const NEEDS_OMP: ReadonlySet<string> = new Set(["restart", "plan", "vibe", "export", "pause"]);
 const GOAL_ACTIONS: readonly string[] = ["pause", "resume", "drop"];
 
 /**
@@ -241,7 +241,7 @@ const ROUTES: Record<string, Route> = {
 		}
 		const target = args.toLowerCase();
 		if (target === "@claude" || target === "@codex") {
-			useApp.getState().openSheet("import", { projectPath: session.projectPath });
+			useApp.getState().openSheet("project-import", { projectPath: session.projectPath });
 			return true;
 		}
 		if (target === "@agy") {
@@ -249,7 +249,7 @@ const ROUTES: Record<string, Route> = {
 				toast({ tone: "warn", message: i18n.t("session:import.agyRequiresVersion") });
 				return true;
 			}
-			useApp.getState().openSheet("import", { projectPath: session.projectPath });
+			useApp.getState().openSheet("project-import", { projectPath: session.projectPath });
 			return true;
 		}
 		return false;

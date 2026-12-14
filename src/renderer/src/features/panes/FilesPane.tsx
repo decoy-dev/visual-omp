@@ -1046,11 +1046,11 @@ const FilesTreePanel = memo(function FilesTreePanel({
 			if (matches.length >= MAX_FILTER_RESULTS) break;
 		}
 		return matches;
-	}, [filterQuery, projectPath, workspaceRoots, fileIndex, indexKey, gitVersion, allChildren]);
+	}, [filterQuery, projectPath, workspaceRoots, fileIndex, gitVersion, allChildren]);
 
 	// Keep exactly one tree row in the tab order.
 	useEffect(() => {
-		if (filteredFiles !== null) return;
+		if (filteredFiles !== null || workspaceRoots.length + Object.keys(allChildren).length + expanded.length === 0) return;
 		const tree = treeRef.current;
 		if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
 		const items = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];

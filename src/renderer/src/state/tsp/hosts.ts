@@ -67,7 +67,8 @@ function settle(hostId: string, entry: Entry, snapshot: TspHostSnapshot | null |
 	const queued = entry.pending ?? [];
 	entry.pending = null;
 	update(entry, () => {
-		if (snapshot && entry.store.accept(snapshot)) entry.behind = false;
+		const validSnapshot = snapshot && typeof snapshot === "object" && Array.isArray(snapshot.surfaces) ? snapshot : null;
+		if (validSnapshot && entry.store.accept(validSnapshot)) entry.behind = false;
 		for (const patch of queued) applyPatch(entry, patch);
 		// A copy that is still behind, or a failed read with nothing to show, is reported rather than shown.
 		entry.failed = entry.behind || (snapshot === undefined && !entry.store.getSnapshot());

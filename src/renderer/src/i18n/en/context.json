@@ -167,7 +167,7 @@
 		"empty": "No skills yet",
 		"emptyProject": "This project has no skills of its own",
 		"emptyLearned": "No learned skills yet",
-		"emptyLearnedBody": "omp saves auto-learned skills here as it picks up project conventions.",
+		"emptyLearnedBody": "omp saves auto-learned skills here as it learns project conventions.",
 		"projectUnavailable": "Project skill installs are unavailable here in visual-omp. Choose a subfolder or install for all projects.",
 		"emptyBody": "Skills are short instruction files that teach omp how to do something. Browse the registry to add some.",
 		"browse": "Browse the registry",
@@ -300,6 +300,7 @@
 			"mentalModels": "Mental models"
 		},
 		"mentalModels": {
+			"allBanks": "All banks",
 			"listLabel": "Mental models",
 			"empty": "No mental models yet",
 			"emptyBody": "Synthesized mental models appear here once mnemopi builds them for this bank.",

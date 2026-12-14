@@ -21,15 +21,17 @@ export const usePausedChats = create<{
 	},
 }));
 
-useApp.subscribe((state, previous) => {
-	if (state.tabs === previous.tabs) return;
-	const openIds = new Set(state.tabs.map(tab => tab.id));
-	const stale = Object.keys(usePausedChats.getState().byTab).filter(id => !openIds.has(id));
-	if (stale.length === 0) return;
-	usePausedChats.setState(current => ({
-		byTab: Object.fromEntries(Object.entries(current.byTab).filter(([id]) => openIds.has(id))),
-	}));
-});
+if (typeof useApp?.subscribe === "function") {
+	useApp.subscribe((state, previous) => {
+		if (state.tabs === previous.tabs) return;
+		const openIds = new Set(state.tabs.map(tab => tab.id));
+		const stale = Object.keys(usePausedChats.getState().byTab).filter(id => !openIds.has(id));
+		if (stale.length === 0) return;
+		usePausedChats.setState(current => ({
+			byTab: Object.fromEntries(Object.entries(current.byTab).filter(([id]) => openIds.has(id))),
+		}));
+	});
+}
 
 /** Toggle omp's `/pause` freeze state for a chat session. */
 export async function toggleChatPause(session: SessionController): Promise<void> {

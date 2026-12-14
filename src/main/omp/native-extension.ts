@@ -348,7 +348,7 @@ export default function visualOmpNative(pi) {
 			asyncJobs: runningJobs(ctx),
 			scheduledPrompts: scheduled.prompts,
 			scheduledPromptsTotal: scheduled.total,
-			...(workspaceDirs.length > 0 ? { workspaceDirs } : {}),
+			workspaceDirs,
 			asyncJobsEpoch: jobsEpoch,
 			location: { cwd: ctx.sessionManager.getCwd(), sessionFile: ctx.sessionManager.getSessionFile() ?? null, sessionId: ctx.sessionManager.getSessionId() },
 		};

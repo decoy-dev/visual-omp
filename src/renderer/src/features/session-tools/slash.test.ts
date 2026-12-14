@@ -296,7 +296,7 @@ describe("routeSlash", () => {
 
 		expect(await routeSlash(session, "/resume @claude")).toBe(true);
 		expect(await routeSlash(session, "/resume @codex")).toBe(true);
-		expect(mocks.openSheet).toHaveBeenLastCalledWith("import", { projectPath: "/project" });
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("project-import", { projectPath: "/project" });
 
 		mocks.ompVersion = "19.4.10";
 		mocks.openSheet.mockClear();
@@ -306,6 +306,6 @@ describe("routeSlash", () => {
 
 		mocks.ompVersion = "19.4.11";
 		expect(await routeSlash(session, "/resume @agy")).toBe(true);
-		expect(mocks.openSheet).toHaveBeenLastCalledWith("import", { projectPath: "/project" });
+		expect(mocks.openSheet).toHaveBeenLastCalledWith("project-import", { projectPath: "/project" });
 	});
 });

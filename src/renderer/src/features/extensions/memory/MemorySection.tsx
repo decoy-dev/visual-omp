@@ -47,6 +47,10 @@ function defaultScope({ scopes, projectScopeIds }: Places): string | null {
 	return (project ?? scopes.find(scope => projectScopeIds.includes(scope.id)) ?? scopes.find(scope => scope.active) ?? scopes[0])?.id ?? null;
 }
 
+function modelKey(item: MentalModel): string {
+	return `${item.scopeId ?? ""}:${item.id}`;
+}
+
 export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 	const { t, i18n } = useDeferredTranslation("context");
 	const link = (props ?? {}) as MemorySectionProps;
@@ -60,6 +64,7 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 	}
 	const places = useLoad(() => loadPlaces(projectPath), [projectPath]);
 	const [scopeId, setScopeId] = useState<string | null>(null);
+	const [mmScopeId, setMmScopeId] = useState<string>("all");
 	const [query, setQuery] = useState("");
 	const settled = useDebounced(query.trim(), 250);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -68,9 +73,19 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 	const [forgetOne, setForgetOne] = useState<MemoryEntrySummary | null>(null);
 	const [forgetAll, setForgetAll] = useState(false);
 
+	const mnemopiScopes = useMemo(
+		() => (places.data?.scopes ?? []).filter(entry => entry.backend === "mnemopi" && entry.exists),
+		[places.data],
+	);
+
 	useEffect(() => {
 		if (places.data && !scopeId) setScopeId(defaultScope(places.data));
 	}, [places.data, scopeId]);
+	useEffect(() => {
+		if (places.data && mmScopeId !== "all" && !mnemopiScopes.some(entry => entry.id === mmScopeId)) {
+			setMmScopeId("all");
+		}
+	}, [places.data, mmScopeId, mnemopiScopes]);
 
 	const scope = places.data?.scopes.find(entry => entry.id === scopeId) ?? null;
 	const entries = useLoad(async () => {
@@ -82,8 +97,8 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 		return { ...result, key };
 	}, [scope?.id, scope?.exists, settled]);
 	const mentalModels = useLoad(
-		() => (activeTab === "mental-models" ? window.vomp.invoke("memory:mentalModels", scopeId ?? undefined) : Promise.resolve([])),
-		[activeTab, scopeId],
+		() => (activeTab === "mental-models" ? window.vomp.invoke("memory:mentalModels", mmScopeId === "all" ? undefined : mmScopeId) : Promise.resolve([])),
+		[activeTab, mmScopeId],
 	);
 	const list = entries.data?.entries ?? [];
 	const modelsList = mentalModels.data ?? [];
@@ -92,11 +107,14 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 		if (!list.length) setSelectedId(null);
 	}, [list, selectedId]);
 	useEffect(() => {
-		if (modelsList.length && !modelsList.some(item => item.id === selectedModelId)) setSelectedModelId(modelsList[0]?.id ?? null);
+		const first = modelsList[0];
+		if (modelsList.length && first && !modelsList.some(item => modelKey(item) === selectedModelId)) {
+			setSelectedModelId(modelKey(first));
+		}
 		if (!modelsList.length) setSelectedModelId(null);
 	}, [modelsList, selectedModelId]);
 	const selected = list.find(entry => entry.id === selectedId) ?? null;
-	const selectedModel = modelsList.find(item => item.id === selectedModelId) ?? null;
+	const selectedModel = modelsList.find(item => modelKey(item) === selectedModelId) ?? null;
 	const deletableCount = list.filter(entry => entry.deletable).length;
 
 	const forget = async (entry: MemoryEntrySummary) => {
@@ -156,12 +174,13 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 	const onModelsKey = (event: KeyboardEvent<HTMLUListElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
-		const index = modelsList.findIndex(entry => entry.id === selectedModelId);
+		const index = modelsList.findIndex(entry => modelKey(entry) === selectedModelId);
 		const next = modelsList[Math.min(modelsList.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))];
 		if (!next) return;
-		setSelectedModelId(next.id);
+		const nextKey = modelKey(next);
+		setSelectedModelId(nextKey);
 		setShowDiff(false);
-		event.currentTarget.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.id)}"]`)?.focus();
+		event.currentTarget.querySelector<HTMLElement>(`[data-id="${CSS.escape(nextKey)}"]`)?.focus();
 	};
 
 	const status = places.data?.status;
@@ -300,6 +319,18 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 				</TabsContent>
 
 				<TabsContent value="mental-models" className="flex flex-col gap-3">
+					{mnemopiScopes.length > 0 && (
+						<div className="flex flex-wrap items-center gap-2">
+							<Select value={mmScopeId} onValueChange={setMmScopeId} aria-label={t("memory.scopeLabel")} className="w-60" size="sm">
+								<SelectItem value="all">{t("memory.mentalModels.allBanks")}</SelectItem>
+								{mnemopiScopes.map(entry => (
+									<SelectItem key={entry.id} value={entry.id}>
+										{scopeLabel(entry, places.data?.projectScopeIds ?? [], t)}
+									</SelectItem>
+								))}
+							</Select>
+						</div>
+					)}
 					{mentalModels.error && <Notice tone="err">{mentalModels.error}</Notice>}
 					{mentalModels.loading && !mentalModels.data ? (
 						<Skeleton height={320} />
@@ -312,35 +343,38 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 								onKeyDown={onModelsKey}
 								className="relative w-70 shrink-0 overflow-y-auto border-r border-border"
 							>
-								{modelsList.map(model => (
-									<li key={model.id} className="bg-panel">
-										<button
-											type="button"
-											data-id={model.id}
-											aria-current={model.id === selectedModelId ? "true" : undefined}
-											tabIndex={model.id === selectedModelId ? 0 : -1}
-											onClick={() => {
-												setSelectedModelId(model.id);
-												setShowDiff(false);
-											}}
-											className={cn(
-												"relative flex w-full flex-col gap-1 border-b border-border px-3 py-2 text-left transition-colors duration-(--dur-fast) hover:bg-hover",
-												model.id === selectedModelId && "bg-selected hover:bg-selected",
-												focusRingInset,
-											)}
-										>
-											<span className="flex items-center gap-2">
-												<span className="min-w-0 flex-1 truncate text-md font-medium text-fg">{model.title || model.name}</span>
-												{model.updatedAt !== null && (
-													<span className="shrink-0 text-xs text-fg-faint">
-														{formatAge(model.updatedAt, Date.now(), i18n.language)}
-													</span>
+								{modelsList.map(model => {
+									const key = modelKey(model);
+									return (
+										<li key={key} className="bg-panel">
+											<button
+												type="button"
+												data-id={key}
+												aria-current={key === selectedModelId ? "true" : undefined}
+												tabIndex={key === selectedModelId ? 0 : -1}
+												onClick={() => {
+													setSelectedModelId(key);
+													setShowDiff(false);
+												}}
+												className={cn(
+													"relative flex w-full flex-col gap-1 border-b border-border px-3 py-2 text-left transition-colors duration-(--dur-fast) hover:bg-hover",
+													key === selectedModelId && "bg-selected hover:bg-selected",
+													focusRingInset,
 												)}
-											</span>
-											<span className="line-clamp-1 text-sm text-fg-muted">{model.summary}</span>
-										</button>
-									</li>
-								))}
+											>
+												<span className="flex items-center gap-2">
+													<span className="min-w-0 flex-1 truncate text-md font-medium text-fg">{model.title || model.name}</span>
+													{model.updatedAt !== null && (
+														<span className="shrink-0 text-xs text-fg-faint">
+															{formatAge(model.updatedAt, Date.now(), i18n.language)}
+														</span>
+													)}
+												</span>
+												<span className="line-clamp-1 text-sm text-fg-muted">{model.summary}</span>
+											</button>
+										</li>
+									);
+								})}
 							</ul>
 							<div className="relative min-w-0 flex-1 overflow-y-auto">
 								{selectedModel && (

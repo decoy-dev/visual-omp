@@ -142,7 +142,7 @@
     "sessionInfo": { "title": "Session info", "hint": "Show chat details, model, context usage, and session file.", "keywords": "session info chat details metadata" },
     "pause": { "title": "Pause agents", "hint": "Freeze the main agent, helpers, and advisor until resumed.", "keywords": "pause freeze resume agents" },
     "secrets": { "title": "Secrets", "hint": "View masked secret handles and manage session secrets.", "keywords": "secrets keys credentials vault" },
-    "tan": { "title": "Tangential task (/tan)", "hint": "Start a background agent on tangential work.", "keywords": "tan tangential background" }
+    "tan": { "title": "Tangential task", "hint": "Start a background agent on tangential work.", "keywords": "tan tangential background" }
   },
   "handoffNew": {
     "title": "Continue in a new chat",

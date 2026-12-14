@@ -1,8 +1,8 @@
 import { Copy, FolderOpen, Key, Plus, ShieldCheck, Trash } from "@phosphor-icons/react";
 import type { SecretSummary } from "@shared/contracts/secrets";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shallow } from "zustand/shallow";
-import { Button, Chip, Dialog, DialogContent, EmptyState, Input, Notice, Skeleton, toast } from "@/ui";
+import { Button, Chip, Dialog, DialogContent, EmptyState, Notice, Skeleton, toast } from "@/ui";
 import { useDeferredTranslation } from "../../i18n";
 import type { SheetProps } from "../../registry/slots";
 import { controllerFor, useApp } from "../../state/app";
@@ -195,16 +195,18 @@ export function SecretsSheet({ props, close }: SheetProps<TabProps>) {
 	const allowed = supportsOmpFeature(SECRETS_MIN_OMP_VERSION, session);
 	const [entries, setEntries] = useState<readonly SafeSecret[] | null>(null);
 	const [showLoading, setShowLoading] = useState(false);
-	const [secretName, setSecretName] = useState("");
-	const [secretValue, setSecretValue] = useState("");
+	const [loadError, setLoadError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const closeRef = useRef(close);
+	closeRef.current = close;
 
 	useEffect(() => {
 		if (!allowed) {
-			close();
+			closeRef.current();
 			return;
 		}
 		let active = true;
+		setLoadError(null);
 		const timer = setTimeout(() => {
 			if (active) setShowLoading(true);
 		}, 100);
@@ -213,24 +215,32 @@ export function SecretsSheet({ props, close }: SheetProps<TabProps>) {
 			.then(raw => {
 				if (!active) return;
 				clearTimeout(timer);
+				setLoadError(null);
 				setEntries(sanitizeSecretEntries(raw));
 			})
-			.catch(() => {
+			.catch(error => {
 				if (!active) return;
 				clearTimeout(timer);
+				setLoadError(error instanceof Error ? error.message : String(error));
 				setEntries([]);
 			});
 		return () => {
 			active = false;
 			clearTimeout(timer);
 		};
-	}, [allowed, session?.projectPath, close]);
+	}, [allowed, session?.projectPath]);
 
 	if (!allowed || (entries === null && !showLoading)) return null;
 
 	const refresh = async () => {
-		const raw = await window.vomp.invoke("secrets:list", session?.projectPath).catch(() => []);
-		setEntries(sanitizeSecretEntries(raw));
+		try {
+			const raw = await window.vomp.invoke("secrets:list", session?.projectPath);
+			setLoadError(null);
+			setEntries(sanitizeSecretEntries(raw));
+		} catch (error) {
+			setLoadError(error instanceof Error ? error.message : String(error));
+			setEntries([]);
+		}
 	};
 
 	const removeSecret = async (name: string) => {
@@ -249,18 +259,14 @@ export function SecretsSheet({ props, close }: SheetProps<TabProps>) {
 	};
 
 	const addSecret = async () => {
-		const handleName = secretName.trim();
-		// Clear input immediately so the raw secret never lingers in memory or state.
-		setSecretValue("");
-		if (!session || readOnly || !handleName || busy) return;
+		if (!session || readOnly || busy) return;
 		setBusy(true);
 		try {
 			if (session.getSnapshot().mode !== "live") await session.whenLive();
 			await session.command("/secrets add");
-			setSecretName("");
-			toast({ tone: "info", message: t("secrets.addLaunched", { name: handleName }) });
+			toast({ tone: "info", message: t("secrets.addLaunched") });
 			useApp.getState().openTerminal(session.tabId);
-			close();
+			closeRef.current();
 		} catch (error) {
 			toast({ tone: "err", message: t("secrets.failed"), description: error instanceof Error ? error.message : String(error) });
 		} finally {
@@ -288,7 +294,9 @@ export function SecretsSheet({ props, close }: SheetProps<TabProps>) {
 						</span>
 					</Notice>
 
-					{entries === null ? (
+					{loadError ? (
+						<Notice tone="err">{loadError}</Notice>
+					) : entries === null ? (
 						<Skeleton height={88} />
 					) : entries.length === 0 ? (
 						<EmptyState icon={<Key />} title={t("secrets.empty")} body={t("secrets.emptyBody")} />
@@ -321,33 +329,11 @@ export function SecretsSheet({ props, close }: SheetProps<TabProps>) {
 					)}
 
 					{!readOnly && session && (
-						<form
-							onSubmit={event => {
-								event.preventDefault();
-								void addSecret();
-							}}
-							className="flex flex-col gap-3 rounded-lg border border-border bg-inset/40 p-3"
-						>
-							<Input
-								name="secretName"
-								label={t("secrets.nameLabel")}
-								placeholder="ANTHROPIC_API_KEY"
-								value={secretName}
-								onChange={event => setSecretName(event.currentTarget.value)}
-							/>
-							<Input
-								name="secretValue"
-								type="password"
-								autoComplete="off"
-								label={t("secrets.valueLabel")}
-								placeholder={t("secrets.valuePlaceholder")}
-								value={secretValue}
-								onChange={event => setSecretValue(event.currentTarget.value)}
-							/>
-							<Button type="submit" size="sm" variant="secondary" icon={<Plus />} disabled={busy || !secretName.trim()}>
+						<div className="flex justify-end">
+							<Button size="sm" variant="secondary" icon={<Plus />} disabled={busy} onClick={() => void addSecret()}>
 								{t("secrets.addAction")}
 							</Button>
-						</form>
+						</div>
 					)}
 				</div>
 			</DialogContent>

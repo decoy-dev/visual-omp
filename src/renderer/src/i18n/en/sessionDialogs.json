@@ -27,15 +27,12 @@
     "description": "Masked handles known to omp. Raw secret values stay in omp and never appear here.",
     "notice": "Values stay hidden in visual-omp. Adding a secret opens omp in the terminal.",
     "empty": "No secrets saved",
-    "emptyBody": "Save a secret handle below to open /secrets add in omp.",
+    "emptyBody": "Use Add secret in terminal to save one with /secrets add in omp.",
     "remove": "Remove",
     "removeLabel": "Remove {{name}}",
     "removedToast": "Asked omp to remove {{name}}.",
-    "nameLabel": "Handle name",
-    "valueLabel": "Secret value (never shown)",
-    "valuePlaceholder": "Optional (opens omp prompt)",
-    "addAction": "Open omp secret prompt",
-    "addLaunched": "Opened /secrets add for {{name}} in terminal.",
+    "addAction": "Add secret in terminal",
+    "addLaunched": "Opened /secrets add in terminal.",
     "failed": "Couldn't update secrets"
   },
   "pause": {

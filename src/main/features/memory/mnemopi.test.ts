@@ -275,4 +275,29 @@ describe("listMnemopiMentalModels", () => {
 			},
 		]);
 	});
+
+	it("counts mental_models rows in mnemopiScopes even when no entry tables exist", async () => {
+		const mmOnlyPath = join(dir, "mm-only.db");
+		const db = new DatabaseSync(mmOnlyPath);
+		try {
+			db.exec(`
+				CREATE TABLE mental_models (
+					id TEXT PRIMARY KEY,
+					name TEXT NOT NULL,
+					summary TEXT,
+					updated_at INTEGER
+				);
+				INSERT INTO mental_models (id, name, summary, updated_at) VALUES
+					('mm-a', 'repo-layout', 'Modules live under src/', 1700005000000),
+					('mm-b', 'test-runner', 'Uses Vitest projects.', 1700000000000);
+			`);
+		} finally {
+			db.close();
+		}
+
+		const scopes = await mnemopiScopes({ dbPath: mmOnlyPath, bank: null, knownCwds: [], active: true });
+		expect(scopes).toHaveLength(1);
+		expect(scopes[0]?.entryCount).toBe(2);
+		expect(scopes[0]?.updatedAt).toBe(1700005000000);
+	});
 });

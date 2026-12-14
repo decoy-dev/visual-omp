@@ -155,16 +155,17 @@ export async function deleteEntry(ctx: MemoryContext, id: string): Promise<void>
 export async function listMentalModels(ctx: MemoryContext, requestedScopeId?: string): Promise<MentalModel[]> {
 	const scopes = await listScopes(ctx, "mnemopi");
 	const targets = requestedScopeId ? scopes.filter(scope => scope.id === requestedScopeId) : scopes;
-	const byId = new Map<string, MentalModel>();
+	const byKey = new Map<string, MentalModel>();
 	for (const scope of targets) {
 		if (!scope.exists) continue;
 		const items = await listMnemopiMentalModels(scope.path, scope.id, scope.name).catch(() => []);
 		for (const item of items) {
-			const existing = byId.get(item.id);
+			const key = `${scope.id}:${item.id}`;
+			const existing = byKey.get(key);
 			if (!existing || (item.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-				byId.set(item.id, item);
+				byKey.set(key, item);
 			}
 		}
 	}
-	return [...byId.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name));
+	return [...byKey.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name));
 }

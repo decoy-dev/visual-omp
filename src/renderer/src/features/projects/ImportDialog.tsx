@@ -52,7 +52,7 @@ export function ImportDialog({ props, close }: SheetProps<ImportProps | undefine
 	}, [t]);
 
 	const visibleSources = sources?.filter(
-		source => source.id !== "agy" || !ompVersion || compareSemver(ompVersion, AGY_IMPORT_MIN_VERSION) >= 0,
+		source => source.id !== "agy" || (typeof ompVersion === "string" && compareSemver(ompVersion, AGY_IMPORT_MIN_VERSION) >= 0),
 	) ?? null;
 
 	if (!visibleSources && !showLoading) return null;

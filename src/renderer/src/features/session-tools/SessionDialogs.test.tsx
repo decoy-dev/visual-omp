@@ -149,7 +149,7 @@ describe("SessionDialogs and PauseBanner", () => {
 		expect(JSON.stringify(sanitized)).not.toContain("sk-raw-canary");
 	});
 
-	it("renders masked secret handles without leaking raw values in text or attributes, and enforces password input", async () => {
+	it("renders masked secret handles without leaking raw values in text or attributes, and exposes no raw secret inputs", async () => {
 		const canary = "sk-dom-canary-DO-NOT-LEAK-9988";
 		const { session } = createSession();
 		fake.session = session;
@@ -174,9 +174,56 @@ describe("SessionDialogs and PauseBanner", () => {
 				expect(attr.value).not.toContain(canary);
 			}
 		}
-		const valueInput = dialog?.querySelector<HTMLInputElement>('input[name="secretValue"]');
-		expect(valueInput?.type).toBe("password");
+		expect(dialog?.querySelectorAll("input").length ?? 0).toBe(0);
 		expect(consoleErrors).not.toHaveBeenCalled();
+	});
+
+	it("renders an error notice when secrets:list fails instead of showing empty state", async () => {
+		const { session } = createSession();
+		fake.session = session;
+		fake.invoke.mockRejectedValue(new Error("keystore unavailable"));
+
+		await act(async () => {
+			root.render(createElement(SecretsSheet, { props: { tabId: "tab-1" }, close: vi.fn() }));
+		});
+		await act(async () => {
+			await Promise.resolve();
+		});
+
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.textContent).toContain("keystore unavailable");
+		expect(dialog?.textContent).not.toContain("No secrets saved");
+	});
+
+	it("does not re-invoke secrets:list when close identity changes, and opens /secrets add in terminal on Add click", async () => {
+		const { session, commands } = createSession();
+		fake.session = session;
+		fake.invoke.mockResolvedValue([]);
+		const firstClose = vi.fn();
+		const secondClose = vi.fn();
+
+		await act(async () => {
+			root.render(createElement(SecretsSheet, { props: { tabId: "tab-1" }, close: firstClose }));
+		});
+		await act(async () => {
+			await Promise.resolve();
+		});
+		await act(async () => {
+			root.render(createElement(SecretsSheet, { props: { tabId: "tab-1" }, close: secondClose }));
+		});
+		expect(fake.invoke).toHaveBeenCalledTimes(1);
+
+		const addBtn = [...(document.querySelector('[role="dialog"]')?.querySelectorAll("button") ?? [])].find(btn =>
+			btn.textContent?.includes("Add secret in terminal"),
+		);
+		expect(addBtn).toBeDefined();
+		await act(async () => {
+			addBtn!.click();
+			await Promise.resolve();
+		});
+		expect(commands).toEqual(["/secrets add"]);
+		expect(fake.openTerminal).toHaveBeenCalledWith("tab-1");
+		expect(secondClose).toHaveBeenCalled();
 	});
 
 	it("closes and renders nothing in SecretsSheet when omp version is below 19.4.2", async () => {

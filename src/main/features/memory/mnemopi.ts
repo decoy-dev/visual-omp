@@ -439,6 +439,7 @@ interface BankSummary {
 }
 
 const CwdRow = z.object({ cwd: z.string().nullable() });
+const PragmaColRow = z.object({ name: z.string() });
 /** `latest` is a Julian day number (SQLite `julianday`). */
 const BankStatsRow = z.object({ total: z.number(), latest: z.number().nullable() });
 const JULIAN_UNIX_EPOCH = 2440587.5;
@@ -450,6 +451,17 @@ function summarizeBank(path: string): Promise<BankSummary> {
 			const tsSelects = (["working_memory", "episodic_memory", "facts"] as const)
 				.filter(table => tables.has(table))
 				.map(table => `SELECT COALESCE(timestamp, created_at) AS ts FROM ${table}`);
+			if (tables.has("mental_models")) {
+				const mmCols = new Set(
+					z.array(PragmaColRow).parse(db.prepare("PRAGMA table_info(mental_models)").all()).map(c => c.name),
+				);
+				const tsCol = ["updated_at", "created_at", "timestamp"].find(col => mmCols.has(col));
+				tsSelects.push(
+					tsCol
+						? `SELECT CASE WHEN typeof(${tsCol}) IN ('integer', 'real') THEN datetime(${tsCol} / CASE WHEN ${tsCol} > 100000000000 THEN 1000.0 ELSE 1.0 END, 'unixepoch') ELSE ${tsCol} END AS ts FROM mental_models`
+						: "SELECT NULL AS ts FROM mental_models",
+				);
+			}
 			if (tsSelects.length === 0) return { entryCount: 0, updatedAt: null, cwds: [] };
 			const union = tsSelects.join(" UNION ALL ");
 			const stats = BankStatsRow.parse(
@@ -519,7 +531,6 @@ export async function mnemopiScopes(options: MnemopiScopeOptions): Promise<Memor
 	return scopes;
 }
 
-const PragmaColRow = z.object({ name: z.string() });
 const RawRecordSchema = z.record(z.string(), z.unknown());
 
 /** Read synthesized mental models from a mnemopi bank SQLite database (`/memory mm`). */

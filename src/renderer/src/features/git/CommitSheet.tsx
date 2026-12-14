@@ -1,6 +1,6 @@
 import type { GitChangeKind, GitCommitResult, GitFileStatus, GitStatus } from "@shared/contracts/git";
 import { GitCommit, PencilSimpleLine, UploadSimple } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { SheetProps } from "@/registry/slots";
 import { controllerFor, focusedTabId, useApp } from "@/state/app";
@@ -29,7 +29,7 @@ const KIND_TONE: Record<GitChangeKind, ChipTone> = {
 /** Progress lines kept on screen while omp works. */
 const MAX_PROGRESS_LINES = 6;
 
-type Busy = null | "generate" | "commit" | "push" | "ai";
+type Busy = null | "generate" | "commit" | "push" | "ai" | "scoped";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -95,7 +95,14 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 	const candidateTabId = props.tabId ?? (appView === "chat" ? focused : null);
 	const activeSession = candidateTabId ? controllerFor(candidateTabId) : null;
 	const chatMatchesRepo = Boolean(activeSession && (!cwd || activeSession.projectPath === cwd));
-	const activeChatReadOnly = activeSession ? activeSession.getSnapshot().readOnly : true;
+	const subscribeSession = useCallback(
+		(listener: () => void) => (activeSession && typeof activeSession.subscribe === "function" ? activeSession.subscribe(listener) : () => {}),
+		[activeSession],
+	);
+	const activeChatReadOnly = useSyncExternalStore(
+		subscribeSession,
+		() => (activeSession ? activeSession.getSnapshot().readOnly : true),
+	);
 	const [onlyThisChat, setOnlyThisChat] = useState(false);
 	const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
 	const [message, setMessage] = useState("");
@@ -172,17 +179,19 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 
 	const commitChatScoped = async () => {
 		if (!activeSession || activeChatReadOnly) return;
+		setBusy("scoped");
 		try {
 			const trimmed = message.trim();
 			const command = trimmed ? `/commit ${trimmed}` : "/commit";
-			await withProgress("ai", async () => {
-				await activeSession.whenLive();
-				await activeSession.command(command);
-			});
+			await activeSession.whenLive();
+			await activeSession.command(command);
 			toast({ tone: "ok", message: t("commit.chatScopedSent") });
 			close();
 		} catch (error) {
 			if (errorText(error) !== "Cancelled") toast({ tone: "err", message: t("commit.failed"), description: errorText(error) });
+		} finally {
+			setBusy(null);
+			refreshGit(cwd);
 		}
 	};
 
@@ -256,7 +265,7 @@ export function CommitSheet({ props, close }: SheetProps<GitSheetProps>) {
 			<Button
 				variant="primary"
 				icon={<GitCommit />}
-				loading={busy === "commit" || (scopedMode && busy === "ai")}
+				loading={busy === "commit" || busy === "scoped"}
 				disabled={!canCommit || (!scopedMode && !message.trim())}
 				onClick={() => void commit(false)}
 			>
