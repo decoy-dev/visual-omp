@@ -19,10 +19,18 @@ vi.mock("./shell-visualization-worker", () => ({
 	ShellWorkerFailure: class extends Error { constructor(readonly reason: string) { super(reason); } },
 }));
 vi.mock("./shell-visualization", () => ({ ShellVisualizationService: class {
+	options: ShellVisualizationServiceOptions;
+	open = vi.fn();
+	openSnapshot = vi.fn();
+	updateSnapshot = vi.fn();
+	action = vi.fn();
+	release = vi.fn();
+	cancel = vi.fn();
+	settingsChanged = vi.fn(async () => {});
+	close = vi.fn(async () => {});
 	constructor(options: ShellVisualizationServiceOptions) {
-		const service = { options, open: vi.fn(), openSnapshot: vi.fn(), updateSnapshot: vi.fn(), action: vi.fn(), release: vi.fn(), cancel: vi.fn(), settingsChanged: vi.fn(async () => {}), close: vi.fn(async () => {}) };
-		state.services.push(service);
-		return service;
+		this.options = options;
+		state.services.push(this);
 	}
 } }));
 function sender(id: number): FakeSender { return Object.assign(new EventEmitter(), { id, isDestroyed: () => false, send: vi.fn() }); }

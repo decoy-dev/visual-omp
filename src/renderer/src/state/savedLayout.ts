@@ -54,8 +54,8 @@ export function readSavedLayout(saved: unknown, options?: { allowUnsaved?: boole
 export function migrateSavedLayout(saved: unknown): Record<string, unknown> {
 	if (!isRecord(saved)) return {};
 	// Migration keeps the persisted format's string-keyed, plain-record boundary.
-	const constructor = saved.constructor;
-	if (typeof constructor === "function" && (!isRecord(constructor.prototype) || !Object.hasOwn(constructor.prototype, "isPrototypeOf"))) return {};
+	const ctor = saved.constructor;
+	if (typeof ctor === "function" && (!isRecord(ctor.prototype) || !Object.hasOwn(ctor.prototype, "isPrototypeOf"))) return {};
 	const record: Record<string, unknown> = {};
 	for (const key of Reflect.ownKeys(saved)) {
 		if (!Object.prototype.propertyIsEnumerable.call(saved, key) || key === "__proto__") continue;

@@ -39,7 +39,7 @@ function timeLabel(seconds: number): string {
 function Tile({ frame }: { frame: KeyFrame }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	useEffect(() => { canvas.current?.getContext("2d")?.drawImage(frame.canvas, 0, 0); }, [frame]);
-	return <canvas ref={canvas} width={frame.canvas.width} height={frame.canvas.height} className="block aspect-video max-h-24 w-full object-contain" aria-hidden="true" />;
+	return <canvas ref={canvas} width={frame.canvas.width} height={frame.canvas.height} aria-hidden="true" tabIndex={-1} className="block aspect-video max-h-24 w-full object-contain" />;
 }
 
 /** Display-only canvases never read pixels or export a cross-origin video frame. */

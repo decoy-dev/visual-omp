@@ -4,6 +4,7 @@
  * and `<cwd>/.claude/commands/**` (nested files become `dir:name`). Description comes from frontmatter
  * `description`, else the first non-empty line cut to 60 characters (extensibility/slash-commands.ts).
  */
+import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -50,7 +51,7 @@ export function parseCommandFile(content: string): { description: string; argume
 }
 
 async function markdownFiles(dir: string, recursive: boolean): Promise<string[]> {
-	let entries;
+	let entries: Dirent[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true, recursive });
 	} catch {

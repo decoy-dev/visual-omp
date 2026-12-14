@@ -7,7 +7,7 @@ export const OVERLAY_RELOAD_MS = 800;
 
 /** The session id in a saved session's header record, or null when the file has none. omp may write a title record first. */
 export async function resumeSessionId(file: string): Promise<string | null> {
-	let handle;
+	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
 		handle = await open(file, "r");
 		const buffer = Buffer.alloc(64 * 1024);

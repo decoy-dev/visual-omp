@@ -173,10 +173,10 @@ describe("omp 18.15.0 semantic recordings", () => {
 			expect([...nodes.values()].some(node => node.k === "text" && JSON.stringify(node.p?.spans ?? "").includes("open for writing in another omp process"))).toBe(true);
 		}
 		if (name === "exit-with-overlay") {
-			const escape = events.findIndex(event => event.keys === "\x1b");
+			const escapeIndex = events.findIndex(event => event.keys === "\x1b");
 			const exit = events.findIndex(event => event.body?.ev === "send" && event.body.text === "/exit");
-			expect(escape).toBeGreaterThan(0);
-			expect(exit).toBeGreaterThan(escape);
+			expect(escapeIndex).toBeGreaterThan(0);
+			expect(exit).toBeGreaterThan(escapeIndex);
 		}
 	});
 });

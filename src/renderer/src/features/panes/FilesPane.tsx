@@ -848,7 +848,6 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 						className="flex min-w-0 flex-1"
 					>
 						{treeShown && (
-							// biome-ignore lint/a11y/noStaticElementInteractions: pointer-only resize handle; width also fits content
 							<div aria-hidden className="w-1 shrink-0 cursor-col-resize hover:bg-accent/40" onPointerDown={startResize} />
 						)}
 						<div className="flex min-w-0 flex-1 flex-col">

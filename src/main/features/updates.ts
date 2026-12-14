@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, type FileHandle, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
@@ -472,7 +473,7 @@ async function startDownload(requestedVersion?: string, downloadOnly = false): P
 
 async function prepareDownload(requestedVersion?: string, downloadOnly = false): Promise<AppDownload> {
 	let version: string | null;
-	let asset;
+	let asset: ReturnType<typeof installerAsset>;
 	if (downloadOnly && requestedVersion === undefined) throw new Error("Choose an earlier release to download its installer.");
 	if (requestedVersion !== undefined) {
 		version = requestedVersion.replace(/^v/, "");
@@ -963,7 +964,7 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 		targetVersion: check?.updateAvailable ? check.latestVersion : null,
 	};
 	const [file, argv]: [string, string[]] = feed?.ompUpdateCommand ? ["/bin/sh", ["-c", feed.ompUpdateCommand]] : [bin, args];
-	let child;
+	let child: ChildProcessByStdio<null, Readable, Readable>;
 	try {
 		child = spawn(file, argv, {
 			env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },

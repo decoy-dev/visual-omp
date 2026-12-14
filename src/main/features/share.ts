@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -119,7 +120,7 @@ async function anonymize(input: string): Promise<AnonymizedCopyResult | null> {
 
 /** `.jsonl` transcripts under `dir` (to `depth` levels of subfolders): count and newest mtime. */
 async function scanTranscripts(dir: string, depth: number): Promise<{ count: number; newest: number }> {
-	let entries;
+	let entries: Dirent[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
 	} catch {

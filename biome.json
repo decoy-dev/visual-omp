@@ -1,0 +1,67 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"ignoreUnknown": true,
+		"includes": [
+			"**",
+			"!!**/vendor",
+			"!!src/renderer/src/collab",
+			"!!src/renderer/src/tool-render",
+			"!!src/shared/tsp.ts",
+			"!!src/main/omp/tsp/fixtures",
+			"!!out",
+			"!!dist",
+			"!!release",
+			"!!release-arm64",
+			"!!.agents",
+			"!!tests",
+			"!!docs",
+			"!!assets",
+			"!!scripts/readme/*.html",
+			"!!workers/update-count/worker-configuration.d.ts",
+			"!!node_modules"
+		]
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
+		}
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"a11y": {
+				"noAutofocus": "warn",
+				"noLabelWithoutControl": "warn",
+				"noNoninteractiveElementToInteractiveRole": "warn",
+				"noNoninteractiveTabindex": "warn",
+				"noStaticElementInteractions": "warn",
+				"noSvgWithoutTitle": "warn",
+				"useAriaPropsSupportedByRole": "warn",
+				"useButtonType": "warn",
+				"useFocusableInteractive": "warn",
+				"useKeyWithClickEvents": "warn",
+				"useMediaCaption": "warn",
+				"useSemanticElements": "warn"
+			},
+			"correctness": {
+				"noChildrenProp": "warn",
+				"noComponentHookFactories": "warn",
+				"useExhaustiveDependencies": "warn",
+				"useHookAtTopLevel": "warn"
+			},
+			"security": {
+				"noDangerouslySetInnerHtml": "warn"
+			},
+			"suspicious": {
+				"noArrayIndexKey": "warn",
+				"noAssignInExpressions": "warn",
+				"noControlCharactersInRegex": "warn"
+			}
+		}
+	}
+}

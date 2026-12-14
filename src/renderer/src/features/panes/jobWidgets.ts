@@ -16,7 +16,7 @@ export interface JobWidgetView { title: string; headline: WidgetValue | null; st
 function tone(value: unknown): WidgetTone | undefined {
 	return typeof value === "string" && ["success", "warning", "error", "info", "pending", "muted", "neutral", "accent", "user"].includes(value) ? value as WidgetTone : undefined;
 }
-function valueOf(raw: unknown): WidgetValue | null {
+function widgetValueOf(raw: unknown): WidgetValue | null {
 	if (!isRecord(raw)) return null;
 	const text = str(raw.text);
 	if (text === null) return null;
@@ -60,7 +60,7 @@ function blockOf(raw: unknown): JobWidgetBlock[] {
 			return [{
 				kind: "bars", label, max: num(raw.max),
 				items: items.flatMap(item => {
-					const value = valueOf(item);
+					const value = widgetValueOf(item);
 					const number = isRecord(item) ? num(item.value) : null;
 					return value && number !== null ? [{ ...value, value: number }] : [];
 				}),
@@ -72,7 +72,7 @@ function blockOf(raw: unknown): JobWidgetBlock[] {
 		case "stat":
 		case "grid": {
 			const values = items.flatMap(item => {
-				const value = valueOf(item);
+				const value = widgetValueOf(item);
 				return value ? [value] : [];
 			});
 			return raw.kind === "stat" ? [{ kind: "stat", items: values }] : [{ kind: "grid", label, items: values }];
@@ -84,7 +84,7 @@ function blockOf(raw: unknown): JobWidgetBlock[] {
 /** Read omp's rendered widget view, never the model-authored extraction spec. Saved job/wait results carry this same shape. */
 export function jobWidgetOf(raw: unknown): JobWidgetView | null {
 	if (!isRecord(raw)) return null;
-	return { title: str(raw.title) ?? "", headline: valueOf(raw.headline), stage: str(raw.stage), blocks: Array.isArray(raw.blocks) ? raw.blocks.flatMap(blockOf) : [] };
+	return { title: str(raw.title) ?? "", headline: widgetValueOf(raw.headline), stage: str(raw.stage), blocks: Array.isArray(raw.blocks) ? raw.blocks.flatMap(blockOf) : [] };
 }
 
 /**

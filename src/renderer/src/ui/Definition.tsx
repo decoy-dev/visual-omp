@@ -15,7 +15,6 @@ export interface DefinitionProps {
 export function Definition({ content, children, className }: DefinitionProps) {
 	return (
 		<Tooltip content={content} className="max-w-72 items-start p-2 leading-snug font-normal">
-			{/* biome-ignore lint/a11y/noNoninteractiveTabindex: the tooltip must be reachable from the keyboard */}
 			<span
 				tabIndex={0}
 				className={cn(

@@ -15,7 +15,7 @@ import { OMP_UPDATE_SHEET, ompUpdateState, OmpUpdateSheet, useUpdates } from "./
 const DONE_DELAY_MS = 600;
 
 type Install = { state: "idle" } | { state: "running" | "succeeded" | "failed" | "cancelled"; run: CommandRun; code: number | null };
-type Check = "idle" | "checking" | "missing" | "done";
+type OmpCheck = "idle" | "checking" | "missing" | "done";
 
 export function SetupScreen({ onReady, embedded = false, progress, onStatus }: { onReady(): void; embedded?: boolean; progress?: ReactNode; onStatus?(line: { tone: "busy" | "ok" | "err"; text: string } | null): void }) {
 	const { t } = useTranslation("onboarding");
@@ -23,7 +23,7 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 	const [install, setInstall] = useState<Install>({ state: "idle" });
 	const [startingInstall, setStartingInstall] = useState(false);
 	const [copied, setCopied] = useState(false);
-	const [check, setCheck] = useState<Check>("idle");
+	const [check, setCheck] = useState<OmpCheck>("idle");
 	// Help replaces the setup steps in place; the steps stay mounted (hidden) so a running install keeps its output.
 	const [helpOpen, setHelpOpen] = useState(false);
 	const helpButton = useRef<HTMLButtonElement>(null);

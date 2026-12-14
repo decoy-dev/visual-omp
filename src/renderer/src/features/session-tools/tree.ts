@@ -241,6 +241,6 @@ export function layoutTree(tree: SessionTree): TreeMap {
 		});
 	};
 	const roots = shownChildren.get(null) ?? [];
-	roots.forEach((root, index) => place(root, 0, index === 0 ? 0 : ++nextLane));
+	roots.forEach((root, index) => { place(root, 0, index === 0 ? 0 : ++nextLane); });
 	return { nodes, columns, lanes: nextLane + 1, branched: nextLane > 0 };
 }

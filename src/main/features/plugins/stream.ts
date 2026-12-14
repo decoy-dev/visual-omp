@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import type { CliResult } from "@shared/ipc";
 import { ompStartError } from "../../omp/refused";
 
@@ -78,7 +79,7 @@ export function spawnStreaming(
 	options: Partial<StreamRunOptions> = {},
 ): Promise<CliResult> {
 	const { promise, resolve } = Promise.withResolvers<CliResult>();
-	let child;
+	let child: ChildProcessByStdio<null, Readable, Readable>;
 	try {
 		child = spawn(bin, argv, {
 			cwd: options.cwd,

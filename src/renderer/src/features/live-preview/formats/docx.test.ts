@@ -49,7 +49,8 @@ describe("DOCX frame lifecycle", () => {
 	});
 	it("sanitizes before attaching and intercepts links through the app handler", async () => {
 		await show(1);
-		const shadow = host.firstElementChild?.firstElementChild?.shadowRoot!;
+		const shadow = host.firstElementChild?.firstElementChild?.shadowRoot ?? null;
+		if (!shadow) throw new Error("Expected shadow root");
 		expect(shadow.querySelector("script")).toBeNull(); expect(shadow.querySelector("img")?.hasAttribute("src")).toBe(false);
 		expect(shadow.querySelector("style")?.textContent).not.toContain("https://bad.test");
 		await act(async () => shadow.querySelector("a")!.click());
@@ -123,7 +124,8 @@ it("parses into an inert document and neutralizes </style> breakout on render an
 	expect(capturedBodyDoc).not.toBeNull();
 	expect(capturedBodyDoc).not.toBe(document);
 	expect(capturedStylesDoc).toBe(capturedBodyDoc);
-	const firstShadow = host.firstElementChild?.firstElementChild?.shadowRoot!;
+	const firstShadow = host.firstElementChild?.firstElementChild?.shadowRoot ?? null;
+	if (!firstShadow) throw new Error("Expected shadow root");
 	expect(firstShadow.querySelector("img")).toBeNull();
 	expect(firstShadow.querySelector("style")?.textContent?.toLowerCase()).not.toContain("</style");
 
@@ -131,7 +133,8 @@ it("parses into an inert document and neutralizes </style> breakout on render an
 	await act(async () => root.unmount());
 	root = createRoot(host);
 	await show(2, cached);
-	const restoredShadow = host.firstElementChild?.firstElementChild?.shadowRoot!;
+	const restoredShadow = host.firstElementChild?.firstElementChild?.shadowRoot ?? null;
+	if (!restoredShadow) throw new Error("Expected shadow root");
 	expect(restoredShadow.querySelector("img")).toBeNull();
 	expect(restoredShadow.querySelector("style")?.textContent?.toLowerCase()).not.toContain("</style");
 });

@@ -76,7 +76,7 @@ describe("scoped BTW topic identity", () => {
 		await h.show(overlay("Helper ", { running: true, items: ["shared", "other"] }), true);
 		expect(h.history.state!.overlay!.selectedTopic).toEqual({ id: "shared", scope: "helper_1" });
 		expect(h.history.state!.overlay!.topics).toEqual([{ id: "shared", scope: "helper_1" }]);
-		expect(h.history.state!.topics.find(topic => topic.id === "shared" && topic.scope === undefined)?.turns[0]!.answer).toBe("Because it preserves the journal.");
+		expect(h.history.state!.topics.find(topic => topic.id === "shared" && topic.scope === undefined)?.turns[0]?.answer).toBe("Because it preserves the journal.");
 		expect(h.history.state!.topics.find(topic => topic.scope === "helper_1")?.turns[0]).toMatchObject({ answer: "Helper ", status: "running" });
 		await expect(h.driver().run("followUp", "Do not send to the helper", { id: "shared" })).rejects.toThrow("unavailable in the current omp view");
 		expect(h.writes.some(data => /"ev":"(?:select|edit)"|"act":"follow-up"/.test(data))).toBe(false);
@@ -96,7 +96,7 @@ describe("scoped BTW topic identity", () => {
 		expect(new Set(current.topics.map(btwTopicKey)).size).toBe(2);
 		expect(h.history.resolveTopicRef(live)).toEqual({ id: "shared", scope: "helper_1" });
 		expect(h.history.resolveTopicRef({ id: "shared" })).toEqual({ id: "shared" });
-		expect(current.topics.find(topic => topic.scope === undefined)?.turns[0]!.answer).toBe("Because it preserves the journal.");
+		expect(current.topics.find(topic => topic.scope === undefined)?.turns[0]?.answer).toBe("Because it preserves the journal.");
 	});
 
 	it("does not guess a helper scope when duplicate ids and questions have no distinguishing answer", async () => {

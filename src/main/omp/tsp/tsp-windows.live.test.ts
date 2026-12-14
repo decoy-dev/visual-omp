@@ -45,8 +45,10 @@ describe.skipIf(!process.env.OMP_BIN || process.platform !== "win32")("Windows C
 	it("records system ConPTY whether it drops APC or delivers the exchange", async () => {
 		const evidence = await run(true);
 		expect(evidence.results).toHaveLength(1);
-		expect(evidence.results[0]).toMatchObject({ useConptyDll: false, framing: "apc" });
-		expect(evidence.results[0].traffic.length).toBeGreaterThan(0);
-		expect(windowsProbeFailed(evidence.results[0], true), "An omp crash cannot establish system ConPTY framing behavior.").toBe(false);
+		const first = evidence.results[0];
+		if (!first) throw new Error("Expected system ConPTY probe result");
+		expect(first).toMatchObject({ useConptyDll: false, framing: "apc" });
+		expect(first.traffic.length).toBeGreaterThan(0);
+		expect(windowsProbeFailed(first, true), "An omp crash cannot establish system ConPTY framing behavior.").toBe(false);
 	}, 150_000);
 });

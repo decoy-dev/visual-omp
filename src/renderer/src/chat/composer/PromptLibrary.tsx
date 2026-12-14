@@ -139,7 +139,6 @@ function SavedTab({ query, draft, onPick }: { query: string; draft: string; onPi
 				<Input
 					label={t("library.titleLabel")}
 					value={editing.title}
-					// biome-ignore lint/a11y/noAutofocus: the form opens on explicit user action.
 					autoFocus
 					onChange={event => setEditing({ ...editing, title: event.target.value })}
 				/>
@@ -212,7 +211,6 @@ function SavedTab({ query, draft, onPick }: { query: string; draft: string; onPi
 
 function useLoad<T>(load: () => Promise<T>, deps: readonly unknown[]): { data: T | null; error: string | null } {
 	const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
-	// biome-ignore lint/correctness/useExhaustiveDependencies: callers pass the inputs of `load` as deps.
 	useEffect(() => {
 		let cancelled = false;
 		setState({ data: null, error: null });

@@ -21,7 +21,6 @@ export function useResource<T>(load: () => Promise<T>, deps: DependencyList): Re
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	const seq = useRef(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: callers pass the inputs of `load` as deps.
 	const reload = useCallback(async () => {
 		const mine = ++seq.current;
 		setLoading(true);

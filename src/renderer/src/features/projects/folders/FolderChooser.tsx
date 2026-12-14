@@ -48,7 +48,7 @@ export function FolderChooser({ props, close }: SheetProps<FolderChooserProps | 
 	const [browseFrom, setBrowseFrom] = useState<string | undefined>(undefined);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const escape = useRef<EscapeHandler | null>(null);
+	const escapeHandler = useRef<EscapeHandler | null>(null);
 
 	const confirm = async (path: string) => {
 		if (busy) return;
@@ -83,7 +83,7 @@ export function FolderChooser({ props, close }: SheetProps<FolderChooserProps | 
 				title={title}
 				description={description}
 				onEscapeKeyDown={event => {
-					if (escape.current?.()) event.preventDefault();
+					if (escapeHandler.current?.()) event.preventDefault();
 				}}
 			>
 				<PresenceSwap swapKey={view} variant="slide" direction={view === "browse" ? 1 : -1}>
@@ -91,7 +91,7 @@ export function FolderChooser({ props, close }: SheetProps<FolderChooserProps | 
 					<ChooserList
 						currentPath={currentPath}
 						currentLabel={tabId ? t("chooser.thisChat") : t("chooser.current")}
-						escapeRef={escape}
+						escapeRef={escapeHandler}
 						busy={busy}
 						onPick={path => void confirm(path)}
 						onBrowse={path => {
@@ -108,7 +108,7 @@ export function FolderChooser({ props, close }: SheetProps<FolderChooserProps | 
 						onCancel={close}
 						onBack={adding || props?.browse ? undefined : () => setView("list")}
 						busy={busy}
-						escapeRef={escape}
+						escapeRef={escapeHandler}
 					/>
 				)}
 				</PresenceSwap>

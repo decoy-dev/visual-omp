@@ -62,7 +62,7 @@ export function chatTitle(view: SessionView | null, fallback: string | null): st
 
 /** The working row and project board share omp's newest running or streaming activity. */
 export function chatActivityKey(view: SessionView): string {
-	let tool;
+	let tool: ReturnType<NonNullable<SessionView["guest"]>["activeTools"]["get"]>;
 	for (const active of view.guest?.activeTools.values() ?? []) tool = active;
 	const last = view.guest?.stream?.content.at(-1);
 	const call = tool

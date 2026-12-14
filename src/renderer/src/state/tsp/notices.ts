@@ -71,7 +71,7 @@ export class TspNoticeProjection {
 				this.#observed.set(id, content);
 				this.#rows.delete(id);
 			}
-			node.c?.forEach(child => visit(child, accepted));
+			node.c?.forEach(child => { visit(child, accepted); });
 		};
 		if (surface) visit(surface.document, false);
 		this.#publish();
@@ -178,7 +178,7 @@ export class TspNoticeProjection {
 					}
 					return;
 				}
-				node.c?.forEach(child => visit(child, region));
+				node.c?.forEach(child => { visit(child, region); });
 			};
 			visit(surface.document);
 		}

@@ -81,13 +81,10 @@ function StreamReply({ message, pending, revealFromStart }: { message: Assistant
 	const timeline = texts.map(text => (text !== null ? { length: text.length, timed: true } : { length: 0, timed: false }));
 	const playout = usePlayout(message.timestamp, timeline, { pending, showExisting: !revealFromStart, synchronized: false });
 	const revealing = pending || playout !== null;
-	return createElement(
-		"div",
-		{ className: "flex flex-col" },
-		texts.map((text, index) => {
-			if (text === null) return null;
-			return createElement(StreamBlock, { key: index, text, playout, index, revealing });
-		}),
+	return (
+		<div className="flex flex-col">
+			{texts.map((text, index) => (text === null ? null : <StreamBlock key={index} text={text} playout={playout} index={index} revealing={revealing} />))}
+		</div>
 	);
 }
 

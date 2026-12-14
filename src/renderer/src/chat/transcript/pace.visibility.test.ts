@@ -57,7 +57,11 @@ function Reply({ snapshot }: { snapshot: StreamSnapshot }) {
 		showExisting: true,
 		synchronized: false,
 	});
-	return createElement(Fragment, null, snapshot.texts.map((text, index) => createElement(TextBlock, { key: index, playout, text, index })));
+	const blocks: ReturnType<typeof createElement>[] = [];
+	for (const [index, text] of snapshot.texts.entries()) {
+		blocks.push(createElement(TextBlock, { key: index, playout, text, index }));
+	}
+	return createElement(Fragment, null, ...blocks);
 }
 
 function TranscriptProbe({ id, source, registry, paused = false }: { id: string; source: Stream; registry: Map<string, Playout>; paused?: boolean }) {

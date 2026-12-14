@@ -519,7 +519,7 @@ describe("binary-search scroll anchor without elementFromPoint", () => {
 		// Snap to bottom (1800 -> Row 18 spans [1800, 1900], remaining pinned).
 		localFollow.snap();
 		expect(scrollerEl.scrollTop).toBe(1800);
-		rowSpies.forEach(spy => spy.mockClear());
+		rowSpies.forEach(spy => { spy.mockClear(); });
 
 		// Small growth (30px -> target 1830, eased step stays inside Row 18 [1800, 1900]).
 		rowHeights[19]! += 30;

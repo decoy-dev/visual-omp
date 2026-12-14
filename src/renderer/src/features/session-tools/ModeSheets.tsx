@@ -159,7 +159,7 @@ export function LoopSheet({ props, close }: SheetProps<TabProps>) {
 	const submit = async () => {
 		setBusy(true);
 		try {
-			let request;
+			let request: ReturnType<typeof loopRequest>;
 			try { request = loopRequest(kind, limit, check, prompt); }
 			catch { throw new Error(i18n.t(`advisor:mode.${kind}`)); }
 			await setSessionMode(session, request);

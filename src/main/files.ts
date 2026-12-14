@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { access, constants, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import type { DirEntry } from "@shared/ipc";
@@ -217,7 +218,7 @@ export async function projectFiles(cwd: string): Promise<string[]> {
 	const files: string[] = [];
 	async function walk(dir: string): Promise<void> {
 		if (files.length >= MAX_WALK_FILES) return;
-		let entries;
+		let entries: Dirent[];
 		try {
 			entries = await readdir(dir, { withFileTypes: true });
 		} catch {

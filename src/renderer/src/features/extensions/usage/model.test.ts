@@ -112,7 +112,7 @@ describe("chartScale", () => {
 			expect(ticks.length).toBeGreaterThanOrEqual(3);
 			expect(ticks.length).toBeLessThanOrEqual(4);
 			expect(top).toBeGreaterThanOrEqual(max);
-			ticks.forEach((tick, index) => expect(tick).toBeCloseTo(index * step, 9));
+			ticks.forEach((tick, index) => { expect(tick).toBeCloseTo(index * step, 9); });
 		}
 		expect(chartScale(7.3).ticks).toEqual([0, 2.5, 5, 7.5]);
 		expect(chartScale(1299).ticks).toEqual([0, 500, 1000, 1500]);

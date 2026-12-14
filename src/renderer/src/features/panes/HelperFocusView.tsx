@@ -33,6 +33,7 @@ function HelperPrompt({ items }: { items: readonly HelperTranscriptItem[] }): Re
 				<div className="selectable mt-2"><Markdown text={item.text} /></div>
 			</div>;
 			case "notice": return <p key={item.id} role="note" className="flex items-start gap-2 text-sm text-fg-muted"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />{item.text}</p>;
+			default: return item satisfies never;
 		}
 	})}</div>;
 }

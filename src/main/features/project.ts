@@ -1,3 +1,4 @@
+import type { Dirent, Stats } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -88,7 +89,7 @@ async function checkName(name: string, parentDir?: string): Promise<ProjectNameC
 	const path = join(parent, name.trim());
 	const problem = projectNameProblem(name);
 	if (problem) return { ok: false, problem, path, existsEmpty: false };
-	let info;
+	let info: Stats;
 	try {
 		info = await stat(path);
 	} catch (error) {
@@ -146,7 +147,7 @@ async function hasGit(path: string): Promise<boolean> {
 async function listDir(input: string): Promise<FolderListing> {
 	if (!isAbsolute(input)) return { ok: false, problem: "notAbsolute", path: input };
 	const path = resolve(input);
-	let dirents;
+	let dirents: Dirent[];
 	try {
 		if (!(await stat(path)).isDirectory()) return { ok: false, problem: "notDirectory", path };
 		dirents = await readdir(path, { withFileTypes: true });
@@ -301,7 +302,7 @@ const RULE_LOCATIONS: RuleLocation[] = [
 ];
 
 async function filesIn(dir: string, extensions: string[], recursive: boolean): Promise<string[]> {
-	let entries;
+	let entries: Dirent[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
 	} catch (error) {

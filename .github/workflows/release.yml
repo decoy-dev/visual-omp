@@ -47,6 +47,7 @@ jobs:
           name: release-notes
           path: release-notes.md
           if-no-files-found: error
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
 

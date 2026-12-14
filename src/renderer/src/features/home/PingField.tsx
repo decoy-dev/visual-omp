@@ -321,6 +321,7 @@ export function PingField({ className }: { className?: string }): ReactNode {
 		<canvas
 			ref={canvasRef}
 			aria-hidden="true"
+			tabIndex={-1}
 			className={cn("pointer-events-none absolute inset-0 h-full w-full", className)}
 		/>
 	);

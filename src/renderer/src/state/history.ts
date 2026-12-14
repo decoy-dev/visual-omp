@@ -105,7 +105,7 @@ export function resolveSessionLeafId(entries: readonly TreeNode[], byId: Readonl
 export function activeBranch<T extends TreeNode>(entries: readonly T[], leafId?: string | null, saved?: SavedParents): T[] {
 	if (entries.length === 0) return [];
 	const indexById = new Map<string, number>();
-	entries.forEach((entry, index) => indexById.set(entry.id, index));
+	entries.forEach((entry, index) => { indexById.set(entry.id, index); });
 	const selected = leafId ?? resolveSessionLeafId(entries, indexById, saved);
 	if (selected === null) return [];
 	const firstChild = new Map<string, number>();

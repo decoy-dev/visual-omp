@@ -554,7 +554,7 @@ export interface FolderBrowserDialogProps extends FolderBrowserProps {
 
 /** The folder browser in its own dialog (the new-project wizard's location pickers). */
 export function FolderBrowserDialog({ open, title, description, ...browser }: FolderBrowserDialogProps): ReactNode {
-	const escape = useRef<EscapeHandler | null>(null);
+	const escapeHandler = useRef<EscapeHandler | null>(null);
 	return (
 		<Dialog open={open} onOpenChange={next => !next && browser.onCancel()}>
 			<DialogContent
@@ -562,10 +562,10 @@ export function FolderBrowserDialog({ open, title, description, ...browser }: Fo
 				title={title}
 				description={description}
 				onEscapeKeyDown={event => {
-					if (escape.current?.()) event.preventDefault();
+					if (escapeHandler.current?.()) event.preventDefault();
 				}}
 			>
-				<FolderBrowser {...browser} escapeRef={escape} />
+				<FolderBrowser {...browser} escapeRef={escapeHandler} />
 			</DialogContent>
 		</Dialog>
 	);

@@ -183,7 +183,7 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 		await until(() => result.hello && composerFacts(session.snapshot().surfaces).sendable, "No ready TSP editor");
 		const send = async (event: TspEvent) => {
 			const encoded = encodeTspJson("e", event, undefined, 48);
-			for (const part of encoded.match(/[^]*?\x1b\\/g) ?? []) {
+			for (const part of encoded.match(/[\s\S]*?\x1b\\/g) ?? []) {
 				if (Date.now() >= deadline) throw new Error("Chunked input exceeded the probe deadline");
 				write(part); await sleep(5);
 			}
@@ -265,14 +265,14 @@ export async function runWindowsProbes(options: ProbeRunOptions) {
 /** Preserve the subprocess failure when startup or timeout prevented a completed report. */
 export async function readWindowsProbeReport(path: string, output: { error: Error | null; stdout: string; stderr: string }) {
 	const details = `${output.error ? diagnostic(output.error) : "Probe subprocess exited successfully"}\nstdout=${output.stdout.slice(0, 4096)}\nstderr=${output.stderr.slice(0, 4096)}\nReport: ${path}`;
-	let evidence;
+	let evidence: { results?: WindowsProbeResult[] };
 	try { evidence = JSON.parse(await readFile(path, "utf8")); }
 	catch (error) { throw new Error(`${details}\nNo readable completed report: ${diagnostic(error)}`); }
 	if (output.error) throw new Error(`${details}\nProbe errors: ${JSON.stringify(evidence.results?.map((result: WindowsProbeResult) => result.error)).slice(0, 8192)}`);
 	if (!Array.isArray(evidence.results) || evidence.results.some((result: WindowsProbeResult) => result.status !== "complete")) {
 		throw new Error(`${details}\nNo completed probe report; partial captures remain in the evidence directory.`);
 	}
-	return evidence;
+	return { ...evidence, results: evidence.results };
 }
 
 /** Missing APC is observational only while omp itself stays running without a subprocess failure. */
