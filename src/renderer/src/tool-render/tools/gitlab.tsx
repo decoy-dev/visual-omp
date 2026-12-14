@@ -1,9 +1,10 @@
 /** `gitlab`: glab CLI dispatch for projects, files, MRs, discussions, search, checkout/push, and CI pipelines. */
 import { Hourglass } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { Badge, InvalidArg, Kv, KvGrid, Note, Output, ResultText, Row } from "../parts";
+import { Badge, InvalidArg, Kv, KvGrid, Output, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, shortenPath, str, truncate } from "../util";
+import { CiJobRows, CreateSalient, FailedLogTail, forgeRefId, formatIdList, shortSha } from "./forge";
 
 const SUCCESS_STATUSES: Record<string, string> = { success: "Succeeded" };
 const NEUTRAL_STATUSES: Record<string, { icon: string; label: string }> = {
@@ -25,34 +26,15 @@ function inTable(table: Record<string, unknown>, key: string | undefined): boole
 	return key !== undefined && Object.hasOwn(table, key);
 }
 
-/** `123`, `!123`, a merge-request URL, or a ref -> `!123` or a truncated literal. */
-function mrId(value: string): string | null {
-	const trimmed = value.trim();
-	if (!trimmed) return null;
-	const direct = /^!?(\d+)$/.exec(trimmed);
-	if (direct) return `!${direct[1]}`;
-	const match = /\/merge_requests\/(\d+)/.exec(trimmed);
-	if (match) return `!${match[1]}`;
-	return truncate(trimmed, 40);
-}
+const mrId = (value: string) => forgeRefId(value, "!", /^!?(\d+)$/, /\/merge_requests\/(\d+)/);
 
 function formatMrList(mr: unknown): string | null {
-	if (typeof mr === "string") return mrId(mr);
 	if (typeof mr === "number" && Number.isFinite(mr)) return mrId(String(mr));
-	if (!Array.isArray(mr)) return null;
-	const parts: string[] = [];
-	for (const item of mr) {
-		if (typeof item !== "string" && !(typeof item === "number" && Number.isFinite(item))) continue;
-		const id = mrId(String(item));
-		if (id) parts.push(id);
-	}
-	if (parts.length === 0) return null;
-	if (parts.length > 3) return `${parts.slice(0, 3).join(", ")}, +${parts.length - 3} more`;
-	return parts.join(", ");
-}
-
-function shortSha(sha: string): string {
-	return /^[0-9a-f]{12,}$/i.test(sha) ? sha.slice(0, 7) : sha;
+	if (!Array.isArray(mr)) return formatIdList(mr, mrId);
+	return formatIdList(
+		mr.map(item => (typeof item === "number" && Number.isFinite(item) ? String(item) : item)),
+		mrId,
+	);
 }
 
 function Salient({ args }: { args: Record<string, unknown> }): ReactNode {
@@ -85,11 +67,7 @@ function Salient({ args }: { args: Record<string, unknown> }): ReactNode {
 			</>
 		);
 	}
-	if (op === "mr_create") {
-		const title = str(args.title);
-		if (title) return <span>{truncate(normalizeWs(title), 60)}</span>;
-		return args.fill === true ? <span className="tv-muted">fill from commits</span> : null;
-	}
+	if (op === "mr_create") return <CreateSalient args={args} />;
 	if (op === "pipeline_watch" || op === "pipeline_view") {
 		const pipeline = str(args.pipeline);
 		const mr = formatMrList(args.mr);
@@ -208,28 +186,26 @@ function WatchView({ watch }: { watch: Record<string, unknown> }): ReactNode {
 			</div>
 			{note && <div className="tv-faint">{note}</div>}
 			<div className="tv-list">
-				{jobs.length === 0 && (
-					<Row>
-						<span className="tv-faint">waiting for pipeline jobs…</span>
-					</Row>
-				)}
-				{jobs.map((job, index) => {
-					if (!isRecord(job)) return null;
-					const visual = jobVisual(job);
-					const duration = num(job.durationSeconds);
-					const stage = str(job.stage);
-					return (
-						<Row key={num(job.id) ?? index}>
-							<span className={`tv-job-state ${visual.cls}`} role="img" aria-label={visual.label}>
-								{visual.icon}
-							</span>{" "}
-							{stage && <span className="tv-muted">{stage}: </span>}
-							<span>{str(job.name) ?? "job"}</span>
-							{job.allowFailure === true && <span className="tv-faint"> (allowed to fail)</span>}
-							{duration !== null && <span className="tv-faint"> {duration}s</span>}
-						</Row>
-					);
-				})}
+				<CiJobRows
+					jobs={jobs}
+					waiting="waiting for pipeline jobs…"
+					renderJob={job => {
+						const visual = jobVisual(job);
+						const duration = num(job.durationSeconds);
+						const stage = str(job.stage);
+						return (
+							<>
+								<span className={`tv-job-state ${visual.cls}`} role="img" aria-label={visual.label}>
+									{visual.icon}
+								</span>{" "}
+								{stage && <span className="tv-muted">{stage}: </span>}
+								<span>{str(job.name) ?? "job"}</span>
+								{job.allowFailure === true && <span className="tv-faint"> (allowed to fail)</span>}
+								{duration !== null && <span className="tv-faint"> {duration}s</span>}
+							</>
+						);
+					}}
+				/>
 			</div>
 			{failedLogs.map((entry, index) => {
 				if (!isRecord(entry)) return null;
@@ -237,15 +213,7 @@ function WatchView({ watch }: { watch: Record<string, unknown> }): ReactNode {
 				const stage = str(entry.stage);
 				const jobId = num(entry.jobId);
 				const title = `${jobName}${stage ? ` · ${stage}` : ""}${jobId !== null ? ` #${jobId}` : ""}`;
-				const tail = str(entry.tail);
-				if (!tail || entry.available === false) {
-					return (
-						<Note tone="warn" key={index}>
-							{title}: log tail unavailable
-						</Note>
-					);
-				}
-				return <Output text={tail} maxLines={12} error title={title} key={index} />;
+				return <FailedLogTail title={title} entry={entry} key={index} />;
 			})}
 		</>
 	);

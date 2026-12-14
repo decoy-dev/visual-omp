@@ -1,9 +1,10 @@
-/** `github` — gh CLI dispatch: repo views, PRs, searches, Actions run watch. */
+/** `github`: gh CLI dispatch for repo views, PRs, searches, and Actions run watch. */
 import { Hourglass } from "@phosphor-icons/react";
 import { Fragment, type ReactNode } from "react";
-import { Badge, InvalidArg, Kv, KvGrid, Note, Output, ResultText, Row } from "../parts";
+import { Badge, InvalidArg, Kv, KvGrid, Output, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
-import { detailsRecord, isRecord, normalizeWs, num, shortenPath, str, truncate } from "../util";
+import { detailsRecord, isRecord, num, shortenPath, str, truncate } from "../util";
+import { CreateSalient, FailedLogTail, forgeRefId, formatIdList, SearchSalient, shortSha } from "./forge";
 
 const SUCCESS_CONCLUSIONS: Record<string, string> = { success: "Succeeded", neutral: "Neutral", skipped: "Skipped" };
 const FAILURE_CONCLUSIONS: Record<string, string> = {
@@ -100,46 +101,13 @@ export function getGithubStepProgress(value: unknown): GithubStepProgress | unde
 	return { steps, total: steps.length, completed, currentStep, currentPosition, failedStep, allSuccessful, label, tone };
 }
 
-/** `123`, a PR/issue URL, or a branch name → `#123` or a truncated literal. */
-function issueId(value: string): string | null {
-	const trimmed = value.trim();
-	if (!trimmed) return null;
-	if (/^\d+$/.test(trimmed)) return `#${trimmed}`;
-	const match = trimmed.match(/\/(?:issues|pull)\/(\d+)/);
-	if (match) return `#${match[1]}`;
-	return truncate(trimmed, 40);
-}
-
-function formatPr(pr: unknown): string | null {
-	if (typeof pr === "string") return issueId(pr);
-	if (!Array.isArray(pr)) return null;
-	const parts: string[] = [];
-	for (const item of pr) {
-		if (typeof item !== "string") continue;
-		const id = issueId(item);
-		if (id) parts.push(id);
-	}
-	if (parts.length === 0) return null;
-	if (parts.length > 3) return `${parts.slice(0, 3).join(", ")}, +${parts.length - 3} more`;
-	return parts.join(", ");
-}
-
-function shortSha(sha: string): string {
-	return /^[0-9a-f]{12,}$/i.test(sha) ? sha.slice(0, 7) : sha;
-}
+const issueId = (value: string) => forgeRefId(value, "#", /^(\d+)$/, /\/(?:issues|pull)\/(\d+)/);
+const formatPr = (pr: unknown) => formatIdList(pr, issueId);
 
 function Salient({ args }: { args: Record<string, unknown> }): ReactNode {
 	const op = str(args.op) ?? "";
 	const repo = str(args.repo);
-	if (op.startsWith("search_")) {
-		const query = str(args.query);
-		return (
-			<>
-				{query && <span className="tv-pattern">{truncate(normalizeWs(query), 60)}</span>}
-				{repo && <span className="tv-muted">{repo}</span>}
-			</>
-		);
-	}
+	if (op.startsWith("search_")) return <SearchSalient args={args} repo={repo} />;
 	if (op === "pr_checkout" || op === "pr_push") {
 		const target = formatPr(args.pr) ?? str(args.branch);
 		return (
@@ -149,11 +117,7 @@ function Salient({ args }: { args: Record<string, unknown> }): ReactNode {
 			</>
 		);
 	}
-	if (op === "pr_create") {
-		const title = str(args.title);
-		if (title) return <span>{truncate(normalizeWs(title), 60)}</span>;
-		return args.fill === true ? <span className="tv-muted">fill from commits</span> : null;
-	}
+	if (op === "pr_create") return <CreateSalient args={args} />;
 	if (op === "run_watch") {
 		const run = str(args.run);
 		const branch = str(args.branch);
@@ -315,15 +279,7 @@ function WatchView({ watch }: { watch: Record<string, unknown> }): ReactNode {
 				const failedRunId = num(entry.runId);
 				const context = workflow ?? "run";
 				const title = `${jobName} · ${context}${failedRunId !== null ? ` #${failedRunId}` : ""}`;
-				const tail = str(entry.tail);
-				if (!tail || entry.available === false) {
-					return (
-						<Note tone="warn" key={index}>
-							{title}: log tail unavailable
-						</Note>
-					);
-				}
-				return <Output text={tail} maxLines={12} error title={title} key={index} />;
+				return <FailedLogTail title={title} entry={entry} key={index} />;
 			})}
 		</>
 	);

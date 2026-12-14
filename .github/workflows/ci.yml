@@ -31,6 +31,8 @@ jobs:
       - run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Check vendor checksums
+        run: npm run check:vendor
       - name: Typecheck
         run: npm run typecheck
       - name: Test

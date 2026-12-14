@@ -172,6 +172,24 @@ describe("Markdown upgrades", () => {
 		expect(html).toContain('data-tone="warning" role="note"><p class="tr-callout-title"><span class="tr-callout-icon" aria-hidden="true"></span>Warning</p><p>Second paragraph.</p></div>');
 		expect(html).toContain("<blockquote><p>Plain quote [!NOTE]</p></blockquote>");
 	});
+
+	it("renders 50 KB adversarial repeated-$ and unclosed backslash-paren strings in linear time", () => {
+		const adversarial = [
+			"Compute $a + b$ and $$c^2$$ now.",
+			"",
+			"$1".repeat(25_500),
+			"",
+			"\\(x ".repeat(13_000),
+			"",
+			"MATH_TAIL_SENTINEL",
+		].join("\n");
+		const start = performance.now();
+		const html = renderMarkdown(adversarial);
+		const elapsedMs = performance.now() - start;
+		expect(html.match(/<math\b/g)?.length).toBeGreaterThanOrEqual(2);
+		expect(html).toContain("MATH_TAIL_SENTINEL");
+		expect(elapsedMs).toBeLessThan(1500);
+	});
 });
 
 describe("math while KaTeX loads", () => {

@@ -41,8 +41,18 @@ describe("omp table charts", () => {
 	it("keeps mixed measurement units on separate axes", () => {
 		const table = analyzeTable(["Model", "Cost", "Latency"], rows.map(([name, value]) => [name, `$${value}`, `${value} ms`]));
 		const plan = planChart(table);
-		expect(plan?.kind).toBe("multiples");
-		expect(buildChart(table, plan!)?.series.map(series => series.dim)).toEqual(["currency", "duration"]);
+		expect(plan?.kind).toBe("scatter");
+		const scatter = buildChart(table, plan!);
+		expect(scatter?.x?.dim).toBe("currency");
+		expect(scatter?.series.map(series => series.dim)).toEqual(["duration"]);
+
+		const multi = analyzeTable(
+			["Model", "Cost", "Latency", "Size"],
+			rows.map(([name, value]) => [name, `$${value}`, `${value} ms`, `${value} KiB`]),
+		);
+		const multiPlan = planChart(multi);
+		expect(multiPlan?.kind).toBe("scorecard");
+		expect(buildChart(multi, multiPlan!)?.series.map(series => series.dim)).toEqual(["currency", "duration", "bytes"]);
 	});
 
 	it("plots timings without the bare ratio calculated from them", () => {
@@ -94,10 +104,60 @@ describe("omp table charts", () => {
 	});
 });
 
-const kinds: ChartKind[] = ["bar", "paired", "grouped", "line", "heatmap", "multiples", "share", "diverging", "scatter", "change", "progress", "stacked", "timeline", "waterfall", "dots", "range", "slope", "butterfly", "bullet", "ladder", "histogram", "stat"];
+const kinds: ChartKind[] = [
+	"bar",
+	"paired",
+	"grouped",
+	"line",
+	"calendar",
+	"heatmap",
+	"multiples",
+	"scorecard",
+	"share",
+	"treemap",
+	"diverging",
+	"scatter",
+	"change",
+	"progress",
+	"stacked",
+	"timeline",
+	"waterfall",
+	"sankey",
+	"dots",
+	"range",
+	"slope",
+	"butterfly",
+	"bullet",
+	"ladder",
+	"histogram",
+	"stat",
+];
 it.each(kinds)("draws the full %s chart form", kind => {
-	const series = ["Before", "After"].map((name, index) => ({ name, dim: "count" as const, unit: "", notes: [undefined, undefined, undefined, undefined], points: [1, 3, 6, 10].map(value => ({ value: value + index, text: String(value + index), emphasis: false, upper: value + index + 2 })) }));
-	const spec: ChartSpec = { kind, categories: ["A", "B", "C", "D"], axis: "Model", series, x: { name: "Run", dim: "count", unit: "", values: [1, 2, 3, 4] }, targets: series[0].points, ladders: [{ name: "Latency", series: [0, 1] }] };
+	const series = ["Before", "After"].map((name, index) => ({
+		name,
+		dim: "count" as const,
+		unit: "",
+		notes: [undefined, undefined, undefined, undefined],
+		points: [1, 3, 6, 10].map(value => ({ value: value + index, text: String(value + index), emphasis: false, upper: value + index + 2 })),
+	}));
+	const spec: ChartSpec = {
+		kind,
+		categories: ["A", "B", "C", "D"],
+		axis: "Model",
+		series,
+		x: { name: "Run", dim: "count", unit: "", values: [1, 2, 3, 4], texts: ["1", "2", "3", "4"] },
+		calendar: { days: [20500, 20501, 20502, 20503], peak: 3, total: 20 },
+		sankey: {
+			sourceName: "Source",
+			targetName: "Target",
+			sources: [{ name: "Src", total: { value: 10, text: "10", emphasis: false } }],
+			targets: [{ name: "Dst", total: { value: 10, text: "10", emphasis: false } }],
+			flows: [{ source: 0, target: 0, point: { value: 10, text: "10", emphasis: false } }],
+			total: { value: 10, text: "10", emphasis: false },
+		},
+		targets: series[0]?.points ?? [],
+		ladders: [{ name: "Latency", series: [0, 1] }],
+	};
 	expect(renderChartSvg(spec)).toContain("<svg");
 	expect(renderChartSvg(spec)).not.toContain("<linearGradient");
 });

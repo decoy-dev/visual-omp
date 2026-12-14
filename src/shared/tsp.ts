@@ -1045,6 +1045,13 @@ export interface TspPrefsSection {
 	rows: readonly TspPrefsRow[];
 }
 
+export interface TspPrefsEditing {
+	row: string;
+	draft?: string;
+	cursor?: number;
+	option?: string;
+}
+
 /** A data-first settings page set (the terminal draws a native settings window). Children are previews placed by `role`. */
 export interface TspPrefsProps {
 	title: string;
@@ -1061,8 +1068,6 @@ export interface TspPrefsProps {
 	lead?: string;
 	/** The program's search text; non-empty switches the page to search results. */
 	query?: string;
-	/** Caret as a UTF-16 offset into `query` while the program's search field has it; absent: no caret. */
-	cursor?: number;
 	sections: readonly TspPrefsSection[];
 	/** Row with keyboard focus (the program's selection). */
 	focus?: string | null;
@@ -1070,7 +1075,7 @@ export interface TspPrefsProps {
 	 * Row whose control the program has open for editing, with its draft (and its caret, a UTF-16 offset): a text
 	 * row's value, or the filter of a menu row, whose `options` the program then narrows to the matches.
 	 */
-	editing?: { row: string; draft?: string; cursor?: number; option?: string } | null;
+	editing?: TspPrefsEditing | null;
 }
 
 /**

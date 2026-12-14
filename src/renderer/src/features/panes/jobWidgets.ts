@@ -119,6 +119,6 @@ export function widgetChart(block: Extract<JobWidgetBlock, { kind: "spark" | "ba
 				: block.items.map(item => ({ value: item.value, text: item.text, emphasis: item.tone === "success" })),
 			notes: spark ? block.tips : block.items.map(() => undefined),
 		}],
-		...(spark ? { x: { name: "", dim: "count", unit: "", values: block.values.map((_, index) => index + 1) }, annotations: block.marks.map(mark => ({ kind: "reference" as const, value: mark.value, label: mark.label })) } : {}),
+		...(spark ? { x: { name: "", dim: "count", unit: "", values: block.values.map((_, index) => index + 1), texts: block.values.map((_, index) => String(index + 1)) }, annotations: block.marks.map(mark => ({ kind: "reference" as const, value: mark.value, label: mark.label })) } : {}),
 	};
 }
