@@ -41,8 +41,9 @@ describe("app-protocol", () => {
 	it("registers vomp-app and vomp-preview together in a single registerSchemesAsPrivileged call", () => {
 		registerPrivilegedSchemes();
 		expect(electron.schemes).toHaveBeenCalledOnce();
-		const [arg] = electron.schemes.mock.calls[0]!;
-		expect(arg).toEqual([
+		const firstCall = electron.schemes.mock.calls[0];
+		expect(firstCall).toBeDefined();
+		expect(firstCall?.[0]).toEqual([
 			{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 			{ scheme: PREVIEW_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
 		]);
@@ -101,9 +102,13 @@ describe("app-protocol", () => {
 			expect(res.status, rawBadUrl).toBe(403);
 		}
 
+		writeFileSync(join(rendererDir, "assets", "INDEX.JS.MAP"), "{}\n", "utf8");
+		writeFileSync(join(rendererDir, "Renderer-Chunks.json"), "{}\n", "utf8");
 		for (const notFoundUrl of [
 			"vomp-app://app/assets/app.js.map",
+			"vomp-app://app/assets/INDEX.JS.MAP",
 			"vomp-app://app/renderer-chunks.json",
+			"vomp-app://app/Renderer-Chunks.json",
 			"vomp-app://app/renderer-bundle-size.json",
 			"vomp-app://app/missing.js",
 		]) {

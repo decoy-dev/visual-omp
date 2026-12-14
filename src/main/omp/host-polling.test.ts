@@ -134,6 +134,19 @@ afterEach(async () => {
 	await rm(spies.root, { recursive: true, force: true });
 });
 
+async function waitForReal(check: () => void, timeoutMs = 2_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			check();
+			return;
+		} catch (error) {
+			if (Date.now() >= deadline) throw error;
+			await new Promise<void>(resolve => setTimeout(resolve, 10));
+		}
+	}
+}
+
 describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () => {
 	it("never caches ENOENT, caches verified positive paths, and invalidates on path/session/delete changes", async () => {
 		const started = await startHost({ cwd: spies.root });
@@ -143,17 +156,17 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 
 		// Unwritten file: ENOENT must NOT be cached across ticks.
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(1));
+		await waitForReal(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(1));
 		expect(host.state.sessionFile).toBeNull();
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(2));
+		await waitForReal(() => expect(spies.statPaths.filter(p => p === planned).length).toBeGreaterThanOrEqual(2));
 		expect(host.state.sessionFile).toBeNull();
 
 		// Materialize the exact same path -> transitions null -> planned and caches positive result.
 		await writeFile(planned, `${JSON.stringify({ type: "session", id: "s-1", cwd: spies.root })}\n`, "utf8");
 		spies.statPaths.length = 0;
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(host.state.sessionFile).toBe(planned));
+		await waitForReal(() => expect(host.state.sessionFile).toBe(planned));
 		expect(spies.statPaths.filter(p => p === planned)).toHaveLength(1);
 
 		// Subsequent idle ticks with unchanged path must perform 0 stat calls.
@@ -165,20 +178,20 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 		const nextUnwritten = join(spies.root, "new-chat.jsonl");
 		spies.location = { cwd: spies.root, sessionId: "s-2", sessionFile: nextUnwritten };
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(host.state.sessionId).toBe("s-2"));
+		await waitForReal(() => expect(host.state.sessionId).toBe("s-2"));
 		expect(host.state.sessionFile).toBeNull();
 		expect(spies.statPaths.filter(p => p === nextUnwritten)).toHaveLength(1);
 
 		// Materialize new-chat.jsonl, verify cached, then delete it and trigger watcher rename invalidation.
 		await writeFile(nextUnwritten, `${JSON.stringify({ type: "session", id: "s-2", cwd: spies.root })}\n`, "utf8");
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(host.state.sessionFile).toBe(nextUnwritten));
+		await waitForReal(() => expect(host.state.sessionFile).toBe(nextUnwritten));
 
 		await unlink(nextUnwritten);
 		spies.onSessionsChangedCb?.({ hasRename: true });
 		spies.statPaths.length = 0;
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(host.state.sessionFile).toBeNull());
+		await waitForReal(() => expect(host.state.sessionFile).toBeNull());
 		expect(spies.statPaths.filter(p => p === nextUnwritten)).toHaveLength(1);
 	});
 
@@ -195,7 +208,7 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 		spies.location = { cwd: spies.root, sessionId: "s-vis", sessionFile: null };
 
 		await vi.advanceTimersByTimeAsync(500);
-		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 1"));
+		await waitForReal(() => expect(host.state.notices?.[0]?.text).toBe("Recap 1"));
 
 		// Hide window -> 500ms polling backs off to 10s, so 3s of hidden time sees 0 ticks.
 		setHostsVisible(false);
@@ -208,7 +221,7 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 
 		// Showing the window flushes #pollFocus immediately without waiting for the next interval.
 		setHostsVisible(true);
-		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 2 while hidden"));
+		await waitForReal(() => expect(host.state.notices?.[0]?.text).toBe("Recap 2 while hidden"));
 
 		// Hiding again and stopping must flush pending state once and cancel periodic polling.
 		setHostsVisible(false);
@@ -217,7 +230,7 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 		finalDb.close();
 
 		const stopping = host.stop();
-		await vi.waitFor(() => expect(host.state.notices?.[0]?.text).toBe("Recap 3 at shutdown"));
+		await waitForReal(() => expect(host.state.notices?.[0]?.text).toBe("Recap 3 at shutdown"));
 		// Calling stop() again while already closing must not trigger a second hidden flush.
 		const extraDb = new DatabaseSync(dbFile);
 		extraDb.prepare("INSERT INTO session_recaps VALUES(?,?,?,?)").run(4, "s-vis", "Recap 4 after closing", 40);
@@ -248,7 +261,7 @@ describe("SessionHost positive-only stat cache and hidden backoff (A-11)", () =>
 			spies.location = { cwd: spies.root, sessionId: "s-old", sessionFile: null };
 
 			await vi.advanceTimersByTimeAsync(500);
-			await vi.waitFor(() => expect(host.state.sessionId).toBe("s-old"));
+			await waitForReal(() => expect(host.state.sessionId).toBe("s-old"));
 
 			spies.exit?.({ exitCode: 0 });
 			recapDeferred.resolve([{ id: "recap:s-old:1", kind: "recap", text: "Stale old recap", timestamp: 10_000 }]);

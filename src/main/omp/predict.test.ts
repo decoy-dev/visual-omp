@@ -6,6 +6,8 @@ import { closePredictions, IDLE_TTL_MS, MAX_ACTIVE_WORKERS, predictFeedback, pre
 import { PersistentRpc } from "./rpc";
 import { OMP_DISCOVERY_ISOLATION } from "./discovery-isolation";
 
+const nativeSetTimeout = globalThis.setTimeout;
+
 class FakeOmp extends EventEmitter {
 	stdout = new PassThrough(); stderr = new PassThrough(); stdin = new PassThrough();
 	exitCode: number | null = null; signalCode: string | null = null;
@@ -132,10 +134,13 @@ describe("folder word prediction", () => {
 		client.close();
 	});
 
-	async function waitUntil(predicate: () => boolean, limit = 500): Promise<void> {
-		for (let i = 0; i < limit; i++) {
+	async function waitUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+		const deadlineNs = process.hrtime.bigint() + BigInt(timeoutMs) * 1_000_000n;
+		for (let i = 0; ; i++) {
 			if (predicate()) return;
-			await new Promise<void>(resolve => setImmediate(resolve));
+			if (process.hrtime.bigint() >= deadlineNs) break;
+			if (i < 20) await new Promise<void>(resolve => setImmediate(resolve));
+			else await new Promise<void>(resolve => { nativeSetTimeout(resolve, 5); });
 		}
 		throw new Error("Timed out waiting for fake omp child I/O");
 	}
@@ -192,8 +197,8 @@ describe("folder word prediction", () => {
 			await waitUntil(() => (fake.children[1]?.sent.length ?? 0) === 1);
 			fake.children[1]?.respond(0, { suffix: "step" });
 			await expect(req2).resolves.toBe("step");
-			closePredictions(true);
 		} finally {
+			closePredictions(true);
 			vi.useRealTimers();
 		}
 	});
@@ -239,8 +244,8 @@ describe("folder word prediction", () => {
 			expect(fake.children[0]?.stdin.writableEnded).toBe(false);
 			await vi.advanceTimersByTimeAsync(1);
 			expect(fake.children[0]?.stdin.writableEnded).toBe(true);
-			closePredictions(true);
 		} finally {
+			closePredictions(true);
 			vi.useRealTimers();
 		}
 	});

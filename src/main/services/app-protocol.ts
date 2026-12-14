@@ -115,7 +115,8 @@ export async function handleAppRequest(request: Request, rendererDir: string): P
 	if (segments.length === 0) segments.push("index.html");
 
 	const fileName = segments[segments.length - 1] ?? "";
-	if (fileName.endsWith(".map") || (segments.length === 1 && BLOCKED_ROOT_FILES.has(fileName))) {
+	const lowerName = fileName.toLowerCase();
+	if (lowerName.endsWith(".map") || (segments.length === 1 && BLOCKED_ROOT_FILES.has(lowerName))) {
 		return new Response("Not Found", { status: 404 });
 	}
 
