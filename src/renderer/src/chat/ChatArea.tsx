@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ResizeHandle } from "../shell/ResizeHandle";
 import { type ChatTab, controllerFor, useApp } from "../state/app";
 import { cn, duration, ease, spring } from "../ui";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { ChatView } from "./ChatView";
 import { PresentationVisibility } from "../state/tsp/presentation-claims";
 
@@ -38,7 +39,9 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
 				if (split && !focused) useApp.getState().focusSplit(which);
 			}}
 		>
-			<ChatView key={tab.id} session={controller} title={tab.title} focused={!split || focused} />
+			<ErrorBoundary scope="chat" resetKey={tab.id}>
+				<ChatView key={tab.id} session={controller} title={tab.title} focused={!split || focused} />
+			</ErrorBoundary>
 			{split && focused && (
 				<motion.span aria-hidden layoutId={`${scope}-focus`} transition={spring.snappy} className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-accent" />
 			)}

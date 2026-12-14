@@ -104,6 +104,10 @@ describe("Sentry sending boundaries", () => {
 		sender.capture({ event: "window-responsive", windowId: 1, durationMs: 10_000, recovered: true });
 		await sender.flush();
 		expect(fetch).toHaveBeenCalledOnce();
+		sender.capture({ event: "renderer-exception", kind: "boundary", errorType: "TypeError", fingerprint: "0123456789abcdef" });
+		sender.capture({ event: "renderer-exception", kind: "boundary", errorType: "TypeError", fingerprint: "0123456789abcdef" });
+		await sender.flush();
+		expect(fetch).toHaveBeenCalledTimes(2);
 	});
 	it("deduplicates identical failures and caps distinct events at ten per hour", async () => {
 		let now = 100;

@@ -1,5 +1,6 @@
 import { BrowserWindow, type IpcMainInvokeEvent, ipcMain } from "electron";
 import type { EventChannel, InvokeChannel, IpcEventMap, IpcInvokeMap } from "@shared/ipc";
+import { validateInvokeArgs } from "./ipc-schemas";
 import { isAppUrl } from "./services/app-origin";
 
 type Handler<C extends InvokeChannel> = (
@@ -31,9 +32,10 @@ export function handleWithEvent<C extends InvokeChannel>(
 		if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame.url)) {
 			throw new Error("This request must come from the visual-omp window.");
 		}
+		const validated = validateInvokeArgs(channel, args);
 		const current = activeHandlers.get(channel);
 		if (!current) throw new Error(`No handler registered for ${channel}.`);
-		return current(event, ...(args as never[]));
+		return current(event, ...(validated as never[]));
 	});
 }
 
@@ -63,9 +65,10 @@ export function handleLazy(channels: readonly InvokeChannel[], load: () => Promi
 			if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame.url)) {
 				throw new Error("This request must come from the visual-omp window.");
 			}
+			const validated = validateInvokeArgs(channel, args);
 			const current = activeHandlers.get(channel);
 			if (!current) throw new Error(`No handler registered for ${channel}.`);
-			return current(event, ...(args as never[]));
+			return current(event, ...(validated as never[]));
 		});
 	}
 }

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DiagnosticsLog, exceptionDetails, formatDiagnostic, RendererRecovery, type DiagnosticEvent } from "./log";
+import { DiagnosticsLog, exceptionDetails, formatDiagnostic, rendererExceptionFingerprint, RendererRecovery, type DiagnosticEvent } from "./log";
 
 const folders: string[] = [];
 afterEach(async () => { await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true }))); });
@@ -79,6 +79,7 @@ describe("diagnostics log", () => {
 			{ event: "collab-room", chatId, state: "attached", attempts: 1 },
 			{ event: "collab-resync", chatId, behindBytes: 1234 },
 			{ event: "main-exception", kind: "uncaughtException", ...exceptionDetails(new TypeError("secret")) },
+			{ event: "renderer-exception", kind: "boundary", errorType: "TypeError", fingerprint: "0123456789abcdef" },
 			{ event: "memory", trigger: "unresponsive", hosts: 2, processes: [{ pid: 1, type: "Browser", workingSetKiB: 123 }] },
 			{ event: "report-send", outcome: "failed", status: 429 },
 		];
@@ -140,6 +141,14 @@ describe("diagnostics log", () => {
 		expect(details).toEqual(exceptionDetails(error));
 		expect(JSON.stringify(details)).not.toContain("private");
 		expect(exceptionDetails({ secret: "token" }).errorType).toBe("NonError");
+	});
+	it("hashes renderer error reports into deterministic 16-hex fingerprints", () => {
+		const fp1 = rendererExceptionFingerprint({ kind: "error", errorType: "TypeError", message: "boom in ~/repo/a.ts", stack: "at foo (~/repo/a.ts:1)" });
+		const fp2 = rendererExceptionFingerprint({ kind: "error", errorType: "TypeError", message: "boom in ~/repo/a.ts", stack: "at foo (~/repo/a.ts:1)" });
+		const fp3 = rendererExceptionFingerprint({ kind: "unhandledrejection", errorType: "TypeError", message: "boom in ~/repo/a.ts", stack: "at foo (~/repo/a.ts:1)" });
+		expect(fp1).toMatch(/^[a-f0-9]{16}$/);
+		expect(fp1).toBe(fp2);
+		expect(fp3).not.toBe(fp1);
 	});
 });
 

@@ -27,6 +27,7 @@ import { detectEditors, openInEditor } from "./services/editors";
 import { parseSafeExternalUrl } from "./services/external-url";
 import { fetchRemoteImage } from "./services/remote-image";
 import { writeDiagnostic } from "./services/diagnostics/events";
+import { rendererExceptionFingerprint } from "./services/diagnostics/log";
 import { runDiagnosticTest } from "./services/diagnostics/testing";
 import { readReleaseTour } from "./services/release-tour";
 
@@ -135,6 +136,15 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 		dsn: process.env.VOMP_SENTRY_DSN, enabled: getPrefs().sendCrashReports,
 		crashRenderer: () => event.sender.forcefullyCrashRenderer(),
 	}));
+	handle("app:rendererError", report => {
+		if (getPrefs().sendCrashReports === false) return;
+		writeDiagnostic({
+			event: "renderer-exception",
+			kind: report.kind,
+			errorType: report.errorType,
+			fingerprint: rendererExceptionFingerprint(report),
+		});
+	});
 	handle("app:copyImage", async dataUrl => {
 		const image = nativeImage.createFromBuffer(contextImageBytes(dataUrl));
 		if (image.isEmpty()) throw new Error("Couldn't decode the image");

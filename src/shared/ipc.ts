@@ -294,6 +294,27 @@ export interface AttentionState {
 /** Longest strings `app:notify` accepts (main rejects longer ones; the renderer shortens titles and bodies to fit). */
 export const NOTIFY_LIMITS = { title: 256, body: 1024, chatId: 128 } as const;
 
+export type RendererErrorKind = "error" | "unhandledrejection" | "boundary";
+export type RendererErrorType =
+	| "Error"
+	| "TypeError"
+	| "RangeError"
+	| "ReferenceError"
+	| "SyntaxError"
+	| "URIError"
+	| "EvalError"
+	| "AggregateError"
+	| "NonError";
+
+export interface RendererErrorReport {
+	kind: RendererErrorKind;
+	errorType: RendererErrorType;
+	message: string;
+	stack?: string;
+	filename?: string;
+	scope?: "app" | "chat" | "pane";
+}
+
 export interface IpcInvokeMap {
 	"app:info": { args: []; result: { version: string; platform: Platform; arch: string; homeDir: string; defaultChatFolder: string; tourLayout?: unknown } };
 	"app:prefs:get": { args: []; result: AppPreferences };
@@ -305,6 +326,8 @@ export interface IpcInvokeMap {
 	"app:completionDiagnostic": { args: [diagnostic: CompactCompletionDiagnostic]; result: void };
 	/** Explicit developer testing only; rejects in packaged builds and without opt-in environment flags. */
 	"app:diagnosticsTest": { args: [kind: "event" | "renderer-crash"]; result: void };
+	/** Redacted renderer JS exceptions and React error boundary failures logged under sendCrashReports. */
+	"app:rendererError": { args: [report: RendererErrorReport]; result: void };
 	"app:showItem": { args: [path: string]; result: void };
 	/** Open a local regular file, confirming non-previewable files; browser targets accept HTML only. */
 	"app:openFile": { args: [path: string, target?: "browser"]; result: void };
@@ -440,8 +463,9 @@ export interface IpcEventMap {
 export type InvokeChannel = keyof IpcInvokeMap;
 export type EventChannel = keyof IpcEventMap;
 
-// The preload bridge admits only channels matching `^[a-z]+:[a-zA-Z:.-]+$` (`CHANNEL_RE` in src/preload/index.ts) and
-// refuses the rest at runtime. These types reject a declared channel the bridge would refuse, at compile time.
+// The preload bridge admits only channels in the explicit allowlists (`src/shared/ipc-channels.ts`, whose
+// Record<InvokeChannel | EventChannel, true> maps verify complete coverage at compile time) and rejects
+// undeclared channels at runtime. Keep PreloadAdmitsEveryChannel intact as well.
 type LowerLetter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
 type ActionChar = LowerLetter | Uppercase<LowerLetter> | ":" | "." | "-";
 type Spelled<S extends string, Char extends string> = S extends `${Char}${infer Rest}` ? Rest extends "" ? true : Spelled<Rest, Char> : false;

@@ -24,6 +24,7 @@ const schemas = {
 	"chat-completion": completionDiagnosticSchema,
 	"renderer-visibility": z.object({ windowId: count, state: z.enum(["hidden", "visible"]) }),
 	"main-exception": z.object({ kind: z.enum(["uncaughtException", "unhandledRejection"]), errorType: z.enum(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "NonError"]), fingerprint: z.string().regex(/^[a-f0-9]{16}$/) }),
+	"renderer-exception": z.object({ kind: z.enum(["error", "unhandledrejection", "boundary"]), errorType: z.enum(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "NonError"]), fingerprint: z.string().regex(/^[a-f0-9]{16}$/) }),
 	"report-send": z.object({ outcome: z.enum(["sent", "failed"]), status: count.nullable() }),
 	"diagnostics-test": z.object({ kind: z.literal("event") }),
 	"memory": z.object({ trigger: z.enum(["interval", "unresponsive"]), hosts: count, processes: z.array(z.object({ pid: count, type: processType, workingSetKiB: count })).max(256) }),
@@ -52,6 +53,12 @@ export function exceptionDetails(error: unknown): ExceptionDetails {
 		}
 	} catch { /* A thrown object may expose throwing accessors. */ }
 	return { errorType, fingerprint: createHash("sha256").update(identity).digest("hex").slice(0, 16) };
+}
+
+/** Derive a 16-hex fingerprint from a pre-redacted renderer error report without retaining raw paths or text. */
+export function rendererExceptionFingerprint(report: { kind: string; errorType: string; message: string; stack?: string; filename?: string }): string {
+	const identity = [report.kind, report.errorType, report.stack || report.message || report.filename || report.errorType].join("\n");
+	return createHash("sha256").update(identity).digest("hex").slice(0, 16);
 }
 
 const MAX_BYTES = 1024 * 1024;

@@ -7,6 +7,7 @@ import { controllerFor, useApp } from "../state/app";
 import { layoutFor } from "../state/dockLayout";
 import { useSessionSelection } from "./hooks";
 import { cn, IconButton, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger, PresenceSwap } from "../ui";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { focusRingInset } from "../ui/styles";
 
 function paneTitle(t: (key: string, options?: { ns?: string }) => string, entry: PaneSpec): string {
@@ -143,9 +144,11 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 					<PresenceSwap swapKey={pane?.id ?? "none"} variant="slide" direction={nav.direction} className="flex min-h-0 flex-1 flex-col">
 						{pane ? (
 							// A pane whose code or text does not load shows its failure state here; the header still switches and closes panes.
-							<LoadBoundary key={`${chatKey}|${pane.id}`} fallback={retry => <LoadFailed retry={retry} />}>
-								<pane.component session={session} projectPath={projectPath} />
-							</LoadBoundary>
+							<ErrorBoundary scope="pane" resetKey={`${chatKey}|${pane.id}`}>
+								<LoadBoundary key={`${chatKey}|${pane.id}`} fallback={retry => <LoadFailed retry={retry} />}>
+									<pane.component session={session} projectPath={projectPath} />
+								</LoadBoundary>
+							</ErrorBoundary>
 						) : (
 							<p className="p-6 text-md text-fg-faint">{t("dock.empty")}</p>
 						)}

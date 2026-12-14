@@ -92,7 +92,7 @@ export class SentrySender {
 		if (!enabled) for (const controller of this.#controllers) controller.abort();
 	}
 	capture(event: DiagnosticEvent): void {
-		if (!this.enabled || this.#pending.size >= 3 || !["renderer-gone", "child-gone", "window-responsive", "main-exception", "diagnostics-test"].includes(event.event)) return;
+		if (!this.enabled || this.#pending.size >= 3 || !["renderer-gone", "child-gone", "window-responsive", "main-exception", "diagnostics-test", "renderer-exception"].includes(event.event)) return;
 		if (event.event === "window-responsive" && (event.durationMs === null || event.durationMs < 10_000)) return;
 		if ((event.event === "renderer-gone" || event.event === "child-gone") && event.reason === "clean-exit") return;
 		const line = formatDiagnostic(event);

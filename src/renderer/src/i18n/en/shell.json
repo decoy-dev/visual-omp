@@ -10,6 +10,14 @@
 		"retry": "Try again",
 		"close": "Close"
 	},
+	"error": {
+		"paneTitle": "Something went wrong in this panel",
+		"chatTitle": "Something went wrong in this chat",
+		"appTitle": "visual-omp ran into a problem",
+		"body": "Try again, or reload the window if it keeps happening.",
+		"retry": "Try again",
+		"reload": "Reload window"
+	},
 	"leave": {
 		"title": "Discard your changes?",
 		"body": "This page has edits that haven't been saved.",

@@ -19,6 +19,8 @@ electronLanguages:
 files:
   - out/**/*
   - "!out/**/*.map"
+  - "!out/renderer/renderer-chunks.json"
+  - "!out/renderer/renderer-bundle-size.json"
   - package.json
   - LICENSE
   - NOTICE

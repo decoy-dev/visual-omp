@@ -145,8 +145,8 @@ export default defineConfig(({ command }) => {
 				},
 			},
 			// electron-vite leaves the renderer unminified by default; minified, the startup chunk the window parses
-			// is less than half the size. Source maps are not shipped, so stack traces name minified functions.
-			build: { minify: true },
+			// is less than half the size. Hidden source maps are emitted for symbolication and excluded from packaging.
+			build: { minify: true, sourcemap: "hidden" },
 		},
 	};
 });

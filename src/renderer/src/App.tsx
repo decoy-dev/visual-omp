@@ -9,6 +9,7 @@ import { MAIN_ID, useApp } from "./state/app";
 import { applyColorTheme } from "./theme/palette";
 import { useThemePreview } from "./theme/preview";
 import { MotionProvider, Toaster, TooltipProvider } from "./ui";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 
 /** Phosphor defaults: size follows the text (callers size with `size-*` classes), regular weight, inherited color. */
 const iconDefaults: IconProps = { size: "1em", weight: "regular", color: "currentColor", mirrored: false };
@@ -90,13 +91,15 @@ export function App(): ReactNode {
 		<IconContext.Provider value={iconDefaults}>
 			<MotionProvider>
 				<TooltipProvider>
-					<LoadBoundary fallback={retry => <AppLoadFailed retry={retry} />}>
-						{(!showSetup || handoff) && <div className="contents" data-setup-shell inert={handoff}><Shell /></div>}
-						{(showSetup || handoff) && setup && <div className={handoff ? "fixed inset-0 z-50" : undefined}><setup.component projectPath={activeProject} /></div>}
-						{globalList.map(global => (
-							<global.component key={global.id} />
-						))}
-					</LoadBoundary>
+					<ErrorBoundary scope="app">
+						<LoadBoundary fallback={retry => <AppLoadFailed retry={retry} />}>
+							{(!showSetup || handoff) && <div className="contents" data-setup-shell inert={handoff}><Shell /></div>}
+							{(showSetup || handoff) && setup && <div className={handoff ? "fixed inset-0 z-50" : undefined}><setup.component projectPath={activeProject} /></div>}
+							{globalList.map(global => (
+								<global.component key={global.id} />
+							))}
+						</LoadBoundary>
+					</ErrorBoundary>
 					<Toaster />
 				</TooltipProvider>
 			</MotionProvider>
