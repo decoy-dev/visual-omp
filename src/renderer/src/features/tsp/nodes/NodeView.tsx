@@ -390,7 +390,7 @@ export function NodeView({ node, context }: NodeProps) {
 	if (node.p?.hidden || hiddenSwipeRoles.has(node.p?.role)) return null;
 	if (!isKnownRole(node.p?.role)) warnOnce(`role:${node.p?.role}`);
 	const hook = isHookNode(node);
-	if (hook && context.hook?.id !== node.id) return <HookDialog node={node} context={context} />;
+	if (hook && context.hook?.id !== node.id) return <HookDialog node={node} context={context} renderNode={NodeView} />;
 	const role = node.p?.role ?? context.role;
 	const inSwipeButtons = node.p?.role === TSP_ROLES.swipeButtons || context.inSwipeButtons;
 	const actions = node.p?.actions;

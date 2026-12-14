@@ -6,7 +6,7 @@ import { unclaimedDockPanels } from "./dock-panels";
 import { isClaimable, TSP_ROLES } from "./roles";
 import { commandOutcome, commandOutcomeSpec } from "./command-result";
 import { openOverlay, unclaimed, walkNodes } from "./view-state";
-import { commandPanelFrames, replacePanelChild } from "./testing/command-panel-fixtures";
+import { commandPanelFrames, replacePanelChild } from "../../../test-support/tsp/shared/command-panel-fixtures";
 import type { TspSurfaceSnapshot } from "../tsp-host";
 import formStages185 from "../../main/omp/tsp/fixtures/18.18.5/ask-fixture-form-tabs.ask.json";
 import formStages183 from "../../main/omp/tsp/fixtures/18.18.3/ask-html-form.ask.json";

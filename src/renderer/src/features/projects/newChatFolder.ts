@@ -3,49 +3,30 @@
  * folder that is no longer a usable directory stops the start and offers to choose another folder or return to
  * omp's unscoped folder.
  */
-import { errorText } from "@shared/errors";
 import { type HomeDraft, useComposerDrafts } from "@/chat/composer/drafts";
-import { i18n } from "@/i18n";
 import { useApp } from "@/state/app";
-import { toast } from "@/ui";
+import { pickNewChatFolderWith, saveNewChatFolderWith, usableNewChatFolderWith } from "./newChatFolderCheck";
+
+const setNewChatFolder = (path: string | null) => useApp.getState().setPrefs({ newChatFolder: path });
 
 /** Save the folder for new chats, or null for omp's unscoped folder. Failures show a toast and resolve false. */
-export async function saveNewChatFolder(path: string | null): Promise<boolean> {
-	try {
-		await useApp.getState().setPrefs({ newChatFolder: path });
-		return true;
-	} catch (error) {
-		toast({ tone: "err", message: i18n.t("settings:general.newChatFolder.saveFailed"), description: errorText(error) });
-		return false;
-	}
+export function saveNewChatFolder(path: string | null): Promise<boolean> {
+	return saveNewChatFolderWith(path, setNewChatFolder);
 }
 
 /** Ask for a folder with the native picker and save it as the folder for new chats. Failures show a toast. */
-export async function pickNewChatFolder(): Promise<boolean> {
-	let folder: string | null;
-	try {
-		folder = await window.vomp.invoke("app:pickFolder", i18n.t("settings:general.newChatFolder.pickTitle"));
-	} catch (error) {
-		toast({ tone: "err", message: i18n.t("settings:general.newChatFolder.saveFailed"), description: errorText(error) });
-		return false;
-	}
-	return folder ? saveNewChatFolder(folder) : false;
+export function pickNewChatFolder(): Promise<boolean> {
+	return pickNewChatFolderWith(setNewChatFolder);
 }
 
 /** The folder a new chat starts in, or null when the chosen folder is unavailable (a toast then offers the fixes). */
-export async function usableNewChatFolder(): Promise<string | null> {
+export function usableNewChatFolder(): Promise<string | null> {
 	const state = useApp.getState();
-	const chosen = state.prefs?.newChatFolder;
-	if (!chosen) return state.defaultChatFolder ?? (await window.vomp.invoke("app:info")).defaultChatFolder;
-	if (await window.vomp.invoke("fs:usableDirectory", chosen)) return chosen;
-	toast({
-		tone: "err",
-		message: i18n.t("settings:general.newChatFolder.unavailable"),
-		description: chosen,
-		action: { label: i18n.t("settings:general.newChatFolder.choose"), onClick: () => void pickNewChatFolder() },
-		secondaryAction: { label: i18n.t("settings:general.newChatFolder.reset"), onClick: () => void saveNewChatFolder(null) },
+	return usableNewChatFolderWith({
+		newChatFolder: state.prefs?.newChatFolder,
+		defaultChatFolder: state.defaultChatFolder,
+		setNewChatFolder,
 	});
-	return null;
 }
 
 /**

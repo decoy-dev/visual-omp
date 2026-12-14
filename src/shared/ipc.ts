@@ -10,22 +10,30 @@
  * automatically by `src/main/handlers.ts`. Core app/omp/session/host channels live here.
  */
 
-import type { TspAvailability, TspComposerFacts, TspEditorRestore, TspHostSnapshot, TspRendererEvent } from "./tsp-host";
-import type { CollabQuestionState } from "./tsp/question-match";
-import type { TspHostPatch } from "./tsp/patch";
-import type { TspHookAnswer } from "./tsp/dialogs";
-import type { TspAdvisorAction } from "./tsp/advisor";
-import type { StatusBarPreference } from "./statusBar";
-import type { CustomTheme } from "./themes";
 import type { CompactCompletionDiagnostic } from "./completion-diagnostics";
-import type { ScheduledPrompt } from "./contracts/native";
+import type { HostStartOptions, HostState, HostStopMode } from "./contracts/host";
+import type { AppPreferences } from "./contracts/preferences";
 import type { DetectedEditor, EditorId } from "./editors";
 import type { SavedToolOutput } from "./session-output";
+import type { TspHostSnapshot, TspRendererEvent } from "./tsp-host";
+import type { TspAdvisorAction } from "./tsp/advisor";
+import type { TspHookAnswer } from "./tsp/dialogs";
+import type { TspHostPatch } from "./tsp/patch";
+import type { CollabQuestionState } from "./tsp/question-match";
+
+export { DEFAULT_SIDEBAR_SORT, PROJECT_COLORS } from "./contracts/preferences";
+export type {
+	HostNotice,
+	HostPhase,
+	HostStartOptions,
+	HostState,
+	HostStopMode,
+	ProgramStatus,
+	PromptSubmissionFailure,
+} from "./contracts/host";
+export type { AppPreferences, ProjectColor, SidebarSort, ThemePreference } from "./contracts/preferences";
 
 export type Platform = "darwin" | "win32" | "linux";
-
-/** Editor recovery must request SDK shutdown without submitting the contaminated draft. */
-export type HostStopMode = "normal" | "editor-recovery";
 
 export interface OmpStatus {
 	found: boolean;
@@ -112,93 +120,6 @@ export interface FollowState {
 	ownership: SessionOwnership;
 }
 
-export type HostPhase = "starting" | "connecting" | "live" | "restarting" | "exited";
-
-export interface ProgramStatus {
-	state: "idle" | "working" | "blocked" | "done" | "error";
-	kind?: "permission" | "question";
-	msg?: string;
-}
-
-export interface HostNotice {
-	id: string;
-	kind: "startup" | "recap";
-	text: string;
-	timestamp: number;
-}
-
-/** A correlated prompt that omp rejected before starting a turn. Main retains it until acknowledged. */
-export interface PromptSubmissionFailure {
-	id: string;
-	generation: number;
-	diagnostic: string;
-	/** False keeps application input blocked until omp is restarted through editor recovery. */
-	cleared: boolean;
-}
-
-export interface HostState {
-	hostId: string;
-	cwd: string;
-	phase: HostPhase;
-	/** Active host transport (always `"tsp"` for app-hosted chats; absent for terminal-follow views). */
-	transport?: "tsp";
-	/** Semantic startup failed; the existing chat restart action remains available. */
-	tspFailed?: boolean;
-	tspAvailability?: TspAvailability;
-	tspComposer?: TspComposerFacts;
-	tspEpoch?: number;
-	tspEditorRestore?: TspEditorRestore | null;
-	promptFailures?: readonly PromptSubmissionFailure[];
-	/** Active `/schedule` prompts reported by omp's native extension for the current generation (bounded preview). */
-	scheduledPrompts?: readonly ScheduledPrompt[];
-	/** Full count of active `/schedule` prompts in omp before snapshot bounding. */
-	scheduledPromptsTotal?: number;
-	/** Collab control link for the renderer guest client; null until resolved. */
-	link: string | null;
-	/** Increments every time omp opens a new collab room (restart, new, resume, branch). */
-	generation: number;
-	/**
-	 * The omp version this host runs, as omp's own native extension reports it for the current generation.
-	 * Absent until the extension first reports and for terminal-follow views; a restarted omp keeps the
-	 * earlier value until it reports again.
-	 */
-	ompVersion?: string;
-	/** Epoch ms when the omp instance behind the current collab link registered; jobs started earlier ran in an omp process that has ended. */
-	processStartedAt?: number | null;
-	sessionId: string | null;
-	sessionFile: string | null;
-	pid: number | null;
-	exitCode: number | null;
-	/** Bounded startup diagnostic, before omp connected or accepted input; never a live terminal dump. */
-	exitReason?: string | null;
-	/** A startup diagnostic reported that the requested resume file does not exist. */
-	resumeFileMissing?: boolean;
-	/** A nonzero exit without this launch's durable session_exit marker. */
-	restoreAvailable?: boolean;
-	/** omp's OSC 7501 root record; null when disabled or cleared. */
-	programStatus?: ProgramStatus | null;
-	/** Startup warnings and journaled idle recaps, outside model context. */
-	notices?: readonly HostNotice[];
-	error: string | null;
-	/** Current PTY size. */
-	cols: number;
-	rows: number;
-	/** The compaction point saved for this chat's session, in tokens; null or absent leaves it to omp's settings. */
-	compactAt?: number | null;
-}
-
-export interface HostStartOptions {
-	cwd: string;
-	/** Resume this session file instead of starting fresh. */
-	resumeFile?: string;
-	/** Continue interrupted work using omp --restore rather than an ordinary resume. */
-	restore?: boolean;
-	/** Extra omp launch flags (e.g. ["--plan-yolo"]). */
-	extraArgs?: string[];
-	cols?: number;
-	rows?: number;
-}
-
 export interface TerminalStartOptions {
 	cwd: string;
 	/** Run this command line instead of an interactive login shell. */
@@ -217,68 +138,6 @@ export interface DirEntry {
 	name: string;
 	path: string;
 	kind: "file" | "dir";
-}
-
-export type ThemePreference = "light" | "dark" | "system";
-
-/** Colors a project's folder can take in the sidebar, the macOS Finder tag set (DESIGN §3.2, `--folder-*` tokens). */
-export const PROJECT_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
-export type ProjectColor = (typeof PROJECT_COLORS)[number];
-
-export interface SidebarSort {
-	by: "recent" | "name" | "created";
-	groupByProject: boolean;
-}
-
-export const DEFAULT_SIDEBAR_SORT: SidebarSort = { by: "recent", groupByProject: true };
-
-export interface AppPreferences {
-	theme: ThemePreference;
-	/** Active color theme (`@shared/themes`): a preset id or a custom theme's id; unknown ids show the default. */
-	colorTheme: string;
-	/** The user's own color themes, newest last. */
-	customThemes: CustomTheme[];
-	/** Percent, 90-130. */
-	textScale: number;
-	reducedMotion: "system" | "on" | "off";
-	transcriptMode: "normal" | "thinking" | "verbose";
-	/** Normal view shows the thought omp is writing open while it streams, then folds it once omp moves on. */
-	liveThinking: boolean;
-	/** Show the current turn's visual outputs in Outputs. */
-	livePreview: boolean;
-	/** Open the originating chat's Outputs when its first visual output starts. */
-	livePreviewOpenOutputs: boolean;
-	/** Install the managed visual-proofs omp skill, which requests approval before long renders. */
-	visualProofs: boolean;
-	/** Explicit omp executable path; null = auto-detect. */
-	ompPath: string | null;
-	/** Native first-run setup is complete; profiles created before setup count as complete. */
-	setupCompleted: boolean;
-	tourCompleted: boolean;
-	pinnedProjects: string[];
-	/** Projects section ordering; Current chats retains its own open order. */
-	sidebarSort: SidebarSort;
-	/** Shared status-bar visibility and item order. omp status and update notices remain available. */
-	statusBar: StatusBarPreference;
-	archivedSessions: string[];
-	/** Extra project folders the user opened that have no sessions yet. */
-	extraProjects: string[];
-	/** Folder color per project path; a project without an entry keeps the plain folder. */
-	projectColors: Record<string, ProjectColor>;
-	notifications: boolean;
-	/** Enable omp's speech-to-text in each chat's hidden omp (per-process overlay, never the global config). */
-	voiceInput: boolean;
-	/** Automatically send crash reports and app events. Native crash reports may contain process memory. */
-	sendCrashReports: boolean;
-	/**
-	 * Disabled omp sign-ins the app already announced, as `provider:credentialId:disabledAtMs`, oldest first. Each key
-	 * is announced once; the list keeps every key so a sign-in omp still lists is never announced again.
-	 */
-	expiredSignInsShown: string[];
-	/** Folder that New chat and Home start chats in; null uses omp's unscoped folder (`defaultChatFolder`). */
-	newChatFolder: string | null;
-	/** Allowlisted code editor for "Open in editor" actions; null uses the system default app. */
-	preferredEditor: EditorId | null;
 }
 
 /** Unopened chat results, including other chats in a focused window (DESIGN §4.22). */

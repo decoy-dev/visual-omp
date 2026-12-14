@@ -11,8 +11,7 @@ import { persist } from "zustand/middleware";
 import type { AppPreferences, OmpStatus, ProjectSummary, SessionsSnapshot, SessionSummary } from "@shared/ipc";
 import { useComposerDrafts } from "../chat/composer/drafts";
 import { reconcileUnseen, type UnseenChats } from "../features/onboarding/attention";
-// Imported for use inside newChat only; that module reads useApp lazily, so the import cycle is safe.
-import { usableNewChatFolder } from "../features/projects/newChatFolder";
+import { usableNewChatFolderWith } from "../features/projects/newChatFolderCheck";
 import { type BulkCloseScope, confirmBulkClose, confirmTabClose, preparePaneLeave } from "../registry/guards";
 import { chatTitle } from "../shell/hooks";
 import { normalizeRestoredChatSelection, releaseKeepsNumbers } from "./chatSelection";
@@ -596,7 +595,12 @@ export const useApp = create<AppState>()(
 			},
 
 			async newChat(projectPath, options) {
-				const path = projectPath ?? await usableNewChatFolder();
+				const store = get();
+				const path = projectPath ?? await usableNewChatFolderWith({
+					newChatFolder: store.prefs?.newChatFolder,
+					defaultChatFolder: store.defaultChatFolder,
+					setNewChatFolder: next => get().setPrefs({ newChatFolder: next }),
+				});
 				if (!path) return null;
 				const result = await whenLeaving(() => {
 					const tab: ChatTab = { id: newTabId(), projectPath: path, sessionFile: null, title: null };

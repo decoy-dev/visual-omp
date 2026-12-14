@@ -13,7 +13,7 @@ import { BtwDrawerContent, BtwDrawer, BtwPane } from "./BtwPane";
 import { OverlayWatcher } from "../palette/OverlayWatcher";
 import { autoOpened, TerminalSheetHost } from "../palette/TerminalSheet";
 import { currentPresentationConsumers, PresentationVisibility, presentationClaims } from "../../state/tsp/presentation-claims";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import type * as OmpScreenModule from "../tsp/OmpScreenSheet";
 import type * as LazyModule from "../../registry/lazy";
 import "../../i18n";

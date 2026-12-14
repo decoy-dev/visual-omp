@@ -9,7 +9,7 @@ import { TooltipProvider } from "../../ui";
 import { BtwDrawerContent, BtwDrawer } from "./BtwPane";
 import { PresentationVisibility, presentationClaims } from "../../state/tsp/presentation-claims";
 import { useApp } from "../../state/app";
-import { FixtureDocuments } from "../tsp/testing/documents";
+import { FixtureDocuments } from "../../../../../test-support/tsp/testing/documents";
 import messagesRaw from "../../../../main/omp/tsp/fixtures/18.15.0/btw-open-main-abort.messages.jsonl?raw";
 import recorded from "../../../../main/omp/tsp/fixtures/18.15.0/btw-open-main-abort.btw.json";
 import "../../i18n";

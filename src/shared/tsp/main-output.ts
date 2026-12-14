@@ -1,6 +1,6 @@
 import type { TspNode, TspText } from "../tsp";
 import type { TspHostSnapshot } from "../tsp-host";
-import { isReplicatedRole, menuEntryActions, TSP_CLAIMS, TSP_NOTICE_ROLES, TSP_ROLES } from "./roles";
+import { isReplicatedRole, menuEntryActions, TSP_CLAIMS, TSP_NOTICE_ROLES, TSP_ROLES } from "./constants";
 
 export interface OutputLocation { kind: "url" | "path"; value: string }
 export interface MainOutput {

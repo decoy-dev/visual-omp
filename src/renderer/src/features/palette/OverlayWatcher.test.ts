@@ -2,7 +2,7 @@
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import type { QuestionMatch } from "@shared/tsp/question-match";
 import { TSP_ROLES } from "@shared/tsp/roles";
-import { commandPanelFrames } from "@shared/tsp/testing/command-panel-fixtures";
+import { commandPanelFrames } from "../../../../../test-support/tsp/shared/command-panel-fixtures";
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

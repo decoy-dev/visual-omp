@@ -12,7 +12,7 @@ import { QuestionArbitrator } from "@shared/tsp/question-arbitrator";
 import { TSP_ROLES } from "@shared/tsp/roles";
 import type * as SheetModule from "../../ui/Sheet";
 import { readTspFixture } from "virtual:vomp-tsp-fixtures";
-import { FixtureDocuments } from "../tsp/testing/documents";
+import { FixtureDocuments } from "../../../../../test-support/tsp/testing/documents";
 import { openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
 import type * as ButtonModule from "../../ui/Button";
 import type * as OmpScreenModule from "../tsp/OmpScreenSheet";

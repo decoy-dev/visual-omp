@@ -11,8 +11,8 @@
  * JSON boundary and every `switch` keeps a tolerant `default:` branch.
  */
 
-import type { RichTextPart } from "@shared/rich-text";
-import type { TspTapeCommand } from "@shared/tsp";
+import type { RichTextPart } from "../rich-text";
+import type { TspTapeCommand } from "../tsp";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Content blocks
@@ -562,4 +562,4 @@ export type RelayControlToGuest = { t: "room-closed" };
 export type RelayControlMessage = RelayControlToHost | RelayControlToGuest;
 
 export * from "./stream";
-export * from "@shared/tsp";
+export * from "../tsp";

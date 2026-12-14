@@ -4,8 +4,8 @@
  */
 import type { TspNode, TspText } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
-import { askFormPresentation, isHookNode, TSP_ROLES, type AskFormPresentation } from "./roles";
-import { walkNodes } from "./view-state";
+import { askFormPresentation, isHookNode, TSP_ROLES, type AskFormPresentation } from "./constants";
+import { walkNodes } from "./tree";
 
 export interface HookQuestion {
 	surfaceId: string; nodeId: string; title: string; kind: "select" | "editor" | "local" | "form";

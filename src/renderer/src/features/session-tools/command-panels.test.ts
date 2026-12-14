@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TspHostSnapshot } from "@shared/tsp-host";
-import { commandPanelFrames } from "@shared/tsp/testing/command-panel-fixtures";
+import { commandPanelFrames } from "../../../../../test-support/tsp/shared/command-panel-fixtures";
 import { walkNodes } from "@shared/tsp/view-state";
 import type { SessionController, SessionView } from "../../state/session";
 import { PresentationVisibility, presentationClaims } from "../../state/tsp/presentation-claims";

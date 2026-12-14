@@ -2,8 +2,8 @@ import type { TspAdvisorAction } from "./advisor.schema";
 import type { AdvisorScope } from "../contracts/advisor";
 import type { TspNode, TspOpen } from "../tsp";
 import type { TspRendererEvent } from "../tsp-host";
-import { TSP_ACTIONS, TSP_ADVISOR, TSP_ROLES } from "./roles";
-import { liveSurfaces, walkNodes, type TspNodeTarget, type TspSurfaces } from "./view-state";
+import { TSP_ACTIONS, TSP_ADVISOR, TSP_ROLES } from "./constants";
+import { liveSurfaces, walkNodes, type TspNodeTarget, type TspSurfaces } from "./tree";
 
 /** Expected scope binds a save to the file the app prepared, including at the serialized writer. */
 export type { TspAdvisorAction } from "./advisor.schema";

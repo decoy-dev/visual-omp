@@ -5,8 +5,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { startFixture } from "../../../../../scripts/live-preview-fixture/server.mjs";
-import { fixtureEnvironment } from "../../../../../scripts/live-preview-fixture/environment.mjs";
+import { startFixture } from "../../../scripts/live-preview-fixture/server.mjs";
+import { fixtureEnvironment } from "../../../scripts/live-preview-fixture/environment.mjs";
 import { askFormPresentation } from "@shared/tsp/roles";
 import { walkNodes } from "@shared/tsp/view-state";
 import type { CollabUiRequest, SessionEntry, ToolCallContent } from "@oh-my-pi/pi-wire";
@@ -14,17 +14,17 @@ import type { CollabUiRequest, SessionEntry, ToolCallContent } from "@oh-my-pi/p
 // Replace only desktop integration and environment discovery. SessionHost owns the real
 // PTY, loopback collab relay, native extension, TspSession and question arbitration.
 const isolated = vi.hoisted(() => ({ env: {} as NodeJS.ProcessEnv, bin: "", agent: "" }));
-vi.mock("../../../env", () => ({ userEnv: async () => isolated.env, ptyEnv: (env: NodeJS.ProcessEnv) => env }));
-vi.mock("../../../ipc", () => ({ broadcast: vi.fn() }));
-vi.mock("../../../prefs", () => ({ getPrefs: () => ({ theme: "light", reducedMotion: "on" }) }));
-vi.mock("../../locate", () => ({ ompPath: async () => isolated.bin }));
-vi.mock("../../refused", () => ({ ompStartError: (error: unknown) => error }));
-vi.mock("../../paths", () => ({ agentDir: () => isolated.agent, sessionsDir: () => join(isolated.agent, "sessions") }));
-vi.mock("../../sessions", () => ({ findSessionFile: async () => null, onSessionsChanged: vi.fn() }));
+vi.mock("../../../src/main/env", () => ({ userEnv: async () => isolated.env, ptyEnv: (env: NodeJS.ProcessEnv) => env }));
+vi.mock("../../../src/main/ipc", () => ({ broadcast: vi.fn() }));
+vi.mock("../../../src/main/prefs", () => ({ getPrefs: () => ({ theme: "light", reducedMotion: "on" }) }));
+vi.mock("../../../src/main/omp/locate", () => ({ ompPath: async () => isolated.bin }));
+vi.mock("../../../src/main/omp/refused", () => ({ ompStartError: (error: unknown) => error }));
+vi.mock("../../../src/main/omp/paths", () => ({ agentDir: () => isolated.agent, sessionsDir: () => join(isolated.agent, "sessions") }));
+vi.mock("../../../src/main/omp/sessions", () => ({ findSessionFile: async () => null, onSessionsChanged: vi.fn() }));
 vi.mock("electron", () => ({ app: { getPath: () => "/nonexistent/visual-omp-live-test-profile" }, BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] }, dialog: { showMessageBox: vi.fn(async () => ({ response: 1 })) }, nativeTheme: { on: vi.fn(), removeListener: vi.fn(), shouldUseDarkColors: false }, systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: true }) } }));
 
-import { SessionHost } from "../../host";
-import { GuestClient } from "../../../../renderer/src/collab/lib/client";
+import { SessionHost } from "../../../src/main/omp/host";
+import { GuestClient } from "../../../src/renderer/src/collab/lib/client";
 
 const enabled = process.env.TSP_ASK_18185_LIVE === "1";
 const binary = process.env.OMP_BIN ?? "/tmp/omp-18.18.5-bin/omp-darwin-arm64";

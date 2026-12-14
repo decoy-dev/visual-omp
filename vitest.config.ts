@@ -7,10 +7,12 @@ import { tspFixturesPlugin } from "./scripts/vitest-tsp-fixtures";
 const LIVE_TESTS = [
 	"src/**/*.live.test.ts",
 	"src/**/*.live.test.tsx",
-	"src/main/omp/tsp/testing/ui-gate.test.ts",
+	"test-support/**/*.live.test.ts",
+	"test-support/**/*.live.test.tsx",
+	"test-support/tsp/main/ui-gate.test.ts",
 ];
 
-const UI_GATE_TEST = "src/main/omp/tsp/testing/ui-gate.test.ts";
+const UI_GATE_TEST = "test-support/tsp/main/ui-gate.test.ts";
 
 /** Partition unit tests declaring `@vitest-environment happy-dom` into `unit-dom` without forcing pure Node renderer tests into a DOM environment. */
 function collectDomTests(roots: readonly string[]): string[] {
@@ -42,7 +44,7 @@ function collectDomTests(roots: readonly string[]): string[] {
 	return domFiles.sort();
 }
 
-const DOM_TESTS = collectDomTests(["src", "scripts"]);
+const DOM_TESTS = collectDomTests(["src", "scripts", "test-support"]);
 const CPUS = availableParallelism();
 const DEFAULT_MAX_WORKERS = CPUS <= 2 ? CPUS : CPUS - 1;
 
@@ -52,7 +54,7 @@ export default defineConfig({
 		alias: {
 			"@shared": resolve(__dirname, "src/shared"),
 			"@": resolve(__dirname, "src/renderer/src"),
-			"@oh-my-pi/pi-wire": resolve(__dirname, "src/renderer/src/collab/wire/index.ts"),
+			"@oh-my-pi/pi-wire": resolve(__dirname, "src/shared/wire/index.ts"),
 			"@oh-my-pi/pi-utils/marked": "marked",
 			"@oh-my-pi/pi-utils/math-delimiters": resolve(__dirname, "src/renderer/src/collab/math-delimiters.ts"),
 		},
@@ -67,7 +69,7 @@ export default defineConfig({
 					name: "unit-node",
 					environment: "node",
 					pool: "forks",
-					include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.ts"],
+					include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.ts", "test-support/**/*.test.ts", "test-support/**/*.test.tsx"],
 					exclude: [...configDefaults.exclude, ...LIVE_TESTS, ...DOM_TESTS],
 				},
 			},

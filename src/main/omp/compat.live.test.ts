@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { COLLAB_PROTO } from "../../renderer/src/collab/wire";
+import { COLLAB_PROTO } from "@oh-my-pi/pi-wire";
 import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
 import { OMP_BUILTIN_COMMANDS } from "../services/omp-builtin-commands";
 import { parseConfigList, parseModels } from "../services/omp-config";

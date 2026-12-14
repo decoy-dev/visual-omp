@@ -6,7 +6,12 @@
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { useMemo } from "react";
 import { activeBranch, savedParents, type SavedParents, type SessionHistory } from "../state/history";
-import { liveEntries, type SessionView } from "../state/session";
+import { liveEntries, type LiveSessionState } from "../state/sessionSelectors";
+
+export type BranchSessionView = LiveSessionState & {
+	readonly displayLeaf?: string | null;
+	readonly history?: SessionHistory | null;
+};
 
 const NONE: readonly SessionEntry[] = [];
 
@@ -28,12 +33,12 @@ function projectBranch(live: readonly SessionEntry[], leaf: string | null, histo
 }
 
 /** The displayed branch for one snapshot (callers outside React render). */
-export function displayedEntries(view: SessionView | null | undefined): readonly SessionEntry[] {
+export function displayedEntries(view: BranchSessionView | null | undefined): readonly SessionEntry[] {
 	const live = liveEntries(view);
 	return live ? projectBranch(live, view?.displayLeaf ?? null, view?.history ?? null) : (view?.history?.entries ?? NONE);
 }
 
-export function useDisplayedEntries(view: SessionView | null | undefined): readonly SessionEntry[] {
+export function useDisplayedEntries(view: BranchSessionView | null | undefined): readonly SessionEntry[] {
 	const live = liveEntries(view);
 	const leaf = view?.displayLeaf ?? null;
 	const history = view?.history ?? null;

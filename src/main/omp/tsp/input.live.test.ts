@@ -11,8 +11,8 @@ describe.skipIf(!process.env.OMP_BIN || process.platform === "win32")("live scri
 		// An ancestor node_modules resolves the recorder's external native node-pty package.
 		root = await mkdtemp(join(process.cwd(), ".tsp-input-live-"));
 		recorder = join(root, "recorder.mjs");
-		await build({ entryPoints: [resolve("src/main/omp/tsp/record-fixtures.ts")], outfile: recorder, bundle: true, platform: "node", format: "esm", external: ["node-pty"],
-			alias: { "@shared": resolve("src/shared"), "@oh-my-pi/pi-wire": resolve("src/renderer/src/collab/wire/index.ts") },
+		await build({ entryPoints: [resolve("test-support/tsp/record-fixtures.ts")], outfile: recorder, bundle: true, platform: "node", format: "esm", external: ["node-pty"],
+			alias: { "@shared": resolve("src/shared"), "@oh-my-pi/pi-wire": resolve("src/shared/wire/index.ts") },
 			banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
 		});
 	});

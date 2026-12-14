@@ -1,6 +1,6 @@
 import type { TspNode, TspText } from "../tsp";
 import type { TspHostSnapshot } from "../tsp-host";
-import { TSP_ROLES } from "./roles";
+import { TSP_ROLES } from "./constants";
 import { settledCommandPanel } from "./command-panels";
 
 export interface CommandOutcomeSpec {

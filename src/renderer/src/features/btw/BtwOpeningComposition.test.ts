@@ -16,7 +16,7 @@ import { OverlayWatcher } from "../palette/OverlayWatcher";
 import { autoOpened, TerminalSheetHost } from "../palette/TerminalSheet";
 import { PresentationVisibility } from "../../state/tsp/presentation-claims";
 import { screenActivity } from "../../state/tsp/screen-activity";
-import { FixtureDocuments, loadFixtureRecording, type FixtureMessage } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, type FixtureMessage } from "../../../../../test-support/tsp/testing/documents";
 import type * as LazyModule from "../../registry/lazy";
 import type * as OmpScreenModule from "../tsp/OmpScreenSheet";
 import streamingMessages from "../../../../main/omp/tsp/fixtures/18.15.0/btw-open-main-abort.messages.jsonl?raw";

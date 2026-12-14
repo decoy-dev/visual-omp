@@ -8,7 +8,7 @@ import { TSP_ROLES } from "@shared/tsp/roles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../../../../../test-support/tsp/testing/documents";
 import type { SessionController } from "../../state/session";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import type { CollabUiRequest, SessionEntry } from "@oh-my-pi/pi-wire";

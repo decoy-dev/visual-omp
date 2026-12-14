@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import "../../i18n";
 import { NoticeRow } from "./NoticeRow";
 import { readTspFixture } from "virtual:vomp-tsp-fixtures";
-import { FixtureDocuments } from "../../features/tsp/testing/documents";
+import { FixtureDocuments } from "../../../../../test-support/tsp/testing/documents";
 import { TspNoticeProjection } from "../../state/tsp/notices";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { KeyCombinations } from "../../ui/KeyCombinations";

@@ -1,16 +1,16 @@
 import { createRoot } from "react-dom/client";
 import { Profiler, useMemo, useState } from "react";
 import { shellProps, type ShellVizPresentation } from "@shared/tsp/shell";
-import { bashRenderer } from "../../../tool-render/tools/bash";
-import type { ToolRenderHost } from "../../../tool-render/types";
-import { ShellView } from "../ShellView";
-import { MotionProvider } from "../../../ui/motion";
-import { TooltipProvider } from "../../../ui/Tooltip";
-import "../../../i18n";
-import "../../../theme/tokens.css";
-import "../../../theme/base.css";
-import "../../../ui/ui.css";
-import "../../../tool-render/tool-render.css";
+import { bashRenderer } from "../../src/renderer/src/tool-render/tools/bash";
+import type { ToolRenderHost } from "../../src/renderer/src/tool-render/types";
+import { ShellView } from "../../src/renderer/src/features/shell-visualization/ShellView";
+import { MotionProvider } from "../../src/renderer/src/ui/motion";
+import { TooltipProvider } from "../../src/renderer/src/ui/Tooltip";
+import "../../src/renderer/src/i18n";
+import "../../src/renderer/src/theme/tokens.css";
+import "../../src/renderer/src/theme/base.css";
+import "../../src/renderer/src/ui/ui.css";
+import "../../src/renderer/src/tool-render/tool-render.css";
 
 const cases = ["rows", "four", "huge-row", "huge-value", "row-segments", "response-bytes"] as const;
 type Case = typeof cases[number];

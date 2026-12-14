@@ -13,8 +13,8 @@
     "resolveJsonModule": true,
     "paths": {
       "@shared/*": ["./src/shared/*"],
-      "@oh-my-pi/pi-wire": ["./src/renderer/src/collab/wire/index.ts"]
+      "@oh-my-pi/pi-wire": ["./src/shared/wire/index.ts"]
     }
   },
-  "include": ["electron.vite.config.ts", "scripts/**/*.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
+  "include": ["electron.vite.config.ts", "scripts/**/*.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "test-support/tsp/main/**/*", "test-support/tsp/shared/**/*", "test-support/tsp/record-fixtures.ts"]
 }

@@ -1,7 +1,7 @@
 import type { TspMenuItem, TspNode, TspText } from "../tsp";
 import type { TspRendererEvent } from "../tsp-host";
-import { isPlanTierAction, planOptionAction, TSP_ACTIONS, type TSP_PLAN_OPTIONS, TSP_ROLES } from "./roles";
-import { liveSurfaces, region, walkNodes, type TspSurfaces } from "./view-state";
+import { isPlanTierAction, planOptionAction, TSP_ACTIONS, type TSP_PLAN_OPTIONS, TSP_ROLES } from "./constants";
+import { liveSurfaces, region, walkNodes, type TspSurfaces } from "./tree";
 
 export type PlanAction = keyof typeof TSP_PLAN_OPTIONS;
 export interface PlanReviewOption { id: string; label: string; selected: boolean; disabled: boolean; action: PlanAction | null; event?: TspRendererEvent }

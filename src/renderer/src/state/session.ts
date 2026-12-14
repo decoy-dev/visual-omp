@@ -23,6 +23,7 @@ import { parseSessionHistory, type SessionHistory } from "./history";
 import { TspNoticeStore } from "./tsp/notice-store";
 import { TspQuestionSync } from "./tsp-questions";
 import { continueEligible, supportsContinue } from "./continue";
+import { liveEntries, liveGuest } from "./sessionSelectors";
 
 export interface QueuedMessage {
 	id: string;
@@ -233,21 +234,7 @@ export interface SessionView {
 	error: string | null;
 }
 
-/**
- * The live mirror once it can stand in for what is on screen: its snapshot arrived (possibly empty,
- * after /new) or it holds entries. A newly joined room holds none until omp's snapshot finishes
- * downloading (a large chat takes seconds), so until then the previous room's entries or the saved
- * history stay visible. A mirror that reconnects keeps its entries.
- */
-export function liveGuest(view: SessionView | null | undefined): GuestSnapshot | null {
-	const guest = view?.guest;
-	return guest && guest.phase !== "connecting" && (guest.phase === "live" || guest.entries.length > 0) ? guest : null;
-}
-
-/** Live entries to show (all branches): the synced mirror's, else the previous room's. Null: show the saved history. */
-export function liveEntries(view: SessionView | null | undefined): readonly SessionEntry[] | null {
-	return liveGuest(view)?.entries ?? view?.carryover ?? null;
-}
+export { liveEntries, liveGuest };
 
 /** A current, writable ask request whose dialog omp closes when a user prompt steers the turn. */
 export function pendingAsk(view: SessionView): boolean {

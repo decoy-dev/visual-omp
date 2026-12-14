@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionController, SessionView } from "../../state/session";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { hookDialogTarget } from "@shared/tsp/dialogs";
-import { FixtureDocuments, loadFixtureRecording } from "../../features/tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import { presentationClaims } from "./presentation-claims";
 import { OmpScreenSheet } from "../../features/tsp/OmpScreenSheet";
 import { Shell } from "../../shell/Shell";

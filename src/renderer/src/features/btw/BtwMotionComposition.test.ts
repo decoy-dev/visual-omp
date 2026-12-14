@@ -16,7 +16,7 @@ import { TooltipProvider } from "../../ui/Tooltip";
 import { OverlayWatcher } from "../palette/OverlayWatcher";
 import { autoOpened } from "../palette/TerminalSheet";
 import { routeSlash } from "../session-tools/slash";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import "../panes";
 import { ChatView } from "../../chat/ChatView";
 import "../../i18n";

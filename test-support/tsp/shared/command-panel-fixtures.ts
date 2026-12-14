@@ -1,7 +1,7 @@
 import { readTspFixture } from "virtual:vomp-tsp-fixtures";
-import type { TspNode } from "../../tsp";
-import type { TspHostSnapshot } from "../../tsp-host";
-import { FixtureDocuments } from "../../../renderer/src/features/tsp/testing/documents";
+import type { TspNode } from "../../../src/shared/tsp";
+import type { TspHostSnapshot } from "../../../src/shared/tsp-host";
+import { FixtureDocuments } from "../testing/documents";
 
 /** Fresh omp 18.18.3 wire captures, without a provider profile or recorded model context. */
 export function commandPanelFrames(name: string): TspHostSnapshot[] {

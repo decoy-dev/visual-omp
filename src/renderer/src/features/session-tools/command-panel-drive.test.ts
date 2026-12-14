@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import type { TspHostSnapshot } from "@shared/tsp-host";
-import { commandPanelFrames } from "@shared/tsp/testing/command-panel-fixtures";
+import { commandPanelFrames } from "../../../../../test-support/tsp/shared/command-panel-fixtures";
 import { walkNodes } from "@shared/tsp/view-state";
 import type { SessionController, SessionView } from "../../state/session";
 import { openRequestedScreen, runCommand } from "./drive";

@@ -101,11 +101,11 @@ async function fetchDownload(version, fetch, timeoutMs, context) {
 
 /** Keep the actual SessionHost and native transports; adapt only desktop/launch boundaries. */
 export async function buildWindowsLifecycleProbe(project, outfile) {
-	const platform = join(project, "src/main/omp/tsp/testing/windows-lifecycle-platform.ts");
+	const platform = join(project, "test-support/tsp/main/windows-lifecycle-platform.ts");
 	return build({
-		entryPoints: [join(project, "src/main/omp/tsp/testing/windows-lifecycle.ts")],
+		entryPoints: [join(project, "test-support/tsp/main/windows-lifecycle.ts")],
 		outfile, bundle: true, platform: "node", format: "esm", external: ["node-pty"],
-		alias: { "@shared": join(project, "src/shared"), "@oh-my-pi/pi-wire": join(project, "src/renderer/src/collab/wire/index.ts") },
+		alias: { "@shared": join(project, "src/shared"), "@oh-my-pi/pi-wire": join(project, "src/shared/wire/index.ts") },
 		banner: { js: "import { createRequire as lifecycleCreateRequire } from 'node:module'; const require = lifecycleCreateRequire(import.meta.url);" },
 		plugins: [{
 			name: "headless-lifecycle-boundaries",

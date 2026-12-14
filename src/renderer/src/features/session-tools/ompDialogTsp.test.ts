@@ -9,7 +9,7 @@ import { openOverlay, unclaimed } from "@shared/tsp/view-state";
 import type { TspHookAnswer } from "@shared/tsp/dialogs";
 import type { TspHostSnapshot, TspRendererEvent } from "@shared/tsp-host";
 import { tspHostPatch, type TspHostPatch } from "@shared/tsp/patch";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import { OmpDialogCard } from "./OmpDialogCard";
 import { currentHook, dialogAnswer, nativeDialog, waitForNodeToLeave } from "./ompDialogTsp";
 import type { SessionController, SessionView } from "../../state/session";

@@ -1,7 +1,7 @@
 import type { TspNode } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
-import { isTreeSelectorNode } from "./roles";
-import { liveSurfaces, walkNodes, type TspNodeTarget } from "./view-state";
+import { isTreeSelectorNode } from "./constants";
+import { liveSurfaces, walkNodes, type TspNodeTarget } from "./tree";
 
 /** Only one visible session selector can own navigation. Entry keys come from omp. */
 export function treeSelector(surfaces: readonly TspSurfaceSnapshot[]): TspNodeTarget | null {

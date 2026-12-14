@@ -208,7 +208,7 @@ Tests now check raw Escape against an open overlay or screen as well as row fall
 From the worktree root with Node 24, Bun and the worktree's node-pty dependency:
 
 ```sh
-node_modules/.bin/esbuild src/main/omp/tsp/record-fixtures.ts --bundle --platform=node --format=esm --external:node-pty --alias:@oh-my-pi/pi-wire=./src/renderer/src/collab/wire/index.ts --alias:@shared=./src/shared "--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" --outfile=record-tsp.mjs
+node_modules/.bin/esbuild test-support/tsp/record-fixtures.ts --bundle --platform=node --format=esm --external:node-pty --alias:@oh-my-pi/pi-wire=./src/shared/wire/index.ts --alias:@shared=./src/shared "--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" --outfile=record-tsp.mjs
 OMP_BIN=/absolute/path/to/omp-18.15.0 node record-tsp.mjs
 rm record-tsp.mjs
 ```

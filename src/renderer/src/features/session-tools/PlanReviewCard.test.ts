@@ -7,7 +7,7 @@ import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { tspHostPatch, type TspHostPatch } from "@shared/tsp/patch";
 import { planReview } from "@shared/tsp/plan-review";
 import type { SessionController, SessionView } from "../../state/session";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import { PlanReviewCard } from "./PlanReviewCard";
 import { TooltipProvider } from "../../ui/Tooltip";
 import { useComposerDrafts } from "../../chat/composer/drafts";

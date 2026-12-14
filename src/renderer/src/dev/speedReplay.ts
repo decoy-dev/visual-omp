@@ -14,7 +14,7 @@ import type {
   SessionHeader,
   SessionState,
   ToolResultMessage,
-} from '../collab/wire';
+} from '@oh-my-pi/pi-wire';
 
 type Scenario = {
   root: string;

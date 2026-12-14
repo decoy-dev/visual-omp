@@ -224,9 +224,9 @@ try {
   await until(() => guest!.getSnapshot().phase === 'live', 'Classic collab did not connect');
   ready = true;
   const repo = resolve(import.meta.dirname, '../..');
-  vite = await createViteServer({ configFile: false, root: join(repo, 'src/renderer'), cacheDir: join(root, 'vite-cache'), plugins: [react(), tailwindcss()], resolve: { alias: { '@shared': join(repo, 'src/shared'), '@': join(repo, 'src/renderer/src'), '@oh-my-pi/pi-wire': join(repo, 'src/renderer/src/collab/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(repo, 'src/renderer/src/collab/math-delimiters.ts') } }, server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } });
+  vite = await createViteServer({ configFile: false, root: repo, cacheDir: join(root, 'vite-cache'), plugins: [react(), tailwindcss()], resolve: { alias: { '@shared': join(repo, 'src/shared'), '@': join(repo, 'src/renderer/src'), '@oh-my-pi/pi-wire': join(repo, 'src/shared/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(repo, 'src/renderer/src/collab/math-delimiters.ts') } }, server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } });
   await vite.listen();
-  const url = `${vite.resolvedUrls!.local[0]}src/features/shell-visualization/testing/classic.html?bridge=${encodeURIComponent(bridge)}`;
+  const url = `${vite.resolvedUrls!.local[0]}test-support/shell-visualization/classic.html?bridge=${encodeURIComponent(bridge)}`;
   setAppRendererUrl(url);
   await writeFile(join(destination, 'classic-ready.json'), JSON.stringify({ url, bridge, root, hostPid: child.pid }));
   console.log(JSON.stringify({ ready: true, url, bridge, destination }));

@@ -14,7 +14,7 @@ import { controllerFor, useApp } from "../../state/app";
 import { SessionController, type SessionView } from "../../state/session";
 import { presentationClaims } from "../../state/tsp/presentation-claims";
 import { TooltipProvider } from "../../ui/Tooltip";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import { OverlayWatcher } from "./OverlayWatcher";
 import { autoOpened, TerminalSheetHost } from "./TerminalSheet";
 import "../session-tools";

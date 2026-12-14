@@ -1,7 +1,7 @@
 import type { TspNode, TspText } from "../tsp";
 import type { TspHostSnapshot } from "../tsp-host";
-import { TSP_ROLES } from "./roles";
-import { region, walkNodes } from "./view-state";
+import { TSP_ROLES } from "./constants";
+import { region, walkNodes } from "./tree";
 
 export interface ActivityHost { hostId: string; generation: number; tspEpoch?: number }
 

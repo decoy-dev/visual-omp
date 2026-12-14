@@ -12,7 +12,7 @@ import { planChoice, planReview } from "@shared/tsp/plan-review";
 import { TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { treeSelector } from "@shared/tsp/tree-navigation";
 import { liveSurfaces, walkNodes } from "@shared/tsp/view-state";
-import { scriptedProvider, type ScriptedProvider, type ScriptedReply } from "./testing/scripted-provider";
+import { scriptedProvider, type ScriptedProvider, type ScriptedReply } from "../../../../test-support/tsp/main/scripted-provider";
 
 // Only environment/desktop integration is replaced. The PTY, relay, collab registry,
 // native extension, TSP transport and guarded SessionHost input paths are production code.

@@ -1,7 +1,8 @@
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import type { CommandOutcomeSpec } from "@shared/tsp/command-result";
 import type { GuestSnapshot } from "../../collab/lib/client";
-import { liveEntries, type SessionController } from "../../state/session";
+import type { SessionController } from "../../state/session";
+import { liveEntries } from "../sessionSelectors";
 import { TspNoticeProjection, type TspCommandNoticeReservation } from "./notices";
 import { displayedEntries } from "../../chat/branch";
 import { savedParents, type SessionHistory } from "../../state/history";

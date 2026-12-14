@@ -160,7 +160,7 @@ try {
     },react(),tailwindcss()],
     resolve:{alias:{
       '@shared':join(sourceRoot,'src/shared'),'@':join(sourceRoot,'src/renderer/src'),
-      '@oh-my-pi/pi-wire':join(sourceRoot,'src/renderer/src/collab/wire/index.ts'),
+      '@oh-my-pi/pi-wire':join(sourceRoot,'src/shared/wire/index.ts'),
       '@oh-my-pi/pi-utils/marked':'marked',
       '@oh-my-pi/pi-utils/math-delimiters':join(sourceRoot,'src/renderer/src/collab/math-delimiters.ts'),
       'tailwindcss':join(checkout,'node_modules/tailwindcss/index.css'),

@@ -1,7 +1,7 @@
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { ompActivity } from "@shared/tsp/activity";
 import { describe, expect, it } from "vitest";
-import { FixtureDocuments, loadFixtureRecording } from "../../features/tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 
 /** Each label omp showed during a recorded run, in order, with consecutive repeats removed. */
 function labels(name: string): string[] {

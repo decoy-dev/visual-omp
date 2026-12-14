@@ -1,5 +1,5 @@
 import type { TspNode, TspSpan, TspText } from "../tsp";
-import { TSP_ROLES } from "./roles";
+import { TSP_ROLES } from "./constants";
 
 const plain = (value: TspText | undefined): string => typeof value === "string" ? value : value?.filter(span => !span.s?.split(" ").some(token => token === "hide" || token === "icon")).map(span => span.t).join("") ?? "";
 const hasInteractiveSpan = (value: TspText | undefined): boolean => Array.isArray(value) && value.some((span: TspSpan) => Boolean(span.href || span.hovercard || span.status));

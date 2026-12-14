@@ -76,7 +76,7 @@ npx esbuild scripts/live-preview-fixture/bash-trace-evidence.mjs \
   '--external:*/live-preview-fixture/server.mjs' \
   '--external:*/live-preview-fixture/environment.mjs' \
   --alias:@shared=./src/shared \
-  --alias:@oh-my-pi/pi-wire=./src/renderer/src/collab/wire/index.ts \
+  --alias:@oh-my-pi/pi-wire=./src/shared/wire/index.ts \
   --alias:@=./src/renderer/src \
   --banner:js="import { createRequire } from 'node:module'; const require = createRequire($PACKAGE_JSON);" \
   --outfile="$COLLECTOR_DIR/collector.mjs"

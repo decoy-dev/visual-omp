@@ -15,8 +15,8 @@ describe.skipIf(!process.env.OMP_BIN || process.platform === "win32")("live scri
 		const matched = /^omp\/(\d+\.\d+\.\d+)$/.exec(reported);
 		if (!matched) throw new Error(`Unrecognized omp version: ${reported}`);
 		version = matched[1]!;
-		await build({ entryPoints: [resolve("src/main/omp/tsp/record-fixtures.ts")], outfile: recorder, bundle: true, platform: "node", format: "esm", external: ["node-pty"],
-			alias: { "@shared": resolve("src/shared"), "@oh-my-pi/pi-wire": resolve("src/renderer/src/collab/wire/index.ts") },
+		await build({ entryPoints: [resolve("test-support/tsp/record-fixtures.ts")], outfile: recorder, bundle: true, platform: "node", format: "esm", external: ["node-pty"],
+			alias: { "@shared": resolve("src/shared"), "@oh-my-pi/pi-wire": resolve("src/shared/wire/index.ts") },
 			banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
 		});
 	});

@@ -3,7 +3,7 @@ import { displayedEntries } from "./branch";
 import type { SessionView } from "../state/session";
 import { parseSessionHistory } from "../state/history";
 
-vi.mock("../state/session", () => ({
+vi.mock("../state/sessionSelectors", () => ({
 	liveEntries: (view: SessionView) => view.guest?.entries ?? view.carryover ?? null,
 }));
 

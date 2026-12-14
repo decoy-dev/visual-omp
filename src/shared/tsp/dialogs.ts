@@ -1,8 +1,8 @@
 import type { TspHookAnswer } from "./dialogs.schema";
 import type { TspNode } from "../tsp";
 import type { TspRendererEvent, TspSurfaceSnapshot } from "../tsp-host";
-import { isHookNode, isNativeHookNode, TSP_ACTIONS, TSP_ROLES } from "./roles";
-import { liveSurfaces, walkNodes, type TspNodeTarget, type TspSurfaces } from "./view-state";
+import { isHookNode, isNativeHookNode, TSP_ACTIONS, TSP_ROLES } from "./constants";
+import { liveSurfaces, walkNodes, type TspNodeTarget, type TspSurfaces } from "./tree";
 
 const completionActions: ReadonlySet<string> = new Set([TSP_ACTIONS.yes, TSP_ACTIONS.no, TSP_ACTIONS.confirm, TSP_ACTIONS.cancel, TSP_ACTIONS.close]);
 /** A complete answer, validated and converted to native events at the writer. */

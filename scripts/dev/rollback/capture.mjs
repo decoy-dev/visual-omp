@@ -24,7 +24,7 @@ async function post(route, input = {}) {
   return result.value;
 }
 try {
-  vite = await createServer({ configFile: false, root: join(checkout, 'src/renderer'), cacheDir: join(profile, 'vite-cache'), plugins: [react(), tailwindcss()], resolve: { alias: { '@shared': join(checkout, 'src/shared'), '@': join(checkout, 'src/renderer/src'), '@oh-my-pi/pi-wire': join(checkout, 'src/renderer/src/collab/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(checkout, 'src/renderer/src/collab/math-delimiters.ts') } }, server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [checkout, await realpath(join(checkout, 'node_modules'))] } } });
+  vite = await createServer({ configFile: false, root: join(checkout, 'src/renderer'), cacheDir: join(profile, 'vite-cache'), plugins: [react(), tailwindcss()], resolve: { alias: { '@shared': join(checkout, 'src/shared'), '@': join(checkout, 'src/renderer/src'), '@oh-my-pi/pi-wire': join(checkout, 'src/shared/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(checkout, 'src/renderer/src/collab/math-delimiters.ts') } }, server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [checkout, await realpath(join(checkout, 'node_modules'))] } } });
   await vite.listen();
   chrome = spawn(process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const ready = Promise.withResolvers();

@@ -8,7 +8,7 @@ import { tspHostPatch, type TspHostPatch } from "@shared/tsp/patch";
 import { advisorActionEvents, advisorOverlay, type TspAdvisorAction } from "@shared/tsp/advisor";
 import { composer, openOverlay, screenSurface, unclaimed } from "@shared/tsp/view-state";
 import type { SessionController } from "../../state/session";
-import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../../../../../test-support/tsp/testing/documents";
 import { presentationClaims } from "../../state/tsp/presentation-claims";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import { applyAdvisorConfig } from "./advisorApply";

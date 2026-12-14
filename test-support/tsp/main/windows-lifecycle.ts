@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { hookQuestions } from "../../../../shared/tsp/hook-questions";
-import { SessionHost } from "../../host";
+import { hookQuestions } from "../../../src/shared/tsp/hook-questions";
+import { SessionHost } from "../../../src/main/omp/host";
 import { lifecyclePlatform, nativeTheme } from "./windows-lifecycle-platform";
 
 const WindowsMetrics = z.object({

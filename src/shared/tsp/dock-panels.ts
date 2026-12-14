@@ -1,6 +1,7 @@
 import type { TspNode } from "../tsp";
-import { TSP_ROLES } from "./roles";
-import { unclaimed, type TspNodeTarget, type TspPresentationClaims, type TspSurfaces } from "./view-state";
+import { TSP_ROLES } from "./constants";
+import type { TspNodeTarget, TspPresentationClaims, TspSurfaces } from "./tree";
+import { unclaimed } from "./view-state";
 
 /** Sheet-role columns remain discoverable after their question or spinner disappears. */
 export function unclaimedDockPanels(surfaces: TspSurfaces, consumers: TspPresentationClaims): TspNodeTarget[] {

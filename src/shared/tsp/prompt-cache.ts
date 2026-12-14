@@ -1,6 +1,6 @@
 import type { TspHostSnapshot } from "../tsp-host";
-import { TSP_ROLES } from "./roles";
-import { region, walkNodes } from "./view-state";
+import { TSP_ROLES } from "./constants";
+import { region, walkNodes } from "./tree";
 
 export interface PromptCacheFact {
 	label: string;

@@ -503,7 +503,7 @@ async function startSharedServer() {
         alias: {
           '@shared': join(checkout, 'src/shared'),
           '@': join(checkout, 'src/renderer/src'),
-          '@oh-my-pi/pi-wire': join(checkout, 'src/renderer/src/collab/wire/index.ts'),
+          '@oh-my-pi/pi-wire': join(checkout, 'src/shared/wire/index.ts'),
           '@oh-my-pi/pi-utils/marked': 'marked',
           '@oh-my-pi/pi-utils/math-delimiters': join(checkout, 'src/renderer/src/collab/math-delimiters.ts'),
         },

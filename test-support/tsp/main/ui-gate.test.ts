@@ -11,41 +11,41 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { FixtureDocuments, loadFixtureRecording, loadCommandFeedbackRecording, parseFixtureInputs, type FixtureInput, type FixtureRecording } from "../../../../renderer/src/features/tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, loadCommandFeedbackRecording, parseFixtureInputs, type FixtureInput, type FixtureRecording } from "../testing/documents";
 import { hookQuestions } from "@shared/tsp/hook-questions";
 import { openOverlay, screenSurface, walkNodes } from "@shared/tsp/view-state";
-import { plain } from "../../../../renderer/src/state/tsp/labels";
+import { plain } from "../../../src/renderer/src/state/tsp/labels";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { hookAnswerEvents } from "@shared/tsp/dialogs";
 import { TspHookAnswer } from "@shared/tsp/dialogs.schema";
 import { planReview } from "@shared/tsp/plan-review";
-import askFormEvidence from "../fixtures/18.18.3/ask-html-form.ask.json";
+import askFormEvidence from "../../../src/main/omp/tsp/fixtures/18.18.3/ask-html-form.ask.json";
 import { matchQuestions, type CollabQuestion } from "@shared/tsp/question-match";
 import type { TspSurfaceSnapshot } from "@shared/tsp-host";
-import { commandPanelFrames, replacePanelChild } from "@shared/tsp/testing/command-panel-fixtures";
+import { commandPanelFrames, replacePanelChild } from "../shared/command-panel-fixtures";
 import { commandReport } from "@shared/tsp/reports";
 import { settledCommandPanel } from "@shared/tsp/command-panels";
-import formGuest185 from "../fixtures/18.18.5/ask-fixture-form-guest.ask.json";
-import formTabs185 from "../fixtures/18.18.5/ask-fixture-form-tabs.ask.json";
-import fourTabs185 from "../fixtures/18.18.5/ask-four-fieldsets-tabs.ask.json";
-import colors185 from "../fixtures/18.18.5/ask-fixture-colors.ask.json";
-import tall185 from "../fixtures/18.18.5/ask-tall-form.ask.json";
+import formGuest185 from "../../../src/main/omp/tsp/fixtures/18.18.5/ask-fixture-form-guest.ask.json";
+import formTabs185 from "../../../src/main/omp/tsp/fixtures/18.18.5/ask-fixture-form-tabs.ask.json";
+import fourTabs185 from "../../../src/main/omp/tsp/fixtures/18.18.5/ask-four-fieldsets-tabs.ask.json";
+import colors185 from "../../../src/main/omp/tsp/fixtures/18.18.5/ask-fixture-colors.ask.json";
+import tall185 from "../../../src/main/omp/tsp/fixtures/18.18.5/ask-tall-form.ask.json";
 import { QuestionArbitrator } from "@shared/tsp/question-arbitrator";
 import { askFormPresentation, TSP_ROLES } from "@shared/tsp/roles";
-import { TspSession } from "../session";
-import { TspStream } from "../stream";
+import { TspSession } from "../../../src/main/omp/tsp/session";
+import { TspStream } from "../../../src/main/omp/tsp/stream";
 import type { CollabUiRequest, SessionEntry, ToolCallContent, ToolResultMessage } from "@oh-my-pi/pi-wire";
 import type { FileRefRequest } from "@shared/contracts/fileRefs";
-import { resolveFileRefs } from "../../../services/fileRefs";
-import type { FormLayoutEvidence } from "../../../../renderer/src/features/tsp/testing/form-layout-types";
+import { resolveFileRefs } from "../../../src/main/services/fileRefs";
+import type { FormLayoutEvidence } from "../testing/form-layout-types";
 
-import { TspMainFeedback } from "../../../../renderer/src/state/tsp/main-feedback";
+import { TspMainFeedback } from "../../../src/renderer/src/state/tsp/main-feedback";
 import type { MainOutput } from "@shared/tsp/main-output";
 import type { TspNode } from "@shared/tsp";
 /** Rows the gate page renders as command results. The renderer's own record type would pull session state into this project's compile. */
 interface GateResultRow { id: string; command: string; lines: string[]; tone: MainOutput["tone"]; locations?: MainOutput["locations"]; anchor: null; room: string; createdAt: number; provenance: unknown[] }
-const root = resolve(import.meta.dirname, "../../../../..");
+const root = resolve(import.meta.dirname, "../../..");
 const chrome = process.env.CHROME_BIN ?? (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/google-chrome");
 
 /** Explicit test-only baseline; production and ordinary gates always load working-tree sources. */
@@ -352,7 +352,7 @@ describe.skipIf(process.env.TSP_UI_GATE !== "1")("recorded omp screen in headles
 		shots = process.env.TSP_GATE_SHOTS ?? join(homedir(), "vomp-checks/ask-18185/chrome");
 		profile = await mkdtemp(join(tmpdir(), "vomp-chrome-gate-"));
 		await mkdir(shots, { recursive: true });
-		vite = await createServer({ configFile: false, root, cacheDir: join(profile, "vite-cache"), plugins: [...formLayoutBaseline(), react(), tailwindcss()], resolve: { dedupe: ["react", "react-dom"], alias: { "@shared": resolve(root, "src/shared"), "@": resolve(root, "src/renderer/src"), "@oh-my-pi/pi-wire": resolve(root, "src/renderer/src/collab/wire/index.ts"), "@oh-my-pi/pi-utils/marked": "marked", "@oh-my-pi/pi-utils/math-delimiters": resolve(root, "src/renderer/src/collab/math-delimiters.ts") } }, server: { host: "127.0.0.1", port: 0, hmr: false, fs: { allow: [root, realpathSync(resolve(root, "node_modules"))] } } });
+		vite = await createServer({ configFile: false, root, cacheDir: join(profile, "vite-cache"), plugins: [...formLayoutBaseline(), react(), tailwindcss()], resolve: { dedupe: ["react", "react-dom"], alias: { "@shared": resolve(root, "src/shared"), "@": resolve(root, "src/renderer/src"), "@oh-my-pi/pi-wire": resolve(root, "src/shared/wire/index.ts"), "@oh-my-pi/pi-utils/marked": "marked", "@oh-my-pi/pi-utils/math-delimiters": resolve(root, "src/renderer/src/collab/math-delimiters.ts") } }, server: { host: "127.0.0.1", port: 0, hmr: false, fs: { allow: [root, realpathSync(resolve(root, "node_modules"))] } } });
 		await vite.listen();
 		child = spawn(chrome, ["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 		const started = Promise.withResolvers<string>();
@@ -371,7 +371,7 @@ describe.skipIf(process.env.TSP_UI_GATE !== "1")("recorded omp screen in headles
 		await page.send("Runtime.enable");
 		await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await page.send("Emulation.setDeviceMetricsOverride", { width: 960, height: 620, deviceScaleFactor: 1, mobile: false });
-		await page.send("Page.navigate", { url: `${vite.resolvedUrls!.local[0]}src/renderer/src/features/tsp/testing/gate.html` });
+		await page.send("Page.navigate", { url: `${vite.resolvedUrls!.local[0]}test-support/tsp/testing/gate.html` });
 		await page.until("!!window.gate");
 	}, 60_000);
 	afterAll(async () => {

@@ -11,7 +11,7 @@ import { hookAnswerEvents, hookDialogTarget } from "@shared/tsp/dialogs";
 import { hookQuestions } from "@shared/tsp/hook-questions";
 import { walkNodes } from "@shared/tsp/view-state";
 import type * as OmpScreenModule from "../tsp/OmpScreenSheet";
-import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../../../../../test-support/tsp/testing/documents";
 import { ChatArea } from "../../chat/ChatArea";
 import { OmpDialogCard } from "../session-tools/OmpDialogCard";
 import { PlanReviewCard } from "../session-tools/PlanReviewCard";

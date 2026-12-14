@@ -3,7 +3,7 @@ import type { TspFrame, TspOpen } from "@shared/tsp";
 import type { TspSurfaceSnapshot } from "@shared/tsp-host";
 import { TspRendererEvent } from "@shared/tsp-host.schema";
 import { readTspFixture } from "virtual:vomp-tsp-fixtures";
-import { TspDocument } from "../../../../../main/omp/tsp/apply";
+import { TspDocument } from "../../../src/main/omp/tsp/apply";
 
 const Open = z.object({ id: z.string(), mode: z.enum(["inline", "screen"]), title: z.string().optional(), role: z.string().optional(), adopt: z.boolean().optional() });
 const Frame = z.object({ sf: z.string(), s: z.number(), ops: z.array(z.unknown()) });

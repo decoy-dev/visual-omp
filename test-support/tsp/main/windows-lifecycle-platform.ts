@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { MessageBoxOptions } from "electron";
-import hostLabels from "../../../../shared/i18n/en/host.json";
+import hostLabels from "../../../src/shared/i18n/en/host.json";
 
 /** Only desktop presentation, preferences and launch selection are adapted for the headless probe. */
 export const lifecyclePlatform = {

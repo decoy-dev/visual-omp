@@ -7,7 +7,7 @@ import { SessionController } from "../../state/session";
 import { commandResults } from "./results";
 import { sendSlashCommand } from "./typed";
 import { OmpBusyError, readyEditor, runCommand, TspEditorWatch } from "./drive";
-import { FixtureDocuments, loadFixtureRecording, loadCommandFeedbackRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, loadCommandFeedbackRecording } from "../../../../../test-support/tsp/testing/documents";
 import { composer, openOverlay, unclaimed } from "@shared/tsp/view-state";
 import { screenActivity } from "../../state/tsp/screen-activity";
 

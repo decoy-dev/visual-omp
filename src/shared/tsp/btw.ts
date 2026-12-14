@@ -1,7 +1,7 @@
 import type { BtwTopic, BtwTopicRef, BtwTurn } from "../contracts/btw";
 import type { TspNode, TspText } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
-import { TSP_ACTIONS, TSP_BTW_STATUS, TSP_ROLES } from "./roles";
+import { TSP_ACTIONS, TSP_BTW_STATUS, TSP_ROLES } from "./constants";
 import { openOverlay } from "./view-state";
 const btwRoles: Readonly<Record<string, true>> = Object.fromEntries([...Object.entries(TSP_ROLES).filter(([key]) => key.startsWith("btw")).map(([, role]) => role), "omp.actions", "omp.btn"].map(role => [role, true]));
 export const BTW_SEND_BLOCKED_REASON = "Put away the side question to send a message.";

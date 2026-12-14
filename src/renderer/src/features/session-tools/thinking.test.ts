@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { describe, expect, it } from "vitest";
-import { FixtureDocuments, loadFixtureRecording } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording } from "../../../../../test-support/tsp/testing/documents";
 import { walkNodes } from "@shared/tsp/view-state";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { semanticThinkingEffort } from "./modelTsp";

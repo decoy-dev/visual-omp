@@ -1,15 +1,19 @@
+import type { ComponentType } from "react";
 import { walkNodes } from "@shared/tsp/view-state";
 import { declaredHookAction, hookDialog, type TspHookAnswer } from "@shared/tsp/dialogs";
 import { TSP_ACTIONS } from "@shared/tsp/roles";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NodeView } from "../nodes/NodeView";
 import type { NodeContext, NodeProps } from "../nodes/context";
 import { Button } from "../../../ui/Button";
 import { clearHookDraft, hookDraftKey, useHookDraft } from "../../../state/tsp/hook-drafts";
 
+export interface HookDialogProps extends NodeProps {
+	renderNode: ComponentType<NodeProps>;
+}
+
 /** Arbitration comes from main. A submitted dialog stays disabled until its node departs. */
-export function HookDialog({ node, context }: NodeProps) {
+export function HookDialog({ node, context, renderNode: RenderNode }: HookDialogProps) {
 	const { t } = useTranslation("palette");
 	const field = [...walkNodes(node)].find(child => child.k === "editor" || child.k === "input");
 	const observed = field?.p?.text ?? "";
@@ -47,13 +51,13 @@ export function HookDialog({ node, context }: NodeProps) {
 			}
 		},
 		keys: () => {},
-		render: child => <NodeView key={child.id} node={child} context={childContext} />,
+		render: child => <RenderNode key={child.id} node={child} context={childContext} />,
 	};
 	const label = context.closing ? "hookClosing" : closed ? "hookClosed" : pending || status === "answering" ? "hookAnswering" : status === "matched" ? "hookMatched" : status === "ambiguous" ? "hookAmbiguous" : status === "settling" ? "hookSettling" : context.readOnly ? "hookViewOnly" : "hookReadOnly";
 	return <div aria-busy={pending || status === "answering" || status === "settling"}>
 		{(readOnly || status !== "unmatched") && <p role="status" className="mb-card rounded-sm bg-inset p-3 text-sm text-fg-muted">{t(`tsp.${label}`)}</p>}
 		{error && <p role="alert" className="mb-card whitespace-pre-wrap break-words text-err">{error}</p>}
-		<NodeView node={node} context={childContext} />
+		<RenderNode node={node} context={childContext} />
 		{!field && !declaredHookAction(node, TSP_ACTIONS.cancel) && !declaredHookAction(node, TSP_ACTIONS.close) && <Button variant="secondary" disabled={readOnly} onClick={() => answer({ kind: "cancel", sf: context.sf, id: node.id })}>{t("tsp.cancel")}</Button>}
 	</div>;
 }

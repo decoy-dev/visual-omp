@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { loadFixtureRecording } from "../../../renderer/src/features/tsp/testing/documents";
+import { loadFixtureRecording } from "../../../../test-support/tsp/testing/documents";
 import { TspSession } from "./session";
 import { TspStream } from "./stream";
 it("keeps a claimed recorded review as main-process input ownership and writes the exact activation", async () => {

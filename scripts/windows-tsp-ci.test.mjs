@@ -27,7 +27,7 @@ async function lifecycleFixture(t, mode) {
 	const options = await fixture(t);
 	const evidence = await mkdtemp(join(tmpdir(), "vomp-lifecycle-evidence-"));
 	t.after(() => rm(evidence, { recursive: true, force: true }));
-	const directory = join(options.project, "src/main/omp/tsp/testing");
+	const directory = join(options.project, "test-support/tsp/main");
 	await mkdir(directory, { recursive: true });
 	const nativePackage = join(options.project, "node_modules/node-pty");
 	await mkdir(nativePackage, { recursive: true });

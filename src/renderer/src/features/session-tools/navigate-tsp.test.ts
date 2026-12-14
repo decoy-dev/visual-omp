@@ -6,7 +6,7 @@ import type { TspHookAnswer } from "@shared/tsp/dialogs";
 import { hookDialogTarget } from "@shared/tsp/dialogs";
 import { composer, walkNodes } from "@shared/tsp/view-state";
 import { composerFacts } from "../../../../main/omp/tsp/composer";
-import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../tsp/testing/documents";
+import { FixtureDocuments, loadFixtureRecording, type FixtureInput } from "../../../../../test-support/tsp/testing/documents";
 import type { SessionController } from "../../state/session";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import { useComposerDrafts } from "../../chat/composer/drafts";
