@@ -152,9 +152,7 @@ round trips and request gaps. The working row remains absent while the ask is pe
 The composer's Stop/Send controls retain their text, size and appearance across those gaps.
 Retained appearance never permits submitting a retired request.
 Completion and cancellation release that display state without extending input authority.
-The visible card height never decreases while the same
-form remains active, including across shorter text questions and width changes. The retained
-height is released when the form ends. Field focus
+In the live fallback card, the card and its surrounding form area retain their tallest measured heights within the current step, keeping those minimums through field edits, option updates and width changes until the next step starts or the form closes. A shorter step takes its own measurement, and the retained height is released when the form ends. Field focus
 does not scroll the chat, and bottom-pinned form updates have no smooth catch-up animation.
 A completed form remains fixed until its native presentation leaves. The card and question
 tray then depart without a second height animation or a reverse scroll movement. A working
