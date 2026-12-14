@@ -5,6 +5,7 @@ import { shellPresentation, type ShellVizPresentation, type TspShellProps } from
 import { Button, IconButton } from "../../ui/Button";
 import { Menu, MenuCheckboxItem, MenuContent, MenuSeparator, MenuTrigger } from "../../ui/Menu";
 import { Segmented } from "../../ui/Segmented";
+import { Slider } from "../../ui/Slider";
 import { Output as TextOutput } from "../../tool-render/parts";
 import { useDeferredTranslation } from "../../i18n";
 import "./shell.css";
@@ -209,7 +210,6 @@ export function ShellView({ props, command, context, disabled = false, onAction,
 	const pendingSeek = useRef<{ cursor: number; timer: number } | undefined>(undefined);
 	const view = useRef<HTMLDivElement>(null);
 	const focusedRow = useRef<HTMLElement | null>(null);
-	const sliderId = useId();
 	const replayButton = useRef<HTMLButtonElement>(null);
 	const latest = useRef<{ callback?: (value: string) => void; disabled: boolean; replay: boolean; playing: boolean }>({ disabled, replay, playing: false });
 	latest.current = { callback: presentation && allowReplay ? onAction : undefined, disabled, replay: allowReplay && (replay || !!props?.inspector), playing: allowReplay && !!presentation?.preferences.playing };
@@ -330,7 +330,18 @@ export function ShellView({ props, command, context, disabled = false, onAction,
 			{timeline.trimmed && <p>{t("trimmed")}</p>}
 			{timeline.length === 0 ? <p role="status">{t("emptyHistory")}</p> : <>
 				<div className="shell-replay-buttons"><Button size="sm" variant="ghost" icon={<SkipBack />} disabled={blocked || timeline.cursor <= 0} onClick={() => navigateReplay(`seek:${Math.max(0, timeline.cursor - 1)}`, Math.max(0, timeline.cursor - 1))}>{t("previous")}</Button><Button size="sm" variant="ghost" icon={<SkipForward />} disabled={blocked || timeline.cursor >= timeline.length} onClick={() => navigateReplay("step", Math.min(timeline.length, timeline.cursor + 1))}>{t("next")}</Button><Button size="sm" variant="ghost" icon={<ArrowClockwise />} disabled={blocked} onClick={() => navigateReplay("reset", 0)}>{t("reset")}</Button><Button size="sm" variant="ghost" icon={preferences.playing ? <Pause /> : <Play />} disabled={blocked} onClick={togglePlayback}>{t(preferences.playing ? "pause" : "play")}</Button></div>
-				<label htmlFor={sliderId}>{t("seek")}</label><input id={sliderId} type="range" min={0} max={timeline.length} step={1} value={seekDraft ?? timeline.cursor} disabled={blocked} aria-valuetext={seekDraft === undefined ? position : t("seekPending", { cursor: seekDraft, length: timeline.length })} onChange={event => seek(Number(event.currentTarget.value))} />
+				<span className="shell-replay-label">{t("seek")}</span>
+				<Slider
+					className="shell-replay-slider"
+					min={0}
+					max={timeline.length}
+					step={1}
+					value={seekDraft ?? timeline.cursor}
+					disabled={blocked}
+					aria-label={t("seek")}
+					formatValue={val => (seekDraft === undefined && val === timeline.cursor ? position : t("seekPending", { cursor: val, length: timeline.length }))}
+					onValueChange={seek}
+				/>
 				<p className="shell-replay-position">{position}</p>
 				<div className="shell-replay-footer"><Segmented aria-label={t("speed")} indicatorMotion={false} value={String(preferences.speed)} options={[0.5, 1, 2, 4].map(speed => ({ value: String(speed), label: t("speedValue", { speed }) }))} disabled={blocked} size="sm" onValueChange={speed => action(`speed:${speed}`)} /><Button size="sm" variant="ghost" disabled={blocked} onClick={() => navigateReplay("live")}>{t("latest")}</Button></div>
 			</>}

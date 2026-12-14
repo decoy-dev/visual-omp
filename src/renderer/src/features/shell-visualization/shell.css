@@ -87,12 +87,12 @@
 .shell-detail-status { display: flex; align-items: center; gap: 4px; }
 .shell-replay h4, .shell-output h4 { margin-bottom: 4px; font-weight: 500; }
 .shell-replay > p { margin: 6px 0; }
-.shell-replay label { display: block; margin-top: 8px; color: var(--fg-muted); }
-.shell-replay input[type="range"] { display: block; width: 100%; min-height: 28px; accent-color: var(--accent); cursor: pointer; }
+.shell-replay .shell-replay-label { display: block; margin-top: 8px; color: var(--fg-muted); }
+.shell-replay .shell-replay-slider { margin-top: 4px; }
 .shell-replay-position { font-variant-numeric: tabular-nums; }
 .shell-output-choice { margin-top: 12px; }
 .shell-output pre, .shell-unavailable pre { max-height: 24rem; overflow: auto; margin: 0; }
-.shell-view :is([data-shell-row], summary, input):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.shell-view :is([data-shell-row], summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .shell-view ::selection { background: var(--ring-soft); }
 .shell-replay-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @container (max-width: 480px) {

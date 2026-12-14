@@ -49,6 +49,8 @@ export interface RowProps {
 	readOnly?: boolean;
 	onRetry?: () => void;
 	retryDisabled?: boolean;
+	onContinue?: () => void;
+	continueDisabled?: boolean;
 }
 
 function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): boolean {
@@ -69,7 +71,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
-	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.retryDisabled !== next.retryDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
+	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.retryDisabled !== next.retryDisabled || prev.onContinue !== next.onContinue || prev.continueDisabled !== next.continueDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
 		return false;
 	}
 	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
@@ -129,6 +131,8 @@ function RowContent({
 	readOnly,
 	onRetry,
 	retryDisabled,
+	onContinue,
+	continueDisabled,
 }: RowProps): ReactNode {
 	const { t } = useTranslation("chat");
 	switch (entry.type) {
@@ -158,6 +162,8 @@ function RowContent({
 						readOnly={readOnly}
 						onRetry={onRetry}
 						retryDisabled={retryDisabled}
+						onContinue={onContinue}
+						continueDisabled={continueDisabled}
 					/>
 					{(!continuesTurn || hasVisibleBody) && <AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />}
 				</div>
@@ -324,6 +330,9 @@ export function buildTranscriptRows({
 	activeFindReveal,
 	readOnly,
 	onRetry,
+	lastInterruptedId,
+	onContinue,
+	continueDisabled,
 	forming,
 	projectPath,
 	tabId,
@@ -352,6 +361,9 @@ export function buildTranscriptRows({
 	activeFindReveal: FindRevealTarget | undefined;
 	readOnly: boolean;
 	onRetry?: () => void;
+	lastInterruptedId?: string | null;
+	onContinue?: () => void;
+	continueDisabled?: boolean;
 	forming: ReadonlySet<string>;
 	projectPath: string;
 	tabId: string;
@@ -428,6 +440,8 @@ export function buildTranscriptRows({
 				readOnly={readOnly}
 				onRetry={onRetry}
 				retryDisabled={working}
+				onContinue={entry.id === lastInterruptedId ? onContinue : undefined}
+				continueDisabled={continueDisabled}
 			/>
 		);
 		if (entry.type === "custom_message" && entry.customType !== "collab-prompt" && noticeIsStep(parseNotice(entry))) {

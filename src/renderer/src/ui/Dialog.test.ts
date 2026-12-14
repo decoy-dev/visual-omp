@@ -2,6 +2,7 @@
 import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../i18n";
 import treeSheetTsx from "../features/session-tools/TreeSheet.tsx?raw";
 import { Dialog, DialogContent } from "./Dialog";
 import { Sheet, SheetContent } from "./Sheet";

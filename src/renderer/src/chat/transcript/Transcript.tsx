@@ -30,6 +30,7 @@ import { copyCode } from "../../transcript/Markdown";
 import { Button, cn, duration, ease, Rise, spring } from "../../ui";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { useDisplayedEntries } from "../branch";
+import { useContinueAction } from "../ContinueAction";
 import { AssistantBlocks, AssistantHeader, type TranscriptMode } from "./AssistantBlocks";
 import { FileRefContext, toolBasesByReply } from "./fileRefScope";
 import { findMatchGroup, type FindRevealTarget, rowFindTarget } from "./find";
@@ -110,6 +111,9 @@ export interface TranscriptBodyProps {
 	onHelper?: (helper: Helper) => void;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	lastInterruptedId?: string | null;
+	onContinue?: () => void;
+	continueDisabled?: boolean;
 	/** Enable Find in chat (`useTranscriptFind`) for the primary chat transcript only. */
 	findEnabled?: boolean;
 }
@@ -161,11 +165,22 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	const onRetry = useCallback(() => {
 		const current = session.getSnapshot();
 		if (current.working || current.readOnly) return;
-		void Promise.all([
-			import("../../features/session-tools/typed"),
-			import("../../features/session-tools/drive"),
-		]).then(([{ sendSlashCommand }, { reportFailure }]) => sendSlashCommand(session, "/retry").catch(reportFailure));
+		session.noteSent();
+		void session.command("/retry").catch(error => {
+			void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
+		});
 	}, [session]);
+	const continueAction = useContinueAction(session);
+	const lastInterruptedId = useMemo(() => {
+		if (view.working || view.readOnly || !continueAction.supported) return null;
+		for (let index = entries.length - 1; index >= 0; index--) {
+			const entry = entries[index]!;
+			if (entry.type !== "message") continue;
+			return entry.message.role === "assistant" && entry.message.stopReason === "aborted" ? entry.id : null;
+		}
+		return null;
+	}, [entries, view.working, view.readOnly, continueAction.supported]);
+	const onContinue = useCallback(() => { void continueAction.run(); }, [continueAction.run]);
 	const onDismissResult = useCallback((id: string) => dismissCommandResult(session, id), [session]);
 	const onHelper = useCallback((helper: Helper) => openHelper(session, helper), [session]);
 	const showEmpty = view.mode === "live" || (view.mode === "starting" && !view.history);
@@ -201,7 +216,11 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 			helpers={helpers} pinned={pinned} helpersMayRun={helpersMayRun} commandResults={commandResults} room={roomKey(view)}
 			tspNotices={tspNotices} made={outputs?.made} localRuns={runProjection.runs} pendingQuestion={pendingQuestion}
 			footer={footer} emptyState={emptyState} onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
-			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry} findEnabled
+			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry}
+			lastInterruptedId={lastInterruptedId}
+			onContinue={continueAction.supported ? onContinue : undefined}
+			continueDisabled={!continueAction.eligible || continueAction.pending}
+			findEnabled
 		/>
 	);
 	const observedBody = view.mode === "live" && guest?.phase === "live"
@@ -217,13 +236,13 @@ export function TranscriptBody({
 	activeTools = EMPTY_TOOLS, phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED,
 	helpersMayRun = false, commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS,
 	made, pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper,
-	readOnly = false, onRetry, findEnabled = false,
+	readOnly = false, onRetry, lastInterruptedId = null, onContinue, continueDisabled = false, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
 	const { t } = useTranslation("chat");
 	const inPlaceQuestion = pendingQuestion?.inPlace === true;
 	const previousInPlaceQuestion = useRef(false);
 	const {
-		start, end, topSpacerPx, bottomSpacerPx, pinnedRange, setPinnedRange, rootRef, contentRef, pinnedRef, unseen, setUnseen,
+		start, end, topSpacerPx, bottomSpacerPx, pinnedRange, setPinnedRange, rootRef, contentRef, pinnedRef, unseen, setUnseen, scrolledUp, setScrolledUp,
 		outOfSight, follow, recordEdge, showEarlier, jumpToEnd, handleScroll,
 	} = useTranscriptScrollAnchor({ entriesLength: entries.length, inPlaceQuestion, previousInPlaceQuestion, onSent });
 
@@ -337,7 +356,7 @@ export function TranscriptBody({
 
 	// LayoutEffect #3: tail-follow / instant snap for in-place forms (runs before Find jump effect #4).
 	useTranscriptTailFollow({
-		rootRef, pinnedRef, end, entriesLength: entries.length, setPinnedRange, setUnseen, follow, inPlaceQuestion, previousInPlaceQuestion, loaded,
+		rootRef, pinnedRef, end, entriesLength: entries.length, setPinnedRange, setUnseen, setScrolledUp, follow, inPlaceQuestion, previousInPlaceQuestion, loaded,
 		entries, stream, activeTools, pendingQuestion, working, tspNotices, localRuns, footer,
 	});
 	// LayoutEffect #4: move window when Find targets an entry outside it and scroll match into view.
@@ -347,7 +366,7 @@ export function TranscriptBody({
 		visible, initialSeenUser, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
 		placedAfterResults: placedResults.after, placedEndResults: end >= entries.length ? placedResults.end : NO_RESULTS, placedAfterNotices: placedNotices.after,
 		results, activeTools, mode, working, onCommand, layout, work, fallbacks, renderUser, replyFiles,
-		activeFindRowKey, activeFindReveal, readOnly, onRetry, forming, projectPath: scope.projectPath, tabId: scope.tabId,
+		activeFindRowKey, activeFindReveal, readOnly, onRetry, lastInterruptedId, onContinue, continueDisabled, forming, projectPath: scope.projectPath, tabId: scope.tabId,
 		openFile, onDismissResult,
 	});
 
@@ -428,13 +447,20 @@ export function TranscriptBody({
 						</motion.div>
 						<ReplyAnnouncer entries={entries} stream={stream} active={activeTools} ready={ready} session={identity} />
 						<AnimatePresence initial={false}>
-							{unseen && (
+							{(unseen || scrolledUp) && (
 								<motion.div
-									key="new-activity" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
+									key="jump-to-bottom" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
 									transition={spring.snappy} className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center"
 								>
-									<Button variant="primary" size="sm" icon={<ArrowDown />} className="pointer-events-auto shadow-(--shadow-pop)" onClick={jumpToEnd}>
-										{t("newActivity")}
+									<Button
+										variant={unseen ? "primary" : "secondary"}
+										size="sm"
+										icon={<ArrowDown />}
+										title={t("jumpToBottom")}
+										className="pointer-events-auto shadow-(--shadow-pop)"
+										onClick={jumpToEnd}
+									>
+										{unseen ? t("newActivity") : t("jumpToBottom")}
 									</Button>
 								</motion.div>
 							)}

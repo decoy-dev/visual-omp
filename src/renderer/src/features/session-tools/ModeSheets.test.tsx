@@ -11,6 +11,7 @@ const fake = vi.hoisted(() => ({
 
 vi.mock("../../state/app", () => ({
 	controllerFor: () => fake.session,
+	useApp: { getState: () => ({ tabs: [] }) },
 }));
 
 vi.mock("./handoffNewChat", () => ({
@@ -123,5 +124,58 @@ describe("TextActionDialog handoff-new eligibility", () => {
 		expect(findSubmit()?.disabled).toBe(true);
 		expect(document.body.textContent).toContain("read-only");
 		expect(document.body.textContent).not.toContain("already in progress");
+	});
+});
+
+describe("TextActionDialog rename polish (A-50)", () => {
+	it("pre-fills current chat title, offers Generate, ignores composing Enter, and blocks empty submit", async () => {
+		const renameView = {
+			working: false,
+			readOnly: false,
+			mode: "live",
+			host: { hostId: "host-r", generation: 1, phase: "live" },
+			guest: {
+				phase: "live",
+				entries: [],
+				state: { sessionName: "Existing Session Title" },
+			},
+		} as unknown as SessionView;
+		const { session } = createFakeSession("tab-dialog-1", renameView);
+		const commandMock = vi.fn(async () => ({ output: [], status: undefined }));
+		Object.assign(session, { command: commandMock });
+		fake.session = session;
+		const close = vi.fn();
+
+		await act(async () => {
+			root.render(createElement(TextActionSheet, { props: { tabId: "tab-dialog-1", kind: "rename" }, close }));
+		});
+
+		const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+		expect(input.value).toBe("Existing Session Title");
+		const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
+		expect(buttons.some(button => /\bgenerate\b/i.test(button.textContent ?? ""))).toBe(true);
+		const saveBtn = buttons.find(button => button.textContent?.trim() === "Save name")!;
+		expect(saveBtn.disabled).toBe(false);
+
+		// Composing Enter must not submit or close.
+		await act(async () => {
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, isComposing: true, bubbles: true, cancelable: true }));
+		});
+		expect(close).not.toHaveBeenCalled();
+		expect(commandMock).not.toHaveBeenCalled();
+
+		// Whitespace-only input disables Save and blocks Enter submission.
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+			setter?.call(input, "   ");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+			input.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(saveBtn.disabled).toBe(true);
+		await act(async () => {
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+		});
+		expect(close).not.toHaveBeenCalled();
+		expect(commandMock).not.toHaveBeenCalled();
 	});
 });

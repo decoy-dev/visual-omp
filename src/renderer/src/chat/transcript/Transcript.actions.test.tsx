@@ -11,21 +11,19 @@ import { Transcript, TranscriptBody } from "./Transcript";
 import "../../i18n";
 
 const mocks = vi.hoisted(() => {
-	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
+	const invoke = vi.fn(async (_channel: string) => null as unknown);
+	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke } });
 	const cancel = window.Animation.prototype.cancel;
 	window.Animation.prototype.cancel = function (this: Animation) {
 		this.finished.catch(() => {});
 		cancel.call(this);
 	};
 	return {
-		sendSlashCommand: vi.fn(async () => {}),
+		invoke,
 		reportFailure: vi.fn(),
 	};
 });
 
-vi.mock("../../features/session-tools/typed", () => ({
-	sendSlashCommand: mocks.sendSlashCommand,
-}));
 vi.mock("../../features/session-tools/drive", () => ({
 	reportFailure: mocks.reportFailure,
 }));
@@ -99,7 +97,6 @@ let root: Root;
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	document.documentElement.dataset.motion = "reduced";
-	mocks.sendSlashCommand.mockClear();
 	mocks.reportFailure.mockClear();
 	container = document.createElement("div");
 	document.body.append(container);
@@ -237,7 +234,7 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		expect(copyButtons.length).toBeGreaterThan(0);
 	});
 
-	it("dispatches /retry via sendSlashCommand when Transcript Retry button is clicked", async () => {
+	it("dispatches /retry via session.command when Transcript Retry button is clicked", async () => {
 		const entries = makeEntries();
 		const emptyNotices: readonly never[] = [];
 		const currentView = {
@@ -258,6 +255,8 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 			strandedImages: false,
 			error: null,
 		} satisfies SessionView;
+		const noteSent = vi.fn();
+		const command = vi.fn(async () => {});
 		const session = {
 			tabId: "transcript-retry",
 			projectPath: "/fixture",
@@ -266,6 +265,8 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 			getSnapshot: () => currentView,
 			guestClient: () => null,
 			onEvent: () => () => {},
+			noteSent,
+			command,
 			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
 		} as unknown as SessionController;
 
@@ -281,10 +282,9 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
 		expect(retryButtons).toHaveLength(2);
 		await act(async () => { retryButtons[0]!.click(); });
-		await vi.waitFor(() => {
-			expect(mocks.sendSlashCommand).toHaveBeenCalledTimes(1);
-		});
-		expect(mocks.sendSlashCommand).toHaveBeenCalledWith(session, "/retry");
+		expect(noteSent).toHaveBeenCalledTimes(1);
+		expect(command).toHaveBeenCalledTimes(1);
+		expect(command).toHaveBeenCalledWith("/retry");
 	});
 
 	it("disables inline Retry buttons while working and ignores clicks", async () => {
@@ -308,6 +308,8 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 			strandedImages: false,
 			error: null,
 		} satisfies SessionView;
+		const noteSent = vi.fn();
+		const command = vi.fn(async () => {});
 		const session = {
 			tabId: "transcript-retry-busy",
 			projectPath: "/fixture",
@@ -316,6 +318,8 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 			getSnapshot: () => currentView,
 			guestClient: () => null,
 			onEvent: () => () => {},
+			noteSent,
+			command,
 			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
 		} as unknown as SessionController;
 
@@ -333,6 +337,83 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		expect(retryButtons.every(b => b.disabled)).toBe(true);
 		await act(async () => { retryButtons[0]!.click(); });
 		await act(async () => { await Promise.resolve(); });
-		expect(mocks.sendSlashCommand).not.toHaveBeenCalled();
+		expect(noteSent).not.toHaveBeenCalled();
+		expect(command).not.toHaveBeenCalled();
+	});
+
+	it("renders inline Continue on interrupted assistant tail outside menu and triggers session.continueTurn", async () => {
+		const entries = makeEntries();
+		const continueTurn = vi.fn(async () => {});
+		const emptyNotices: readonly never[] = [];
+		const currentView = {
+			mode: "live",
+			host: {
+				hostId: "host-continue",
+				generation: 1,
+				phase: "live",
+				transport: "tsp",
+				tspAvailability: { available: true, reason: null },
+				tspComposer: { queued: [], blockedBy: null },
+			},
+			guest: {
+				phase: "live",
+				readOnly: false,
+				entries: [...entries],
+				activeTools: new Map(),
+				uiRequest: null,
+				pendingUiRequests: [],
+			},
+			history: null,
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly: false,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} as unknown as SessionView;
+		const session = {
+			tabId: "transcript-continue",
+			projectPath: "/fixture",
+			sessionFile: null,
+			canContinue: true,
+			continueTurn,
+			subscribe: () => () => {},
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+		} as unknown as SessionController;
+		mocks.invoke.mockImplementation(async (channel: string) =>
+			channel === "native:snapshot"
+				? { modes: null, theme: null, ompVersion: "19.4.11", asyncJobsGeneration: 1 }
+				: null,
+		);
+		try {
+			await act(async () => {
+				root.render(
+					createElement(
+						MotionProvider,
+						null,
+						createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+					),
+				);
+			});
+			await vi.waitFor(() => {
+				const btn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Continue");
+				expect(btn).toBeDefined();
+			});
+			const continueBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Continue")!;
+			expect(continueBtn.disabled).toBe(false);
+			await act(async () => { continueBtn.click(); });
+			expect(continueTurn).toHaveBeenCalledOnce();
+		} finally {
+			mocks.invoke.mockImplementation(async (_channel: string) => null);
+		}
 	});
 });

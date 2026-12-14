@@ -1,6 +1,7 @@
 import * as RD from "@radix-ui/react-dialog";
 import { Warning, X } from "@phosphor-icons/react";
 import type { ComponentPropsWithRef, ReactNode, RefObject } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "./cn";
 import { closeButton } from "./styles";
 
@@ -55,6 +56,7 @@ export function DialogContent({
 	onOpenAutoFocus,
 	...rest
 }: DialogContentProps) {
+	const { t } = useTranslation("shell");
 	return (
 		<RD.Portal>
 			<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-dialog-scrim) bg-backdrop" />
@@ -91,7 +93,7 @@ export function DialogContent({
 					</div>
 					{actions && <div className="-mt-1 flex shrink-0 items-center gap-1">{actions}</div>}
 					{!hideClose && (
-						<RD.Close aria-label="Close" className={cn("-mr-1.5 -mt-1", closeButton)}>
+						<RD.Close data-dialog-close aria-label={t("ui.close", { defaultValue: "Close" })} className={cn("-mr-1.5 -mt-1", closeButton)}>
 							<X className="size-4" aria-hidden />
 						</RD.Close>
 					)}

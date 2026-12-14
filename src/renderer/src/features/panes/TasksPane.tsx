@@ -287,6 +287,7 @@ function JobList({ jobs, session }: { jobs: readonly BackgroundJob[]; session?: 
 			{(hidden > 0 || (all && settled.length > RECENT_JOBS)) && (
 				<button
 					type="button"
+					aria-expanded={all}
 					onClick={() => setAll(!all)}
 					className="mt-2 inline-flex h-7 items-center rounded-md px-1 text-sm text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 				>

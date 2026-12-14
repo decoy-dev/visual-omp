@@ -157,7 +157,7 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 						<Switch className="py-3" label={t("general.livePreview.label")} description={t("general.livePreview.description")}
 							checked={prefs.livePreview} onCheckedChange={livePreview => void setPrefs({ livePreview })} />
 						<Switch className="py-3" label={t("general.livePreviewOpenOutputs.label")} description={t("general.livePreviewOpenOutputs.description")}
-							checked={prefs.livePreviewOpenOutputs} onCheckedChange={livePreviewOpenOutputs => void setPrefs({ livePreviewOpenOutputs })} />
+							checked={prefs.livePreviewOpenOutputs} disabled={!prefs.livePreview} onCheckedChange={livePreviewOpenOutputs => void setPrefs({ livePreviewOpenOutputs })} />
 						<ProofsSetting />
 					</>
 				)}

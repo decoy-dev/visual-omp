@@ -1,9 +1,9 @@
 import type { ImageContent, RichTextPart, SessionEntry, TextContent } from "@oh-my-pi/pi-wire";
 import { ArrowUUpLeft, Copy, GitFork } from "@phosphor-icons/react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCommand } from "../../registry/commands";
-import { IconButton, toast } from "../../ui";
+import { Dialog, DialogContent, IconButton, toast } from "../../ui";
 import { MAX_PASTE_DEPTH, hasRichTextAtom, normalizeRichTextPart, safeFlattenRichText, userPromptVisibleText } from "./find";
 import { MentionText } from "./MentionText";
 import { contentText } from "./notices";
@@ -93,27 +93,46 @@ function renderRichTextNodes(input: unknown, depth: number, keyPrefix: string): 
 
 function UserContent({ content, richText }: { content: string | readonly (TextContent | ImageContent)[]; richText?: readonly RichTextPart[] }): ReactNode {
 	const { t } = useTranslation("chat");
+	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	// Saved sessions keep image data in omp's blob store (`blob:sha256:...`), which this row does not load; such images
 	// get no thumbnail, and a message holding only those gets no empty thumbnail row.
 	const images = typeof content === "string" ? [] : content.filter((block): block is ImageContent => block.type === "image" && !block.data.startsWith("blob:"));
 	const text = contentText(content);
 	const structured = hasRichTextAtom(richText) ? renderRichTextNodes(richText, 0, "rt").nodes : null;
+	const previewImage = previewIndex !== null ? images[previewIndex] : undefined;
 	return (
 		<>
 			{images.length > 0 && (
 				<div className="mb-2 flex flex-wrap gap-2">
 					{images.map((image, index) => (
-						<img
+						<button
 							key={index}
-							src={`data:${image.mimeType};base64,${image.data}`}
-							alt={t("attachedImage", { number: index + 1 })}
-							tabIndex={0}
-							className="size-12 rounded-md border border-border object-cover"
-						/>
+							type="button"
+							aria-label={t("viewAttachedImage", { number: index + 1 })}
+							onClick={() => setPreviewIndex(index)}
+							className="overflow-hidden rounded-md border border-border bg-panel transition-[border-color] duration-(--dur-fast) hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						>
+							<img
+								src={`data:${image.mimeType};base64,${image.data}`}
+								alt={t("attachedImage", { number: index + 1 })}
+								className="block size-12 object-cover"
+							/>
+						</button>
 					))}
 				</div>
 			)}
 			<p className="selectable text-base whitespace-pre-wrap text-fg">{structured ?? <MentionText text={text} />}</p>
+			{previewIndex !== null && previewImage && (
+				<Dialog open onOpenChange={open => !open && setPreviewIndex(null)}>
+					<DialogContent title={t("attachedImage", { number: previewIndex + 1 })} size="lg">
+						<img
+							src={`data:${previewImage.mimeType};base64,${previewImage.data}`}
+							alt={t("attachedImage", { number: previewIndex + 1 })}
+							className="mx-auto max-h-[75vh] max-w-full rounded-md object-contain"
+						/>
+					</DialogContent>
+				</Dialog>
+			)}
 		</>
 	);
 }

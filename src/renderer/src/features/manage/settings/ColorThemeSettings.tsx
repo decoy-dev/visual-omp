@@ -332,7 +332,7 @@ function ThemePreview({ id, palette, mode }: { id: string; palette: ThemePalette
 /** The checked pairs below 4.5:1 in the edited mode, worded as what reads on what. */
 function ContrastNotes({ colors, mode }: { colors: CustomTheme["light"]; mode: ThemeMode }): ReactNode {
 	const { t } = useDeferredTranslation("settings");
-	const issues = contrastIssues(colors);
+	const issues = contrastIssues(colors, mode);
 	if (issues.length === 0) return null;
 	return (
 		<div role="status" className="flex gap-2 rounded-lg border border-border bg-warn-bg px-3 py-2.5 text-sm text-fg">

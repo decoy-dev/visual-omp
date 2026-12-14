@@ -9,6 +9,7 @@ import {
 	useLayoutEffect,
 	useRef,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "./cn";
 import { focusRing } from "./styles";
 
@@ -151,6 +152,7 @@ export function SearchInput({
 	ref,
 	...rest
 }: SearchInputProps) {
+	const { t } = useTranslation("shell");
 	const inner = useRef<HTMLInputElement>(null);
 	useImperativeHandle(ref, () => inner.current as HTMLInputElement);
 	const handleKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -179,7 +181,7 @@ export function SearchInput({
 			{value ? (
 				<button
 					type="button"
-					aria-label="Clear search"
+					aria-label={t("ui.clearSearch", { defaultValue: "Clear search" })}
 					onClick={() => {
 						onValueChange("");
 						inner.current?.focus();

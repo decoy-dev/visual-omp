@@ -220,22 +220,64 @@ export function colorThemeCss(id: string, palette: ThemePalette, scope = ":root"
 
 export interface ContrastIssue {
 	/** What reads on what, as an i18n key under `appearance.colors.contrast`. */
-	pair: "text" | "textCanvas" | "muted" | "accent" | "accentText" | "sidebarText" | "sidebarMuted" | "sidebarAccent";
+	pair:
+		| "text"
+		| "textCanvas"
+		| "muted"
+		| "faint"
+		| "accent"
+		| "accentText"
+		| "sidebarText"
+		| "sidebarMuted"
+		| "sidebarAccent"
+		| "statusSuccess"
+		| "statusWarning"
+		| "statusError"
+		| "statusInfo"
+		| "diffAdd"
+		| "diffDel";
 	ratio: number;
 }
 
+const SURFACE_SEMANTIC_TOKENS: Record<
+	ThemeMode,
+	readonly [Extract<ContrastIssue["pair"], "statusSuccess" | "statusWarning" | "statusError" | "statusInfo" | "diffAdd" | "diffDel">, Oklch][]
+> = {
+	light: [
+		["statusSuccess", { l: 0.5, c: 0.1, h: 160 }],
+		["statusWarning", { l: 0.53, c: 0.11, h: 65 }],
+		["statusError", { l: 0.52, c: 0.16, h: 25 }],
+		["statusInfo", { l: 0.52, c: 0.12, h: 255 }],
+		["diffAdd", { l: 0.47, c: 0.1, h: 160 }],
+		["diffDel", { l: 0.5, c: 0.15, h: 25 }],
+	],
+	dark: [
+		["statusSuccess", { l: 0.77, c: 0.12, h: 160 }],
+		["statusWarning", { l: 0.8, c: 0.115, h: 80 }],
+		["statusError", { l: 0.72, c: 0.14, h: 25 }],
+		["statusInfo", { l: 0.75, c: 0.1, h: 255 }],
+		["diffAdd", { l: 0.8, c: 0.12, h: 160 }],
+		["diffDel", { l: 0.79, c: 0.12, h: 20 }],
+	],
+};
+
 /** The pairs this checks that fall below 4.5:1, on the surfaces and in the sidebar. */
-export function contrastIssues(colors: ThemeColors): ContrastIssue[] {
+export function contrastIssues(colors: ThemeColors, mode?: ThemeMode): ContrastIssue[] {
 	const chrome = chromeColors(colors);
+	const resolvedMode: ThemeMode = mode ?? (hexToOklch(colors.surface).l < 0.5 ? "dark" : "light");
+	const textOklch = hexToOklch(colors.text);
+	const surfaceOklch = hexToOklch(colors.surface);
 	const checks: [ContrastIssue["pair"], string, string][] = [
 		["text", colors.text, colors.surface],
 		["textCanvas", colors.text, colors.canvas],
-		["muted", oklchToHex(mix(hexToOklch(colors.text), hexToOklch(colors.surface), 0.71)), colors.surface],
+		["muted", oklchToHex(mix(textOklch, surfaceOklch, 0.71)), colors.surface],
+		["faint", oklchToHex(mix(textOklch, surfaceOklch, 0.59)), colors.surface],
 		["accent", colors.accent, colors.surface],
 		["accentText", accentText(hexToOklch(colors.accent)), colors.accent],
 		["sidebarText", oklchToHex(chrome.text), colors.sidebar],
 		["sidebarMuted", oklchToHex(chrome.muted), colors.sidebar],
 		["sidebarAccent", oklchToHex(chrome.accent), colors.sidebar],
+		...SURFACE_SEMANTIC_TOKENS[resolvedMode].map(([pair, token]): [ContrastIssue["pair"], string, string] => [pair, oklchToHex(token), colors.surface]),
 	];
 	return checks.flatMap(([pair, a, b]) => {
 		const ratio = contrastRatio(a, b);

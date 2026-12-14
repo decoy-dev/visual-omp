@@ -263,7 +263,7 @@ describe("explicit replay", () => {
 		expect(element.querySelector('[aria-label="Replay controls"]')).toBeNull();
 		expect(onAction).not.toHaveBeenCalled();
 		await click("Replay"); expect(onAction).not.toHaveBeenCalled();
-		expect(element.querySelector('input[type="range"]')?.getAttribute("aria-valuetext")).toContain("Event 3 of 3");
+		expect(element.querySelector('[role="slider"]')?.getAttribute("aria-valuetext")).toContain("Event 3 of 3");
 		await click("Previous event"); expect(onAction).toHaveBeenLastCalledWith("seek:2");
 		await click("Reset"); expect(onAction).toHaveBeenLastCalledWith("reset");
 		await click("Play"); expect(onAction).toHaveBeenLastCalledWith("play");
@@ -275,18 +275,16 @@ describe("explicit replay", () => {
 		await click("Latest"); expect(onAction).toHaveBeenLastCalledWith("live");
 	});
 
-	it("seeks through the labelled native range without inventing a completed tool state", async () => {
+	it("seeks through the labelled slider without inventing a completed tool state", async () => {
 		presentation.preferences.cursor = 1; presentation.timeline.cursor = 1;
 		const [firstRow] = presentation.rows;
 		if (!firstRow) throw new Error("Expected first shell row");
 		firstRow.state = "pending";
 		await render({ props: { presentation, inspector: true } });
-		const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
+		const slider = element.querySelector<HTMLElement>('[role="slider"]')!;
 		vi.useFakeTimers();
 		await act(async () => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "2");
-			slider.dispatchEvent(new Event("input", { bubbles: true }));
-			slider.dispatchEvent(new Event("change", { bubbles: true }));
+			slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
 		});
 		await act(async () => { vi.advanceTimersByTime(80); });
 		expect(onAction).toHaveBeenLastCalledWith("seek:2");
@@ -318,7 +316,7 @@ describe("explicit replay", () => {
 		await render({ props: { presentation, inspector: true } });
 		expect(element.textContent).toContain("Earlier replay events were omitted. Only retained history is available.");
 		expect(element.textContent).toContain("Replay is unavailable for this trace.");
-		expect(element.querySelector('input[type="range"]')).toBeNull();
+		expect(element.querySelector('[role="slider"]')).toBeNull();
 		expect([...element.querySelectorAll("button")].some(button => button.textContent === "Play")).toBe(false);
 		expect(onAction).not.toHaveBeenCalled();
 	});
@@ -365,21 +363,17 @@ describe("explicit replay", () => {
 	it("coalesces slider input and cancels queued seeks when replay closes", async () => {
 		await render(); await click("Replay");
 		vi.useFakeTimers();
-		const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
-		for (const value of ["0", "1", "2"]) await act(async () => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, value);
-			slider.dispatchEvent(new Event("input", { bubbles: true }));
-			slider.dispatchEvent(new Event("change", { bubbles: true }));
+		const slider = element.querySelector<HTMLElement>('[role="slider"]')!;
+		for (const key of ["Home", "ArrowRight", "ArrowRight"]) await act(async () => {
+			slider.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 		});
 		expect(onAction).not.toHaveBeenCalled();
-		expect(slider.value).toBe("2");
+		expect(slider.getAttribute("aria-valuenow")).toBe("2");
 		await act(async () => { vi.advanceTimersByTime(80); });
 		expect(onAction).toHaveBeenCalledExactlyOnceWith("seek:2");
 		expect(element.querySelector('[aria-live="polite"]')?.textContent).toBe("");
 		await act(async () => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "1");
-			slider.dispatchEvent(new Event("input", { bubbles: true }));
-			slider.dispatchEvent(new Event("change", { bubbles: true }));
+			slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
 		});
 		onAction.mockClear();
 		await click("Close replay");
@@ -390,15 +384,13 @@ describe("explicit replay", () => {
 	it("flushes the latest slider position before Play without a delayed seek pausing it", async () => {
 		await render({ props: { presentation, inspector: true } });
 		vi.useFakeTimers();
-		const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
-		await act(async () => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "1");
-			slider.dispatchEvent(new Event("input", { bubbles: true }));
-			slider.dispatchEvent(new Event("change", { bubbles: true }));
+		const slider = element.querySelector<HTMLElement>('[role="slider"]')!;
+		for (const key of ["Home", "ArrowRight"]) await act(async () => {
+			slider.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 		});
 		await click("Play");
 		expect(onAction.mock.calls).toEqual([["seek:1"], ["play"]]);
-		expect(slider.value).toBe("3");
+		expect(slider.getAttribute("aria-valuenow")).toBe("3");
 		await act(async () => { vi.advanceTimersByTime(80); });
 		expect(onAction.mock.calls).toEqual([["seek:1"], ["play"]]);
 	});
@@ -410,7 +402,7 @@ describe("generic shell consumer", () => {
 		const context: NodeContext = { sf: "surface", readOnly: true, send, keys: vi.fn(), render: () => null };
 		await act(async () => root.render(createElement(TooltipProvider, { children: createElement(NodeView, { node: { id: "shell", k: "shell", p: { presentation, inspector: true } }, context }) })));
 		expect(element.querySelector('[aria-label="Replay controls"]')).not.toBeNull();
-		expect(element.querySelector<HTMLInputElement>('input[type="range"]')?.disabled).toBe(true);
+		expect(element.querySelector('[role="slider"]')?.hasAttribute("data-disabled")).toBe(true);
 		for (const label of ["Raw", "Play", "Reset", "Latest", "2x"]) {
 			const button = [...element.querySelectorAll("button")].find(button => button.textContent === label)!;
 			expect(button.disabled).toBe(true); await act(async () => button.click());

@@ -1,10 +1,11 @@
 /** Session mode and action dialogs, loaded on first open or in idle time (`./modes` registers them). */
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
-import { Button, Dialog, DialogContent, Input, Textarea, toast } from "@/ui";
+import { Button, Dialog, DialogContent, Input, Select, SelectItem, Textarea, toast } from "@/ui";
 import type { SheetProps } from "../../registry/slots";
-import { controllerFor } from "../../state/app";
+import { chatTitle } from "../../shell/hooks";
+import { controllerFor, useApp } from "../../state/app";
 import type { SessionController, SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { i18n } from "../../i18n";
@@ -32,12 +33,19 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 	}, [session, kind]);
 	const handoffInputs = useVisualSelection(session.subscribe, session.getSnapshot, selectHandoffInputs, shallow);
 	const handoffCheck = handoffInputs ? evaluateHandoffEligibility(handoffInputs, handoffRunning) : null;
-	const [value, setValue] = useState("");
+	const [value, setValue] = useState(() => {
+		if (kind !== "rename") return "";
+		const view = session.getSnapshot();
+		const tabTitle = useApp?.getState?.()?.tabs?.find(tab => tab.id === session.tabId)?.title ?? null;
+		return (chatTitle(view, tabTitle) ?? "").trim();
+	});
 	const [busy, setBusy] = useState(false);
+	const [generating, setGenerating] = useState(false);
 	const submittingRef = useRef(false);
 	const key = kind === "rename" ? "rename" : kind === "handoff" ? "handoff" : kind === "handoff-new" ? "handoffNew" : kind === "guided" ? "guided" : "compact";
 	const submit = async () => {
-		if (submittingRef.current || busy) return;
+		if (submittingRef.current || busy || generating) return;
+		if (kind === "rename" && !value.trim()) return;
 		if (kind === "handoff-new") {
 			const eligibility = canHandoffToNewChat(session, session.getSnapshot());
 			if (!eligibility.ok) {
@@ -90,11 +98,64 @@ function TextActionDialog({ session, kind, close }: { session: SessionController
 			setBusy(false);
 		}
 	};
+	const generate = async () => {
+		if (submittingRef.current || busy || generating || session.getSnapshot().readOnly) return;
+		submittingRef.current = true;
+		setGenerating(true);
+		try {
+			await runCommand(session, "/rename", {
+				timeoutMs: 10000,
+				present: result => {
+					if (!result.output.length) return false;
+					if (result.status) return reportOutput(result.output, undefined, result.status);
+					toast({ message: result.output.at(-1) ?? t("rename.title") });
+					return true;
+				},
+			});
+			close();
+		} catch (error) {
+			reportFailure(error);
+		} finally {
+			submittingRef.current = false;
+			setGenerating(false);
+		}
+	};
+	const readOnly = Boolean(session.getSnapshot().readOnly);
+	const submitDisabled = generating || (kind === "rename" && !value.trim()) || (handoffCheck !== null && !handoffCheck.ok);
 	return (
 		<Dialog open onOpenChange={open => !open && close()}>
-			<DialogContent title={t(`${key}.title`)} description={t(`${key}.description`)} size="md" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} disabled={handoffCheck !== null && !handoffCheck.ok} onClick={() => void submit()}>{t(`${key}.action`)}</Button></>}>
+			<DialogContent
+				title={t(`${key}.title`)}
+				description={t(`${key}.description`)}
+				size="md"
+				footer={
+					<>
+						<Button variant="ghost" onClick={close}>{t("common.cancel")}</Button>
+						{kind === "rename" && (
+							<Button variant="secondary" loading={generating} disabled={busy || readOnly} onClick={() => void generate()}>
+								{t("rename.generate")}
+							</Button>
+						)}
+						<Button variant="primary" loading={busy} disabled={submitDisabled} onClick={() => void submit()}>
+							{t(`${key}.action`)}
+						</Button>
+					</>
+				}
+			>
 				{kind === "rename" ? (
-					<Input autoFocus label={t("rename.label")} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && !event.repeat && !busy) void submit(); }} />
+					<Input
+						autoFocus
+						label={t("rename.label")}
+						value={value}
+						disabled={busy || generating}
+						onChange={event => setValue(event.currentTarget.value)}
+						onKeyDown={event => {
+							if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat || busy || generating) return;
+							event.preventDefault();
+							if (!value.trim()) return;
+							void submit();
+						}}
+					/>
 				) : (
 					<>
 						<Textarea autoFocus rows={4} label={t(`${key}.label`)} value={value} onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.repeat && !busy && !(handoffCheck !== null && !handoffCheck.ok)) { event.preventDefault(); void submit(); } }} />
@@ -150,6 +211,7 @@ function GoalDialog({ session, close }: { session: SessionController; close(): v
 export function LoopSheet({ props, close }: SheetProps<TabProps>) {
 	const { t } = useTranslation("session");
 	const session = controllerFor(props.tabId);
+	const boundId = useId();
 	const [kind, setKind] = useState<"count" | "duration" | "until" | "while">("count");
 	const [limit, setLimit] = useState("5");
 	const [check, setCheck] = useState("");
@@ -169,17 +231,33 @@ export function LoopSheet({ props, close }: SheetProps<TabProps>) {
 		finally { setBusy(false); }
 	};
 	return <Dialog open onOpenChange={open => !open && close()}><DialogContent title={t("loop.title")} description={t("loop.description")} size="md" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} onClick={() => void submit()}>{t("loop.start")}</Button></>}>
-		<div className="space-y-3"><label className="block text-md font-medium">{t("loop.bound")}<select className="mt-1 block h-9 w-full rounded-md border border-border-strong bg-panel px-2 text-fg" value={kind} onChange={event => setKind(event.currentTarget.value as typeof kind)}><option value="count">{t("loop.count")}</option><option value="duration">{t("loop.duration")}</option><option value="until">{t("loop.until")}</option><option value="while">{t("loop.while")}</option></select></label>{kind === "until" || kind === "while" ? <Input label={t("loop.check")} value={check} spellCheck={false} onChange={event => setCheck(event.currentTarget.value)} placeholder="npm test" /> : <Input label={t(kind === "count" ? "loop.countLabel" : "loop.durationLabel")} value={limit} spellCheck={false} onChange={event => setLimit(event.currentTarget.value)} placeholder={kind === "count" ? "5" : "10m"} />}<Textarea rows={3} label={t("loop.prompt")} description={t("loop.promptHint")} value={prompt} onChange={event => setPrompt(event.currentTarget.value)} /></div>
+		<div className="space-y-3">
+			<div className="space-y-1">
+				<label htmlFor={boundId} className="block text-md font-medium text-fg">{t("loop.bound")}</label>
+				<Select id={boundId} value={kind} onValueChange={value => setKind(value as typeof kind)} className="w-full">
+					<SelectItem value="count">{t("loop.count")}</SelectItem>
+					<SelectItem value="duration">{t("loop.duration")}</SelectItem>
+					<SelectItem value="until">{t("loop.until")}</SelectItem>
+					<SelectItem value="while">{t("loop.while")}</SelectItem>
+				</Select>
+			</div>
+			{kind === "until" || kind === "while" ? <Input label={t("loop.check")} value={check} spellCheck={false} onChange={event => setCheck(event.currentTarget.value)} placeholder="npm test" /> : <Input label={t(kind === "count" ? "loop.countLabel" : "loop.durationLabel")} value={limit} spellCheck={false} onChange={event => setLimit(event.currentTarget.value)} placeholder={kind === "count" ? "5" : "10m"} />}
+			<Textarea rows={3} label={t("loop.prompt")} description={t("loop.promptHint")} value={prompt} onChange={event => setPrompt(event.currentTarget.value)} />
+		</div>
 	</DialogContent></Dialog>;
 }
 
-export function AutoConfirmSheet({ props, close }: SheetProps<{ cwd: string }>) {
+export function AutoConfirmSheet({ props, close }: SheetProps<{ cwd: string; onConfirmed?: () => void | Promise<void> }>) {
 	const { t } = useTranslation("session");
 	const [busy, setBusy] = useState(false);
 	const confirm = async () => {
 		setBusy(true);
-		try { acknowledgeAuto(); await setApprovalMode(props.cwd, "yolo"); close(); }
-		catch (error) { reportFailure(error); }
+		try {
+			acknowledgeAuto();
+			await setApprovalMode(props.cwd, "yolo");
+			close();
+			await props.onConfirmed?.();
+		} catch (error) { reportFailure(error); }
 		finally { setBusy(false); }
 	};
 	return <Dialog open onOpenChange={open => !open && close()}><DialogContent title={t("permission.autoConfirm.title")} description={t("permission.autoConfirm.description")} destructive size="sm" footer={<><Button variant="ghost" onClick={close}>{t("common.cancel")}</Button><Button variant="primary" loading={busy} onClick={() => void confirm()}>{t("permission.autoConfirm.confirm")}</Button></>} /></Dialog>;

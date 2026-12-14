@@ -148,7 +148,7 @@ export function StatusBar(): ReactNode {
 	);
 	return (
 		<>
-			<footer tabIndex={0} aria-label={t("status.label")} data-tour="statusbar" data-region="chrome" className="@container/status shrink-0 bg-chrome" onContextMenu={event => {
+			<footer aria-label={t("status.label")} data-tour="statusbar" data-region="chrome" className="@container/status shrink-0 bg-chrome" onContextMenu={event => {
 				event.preventDefault();
 				event.stopPropagation();
 				setMenuPoint({ x: event.clientX, y: event.clientY, origin: event.currentTarget });

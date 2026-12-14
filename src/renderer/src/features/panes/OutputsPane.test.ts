@@ -39,7 +39,7 @@ vi.mock("./media", async importOriginal => ({ ...await importOriginal<typeof Med
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => {
 	let value: unknown = copy; for (const part of key.split(".")) value = (value as Record<string, unknown>)?.[part];
-	return String(value ?? key).replace(/{{(\w+)}}/g, (_, name: string) => String(values?.[name] ?? ""));
+	return String(value ?? values?.defaultValue ?? key).replace(/{{(\w+)}}/g, (_, name: string) => String(values?.[name] ?? ""));
 } }) }));
 import { OutputsPane } from "./OutputsPane";
 import { MotionProvider, TooltipProvider } from "../../ui";

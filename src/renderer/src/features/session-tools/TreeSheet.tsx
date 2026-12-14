@@ -38,7 +38,63 @@ function MapCanvas({ map, selected, onSelect }: { map: TreeMap; selected: string
 	const width = Math.max(800, map.columns * STEP_X + PAD * 2);
 	const height = Math.max(280, map.lanes * STEP_Y + PAD * 2);
 	const byId = useMemo(() => new Map(map.nodes.map(node => [node.id, node])), [map.nodes]);
+	const childrenByParent = useMemo(() => {
+		const grouped = new Map<string | null, MapNode[]>();
+		for (const node of map.nodes) {
+			const list = grouped.get(node.parentId);
+			if (list) list.push(node);
+			else grouped.set(node.parentId, [node]);
+		}
+		return grouped;
+	}, [map.nodes]);
 	const picked = selected ? byId.get(selected) : undefined;
+	const itemRefs = useRef<Map<string, SVGGElement>>(new Map());
+	const [focusedId, setFocusedId] = useState<string | null>(null);
+	const rovingId =
+		(focusedId && byId.has(focusedId) ? focusedId : null) ??
+		(selected && byId.has(selected) ? selected : null) ??
+		map.nodes.find(node => node.current)?.id ??
+		map.nodes[0]?.id ??
+		null;
+
+	const nextArrowNode = (node: MapNode, key: string): MapNode | undefined => {
+		const index = map.nodes.findIndex(item => item.id === node.id);
+		if (key === "Home") return map.nodes[0];
+		if (key === "End") return map.nodes.at(-1);
+		if (key === "ArrowLeft") {
+			if (node.parentId) {
+				const parent = byId.get(node.parentId);
+				if (parent) return parent;
+			}
+			const leftInLane = map.nodes
+				.filter(item => item.lane === node.lane && item.column < node.column)
+				.sort((a, b) => b.column - a.column)[0];
+			return leftInLane ?? map.nodes[index - 1];
+		}
+		if (key === "ArrowRight") {
+			const children = childrenByParent.get(node.id) ?? [];
+			if (children.length > 0) {
+				return children.find(child => child.lane === node.lane) ?? children[0];
+			}
+			const rightInLane = map.nodes
+				.filter(item => item.lane === node.lane && item.column > node.column)
+				.sort((a, b) => a.column - b.column)[0];
+			return rightInLane ?? map.nodes[index + 1];
+		}
+		if (key === "ArrowDown") {
+			const below = map.nodes
+				.filter(item => item.lane > node.lane)
+				.sort((a, b) => a.lane - b.lane || Math.abs(a.column - node.column) - Math.abs(b.column - node.column))[0];
+			return below ?? map.nodes[index + 1];
+		}
+		if (key === "ArrowUp") {
+			const above = map.nodes
+				.filter(item => item.lane < node.lane)
+				.sort((a, b) => b.lane - a.lane || Math.abs(a.column - node.column) - Math.abs(b.column - node.column))[0];
+			return above ?? map.nodes[index - 1];
+		}
+		return undefined;
+	};
 
 	useEffect(() => {
 		const element = canvasRef.current;
@@ -97,7 +153,39 @@ function MapCanvas({ map, selected, onSelect }: { map: TreeMap; selected: string
 						const tone = node.kind === "summary" ? "fill-inset" : "fill-panel";
 						const title = nodeTitle(node, t);
 						return (
-							<g key={node.id} role="treeitem" aria-selected={selected === node.id || node.current} aria-label={`${t(`nodes.${node.kind}`)}: ${title}`} tabIndex={0} onClick={() => onSelect(node.id)} onKeyDown={event => event.key === "Enter" && onSelect(node.id)} className="group cursor-pointer outline-none">
+							<g
+								key={node.id}
+								ref={el => {
+									if (el) itemRefs.current.set(node.id, el);
+									else itemRefs.current.delete(node.id);
+								}}
+								role="treeitem"
+								aria-selected={selected === node.id}
+								aria-current={node.current ? "location" : undefined}
+								aria-label={`${t(`nodes.${node.kind}`)}: ${title}`}
+								tabIndex={node.id === rovingId ? 0 : -1}
+								onClick={() => {
+									setFocusedId(node.id);
+									onSelect(node.id);
+								}}
+								onFocus={() => setFocusedId(node.id)}
+								onKeyDown={event => {
+									if (event.key === "Enter" || event.key === " ") {
+										event.preventDefault();
+										setFocusedId(node.id);
+										onSelect(node.id);
+										return;
+									}
+									if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+									event.preventDefault();
+									const next = nextArrowNode(node, event.key);
+									if (!next || next.id === node.id) return;
+									setFocusedId(next.id);
+									onSelect(next.id);
+									itemRefs.current.get(next.id)?.focus?.();
+								}}
+								className="group cursor-pointer outline-none"
+							>
 								<rect x={x} y={y} width={NODE_W} height={NODE_H} rx={10} className={cn(tone, node.current ? "stroke-accent" : "stroke-border", "transition-[stroke] duration-(--dur-fast) group-hover:stroke-border-strong group-focus-visible:stroke-ring")} strokeWidth={node.current ? 1.8 : 1.2} />
 								<text x={x + 12} y={y + 16} className={node.kind === "user" ? "fill-fg-muted text-[9px] font-medium" : "fill-fg-faint text-[9px] font-medium"}>{t(`nodes.short.${node.kind}`)}</text>
 								<text x={x + 12} y={y + 31} className="fill-fg text-[11px] font-medium">{title.slice(0, 25)}{title.length > 25 ? "…" : ""}</text>

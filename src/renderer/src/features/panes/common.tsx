@@ -2,27 +2,11 @@
 import { X } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, type ReactNode, useId } from "react";
-import { cn, duration, ease, spring, useMotionReduced } from "../../ui";
+import { cn, spring, useMotionReduced } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
-import { currentDock, useApp, useDockVisible } from "../../state/app";
-
-/** The pane is on screen (polling and heavy work only run while visible): not while a page or the chat covers the dock. */
-export function usePaneVisible(id: string): boolean {
-	const visible = useDockVisible();
-	return useApp(state => currentDock(state).pane === id) && visible;
-}
-
-/**
- * Props for a `motion.li`/`motion.div` row inside `<AnimatePresence initial={false}>` with `layout="position"`:
- * rows present when the list mounts stay at rest, inserted rows rise in, removed rows fade out, and the rest slide
- * into their new places. Reduced motion keeps only the fades.
- */
-export const listRowMotion = {
-	initial: { opacity: 0, y: 4 },
-	animate: { opacity: 1, y: 0 },
-	exit: { opacity: 0, transition: { duration: duration.fast, ease: "easeIn" } },
-	transition: { layout: spring.snappy, y: spring.gentle, opacity: { duration: duration.base, ease: ease.outQuart } },
-} as const;
+import { listRowMotion } from "./paneMotion";
+export { listRowMotion } from "./paneMotion";
+export { usePaneVisible } from "./paneVisible";
 
 /** 36px toolbar at the top of a pane. */
 export function PaneToolbar({ children, className }: { children: ReactNode; className?: string }) {

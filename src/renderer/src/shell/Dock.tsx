@@ -86,7 +86,7 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 				expanded ? "min-w-0 flex-1" : "shrink-0 overflow-hidden rounded-lg border border-border shadow-(--shadow-pop)",
 			)}
 		>
-			<header className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+			<div role="toolbar" aria-label={t("dock.label")} className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
 				{expanded && (
 					<button
 						ref={back}
@@ -97,11 +97,6 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 						<CaretLeft className="size-4" aria-hidden />
 						{t("shell:page.backToChat")}
 					</button>
-				)}
-				{pane && (
-					<span id={`${scope}-title`} className="sr-only">
-						{title}
-					</span>
 				)}
 				{corePanes.length > 0 && (
 					<div
@@ -193,7 +188,12 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 				)}
 				{corePanes.length === 0 && <span className="flex-1" />}
 				<IconButton label={t("dock.close")} shortcut={formatShortcut("B", { alt: true })} icon={<X />} size="sm" onClick={() => useApp.getState().toggleDock(false, chatKey)} />
-			</header>
+			</div>
+			{pane && (
+				<span id={`${scope}-title`} className="sr-only">
+					{title}
+				</span>
+			)}
 			<div role="region" aria-labelledby={pane ? `${scope}-title` : undefined} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 				{/* A chat switch fades the previous pane out, then the next pane in; within a chat, choosing a pane slides. */}
 				{(() => {

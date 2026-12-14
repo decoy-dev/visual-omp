@@ -160,7 +160,7 @@
     "timedOut": "omp did not finish writing the handoff within ten minutes.",
     "dismiss": "Dismiss"
   },
-  "rename": { "title": "Rename this chat", "description": "Choose a short name you can find later.", "savedDescription": "omp saves this name without opening the chat in the app or asking a model.", "continued": "omp continued this chat in another file while saving its name. The saved file is shown below.", "label": "Chat name", "action": "Save name" },
+  "rename": { "title": "Rename this chat", "description": "Choose a short name you can find later.", "savedDescription": "omp saves this name without opening the chat in the app or asking a model.", "continued": "omp continued this chat in another file while saving its name. The saved file is shown below.", "label": "Chat name", "generate": "Generate name", "action": "Save name" },
   "changeIcon": {
     "title": "Change chat icon",
     "description": "omp saves the emoji with this chat's title.",

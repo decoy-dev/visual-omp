@@ -11,7 +11,7 @@ import { useSessionSelection } from "../../shell/hooks";
 import { useApp } from "../../state/app";
 import type { SessionView } from "../../state/session";
 import { Badge, StatusDot } from "../../ui";
-import { usePaneVisible } from "./common";
+import { usePaneVisible } from "./paneVisible";
 import { usePlanReviewPending } from "./plan-review";
 import { useTerminals } from "./terminal";
 import { useGit } from "./git-store";

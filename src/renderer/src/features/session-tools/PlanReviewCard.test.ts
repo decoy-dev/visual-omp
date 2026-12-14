@@ -45,8 +45,8 @@ vi.mock("motion/react", () => {
 	const tag = (name: string) => ({ children, initial, animate, exit, transition, layout, layoutId, variants, custom, ...props }: PropsWithChildren<Record<string, unknown>>) => createElement(name, props, children);
 	return { AnimatePresence: ({ children }: PropsWithChildren) => children, MotionConfig: ({ children }: PropsWithChildren) => children, motion: { div: tag("div"), span: tag("span"), section: tag("section"), ul: tag("ul"), li: tag("li") }, useReducedMotionConfig: () => true };
 });
-const mocks = vi.hoisted(() => ({ auto: vi.fn(), approval: vi.fn().mockResolvedValue(undefined), exit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("./approval", () => ({ acknowledgeAuto: mocks.auto, setApprovalMode: mocks.approval }));
+const mocks = vi.hoisted(() => ({ auto: vi.fn(), autoAcknowledged: vi.fn(() => true), approval: vi.fn().mockResolvedValue(undefined), exit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./approval", () => ({ acknowledgeAuto: mocks.auto, autoAcknowledged: mocks.autoAcknowledged, setApprovalMode: mocks.approval }));
 vi.mock("./plan", () => ({ exitPlan: mocks.exit, loadPlan: vi.fn().mockResolvedValue(null) }));
 let element: HTMLDivElement, root: Root;
 let snapshot: TspHostSnapshot;
@@ -159,9 +159,9 @@ async function menu() {
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	clearToasts();
-	vi.clearAllMocks(); mocks.approval.mockReset().mockResolvedValue(undefined); listeners = new Set(); sessionListeners = new Set();
+	vi.clearAllMocks(); mocks.autoAcknowledged.mockReset().mockReturnValue(true); mocks.approval.mockReset().mockResolvedValue(undefined); listeners = new Set(); sessionListeners = new Set();
 	requestOnce = vi.spyOn(screenActivity, "requestOnce");
-	useComposerDrafts.getState().forget("plan-test"); useApp.setState({ terminalTabId: null });
+	useComposerDrafts.getState().forget("plan-test"); useApp.setState({ terminalTabId: null, sheet: null });
 	autoOpened.tabId = null;
 	Object.defineProperty(document, "fonts", { configurable: true, value: new EventTarget() });
 	snapshot = planSnapshot("plan-review-execute");
@@ -725,4 +725,23 @@ it("releases screenActivity without unhandled rejections or stale TSP fallback w
 		window.removeEventListener("unhandledrejection", onWindowUnhandled);
 		nodeProcess?.off?.("unhandledRejection", onNodeUnhandled);
 	}
+});
+
+it("opens session-auto-confirm sheet instead of calling yolo when switching to Auto for the first time", async () => {
+	mocks.autoAcknowledged.mockReturnValue(false);
+	await render();
+	await menu();
+	await click("Switch to Auto and run");
+	expect(mocks.auto).not.toHaveBeenCalled();
+	expect(mocks.approval).not.toHaveBeenCalled();
+	expect(invoke.mock.calls.filter(call => call[0] === "host:tsp-event")).toHaveLength(0);
+	const opened = useApp.getState().sheet as { id: string; props: { cwd: string; onConfirmed?: () => void } } | null;
+	expect(opened?.id).toBe("session-auto-confirm");
+	expect(opened?.props.cwd).toBe("/tmp/plan-test");
+	await act(async () => {
+		useApp.setState({ sheet: null });
+		opened?.props.onConfirmed?.();
+	});
+	expect(invoke.mock.calls.filter(call => call[0] === "host:tsp-event")).toHaveLength(1);
+	await act(async () => update(withoutReview()));
 });

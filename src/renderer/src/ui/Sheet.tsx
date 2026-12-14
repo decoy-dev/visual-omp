@@ -1,6 +1,7 @@
 import * as RD from "@radix-ui/react-dialog";
 import { X } from "@phosphor-icons/react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "./cn";
 import { closeButton } from "./styles";
 
@@ -44,6 +45,7 @@ export function SheetContent({
 	children,
 	...rest
 }: SheetContentProps) {
+	const { t } = useTranslation("shell");
 	const right = side === "right";
 	return (
 		<RD.Portal>
@@ -67,7 +69,7 @@ export function SheetContent({
 						{description && <RD.Description className="truncate text-sm text-fg-muted">{description}</RD.Description>}
 					</div>
 					{actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
-					<RD.Close aria-label="Close" className={closeButton}>
+					<RD.Close aria-label={t("ui.close", { defaultValue: "Close" })} className={closeButton}>
 						<X className="size-4" aria-hidden />
 					</RD.Close>
 				</header>

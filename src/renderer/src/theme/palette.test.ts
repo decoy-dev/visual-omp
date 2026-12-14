@@ -38,9 +38,13 @@ describe("theme tokens", () => {
 
 	it("reports the pairs a custom color makes hard to read", () => {
 		const pale = { ...presetTheme("ocean")!.light, text: "#9aa3ad", accent: "#ffd166" };
-		expect(contrastIssues(pale).map(issue => issue.pair)).toEqual(["text", "textCanvas", "muted", "accent"]);
+		expect(contrastIssues(pale, "light").map(issue => issue.pair)).toEqual(["text", "textCanvas", "muted", "faint", "accent"]);
 		// A mid-gray sidebar reads poorly with either ink; the check says so for its lighter text.
-		expect(contrastIssues({ ...presetTheme("ocean")!.light, sidebar: "#777777" }).map(issue => issue.pair)).toContain("sidebarMuted");
+		expect(contrastIssues({ ...presetTheme("ocean")!.light, sidebar: "#777777" }, "light").map(issue => issue.pair)).toContain("sidebarMuted");
+		const lowSurface = { accent: "#88a0a0", sidebar: "#777777", canvas: "#808080", surface: "#808080", text: "#969696" };
+		expect(contrastIssues(lowSurface, "light").map(issue => issue.pair)).toEqual(
+			expect.arrayContaining(["faint", "statusSuccess", "statusWarning", "statusError", "statusInfo", "diffAdd", "diffDel"]),
+		);
 	});
 
 	it("gives a dark sidebar light text and a light sidebar dark text, an accent and status colors that read on it", () => {

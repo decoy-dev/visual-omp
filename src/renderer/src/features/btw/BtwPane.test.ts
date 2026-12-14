@@ -357,7 +357,8 @@ describe("native side-question pane", () => {
 		const saved = h.container.querySelector("details")!;
 		expect(saved.querySelector("summary")?.textContent).toBe("Saved drafts (1)");
 		await act(async () => saved.querySelector("summary")!.click());
-		expect(saved.textContent).toContain("Conversation host, generation 1, epoch 1");
+		expect(saved.textContent).toContain("Saved from an earlier session");
+		expect(saved.textContent).not.toMatch(/\b(hostId|generation|epoch)\b/i);
 		expect(saved.textContent).toContain("Topic topic, scope original-main");
 		expect(saved.querySelector('[aria-label="Saved draft text"]')?.textContent).toBe("Keep the original draft accessible.");
 		expect(saved.querySelector("textarea")).toBeNull();
@@ -381,7 +382,7 @@ describe("native side-question pane", () => {
 		expect(saved.querySelector("summary")?.textContent).toBe("Saved drafts (1)");
 		await act(async () => saved.querySelector("summary")!.click());
 		expect(saved.querySelector('[aria-label="Saved draft text"]')?.textContent).toBe("Draft before the first topic opened");
-		expect(saved.textContent).toContain("Conversation host, generation 1, epoch 1");
+		expect(saved.textContent).toContain("Saved from an earlier session");
 		const clipboard = vi.fn().mockResolvedValue(undefined);
 		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });
 		await act(async () => button(saved, "Copy draft").click());

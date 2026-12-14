@@ -407,10 +407,9 @@ export function BtwPaneContent({ state, error: loadError, readOnly, hostId, pres
 	const error = context.error;
 	const copied = context.copied;
 	const savedDrafts = Object.entries(contexts).flatMap(([savedContextKey, savedContext]) => {
-		const [savedHost, generation, epoch] = JSON.parse(savedContextKey) as [string, number | null, number | null];
 		return Object.entries(savedContext.composers)
 			.filter(([key, composer]) => composer.draft.trim() && !(savedContextKey === contextKey && key === composerKey))
-			.map(([key, composer]) => ({ key: JSON.stringify([savedContextKey, key]), composer, origin: t("btw.savedDraftOrigin", { hostId: savedHost, generation, epoch }) }));
+			.map(([key, composer]) => ({ key: JSON.stringify([savedContextKey, key]), composer, origin: t("btw.savedDraftOrigin") }));
 	});
 	useEffect(() => { update(current => ({ ...current, copied: false })); }, [contextKey, topicKey, latest?.answer]);
 	useEffect(() => { if (mode) input.current?.focus(); }, [contextKey, composerKey, mode]);

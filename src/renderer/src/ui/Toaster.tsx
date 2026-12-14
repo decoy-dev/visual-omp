@@ -1,6 +1,7 @@
 import { CheckCircle, Info, Warning, WarningCircle, X } from "@phosphor-icons/react";
 import { AnimatePresence, motion, type PanInfo } from "motion/react";
 import { type ReactNode, type Ref, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "./cn";
 import { spring } from "./motion";
 import { closeButton, focusRing } from "./styles";
@@ -46,6 +47,7 @@ function ToastButton({ id, action, quiet }: { id: string; action: ToastAction; q
 
 /** `ref` is forwarded because AnimatePresence `popLayout` measures the exiting element. */
 function ToastItem({ item, ref }: { item: ToastRecord; ref?: Ref<HTMLLIElement> }) {
+	const { t } = useTranslation("shell");
 	// Hover or focus inside pauses the countdown (WCAG 2.2.1); leaving restarts the full duration.
 	const [paused, setPaused] = useState(false);
 	useEffect(() => {
@@ -95,7 +97,7 @@ function ToastItem({ item, ref }: { item: ToastRecord; ref?: Ref<HTMLLIElement> 
 				</div>
 				<button
 					type="button"
-					aria-label="Dismiss notification"
+					aria-label={t("ui.dismissNotification", { defaultValue: "Dismiss notification" })}
 					onClick={() => dismissToast(item.id)}
 					className={cn("-my-1", closeButton, "text-fg-faint")}
 				>
@@ -118,29 +120,30 @@ function ToastItem({ item, ref }: { item: ToastRecord; ref?: Ref<HTMLLIElement> 
  * Toasts rise in on a spring, the stack reflows with layout animation, and a rightward swipe dismisses.
  */
 export function Toaster() {
+	const { t } = useTranslation("shell");
 	const toasts = useToasts();
-	const polite = toasts.filter((t) => t.tone === "info" || t.tone === "ok");
-	const assertive = toasts.filter((t) => t.tone === "warn" || t.tone === "err");
+	const polite = toasts.filter((toastItem) => toastItem.tone === "info" || toastItem.tone === "ok");
+	const assertive = toasts.filter((toastItem) => toastItem.tone === "warn" || toastItem.tone === "err");
 	return (
 		<>
-			<section aria-label="Notifications" className="pointer-events-none fixed bottom-20 right-4 z-(--z-toast)">
+			<section aria-label={t("ui.notifications", { defaultValue: "Notifications" })} className="pointer-events-none fixed bottom-20 right-4 z-(--z-toast)">
 				<ol className="relative flex flex-col items-end gap-2">
 					<AnimatePresence initial={false} mode="popLayout">
-						{toasts.map((t) => (
-							<ToastItem key={t.id} item={t} />
+						{toasts.map((toastItem) => (
+							<ToastItem key={toastItem.id} item={toastItem} />
 						))}
 					</AnimatePresence>
 				</ol>
 			</section>
 			{/* Persistent live regions: always mounted so insertions are announced reliably. */}
 			<div className="sr-only" aria-live="polite" aria-atomic="false">
-				{polite.map((t) => (
-					<p key={t.id}>{t.description ? `${t.message}. ${t.description}` : t.message}</p>
+				{polite.map((toastItem) => (
+					<p key={toastItem.id}>{toastItem.description ? `${toastItem.message}. ${toastItem.description}` : toastItem.message}</p>
 				))}
 			</div>
 			<div className="sr-only" aria-live="assertive" aria-atomic="false">
-				{assertive.map((t) => (
-					<p key={t.id}>{t.description ? `${t.message}. ${t.description}` : t.message}</p>
+				{assertive.map((toastItem) => (
+					<p key={toastItem.id}>{toastItem.description ? `${toastItem.message}. ${toastItem.description}` : toastItem.message}</p>
 				))}
 			</div>
 		</>

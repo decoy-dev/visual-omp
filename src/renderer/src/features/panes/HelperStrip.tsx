@@ -18,7 +18,7 @@ import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
 import { RunningTime } from "../../tool-render/tools/task";
 import { cn, Expand, IconButton, useMotionReduced, useUpdateCue } from "../../ui";
-import { listRowMotion } from "./common";
+import { listRowMotion } from "./paneMotion";
 import type { Helper } from "./derive";
 import { selectPinnedHelpersInput, usePinnedHelpers } from "./pinnedHelpers";
 import { openHelper } from "./helperFocus";

@@ -1,5 +1,5 @@
 import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-wire";
-import { ArrowClockwise, ArrowUUpLeft, CaretDown, Code as CodeIcon, Copy, GitFork, Link as LinkIcon, TerminalWindow, Warning, XCircle } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowUUpLeft, CaretDown, Code as CodeIcon, Copy, GitFork, Link as LinkIcon, Play, TerminalWindow, Warning, XCircle } from "@phosphor-icons/react";
 import type { FileRef } from "@shared/contracts/fileRefs";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -245,6 +245,8 @@ export function AssistantBlocks({
 	readOnly = false,
 	onRetry,
 	retryDisabled = false,
+	onContinue,
+	continueDisabled = false,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -270,6 +272,8 @@ export function AssistantBlocks({
 	readOnly?: boolean;
 	onRetry?: () => void;
 	retryDisabled?: boolean;
+	onContinue?: () => void;
+	continueDisabled?: boolean;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -445,10 +449,19 @@ export function AssistantBlocks({
 							{message.errorMessage && <span className="selectable ml-2 text-fg-muted">{message.errorMessage}</span>}
 						</span>
 					</span>
-					{!pending && !readOnly && onRetry && (
-						<Button size="sm" variant="secondary" disabled={retryDisabled} icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
-							{t("retry")}
-						</Button>
+					{!pending && !readOnly && (onRetry || (message.stopReason === "aborted" && onContinue)) && (
+						<div className="flex items-center gap-1.5">
+							{message.stopReason === "aborted" && onContinue && (
+								<Button size="sm" variant="primary" disabled={continueDisabled} icon={<Play aria-hidden />} title={t("continue.hint")} onClick={onContinue}>
+									{t("continue.label")}
+								</Button>
+							)}
+							{onRetry && (
+								<Button size="sm" variant="secondary" disabled={retryDisabled} icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
+									{t("retry")}
+								</Button>
+							)}
+						</div>
 					)}
 				</div>
 			)}

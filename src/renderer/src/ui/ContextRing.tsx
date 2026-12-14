@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { cn } from "./cn";
 
 export type ContextZone = "normal" | "warn" | "err";
@@ -33,6 +34,7 @@ export interface ContextRingProps {
 
 /** Context-usage ring: 2.5px arc from 12 o'clock, round cap; warn/err zones recolor and >80% slowly pulses. */
 export function ContextRing({ value, size = 20, showLabel = false, className }: ContextRingProps) {
+	const { t } = useTranslation("shell");
 	const pct = Math.min(100, Math.max(0, value));
 	const rounded = Math.round(pct);
 	const zone = contextZone(pct);
@@ -43,11 +45,11 @@ export function ContextRing({ value, size = 20, showLabel = false, className }: 
 	return (
 		<span
 			role="meter"
-			aria-label="Context usage"
+			aria-label={t("ui.contextUsage", { defaultValue: "Context usage" })}
 			aria-valuemin={0}
 			aria-valuemax={100}
 			aria-valuenow={rounded}
-			aria-valuetext={`${rounded}% of context used`}
+			aria-valuetext={t("ui.contextUsed", { percent: rounded, defaultValue: "{{percent}}% of context used" })}
 			className={cn("inline-flex items-center gap-1.5", className)}
 		>
 			<svg

@@ -137,3 +137,38 @@ it.each(["close", "unmount", "host", "generation", "epoch"] as const)("releases 
 	expect(presentationClaims.getSnapshot()).toEqual([]);
 	await act(async () => navigation.resolve({ draft: null }));
 });
+
+it("maintains roving tabindex (one tabindex=0) and at most one aria-selected across arrow navigation and clicks", async () => {
+	const entries = [
+		{ id: "n1", parentId: null, type: "message", timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "Root prompt" } },
+		{ id: "n2", parentId: "n1", type: "message", timestamp: "2026-01-01T00:01:00Z", message: { role: "assistant", content: "Main reply" } },
+		{ id: "n3", parentId: "n1", type: "message", timestamp: "2026-01-01T00:02:00Z", message: { role: "assistant", content: "Branch reply" } },
+		{ id: "n4", parentId: "n2", type: "message", timestamp: "2026-01-01T00:03:00Z", message: { role: "user", content: "Current leaf prompt" } },
+	];
+	fake.load.mockResolvedValue(parseSessionTree(entries.map(entry => JSON.stringify(entry)).join("\n")));
+	await act(async () => root.render(createElement(TreeSheet, { props: { tabId: "tab" }, close: vi.fn() })));
+	const items = () => [...document.querySelectorAll<SVGGElement>('[role="treeitem"]')];
+	expect(items()).toHaveLength(4);
+	expect(items().filter(item => item.getAttribute("tabindex") === "0")).toHaveLength(1);
+	expect(items().filter(item => item.getAttribute("aria-selected") === "true")).toHaveLength(1);
+
+	const activeItem = () => document.querySelector<SVGGElement>('[role="treeitem"][tabindex="0"]')!;
+	await act(async () => {
+		activeItem().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+	});
+	expect(items().filter(item => item.getAttribute("tabindex") === "0")).toHaveLength(1);
+	expect(items().filter(item => item.getAttribute("aria-selected") === "true")).toHaveLength(1);
+
+	await act(async () => {
+		activeItem().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+	});
+	expect(items().filter(item => item.getAttribute("tabindex") === "0")).toHaveLength(1);
+	expect(items().filter(item => item.getAttribute("aria-selected") === "true")).toHaveLength(1);
+
+	// Clicking root keeps single selection rather than dual-selecting root and current leaf.
+	await act(async () => {
+		items()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+	});
+	expect(items().filter(item => item.getAttribute("tabindex") === "0")).toHaveLength(1);
+	expect(items().filter(item => item.getAttribute("aria-selected") === "true")).toHaveLength(1);
+});

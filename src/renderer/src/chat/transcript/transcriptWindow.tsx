@@ -172,6 +172,7 @@ export function useTranscriptScrollAnchor({
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const pinnedRef = useRef(true);
 	const [unseen, setUnseen] = useState(false);
+	const [scrolledUp, setScrolledUp] = useState(false);
 	const [avgEntryPx, setAvgEntryPx] = useState(DEFAULT_ENTRY_PX);
 	const calibratedRef = useRef(false);
 	const jumpToTopRef = useRef(false);
@@ -262,6 +263,7 @@ export function useTranscriptScrollAnchor({
 	const [jumps, setJumps] = useState(0);
 	const jumpToEnd = useCallback(() => {
 		setUnseen(false);
+		setScrolledUp(false);
 		setPinnedRange(null);
 		setJumps(count => count + 1);
 	}, []);
@@ -277,6 +279,8 @@ export function useTranscriptScrollAnchor({
 		follow.onScroll();
 		const atEnd = end >= entriesLength;
 		if (atEnd && pinnedRef.current) setUnseen(false);
+		const awayFromBottom = !atEnd || el.scrollHeight - el.scrollTop - el.clientHeight > PINNED_PX;
+		setScrolledUp(awayFromBottom);
 		if (entriesLength <= WINDOW_MAX) {
 			const move = windowOnScroll({
 				wasPinned,
@@ -342,6 +346,8 @@ export function useTranscriptScrollAnchor({
 		pinnedRef,
 		unseen,
 		setUnseen,
+		scrolledUp,
+		setScrolledUp,
 		outOfSight,
 		follow,
 		recordEdge,
@@ -358,6 +364,7 @@ export function useTranscriptTailFollow({
 	entriesLength,
 	setPinnedRange,
 	setUnseen,
+	setScrolledUp,
 	follow,
 	inPlaceQuestion,
 	previousInPlaceQuestion,
@@ -377,6 +384,7 @@ export function useTranscriptTailFollow({
 	entriesLength: number;
 	setPinnedRange(next: WindowRange | null): void;
 	setUnseen(next: boolean): void;
+	setScrolledUp(next: boolean): void;
 	follow: ReturnType<typeof useScrollFollow>;
 	inPlaceQuestion: boolean;
 	previousInPlaceQuestion: MutableRefObject<boolean>;
@@ -412,6 +420,7 @@ export function useTranscriptTailFollow({
 			return;
 		}
 		setUnseen(false);
+		setScrolledUp(false);
 		if (settledRef.current) {
 			if (formCommit) follow.snap();
 			else follow.follow();
@@ -438,6 +447,7 @@ export function useTranscriptTailFollow({
 		rootRef,
 		setPinnedRange,
 		setUnseen,
+		setScrolledUp,
 	]);
 }
 

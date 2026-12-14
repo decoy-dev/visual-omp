@@ -213,5 +213,13 @@
 		"reload": "Reloading the window reconnects your open chats.",
 		"reloadWindow": "Reload window",
 		"closeIdle": "Close idle chats"
+	},
+	"ui": {
+		"close": "Close",
+		"clearSearch": "Clear search",
+		"dismissNotification": "Dismiss notification",
+		"notifications": "Notifications",
+		"contextUsage": "Context usage",
+		"contextUsed": "{{percent}}% of context used"
 	}
 }

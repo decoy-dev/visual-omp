@@ -2,7 +2,7 @@
  * DESIGN §4.9 Plan Review card: projects omp's semantic plan overlay and activates its option ids.
  */
 import { CaretDown, Check, ClipboardText } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { Button, Card, Chip, cn, Expand, FadeIn, Input, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, Rise, Segmented } from "@/ui";
@@ -12,7 +12,7 @@ import type { SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { Markdown } from "../../transcript/Markdown";
 import { PlanChecklist } from "../panes/PlanChecklist";
-import { acknowledgeAuto, setApprovalMode } from "./approval";
+import { acknowledgeAuto, autoAcknowledged, setApprovalMode } from "./approval";
 import { reportFailure } from "./drive";
 import { exitPlan } from "./plan";
 import type { PlanReviewScreen } from "./screen";
@@ -83,6 +83,7 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	const [done, setDone] = useState<PlanAction | null>(null);
 	const open = review !== null;
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
+	const runExecuteRef = useRef<() => void>(() => {});
 	usePresentationClaim(tsp.review && tsp.snapshot ? {
 		hostId: tsp.snapshot.hostId, epoch: tsp.snapshot.epoch, surfaceId: tsp.review.sf, nodeId: tsp.review.id,
 	} : null, !covered, true);
@@ -140,6 +141,9 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 		} finally {
 			setBusy(null);
 		}
+	};
+	runExecuteRef.current = () => {
+		void act("execute");
 	};
 
 	// "Discard plan": close the review, then leave plan mode (the draft file stays in the session folder).
@@ -235,12 +239,19 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 							{keepOffered && <MenuItem disabled={!offered("keep")} onSelect={() => void act("keep")}>{t("plan.actions.keep")}</MenuItem>}
 							<MenuItem
 								disabled={!offered("execute")}
-								onSelect={() =>
+								onSelect={() => {
+									if (!autoAcknowledged()) {
+										useApp.getState().openSheet("session-auto-confirm", {
+											cwd: session.projectPath,
+											onConfirmed: () => runExecuteRef.current(),
+										});
+										return;
+									}
 									void act("execute", async () => {
 										acknowledgeAuto();
 										await setApprovalMode(session.projectPath, "yolo");
-									})
-								}
+									});
+								}}
 							>
 								{t("plan.actions.auto")}
 							</MenuItem>

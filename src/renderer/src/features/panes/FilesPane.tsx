@@ -6,7 +6,7 @@
 import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
-import { type KeyboardEvent, type MouseEvent, memo, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneFilePreview } from "@shared/contracts/panes";
 import type { DirEntry } from "@shared/ipc";
@@ -31,6 +31,7 @@ import {
 import { focusRingInset } from "../../ui/styles";
 import { copyText, mentionInChat, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
 import { openInPreferredEditor } from "../../ui/openEditor";
+import { ResizeHandle } from "../../shell/ResizeHandle";
 import { useApp } from "../../state/app";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { errorText } from "../extensions/format";
@@ -40,7 +41,7 @@ import { PaneToolbar, Section, SectionCount, TabStrip, usePaneVisible } from "./
 import { relativePath } from "@shared/outputPaths";
 import { useCanonicalProjectPath } from "../projects/folders/canonical";
 import { IMAGE_EXT, OPENABLE_EXT, PDF_EXT } from "./derive";
-import { EMPTY_VIEW, filesView, useFiles } from "./files-store";
+import { EMPTY_VIEW, filesView, TREE_MAX_WIDTH, TREE_MIN_WIDTH, useFiles } from "./files-store";
 import { useGit } from "./git-store";
 import { languageFor, SYN_CLASS, tokenizeLines } from "./highlight";
 import { ExpandPreview, loadFileImage, MediaPlayer, PdfFrame, PreviewImage, ThumbnailFrame, Unavailable, useNearView, ZoomImage } from "./media";
@@ -964,21 +965,6 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 
 	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
-	const startResize = useCallback(
-		(event: ReactPointerEvent) => {
-			const startX = event.clientX;
-			const start = treeWidth;
-			const move = (e: PointerEvent) => useFiles.getState().setTreeWidth(viewKey, start + e.clientX - startX);
-			const up = () => {
-				window.removeEventListener("pointermove", move);
-				window.removeEventListener("pointerup", up);
-			};
-			window.addEventListener("pointermove", move);
-			window.addEventListener("pointerup", up);
-		},
-		[treeWidth, viewKey],
-	);
-
 	const tabs = useMemo(
 		() => state.tabs.map((path, index) => ({
 			id: path,
@@ -1005,7 +991,14 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const viewerContent = (
 		<>
 			{treeShown && (
-				<div aria-hidden className="w-1 shrink-0 cursor-col-resize hover:bg-accent/40" onPointerDown={startResize} />
+				<ResizeHandle
+					label={t("files.resizeTree")}
+					value={treeWidth}
+					min={TREE_MIN_WIDTH}
+					max={TREE_MAX_WIDTH}
+					direction={1}
+					onChange={width => useFiles.getState().setTreeWidth(viewKey, width)}
+				/>
 			)}
 			<div className="flex min-w-0 flex-1 flex-col">
 				<TabStrip

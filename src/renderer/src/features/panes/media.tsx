@@ -484,7 +484,7 @@ export function ExpandPreview({ name, path, image, render, open, onOpenChange, h
 				size="full"
 				onOpenAutoFocus={event => {
 					event.preventDefault();
-					(event.target as HTMLElement).querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.focus();
+					(event.target as HTMLElement).querySelector<HTMLButtonElement>("button[data-dialog-close]")?.focus();
 				}}
 				title={
 					<span className="block truncate" title={path ?? name}>

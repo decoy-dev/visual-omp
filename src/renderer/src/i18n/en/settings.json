@@ -219,11 +219,18 @@
 				"text": "Text on surfaces: {{ratio}}:1",
 				"textCanvas": "Text on the page background: {{ratio}}:1",
 				"muted": "Lighter text on surfaces: {{ratio}}:1",
+				"faint": "Faint text on surfaces: {{ratio}}:1",
 				"accent": "Links in the accent on surfaces: {{ratio}}:1",
 				"accentText": "Text on accent buttons: {{ratio}}:1",
 				"sidebarText": "Text in the sidebar: {{ratio}}:1",
 				"sidebarMuted": "Lighter text in the sidebar: {{ratio}}:1",
-				"sidebarAccent": "The accent in the sidebar: {{ratio}}:1"
+				"sidebarAccent": "The accent in the sidebar: {{ratio}}:1",
+				"statusSuccess": "Success status text on surfaces: {{ratio}}:1",
+				"statusWarning": "Warning status text on surfaces: {{ratio}}:1",
+				"statusError": "Error status text on surfaces: {{ratio}}:1",
+				"statusInfo": "Info status text on surfaces: {{ratio}}:1",
+				"diffAdd": "Diff added text on surfaces: {{ratio}}:1",
+				"diffDel": "Diff removed text on surfaces: {{ratio}}:1"
 			}
 		},
 		"motion": {

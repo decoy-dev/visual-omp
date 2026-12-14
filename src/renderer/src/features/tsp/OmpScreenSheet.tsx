@@ -1,14 +1,17 @@
 import type { TspHostSnapshot, TspRendererEvent } from "@shared/tsp-host";
 import type { TspNode } from "@shared/tsp";
 import { unclaimed } from "@shared/tsp/view-state";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { TspInspector } from "../palette/TspInspector";
 import { NodeView } from "./nodes/NodeView";
 import type { NodeContext } from "./nodes/context";
 import { usePresentationClaims } from "../../state/tsp/presentation-claims";
 import { useCommandFeedbackClaims } from "../session-tools/results";
 import "./screen.css";
+
+const DevTspInspector = import.meta.env.DEV
+	? lazy(() => import("../palette/TspInspector").then(module => ({ default: module.TspInspector })))
+	: null;
 
 export interface OmpScreenProps {
 	hostId: string;
@@ -75,6 +78,11 @@ export function OmpScreenSheet({ hostId, generation, snapshot, failed, readOnly,
 				{surface.open.mode === "screen" ? main.map(node => context.render(node)) : main.length > 0 && <section className="space-y-stack"><h3 className="text-sm font-semibold text-fg-muted">{t("tsp.otherOutput")}</h3>{main.map(node => context.render(node))}</section>}
 			</section>;
 		})}
-		<details className="mt-section border-t border-border pt-card" open={outline} onToggle={event => setOutline(event.currentTarget.open)}><summary className="cursor-pointer text-sm text-fg-muted">{t("tsp.rawOutline")}</summary>{outline && <div className="mt-card"><TspInspector hostId={hostId} generation={generation} /></div>}</details>
+		{import.meta.env.DEV && DevTspInspector && (
+			<details className="mt-section border-t border-border pt-card" open={outline} onToggle={event => setOutline(event.currentTarget.open)}>
+				<summary className="cursor-pointer text-sm text-fg-muted">{t("tsp.rawOutline")}</summary>
+				{outline && <div className="mt-card"><Suspense fallback={null}><DevTspInspector hostId={hostId} generation={generation} /></Suspense></div>}
+			</details>
+		)}
 	</div>;
 }
