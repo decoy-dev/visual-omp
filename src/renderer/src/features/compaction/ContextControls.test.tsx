@@ -280,4 +280,50 @@ describe("ContextControls (A-52)", () => {
 		});
 		expect(callCount).toBe(2);
 	});
+
+	it("renders a reserved-height placeholder while context breakdown is loading", async () => {
+		let resolveBreakdown!: (value: unknown) => void;
+		const invoke = vi.fn(
+			(channel: string) =>
+				channel === "native:contextBreakdown"
+					? new Promise(resolve => {
+						resolveBreakdown = resolve;
+					})
+					: Promise.resolve(null),
+		);
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const session = { tabId: "t1", getSnapshot: () => ({ host: { hostId: "h1", generation: 1 } as HostState } as unknown as SessionView), command: vi.fn() } as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.4.11",
+							contextTokens: 40_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+
+		const placeholder = container.querySelector("[data-breakdown-placeholder]");
+		expect(placeholder).not.toBeNull();
+		expect(placeholder?.className).toContain("min-h-[72px]");
+
+		await act(async () => {
+			resolveBreakdown({ ok: true, breakdown: { system: 10_000, messages: 30_000 } });
+		});
+
+		await vi.waitFor(() => {
+			expect(container.querySelector("[data-breakdown-placeholder]")).toBeNull();
+			expect(container.textContent).toContain("System prompt");
+		});
+	});
 });

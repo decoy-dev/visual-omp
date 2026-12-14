@@ -115,7 +115,7 @@ const skillRegistryFields = {
 };
 
 const hostStartOptions = z.object({
-	cwd: str,
+	cwd: nonEmptyStr,
 	resumeFile: str.optional(),
 	restore: bool.optional(),
 	extraArgs: strArr.optional(),
@@ -124,7 +124,7 @@ const hostStartOptions = z.object({
 });
 
 const terminalStartOptions = z.object({
-	cwd: str,
+	cwd: nonEmptyStr,
 	command: str.optional(),
 	cols: posInt.optional(),
 	rows: posInt.optional(),

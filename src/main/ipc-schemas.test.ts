@@ -46,8 +46,10 @@ describe("IPC channel allowlist and Zod schemas", () => {
 	it("rejects malformed fuzz payloads across privileged IPC domains", () => {
 		const fuzzMatrix: Array<[keyof typeof IPC_INVOKE_SCHEMAS, readonly unknown[]]> = [
 			["host:start", [{ cwd: 12345, extraArgs: "bad" }]],
+			["host:start", [{ cwd: "" }]],
 			["host:tsp-event", ["h1", "bad-gen", null, 1.5]],
 			["term:start", [{ cwd: null, cols: "wide" }]],
+			["term:start", [{ cwd: "" }]],
 			["term:resize", ["t1", -5, Number.NaN]],
 			["updates:omp:check", ["not-a-boolean"]],
 			["fs:list", [12345]],

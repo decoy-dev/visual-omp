@@ -177,7 +177,7 @@ export function ContextControls({
 	const supported = supportsOmp19410ContextTools(resolvedVersion);
 	const [breakdown, setBreakdown] = useState<NormalizedContextBreakdown | null>(null);
 	const [breakdownStatus, setBreakdownStatus] = useState<BreakdownStatus>("idle");
-	const [loading, setLoading] = useState(false);
+	const [loading, setLoading] = useState(() => Boolean(supported && hostId && generation !== null));
 	const [shaking, setShaking] = useState<ShakeKind | null>(null);
 	const [compactingMode, setCompactingMode] = useState<CompactMode | null>(null);
 
@@ -296,6 +296,9 @@ export function ContextControls({
 					<p className="text-sm font-medium text-fg">{t("context.breakdown.title")}</p>
 					{loading && <span className="text-xs text-fg-muted">{t("context.breakdown.loading")}</span>}
 				</div>
+				{loading && !breakdown && (
+					<div data-breakdown-placeholder="" className="mt-2 min-h-[72px] rounded-sm bg-inset/50" aria-hidden="true" />
+				)}
 				{!loading && breakdownStatus === "unavailable" && (
 					<p className="mt-1 text-xs text-fg-muted">{t("context.breakdown.unavailable")}</p>
 				)}

@@ -20,8 +20,16 @@ import type { ComposerMode } from "./drafts";
 import { ContextControls } from "../../features/compaction/ContextControls";
 import { SuggestionsTool } from "./SuggestionsTool";
 
+function ChatCompactionFallback({ session }: ChatSlotProps) {
+	if (!session.getSnapshot().guest?.state?.contextUsage?.contextWindow) return null;
+	return <div data-compaction-placeholder="" className="mt-3 min-h-[188px] border-t border-border pt-3" aria-hidden="true" />;
+}
+
 // Loaded when the popover first opens; the omp settings it previews are read as soon as the ring appears.
-const ChatCompaction = lazyView(() => import("../../features/compaction/ChatCompaction").then(m => m.ChatCompaction));
+const ChatCompaction = lazyView(
+	() => import("../../features/compaction/ChatCompaction").then(m => m.ChatCompaction),
+	ChatCompactionFallback,
+);
 
 /** The quick modes and the glyph that enters each one at the start of an empty box; the ＋ menu lists them. */
 export const QUICK_MODES: ReadonlyArray<{ mode: ComposerMode; glyph: string }> = [
@@ -53,6 +61,7 @@ function ContextTool({ session }: ChatSlotProps) {
 	useEffect(() => {
 		if (!shown) return;
 		prefetchCompactionSettings(session.projectPath);
+		void ChatCompaction.preload();
 	}, [shown, session.projectPath]);
 	if (state.percent === null) return null;
 	const percent = Math.round(state.percent);
@@ -99,7 +108,13 @@ function ContextTool({ session }: ChatSlotProps) {
 					</button>
 				</PopoverTrigger>
 			</Tooltip>
-			<PopoverContent width={320} side="top" align="end" aria-label={t("context.title")}>
+			<PopoverContent
+				width={320}
+				side="top"
+				align="end"
+				aria-label={t("context.title")}
+				className="max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+			>
 				<p className="text-md font-semibold text-fg">{t("context.title")}</p>
 				<p className="mt-1 text-sm text-fg-muted">{t("context.body")}</p>
 				<div className="mt-3 flex items-baseline justify-between text-sm">
