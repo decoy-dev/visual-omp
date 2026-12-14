@@ -177,3 +177,21 @@ it("shares one setInterval across useNow(1000) consumers, pauses while hidden, a
 	setIntervalSpy.mockRestore();
 	clearIntervalSpy.mockRestore();
 });
+
+it("caches unsubscribed useNow snapshot across 1ms ticks without warning", async () => {
+	const { useNow } = await import("../hooks");
+	let now = 500_000;
+	const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => ++now);
+	const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+	const ticks = { a: 0, b: 0 };
+
+	try {
+		await act(async () => root.render(createElement(ClockProbe, { ticks, slot: "a", useClock: useNow })));
+		expect(ticks.a).toBe(500_001);
+		expect(errorSpy).not.toHaveBeenCalled();
+		await act(async () => root.unmount());
+	} finally {
+		nowSpy.mockRestore();
+		errorSpy.mockRestore();
+	}
+});

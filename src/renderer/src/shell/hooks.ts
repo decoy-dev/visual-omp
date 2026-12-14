@@ -125,14 +125,18 @@ const clockStores = new Map<number, ClockStore>();
 function getClockStore(ms: number): ClockStore {
 	let store = clockStores.get(ms);
 	if (store) return store;
+	let fallbackNow: number | null = null;
 	store = {
 		subscribe: listener => {
 			let bucket = clockBuckets.get(ms);
 			if (!bucket) {
-				bucket = { ms, now: Date.now(), listeners: new Set(), timer: null };
+				const current = Date.now();
+				const now = fallbackNow !== null && Math.abs(current - fallbackNow) < ms ? fallbackNow : current;
+				bucket = { ms, now, listeners: new Set(), timer: null };
 				clockBuckets.set(ms, bucket);
 				if (!offClockVisibility) offClockVisibility = subscribeVisibility(handleClockVisibility);
 			}
+			fallbackNow = null;
 			bucket.listeners.add(listener);
 			startBucketTimer(bucket);
 			return () => {
@@ -142,6 +146,7 @@ function getClockStore(ms: number): ClockStore {
 				if (active.listeners.size === 0) {
 					stopBucketTimer(active);
 					clockBuckets.delete(ms);
+					fallbackNow = null;
 					if (clockBuckets.size === 0 && offClockVisibility) {
 						offClockVisibility();
 						offClockVisibility = null;
@@ -149,7 +154,12 @@ function getClockStore(ms: number): ClockStore {
 				}
 			};
 		},
-		getSnapshot: () => clockBuckets.get(ms)?.now ?? Date.now(),
+		getSnapshot: () => {
+			const bucket = clockBuckets.get(ms);
+			if (bucket) return bucket.now;
+			if (fallbackNow === null) fallbackNow = Date.now();
+			return fallbackNow;
+		},
 	};
 	clockStores.set(ms, store);
 	return store;
@@ -158,7 +168,7 @@ function getClockStore(ms: number): ClockStore {
 /** Re-render every `ms` using one shared timer per interval bucket, pausing while hidden. */
 export function useNow(ms = 30_000): number {
 	const store = getClockStore(ms);
-	return useSyncExternalStore(store.subscribe, store.getSnapshot, Date.now);
+	return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
 /** True while ⌘ (macOS) or Ctrl (elsewhere) is held down on its own, for showing ⌘1-⌘9 hints. */
