@@ -281,7 +281,9 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
 		expect(retryButtons).toHaveLength(2);
 		await act(async () => { retryButtons[0]!.click(); });
-		expect(mocks.sendSlashCommand).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => {
+			expect(mocks.sendSlashCommand).toHaveBeenCalledTimes(1);
+		});
 		expect(mocks.sendSlashCommand).toHaveBeenCalledWith(session, "/retry");
 	});
 });

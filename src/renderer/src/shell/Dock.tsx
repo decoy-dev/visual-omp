@@ -207,18 +207,21 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 					) : (
 						<p className="p-6 text-md text-fg-faint">{t("dock.empty")}</p>
 					);
+					const inner = (
+						<PresenceSwap swapKey={pane?.id ?? "none"} variant="slide" direction={nav.direction} className="flex min-h-0 flex-1 flex-col">
+							{content}
+						</PresenceSwap>
+					);
 					if (reduced) {
 						return (
-							<div key={`${chatKey}|${pane?.id ?? "none"}`} className="relative flex min-h-0 flex-1 flex-col">
-								{content}
+							<div key={chatKey} className="relative flex min-h-0 flex-1 flex-col">
+								{inner}
 							</div>
 						);
 					}
 					return (
 						<PresenceSwap swapKey={chatKey} className="relative flex min-h-0 flex-1 flex-col">
-							<PresenceSwap swapKey={pane?.id ?? "none"} variant="slide" direction={nav.direction} className="flex min-h-0 flex-1 flex-col">
-								{content}
-							</PresenceSwap>
+							{inner}
 						</PresenceSwap>
 					);
 				})()}

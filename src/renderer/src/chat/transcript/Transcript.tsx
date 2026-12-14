@@ -45,8 +45,6 @@ import { liveGuest, type SessionController, type SessionView } from "../../state
 import { useVisualSnapshot } from "../../state/visualSnapshot";
 import { ArrowClockwise, CaretDown, Code as CodeIcon, Link as LinkIcon, TerminalWindow } from "@phosphor-icons/react";
 import { assistantCopyTargets } from "./copy";
-import { reportFailure } from "../../features/session-tools/drive";
-import { sendSlashCommand } from "../../features/session-tools/typed";
 import { useApp } from "../../state/app";
 import { copyCode, StreamingMarkdown } from "../../transcript/Markdown";
 import { ColorText } from "../../transcript/ColorText";
@@ -1169,7 +1167,12 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
-	const onRetry = useCallback(() => { void sendSlashCommand(session, "/retry").catch(reportFailure); }, [session]);
+	const onRetry = useCallback(() => {
+		void Promise.all([
+			import("../../features/session-tools/typed"),
+			import("../../features/session-tools/drive"),
+		]).then(([{ sendSlashCommand }, { reportFailure }]) => sendSlashCommand(session, "/retry").catch(reportFailure));
+	}, [session]);
 	const onDismissResult = useCallback((id: string) => dismissCommandResult(session, id), [session]);
 	const onHelper = useCallback((helper: Helper) => openHelper(session, helper), [session]);
 	const showEmpty = view.mode === "live" || view.mode === "starting" && !view.history;
