@@ -14,8 +14,8 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 > visual-omp 0.9.0 requires omp 19.4.0 or later and removes the legacy Classic omp terminal mode.
 
 - **Security:** **Packaged origin isolation and schema checks.** visual-omp serves the packaged renderer over `vomp-app://`, enforces strict preload and IPC Zod validation, and disables extra `file://` protocol fuse privileges.
-- **New:** The composer ring shows context breakdowns and `/shake` trims beside inline `/fast`, `/ultrafast` and `/slow` controls, a **Schedule message…** popover, `/pause` controls, **Learned** skills, **Mental models**, `/session info`, `/secrets`, `/resume @agy`, `/tan`, `/annotate`, multi-root folders and chat-scoped `/commit`.
-- **Improved:** **Faster streaming and long transcripts.** Virtualized transcripts, a collaboration Web Worker, idle host hibernation and background file and database offloading cut frame times and main-process stalls.
+- **New:** The composer ring shows context breakdowns and `/shake` trims beside inline `/fast`, `/ultrafast` and `/slow` controls, a **Schedule message…** popover, `/pause` controls, **Learned** skills, **Mental models**, `/session info`, `/secrets`, `/resume @agy`, `/tan`, inline margin notes in **Files** and **Plan review**, multi-root folders and **Only this chat's changes** in **Commit changes**.
+- **Improved:** **Faster streaming and long transcripts.** Windowed transcripts, virtualized code and diff line views, a collaboration Web Worker, idle host hibernation and background database and session offloading cut frame times and main-process stalls.
 - **Changed:** Minimum supported omp moves to `19.4.0` alongside synced `19.4.11` chart and formula adapters and `noUncheckedIndexedAccess` TypeScript checking.
 - **Fixed:** Steering prompts sent with **Send now** clear their **Sending next** banner and badge once delivery finishes, and strict error boundaries contain pane failures.
 - **Removed:** visual-omp removes Classic omp terminal presentation and its pre-`19.4.0` adapters.
@@ -25,7 +25,7 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 #### Security
 
 - visual-omp serves packaged builds over the custom `vomp-app://` protocol, rejects raw or percent-encoded path traversal with HTTP 403, excludes source maps and build chunk JSON reports with HTTP 404, removes `file://` app origin trust, and disables `GrantFileProtocolExtraPrivileges` in packaged Electron fuses.
-- Main-process IPC handlers validate arguments with strict Zod schemas behind a frozen preload allowlist, verify session and preview file containment on Linux and macOS, reject private or non-HTTP URLs in remote image fetching, and harden Content Security Policy rules (`base-uri`, `form-action` and `object-src`).
+- Main-process IPC handlers validate arguments with strict Zod schemas behind an explicit preload channel allowlist, verify session and preview file containment on Linux and macOS, reject private or non-HTTP URLs in remote image fetching, and harden Content Security Policy rules (`base-uri`, `form-action` and `object-src`).
 - Release documentation in [docs/RELEASING.md](docs/RELEASING.md) records follow-up readiness steps for Apple Developer ID signing and notarization, `EnableCookieEncryption`, Windows Authenticode signing and Linux or Windows ARM64 packaging.
 
 #### New
@@ -33,20 +33,20 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 - The composer context ring adds a breakdown by system prompt, tool definitions, conversation, thinking blocks and media alongside inline **Trim context now** (`/shake`) toggles for **Elide tool results**, **Drop images** and **Drop thinking**.
 - Composer runtime option controls adjust `/fast`, `/ultrafast` and `/slow` tiers, and a new **Schedule message…** popover schedules delayed, timed, idle, rate-limit-reset and recurring idle prompts without typing raw `/schedule` syntax.
 - Transcript action bars on assistant messages offer a **Copy** submenu (**Copy message**, **Copy code**, **Copy command** and **Copy link**), **Rewind to here**, **Fork from here** and inline **Retry** on aborted or failed replies.
-- Side panels gain one-click tabs, a quick filter box in **Files**, multi-root folder display from `/add-dir`, **Only this chat's changes** scoping in `/commit` dialogs and persistent `/annotate` margin notes.
-- Native dialogs and views expose `/pause` (**Agents paused.** banner with **Resume**), `/session info`, `/secrets` masked handles, `/resume @agy`, `/tan`, **Settings > Skills > Learned**, **Settings > Memory > Mental models**, React error boundaries and opt-in redacted diagnostics.
+- Side panels expose the four core panels (**Changes**, **Files**, **Tasks** and **Terminal**) as one-click tabs while keeping secondary panes (**Preview**, **Outputs**, **Plan** and **Side questions**) in **More panels**. **Files** adds a quick filter box, multi-root folder display from `/add-dir`, and in-memory line-gutter margin notes (shared with **Plan review**) that insert formatted notes into the composer draft. **Commit changes** adds **Only this chat's changes** scoping.
+- Native dialogs and views expose `/pause` (**Agents paused.** banner with **Resume**), `/session info`, `/secrets` masked handles, `/resume @agy`, `/tan`, **Settings > Skills & plugins** (**Learned** filter), **Settings > Memory** (**Mental models** tab), React error boundaries and redacted renderer error diagnostics controlled by **Send crash reports** in **Settings > Advanced** (on by default).
 
 #### Improved
 
-- Transcript messages, tool card code and diff blocks and terminal views virtualize long histories, decrypt collab streams inside a dedicated Web Worker (`collab.worker.ts`) and share compositor-backed working indicators.
-- Heavy JSONL session parsing, SQLite recap lookups, spend scanning and fuzzy workspace file indexing run inside a bounded main-process worker (`main-data-runtime`) with gated stat caches, batched watcher notifications and hidden-window polling backoff.
+- Transcripts window long histories (`transcript/window.ts`), **Changes** (`DiffHunk.tsx`) and **Files** (`FilesPane.tsx`) virtualize long diff and code line lists (`useVirtualLines`), tool card code and diff blocks truncate at an initial line cap with **Show more lines** controls, and **Terminal** (`TerminalView.tsx`) caches live `@xterm/xterm` containers across tab switches. The renderer decrypts collab streams inside a dedicated Web Worker (`collab.worker.ts`) and uses CSS compositor animations for working halos and spinners.
+- Heavy JSONL session parsing and scanning, SQLite recap lookups, prompt history, mnemopi queries and spend scanning run inside a bounded main-process worker (`main-data-runtime`), while workspace file listing and fuzzy filtering use gated stat caches, batched watcher notifications and hidden-window polling backoff in main.
 - Startup defers heavy environment probes and hydrates restored tabs cleanly, while idle hosts hibernate when inactive and per-folder word prediction processes apply a four-worker LRU cap and idle TTL eviction.
 - Direct NDJSON socket and named-pipe discovery, `ExtensionAPI` host hooks and `sdk.settings.reloadFromDisk()` replace legacy long-polling delays, and accessibility adds consistent keyboard focus order, 130% text scaling and high-contrast (`forced-colors`) styling.
 
 #### Changed
 
 - `MIN_OMP_VERSION` rises to `"19.4.0"`, and Setup gates older binaries behind the in-app updater.
-- Vendored chart kinds (`ChartKind`), `MathSpans` math delimiters and `forge.tsx` align with `omp 19.4.11` under CI checksum checks and strict `noUncheckedIndexedAccess` verification, and Biome linting enforces repository checks with zero runtime circular module cycles.
+- Vendored chart kinds (`ChartKind`), `MathSpans` math delimiters and `forge.tsx` align with `omp 19.4.11` under CI checksum checks and strict `noUncheckedIndexedAccess` TypeScript checking, Biome linting enforces accessibility, correctness, security and suspicious-code checks, and a separate static check verifies zero runtime circular module cycles.
 - Architecture documentation in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) splits into subsystem guides, reconciles [docs/SPEC.md](docs/SPEC.md) and specifies six upstream `oh-my-pi` pull request proposals in [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
 
 #### Fixed

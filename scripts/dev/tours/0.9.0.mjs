@@ -1,8 +1,8 @@
 // Release tour for visual-omp 0.9.0 (omp 19.4.0 through 19.4.11 support, security hardening, performance and UX upgrades):
 // 1. Transcript action bar (Copy submenu, inline Retry), Send now queue clearing (BUG-01), Dock 1-click tabs and Files filter
 // 2. Context breakdown + /shake trim, runtime options (/fast, /ultrafast, /slow), Schedule message popover and /pause controls
-// 3. Chat-scoped /commit ("Only this chat's changes"), multi-root workspace folders (/add-dir) and /annotate margin notes
-// 4. Settings > Skills > Learned, Settings > Memory > Mental models, /session info, /secrets, /resume @agy, /tan and test-backed coverage notes
+// 3. Commit changes ("Only this chat's changes"), multi-root workspace folders (/add-dir) and Files gutter margin notes
+// 4. Settings > Skills & plugins (Learned), Settings > Memory (Mental models), /session info, /secrets, /resume @agy, /tan and test-backed coverage notes
 
 const text = value => value ? [{ type: "text", text: value }] : [];
 
@@ -61,10 +61,10 @@ export default {
         "fixture notes",
         "Check assistant message actions, inline Retry, Send now queue clearing, one-click panel tabs and Files quick filtering.",
         "",
-        "1. Inspect the assistant reply actions below: click **Copy** to check **Copy message**, **Copy code**, **Copy command** and **Copy link**, plus **Rewind to here** and **Fork from here**.",
-        "2. Send `fixture helper-work`, click **Stop** while omp works, and confirm the stopped banner offers an inline **Retry** action.",
+        "1. Inspect the assistant reply actions below: click **Copy** to check **Copy message** (and on replies containing code fences, shell blocks or Markdown links, confirm **Copy code**, **Copy command** and **Copy link** activate), plus **Rewind to here** and **Fork from here**.",
+        "2. Send `fixture helper-work`, click **Stop reply** while omp works, and confirm the stopped banner offers an inline **Retry** action.",
         "3. While `fixture helper-work` runs, queue a **Send now** prompt with text (or text plus a small attached image), let omp finish delivering it, and verify the **Sending at omp's next step.** banner and **Sending next** badge clear cleanly after completion (`BUG-01`).",
-        "4. Switch side-panel panes in one click (**Files**, **Changes**, **Outputs**, **Tasks**, **Terminal**), type `helper` in **Files** (`Filter files…`), and check project-scoped commands in **Terminal**.",
+        "4. Switch the four core side-panel tabs in one click (**Changes**, **Files**, **Tasks**, **Terminal**), open **Outputs** from **More panels**, type `helper` in **Files** (`Filter files…`), and check project-scoped shell tabs in **Terminal**.",
         "5. Action bar, queue reconciliation, error boundary and Files filter behavior are covered by `src/renderer/src/chat/transcript/Transcript.actions.test.tsx`, `src/renderer/src/state/sessionQueue.test.ts`, `src/renderer/src/chat/composer/QueueTray.test.ts`, `src/renderer/src/shell/Dock.test.ts`, `src/renderer/src/features/panes/FilesPane.test.ts` and `src/renderer/src/ui/ErrorBoundary.test.tsx`.",
       ].join("\n")],
     },
@@ -92,12 +92,12 @@ export default {
       recordedTools: scopedCommitTools,
       prompts: [[
         "fixture notes",
-        "Check chat-scoped commits, multi-root workspace folders and /annotate margin notes.",
+        "Check chat-scoped commits, multi-root workspace folders and Files margin notes.",
         "",
         "1. Inspect the **Changes** side panel: both `chat-edited.ts` and `peer-edited.ts` have working-tree edits, while this chat edited only `chat-edited.ts`.",
-        "2. Open the commit dialog (via `/commit` or **Commit** in Changes) and verify **Only this chat's changes** targets only `chat-edited.ts` while leaving `peer-edited.ts` untouched.",
+        "2. Open **Commit changes** (from the status bar branch menu or Command Palette) and verify **Only this chat's changes** targets only `chat-edited.ts` while leaving `peer-edited.ts` untouched.",
         "3. Send `fixture notes`, then run `/add-dir ../extra-root` to confirm `extra-root/guide.md` appears under multi-root folders in the **Files** pane.",
-        "4. Run `/annotate` against a line in `chat-edited.ts` to verify margin annotations render beside the source file and persist cleanly.",
+        "4. Open `chat-edited.ts` in **Files**, click a line's `+` gutter button (**Comment on line N**) to add a margin note, and verify the note renders inline in memory and inserts into the composer draft.",
         "5. Multi-root path containment, margin annotations and TreeSheet controls are covered by `src/renderer/src/features/panes/FilesPane.test.ts`, `src/renderer/src/features/session-tools/PlanReviewCard.test.ts` and `src/renderer/src/features/session-tools/TreeSheet.test.ts`.",
       ].join("\n")],
     },
@@ -109,13 +109,13 @@ export default {
       files: ["notes.md"],
       prompts: [[
         "fixture notes",
-        "Check Settings > Skills > Learned, Settings > Memory > Mental models, native omp 19.4.11 dialogs and Settings > About (`19.4.0` minimum floor).",
+        "Check Settings > Skills & plugins (Learned filter), Settings > Memory (Mental models), native omp 19.4.11 dialogs and Settings > About (`19.4.0` minimum floor).",
         "",
-        "1. Open **Settings > Skills** and choose the **Learned** filter to review auto-learned skills separately from user and project skills.",
+        "1. Open **Settings > Skills & plugins** and choose the **Learned** filter to review auto-learned skills separately from user and project skills.",
         "2. Open **Settings > Memory** and switch to **Mental models** to review synthesized project mental models.",
-        "3. Run `/session info`, `/secrets`, `/resume @agy` and `/tan` (or trigger them from Command Palette) to verify the native **Session info**, **Secrets**, resume picker and **Start a tangential task** dialogs.",
+        "3. Run `/session info`, `/secrets` and `/tan` (or open them from Command Palette) to verify the native **Session info**, **Secrets** and **Start a tangential task** dialogs, and run `/resume @agy` in the composer to open the **Import chats** sheet.",
         "4. Open **Settings > About** to confirm `visual-omp 0.9.0` and `omp 19.4.11` (`19.4.0` minimum supported omp; Classic terminal mode retired).",
-        "5. Test-backed checks not exercised by this fixture: custom `vomp-app://` protocol and hardened Electron fuses (`src/main/services/app-protocol.test.ts`, `src/main/services/app-origin.test.ts`, `scripts/after-pack.test.mjs`), IPC Zod allowlist (`src/main/ipc-schemas.test.ts`, `src/main/ipc.test.ts`), main worker and collab Web Worker offloading (`src/main/workers/main-data-client.test.ts`, `src/renderer/src/collab/lib/socket.worker.test.ts`), transcript/pane virtualization (`src/renderer/src/chat/transcript/window.test.ts`, `src/renderer/src/features/panes/virtualLines.test.ts`), idle host hibernation and prediction worker LRU caps (`src/renderer/src/state/idleHibernation.test.ts`, `src/main/omp/predict.test.ts`), `noUncheckedIndexedAccess` + zero circular cycles (`npm run typecheck`), and live `omp 19.4.11` RPC parity (`src/main/omp/compat.live.test.ts`).",
+        "5. Test-backed checks not exercised by this fixture: custom `vomp-app://` protocol and hardened Electron fuses (`src/main/services/app-protocol.test.ts`, `src/main/services/app-origin.test.ts`, `scripts/after-pack.test.mjs`), IPC Zod allowlist (`src/main/ipc-schemas.test.ts`, `src/main/ipc.test.ts`), main worker and collab Web Worker offloading (`src/main/workers/main-data-client.test.ts`, `src/renderer/src/collab/lib/socket.worker.test.ts`), transcript/pane virtualization (`src/renderer/src/chat/transcript/window.test.ts`, `src/renderer/src/features/panes/virtualLines.test.ts`), idle host hibernation and prediction worker LRU caps (`src/renderer/src/state/idleHibernation.test.ts`, `src/main/omp/predict.test.ts`), strict `noUncheckedIndexedAccess` checking (`npm run typecheck`), and live `omp 19.4.11` RPC parity (`src/main/omp/compat.live.test.ts`).",
       ].join("\n")],
     },
   ],

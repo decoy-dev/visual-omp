@@ -204,7 +204,7 @@ The computer stays awake while sharing, though closing its lid can still put it 
 | **Projects** | Start a chat in any folder, create a folder or clone a repository, and sort or group the sidebar |
 | **Transcript** | SVG and Mermaid diagrams, charts drawn from tables in omp's replies, and Normal, Thinking and Verbose views of omp's work |
 | **Modes** | Plan, Goal, Vibe and Loop modes and the Advisor, from the chat's ⋯ menu or the command palette |
-| **omp features** | MCP servers, skills and plugins, memory, usage and cost, live collaboration, Claude Code and Codex imports, the session tree, the security scan and `omp cleanse` |
+| **omp features** | MCP servers, skills and plugins, memory, usage and cost, live collaboration, Claude Code, Codex and Antigravity imports, the session tree, the security scan and `omp cleanse` |
 | **Accessibility** | Text size, reduced motion, light and dark themes, keyboard commands, screen-reader labels, the first-launch tour and Help's glossary |
 
 ## Installation

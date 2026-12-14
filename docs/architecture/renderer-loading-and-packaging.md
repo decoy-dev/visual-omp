@@ -35,7 +35,7 @@ To limit renderer CPU and layout work during fast streams and background operati
 
 On Windows, `scripts/stage-conpty.mjs` copies `conpty.dll` and `OpenConsole.exe` from `node_modules/node-pty/third_party/conpty/` into `node_modules/node-pty/build/Release/conpty` during `beforePack` and `afterExtract`, and `scripts/after-pack.mjs` verifies unpacked binary existence and PE machine architecture (`x64`/`arm64`) before setting Electron fuses. On host exit, `src/main/omp/windows-pty-cleanup.ts` closes retained `node-pty` streams and awaits conout worker thread termination without calling native kill twice.
 
-`scripts/after-pack.mjs` configures Electron fuses before macOS signing (`mac.identity: "-"` ad-hoc signing with notarization readiness flags; see [RELEASING.md](../RELEASING.md) for signing and cask quarantine details):
+`scripts/after-pack.mjs` configures Electron fuses before macOS signing (`electron-builder.yml` sets `mac.identity: "-"` and `hardenedRuntime: false`, while `scripts/sign-mac.mjs` signs with `VOMP_MAC_IDENTITY` in releases or ad hoc locally; see [RELEASING.md](../RELEASING.md) for signing and cask quarantine details):
 
 - Disables `RunAsNode` on macOS while keeping it enabled on Windows only where `node-pty`'s `child_process.fork` console descendant cleanup needs Electron's Node mode until `node-pty` provides a non-fork path.
 - Disables `GrantFileProtocolExtraPrivileges` across platforms because packaged builds serve the renderer over `vomp-app://` rather than `file://`.
