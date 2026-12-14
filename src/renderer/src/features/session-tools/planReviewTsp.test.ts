@@ -235,7 +235,7 @@ describe("useTspPlanReview (A-35)", () => {
 		await renderHarness(session);
 
 		const review = latest!.review!;
-		await latest!.choose(review, "execute");
+		await expect(latest!.choose(review, "execute")).resolves.toBe("native");
 		expect(state.invoke).toHaveBeenCalledExactlyOnceWith("native:resolvePlanReview", "host-1", 2, {
 			reviewId: "plan-review-1",
 			choice: "execute",
@@ -263,7 +263,7 @@ describe("useTspPlanReview (A-35)", () => {
 		await act(async () => {
 			setTspSnapshot(makeSnapshot([]));
 		});
-		await expect(promise).resolves.toBeUndefined();
+		await expect(promise).resolves.toBe("tsp");
 	});
 
 	it("rejects without falling back to TSP events when native:resolvePlanReview returns a non-unavailable failure", async () => {
