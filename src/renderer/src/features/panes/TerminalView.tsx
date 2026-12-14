@@ -6,7 +6,7 @@ import { type ITheme, Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand, StatusDot } from "../../ui";
-import { onTerminalData, type TerminalTab, terminalBuffer } from "./terminal";
+import { onTerminalData, shouldPassTerminalKeyToXterm, type TerminalTab, terminalBuffer } from "./terminal";
 
 function xtermTheme(): ITheme {
 	const css = getComputedStyle(document.documentElement);
@@ -58,8 +58,8 @@ export function XTermView({ tab }: { tab: TerminalTab }) {
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.loadAddon(new WebLinksAddon((_event, uri) => void window.vomp.invoke("app:openExternal", uri)));
-		// Cmd shortcuts and Ctrl+Alt app shortcuts belong to the app (palette, dock panes, split focus).
-		term.attachCustomKeyEventHandler(event => !(event.metaKey && !["c", "v", "a"].includes(event.key.toLowerCase())) && !(event.ctrlKey && event.altKey));
+		// Cmd shortcuts and non-AltGr Ctrl+Alt app shortcuts belong to the app (palette, dock panes, split focus).
+		term.attachCustomKeyEventHandler(event => shouldPassTerminalKeyToXterm(event));
 		term.open(element);
 		term.write(terminalBuffer(tab.termId));
 		const offData = onTerminalData(tab.termId, data => term.write(data));

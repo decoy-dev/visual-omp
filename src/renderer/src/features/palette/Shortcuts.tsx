@@ -48,8 +48,9 @@ function onKeyDown(event: KeyboardEvent): void {
 	const mod = window.vomp.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 	if (!mod || event.repeat) return;
 	if (event.altKey) {
-		if (!event.shiftKey) {
-			if ((event.code === "Backslash" || event.key === "\\") && runCommand("view.focusSplit")) {
+		const altGraph = window.vomp.platform !== "darwin" && typeof event.getModifierState === "function" && event.getModifierState("AltGraph");
+		if (!event.shiftKey && !altGraph) {
+			if (event.code === "Backslash" && runCommand("view.focusSplit")) {
 				event.preventDefault();
 			} else {
 				const paneCommands: Record<string, string> = {

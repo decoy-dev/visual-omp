@@ -339,4 +339,61 @@ describe("Viewer refresh and prefetch isolation", () => {
 		expect(tree()).toContain("README.md");
 		expect(tree()).not.toContain("alpha.ts");
 	});
+
+	it("preserves role=none on filtered tree list items and retains roving tabIndex=0 after opening a file", async () => {
+		const filteredProject = "/project-filtered";
+		const roots = [
+			{ name: "README.md", path: `${filteredProject}/README.md`, kind: "file" as const },
+			{ name: "src", path: `${filteredProject}/src`, kind: "dir" as const },
+		];
+		env.invoke.mockImplementation(async (channel: string, path: string) => {
+			if (channel === "fs:list") return roots;
+			if (channel === "fs:files") return ["README.md", "src/alpha.ts", "src\\win\\nested.ts"];
+			if (channel === "fs:resolveRefs") return [];
+			if (channel === "panes:inspect") return { kind: "text", text: `contents:${path}`, size: 16 };
+			return undefined;
+		});
+		useFiles.setState({
+			byView: { chat: { ...EMPTY_VIEW } },
+			children: { [filteredProject]: roots },
+		});
+
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: filteredProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		const searchInput = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+		const setSearch = async (value: string) => {
+			await act(async () => {
+				const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+				setter?.call(searchInput, value);
+				searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		};
+
+		await setSearch("a");
+		const listItems = [...host.querySelectorAll('ul[role="tree"] > li')];
+		expect(listItems.length).toBeGreaterThan(0);
+		expect(listItems.every(li => li.getAttribute("role") === "none")).toBe(true);
+		expect(host.querySelectorAll('ul[role="tree"] [role="treeitem"][tabindex="0"]')).toHaveLength(1);
+
+		// Clicking a filtered match updates active/tabs in state; roving tabIndex=0 must remain.
+		const alphaBtn = host.querySelector<HTMLButtonElement>(`[data-path="${filteredProject}/src/alpha.ts"]`)!;
+		await act(async () => { alphaBtn.click(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(host.querySelectorAll('ul[role="tree"] [role="treeitem"][tabindex="0"]')).toHaveLength(1);
+		expect(host.querySelector<HTMLButtonElement>(`[data-path="${filteredProject}/src/alpha.ts"]`)?.tabIndex).toBe(0);
+
+		// Empty filter state also wraps <li> with role="none".
+		await setSearch("does-not-exist");
+		const emptyLis = [...host.querySelectorAll('ul[role="tree"] > li')];
+		expect(emptyLis).toHaveLength(1);
+		expect(emptyLis[0]?.getAttribute("role")).toBe("none");
+
+		// Windows backslash-separated fallback paths match forward-slash filter queries.
+		await setSearch("win/nest");
+		expect(host.querySelector('[role="tree"]')?.textContent).toContain("nested.ts");
+	});
 });

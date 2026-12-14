@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneProps } from "../../registry/slots";
 import { TooltipProvider } from "../../ui";
-import { newShell, onTerminalData, terminalBuffer, useTerminals } from "./terminal";
+import { newShell, onTerminalData, shouldPassTerminalKeyToXterm, terminalBuffer, useTerminals } from "./terminal";
 import "../../i18n";
 
 const invoke = vi.fn();
@@ -116,5 +116,32 @@ describe("project-scoped TerminalPane and store (A-33)", () => {
 			"/proj-b": termB1,
 		});
 		expect(useTerminals.getState().tabs.some(t => t.termId === termB1)).toBe(true);
+	});
+
+	it("lets Windows/Linux AltGr characters reach xterm while reserving non-AltGr app shortcuts", () => {
+		const keyEvent = (overrides: Partial<KeyboardEvent> & { altGraph?: boolean }) => ({
+			key: overrides.key ?? "",
+			code: overrides.code ?? "",
+			metaKey: overrides.metaKey ?? false,
+			ctrlKey: overrides.ctrlKey ?? false,
+			altKey: overrides.altKey ?? false,
+			shiftKey: overrides.shiftKey ?? false,
+			getModifierState: (name: string) => name === "AltGraph" && Boolean(overrides.altGraph),
+		});
+
+		// macOS Cmd shortcuts reserved except copy/paste/select-all.
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "c", code: "KeyC", metaKey: true }), "darwin")).toBe(true);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "k", code: "KeyK", metaKey: true }), "darwin")).toBe(false);
+
+		// Windows/Linux AltGr printable combinations (Ctrl+Alt with non-app key codes or AltGraph active) reach xterm.
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "@", code: "KeyQ", ctrlKey: true, altKey: true }), "win32")).toBe(true);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "\\", code: "Minus", ctrlKey: true, altKey: true, altGraph: true }), "linux")).toBe(true);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "{", code: "Digit7", ctrlKey: true, altKey: true }), "win32")).toBe(true);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "@", code: "Digit2", ctrlKey: true, altKey: true, altGraph: true }), "win32")).toBe(true);
+
+		// Non-AltGr Ctrl+Alt app shortcuts belong to the app shell.
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "\\", code: "Backslash", ctrlKey: true, altKey: true }), "linux")).toBe(false);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }), "win32")).toBe(false);
+		expect(shouldPassTerminalKeyToXterm(keyEvent({ key: "b", code: "KeyB", ctrlKey: true, altKey: true }), "linux")).toBe(false);
 	});
 });

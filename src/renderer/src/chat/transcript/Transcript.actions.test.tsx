@@ -286,4 +286,53 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		});
 		expect(mocks.sendSlashCommand).toHaveBeenCalledWith(session, "/retry");
 	});
+
+	it("disables inline Retry buttons while working and ignores clicks", async () => {
+		const entries = makeEntries();
+		const emptyNotices: readonly never[] = [];
+		const currentView = {
+			mode: "history",
+			host: null,
+			guest: null,
+			history: { header: null, entries: [...entries], title: null, all: [] },
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: true,
+			workingSince: null,
+			readOnly: false,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} satisfies SessionView;
+		const session = {
+			tabId: "transcript-retry-busy",
+			projectPath: "/fixture",
+			sessionFile: null,
+			subscribe: () => () => {},
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+		} as unknown as SessionController;
+
+		await act(async () =>
+			root.render(
+				createElement(
+					MotionProvider,
+					null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
+		expect(retryButtons).toHaveLength(2);
+		expect(retryButtons.every(b => b.disabled)).toBe(true);
+		await act(async () => { retryButtons[0]!.click(); });
+		await act(async () => { await Promise.resolve(); });
+		expect(mocks.sendSlashCommand).not.toHaveBeenCalled();
+	});
 });

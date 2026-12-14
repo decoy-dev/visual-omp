@@ -575,6 +575,7 @@ export function AssistantBlocks({
 	findTarget,
 	readOnly = false,
 	onRetry,
+	retryDisabled = false,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -599,6 +600,7 @@ export function AssistantBlocks({
 	findTarget?: FindRevealTarget;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	retryDisabled?: boolean;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -741,7 +743,7 @@ export function AssistantBlocks({
 						</span>
 					</span>
 					{!pending && !readOnly && onRetry && (
-						<Button size="sm" variant="secondary" icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
+						<Button size="sm" variant="secondary" disabled={retryDisabled} icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
 							{t("retry")}
 						</Button>
 					)}
@@ -783,6 +785,7 @@ interface RowProps {
 	findTarget?: FindRevealTarget;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	retryDisabled?: boolean;
 }
 
 function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): boolean {
@@ -803,7 +806,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
-	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) return false;
+	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.retryDisabled !== next.retryDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) return false;
 	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
 	if (prev.layout?.sig !== next.layout?.sig || prev.fallback !== next.fallback) return false;
 	if (prev.work.hold !== next.work.hold || prev.work.holdGroup !== next.work.holdGroup || prev.work.onHelper !== next.work.onHelper || prev.work.synchronizing !== next.work.synchronizing || prev.work.ompRunning !== next.work.ompRunning) return false;
@@ -916,7 +919,7 @@ function AssistantActions({
 	);
 }
 
-function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files, findTarget, readOnly, onRetry }: RowProps): ReactNode {
+function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, mode, onCommand, layout, work, fallback, arrived, files, findTarget, readOnly, onRetry, retryDisabled }: RowProps): ReactNode {
 	const { t } = useTranslation("chat");
 	switch (entry.type) {
 		case "message": {
@@ -924,11 +927,12 @@ function RowContent({ entry, continuesTurn, afterFirstPrompt, results, active, m
 			if (message.role === "user") return <UserMessage entry={entry} onCommand={onCommand} />;
 			if (isExecutionMessage(message)) return <SavedRunRow message={message} timestamp={entry.timestamp} />;
 			if (message.role !== "assistant") return null;
+			const hasVisibleBody = message.content.some((_, index) => !layout?.hidden.has(index)) || message.stopReason === "error" || message.stopReason === "aborted";
 			return (
 				<div className="group flex flex-col gap-2">
 					{!continuesTurn ? <AssistantHeader model={message.model} timestamp={message.timestamp} /> : message.content.some((block, index) => replyText(block) !== null && !layout?.hidden.has(index)) && <TranscriptTime timestamp={message.timestamp} className="self-start" />}
-					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} findTarget={findTarget} readOnly={readOnly} onRetry={onRetry} />
-					<AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />
+					<AssistantBlocks message={message} results={results} active={active} pending={false} mode={mode} layout={layout} work={work} files={files} findTarget={findTarget} readOnly={readOnly} onRetry={onRetry} retryDisabled={retryDisabled} />
+					{(!continuesTurn || hasVisibleBody) && <AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />}
 				</div>
 			);
 		}
@@ -1168,6 +1172,8 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
 	const onRetry = useCallback(() => {
+		const current = session.getSnapshot();
+		if (current.working || current.readOnly) return;
 		void Promise.all([
 			import("../../features/session-tools/typed"),
 			import("../../features/session-tools/drive"),
@@ -1656,6 +1662,7 @@ export function TranscriptBody({
 			findTarget={entry.id === activeFindRowKey ? activeFindReveal : undefined}
 			readOnly={readOnly}
 			onRetry={onRetry}
+			retryDisabled={working}
 		/>;
 		if (entry.type === "custom_message" && entry.customType !== "collab-prompt" && noticeIsStep(parseNotice(entry))) {
 			run ??= { key: entry.id, rows: [] };

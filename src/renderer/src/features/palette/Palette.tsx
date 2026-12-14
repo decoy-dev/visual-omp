@@ -16,7 +16,8 @@ import { sendSlashCommand } from "../session-tools/typed";
 import { addProject } from "../projects/actions";
 import { openInFiles } from "../panes/files-store";
 import { chatTitle as liveChatTitle, shortAgo } from "../../shell/hooks";
-import { controllerFor, focusedController, focusedTabId, useApp } from "../../state/app";
+import { controllerFor, focusedController, focusedTabId, useApp, viewHidesDock } from "../../state/app";
+import { whenLeaving } from "../../state/leaveGuard";
 import { cn, formatShortcut, shortcutKeyLabel, StatusBadge, toast } from "../../ui";
 import { SessionTitle } from "../../ui/SessionTitle";
 import { menuShortcut } from "../../ui/styles";
@@ -119,8 +120,22 @@ function projectAbsolutePath(projectPath: string, relativePath: string): string 
 	return `${base}${sep}${rel}`;
 }
 
-function openPaletteFile(path: string, projectPath: string): void {
-	const tabId = focusedTabId(useApp.getState());
+export async function openPaletteFile(path: string, projectPath: string): Promise<void> {
+	const state = useApp.getState();
+	const tabId = focusedTabId(state);
+	if (!tabId && viewHidesDock(state.view)) {
+		const left = await whenLeaving(() => {
+			useApp.setState(current => ({
+				activeProject: projectPath,
+				view: "project",
+				expandedProjects: current.expandedProjects.includes(projectPath)
+					? current.expandedProjects
+					: [...current.expandedProjects, projectPath],
+			}));
+			void useApp.getState().loadSessions(projectPath);
+		});
+		if (!left.left) return;
+	}
 	openInFiles(projectPath, projectAbsolutePath(projectPath, path), { focus: true, tabId });
 }
 
@@ -409,6 +424,7 @@ function PaletteBody() {
 								action={
 									<button
 										type="button"
+										tabIndex={-1}
 										className="shrink-0 rounded-sm border border-border bg-panel px-1.5 py-0.5 font-mono text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-ring"
 										onPointerDown={event => {
 											event.stopPropagation();
@@ -428,7 +444,7 @@ function PaletteBody() {
 									if (modHeld.current) {
 										void mentionFile(path, ctx.projectPath ?? "");
 									} else {
-										openPaletteFile(path, ctx.projectPath ?? "");
+										void openPaletteFile(path, ctx.projectPath ?? "");
 									}
 								}}
 							/>

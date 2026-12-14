@@ -140,3 +140,21 @@ export function onTerminalData(termId: string, listener: (data: string) => void)
 	set.add(listener);
 	return () => set.delete(listener);
 }
+
+const APP_MOD_ALT_CODES = new Set(["Backslash", "Digit1", "Digit2", "Digit3", "Digit4", "KeyB"]);
+
+/**
+ * Let xterm process printable keys (including Windows/Linux AltGr characters) while reserving Cmd
+ * shortcuts on macOS and non-AltGr Ctrl+Alt app chords for the shell window.
+ */
+export function shouldPassTerminalKeyToXterm(
+	event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & { getModifierState?: (key: string) => boolean },
+	platform: string = window.vomp.platform,
+): boolean {
+	if (event.metaKey && !["c", "v", "a"].includes(event.key.toLowerCase())) return false;
+	if (platform !== "darwin" && event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey) {
+		const altGraph = typeof event.getModifierState === "function" && event.getModifierState("AltGraph");
+		if (!altGraph && APP_MOD_ALT_CODES.has(event.code)) return false;
+	}
+	return true;
+}

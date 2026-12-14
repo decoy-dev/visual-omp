@@ -625,6 +625,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 	const treeRef = useRef<HTMLUListElement>(null);
 	const treeWidth = state.treeWidth;
 	const [filter, setFilter] = useState("");
+	const [focusedFilteredPath, setFocusedFilteredPath] = useState<string | null>(null);
 	const [fileIndex, setFileIndex] = useState<{ projectPath: string; version: number; files: readonly string[] } | null>(null);
 	const [indexReload, setIndexReload] = useState(0);
 
@@ -632,6 +633,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 
 	useEffect(() => {
 		setFilter("");
+		setFocusedFilteredPath(null);
 		setFileIndex(null);
 	}, [projectPath]);
 
@@ -697,9 +699,10 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 					? cached.files
 					: null;
 		const source = indexed ?? collectLoadedFiles(projectPath, children, projectPath);
+		const normalizedQuery = filterQuery.replaceAll("\\", "/");
 		const matches: Array<{ rel: string; dir: string; name: string; fullPath: string }> = [];
 		for (const rel of source) {
-			if (!rel.toLowerCase().includes(filterQuery)) continue;
+			if (!rel.replaceAll("\\", "/").toLowerCase().includes(normalizedQuery)) continue;
 			const slash = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
 			const name = slash >= 0 ? rel.slice(slash + 1) : rel;
 			const dir = slash > 0 ? rel.slice(0, slash) : "";
@@ -709,15 +712,27 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 		return matches;
 	}, [filterQuery, projectPath, fileIndex, git.version, children]);
 
+	const rovingFilteredPath =
+		filteredFiles && filteredFiles.length > 0
+			? focusedFilteredPath && filteredFiles.some(item => item.fullPath === focusedFilteredPath)
+				? focusedFilteredPath
+				: state.active && filteredFiles.some(item => item.fullPath === state.active)
+					? state.active
+					: (filteredFiles[0]?.fullPath ?? null)
+			: null;
+
 	const treeShown = !state.treeHidden || state.tabs.length === 0;
 
 	// Keep exactly one tree row in the tab order.
 	useEffect(() => {
+		if (filteredFiles !== null) return;
 		const tree = treeRef.current;
 		if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
-		const first = tree.querySelector<HTMLElement>('[role="treeitem"]');
-		if (first) first.tabIndex = 0;
-	}, [roots, state.expanded, treeShown, filteredFiles]);
+		const items = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+		const activeItem = state.active ? items.find(item => item.dataset.path === state.active) : undefined;
+		const target = activeItem ?? items[0];
+		if (target) target.tabIndex = 0;
+	}, [roots, state.expanded, state.active, treeShown, filteredFiles]);
 
 	const startResize = useCallback(
 		(event: ReactPointerEvent) => {
@@ -787,22 +802,23 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 						>
 							{filteredFiles !== null ? (
 								filteredFiles.length === 0 ? (
-									<li className="px-3 py-2 text-sm text-fg-muted">{t("files.filterEmpty")}</li>
+									<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.filterEmpty")}</li>
 								) : (
 									filteredFiles.map(item => {
 										const Icon = languageFor(item.name) ? FileCode : FileIcon;
 										const active = state.active === item.fullPath;
 										return (
-											<li key={item.fullPath}>
+											<li key={item.fullPath} role="none">
 												<button
 													type="button"
 													role="treeitem"
-													tabIndex={-1}
+													tabIndex={item.fullPath === rovingFilteredPath ? 0 : -1}
 													aria-selected={active}
 													data-path={item.fullPath}
 													data-context-path={item.fullPath}
 													data-context-kind="file"
 													title={item.rel}
+													onFocus={() => setFocusedFilteredPath(item.fullPath)}
 													onClick={event => {
 														if (event.metaKey || event.ctrlKey) {
 															void mentionInChat(projectPath, item.fullPath, tabId);
@@ -825,9 +841,9 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 									})
 								)
 							) : roots === undefined ? (
-								<li className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
+								<li role="none" className="px-3 py-2 text-sm text-fg-muted">{t("files.loading")}</li>
 							) : roots === "error" ? (
-								<li className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>
+								<li role="none" className="px-3 py-2 text-sm text-err">{t("files.cantOpen")}</li>
 							) : (
 								roots.map(entry => <TreeRow key={entry.path} entry={entry} depth={0} projectPath={projectPath} tabId={tabId} onOpenFile={openFile} />)
 							)}
