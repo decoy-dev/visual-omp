@@ -277,7 +277,9 @@ describe("explicit replay", () => {
 
 	it("seeks through the labelled native range without inventing a completed tool state", async () => {
 		presentation.preferences.cursor = 1; presentation.timeline.cursor = 1;
-		presentation.rows[0].state = "pending";
+		const [firstRow] = presentation.rows;
+		if (!firstRow) throw new Error("Expected first shell row");
+		firstRow.state = "pending";
 		await render({ props: { presentation, inspector: true } });
 		const slider = element.querySelector<HTMLInputElement>('input[type="range"]')!;
 		vi.useFakeTimers();
@@ -445,7 +447,9 @@ describe("generic shell consumer", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 	it("refuses an oversized row before mounting controls or sending cleanup actions", async () => {
-		presentation.rows[0].segments = [{ text: "x".repeat(64 * 1024 + 1) }];
+		const [firstRow] = presentation.rows;
+		if (!firstRow) throw new Error("Expected first shell row");
+		firstRow.segments = [{ text: "x".repeat(64 * 1024 + 1) }];
 		await render({ props: { presentation, inspector: true } });
 		expect(element.textContent).toContain("Shell visualization is unavailable for this data.");
 		expect(element.querySelector("button,input,[data-shell-row]")).toBeNull();

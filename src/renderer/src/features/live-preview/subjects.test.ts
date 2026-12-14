@@ -36,24 +36,26 @@ describe("current-turn live subjects", () => {
 
 	it("preserves identity and revision through execution and saving when content stays unchanged", () => {
 		const writing = deriveSubjects(input(), []);
+		const [written] = writing;
+		if (!written) throw new Error("Expected initial subject");
 		const activeTools = new Map([["draw", running()]]);
 		const live = deriveSubjects(input({ streamDone: true, activeTools, now: 1100 }), writing);
-		expect(live[0]).toMatchObject({ id: writing[0].id, revision: 1, state: "running", startedAt: writing[0].startedAt, updatedAt: writing[0].updatedAt });
+		expect(live[0]).toMatchObject({ id: written.id, revision: 1, state: "running", startedAt: written.startedAt, updatedAt: written.updatedAt });
 		const saved = deriveSubjects(input({ stream: null, entries: [user(), entry(assistant()), entry(result())], working: false }), live);
-		expect(saved[0]).toMatchObject({ id: writing[0].id, revision: 1, state: "saved" });
+		expect(saved[0]).toMatchObject({ id: written.id, revision: 1, state: "saved" });
 	});
 
 	it("increments revision exactly when displayed content changes", () => {
 		const first = deriveSubjects(input(), []);
 		const second = deriveSubjects(input({ stream: assistant("draw", "write", { path: "poster.svg", content: "<svg><rect/>" }), now: 1100 }), first);
-		expect(second[0]).toMatchObject({ revision: 2, updatedAt: 1100, startedAt: first[0].startedAt });
+		expect(second[0]).toMatchObject({ revision: 2, updatedAt: 1100, startedAt: first[0]?.startedAt });
 		expect(deriveSubjects(input({ stream: assistant("draw", "write", { path: "poster.svg", content: "<svg><rect/>" }), now: 1200 }), second)[0]).toMatchObject({ revision: 2, updatedAt: 1100 });
 	});
 
 	it("preserves UTF-8 byte size when unchanged source is derived again", () => {
 		const snapshot = input({ stream: assistant("draw", "write", { path: "poster.svg", content: "😀é" }) });
 		const first = deriveSubjects(snapshot, []);
-		expect(first[0].size).toBe(6);
+		expect(first[0]?.size).toBe(6);
 		expect(deriveSubjects({ ...snapshot, now: 2000 }, first)[0]).toMatchObject({ size: 6, revision: 1 });
 		expect(deriveSubjects({ ...snapshot, stream: assistant("draw", "write", { path: "poster.svg", content: "😀éé" }) }, first)[0]).toMatchObject({ size: 8, revision: 2 });
 	});
@@ -61,13 +63,13 @@ describe("current-turn live subjects", () => {
 	it.each([{ isError: true, details: undefined, state: "failed" }, { isError: true, details: { __synthetic: true, source: "interrupt_skipped", executed: false }, state: "skipped" }, { isError: true, details: { __interrupted: true, source: "interrupt_skipped", execution: "started" }, state: "skipped" }])("records $state after a result", ({ isError, details, state }) => {
 		const first = deriveSubjects(input(), []);
 		const next = deriveSubjects(input({ stream: null, entries: [user(), entry(assistant()), entry(result(isError, details))] }), first);
-		expect(next[0]).toMatchObject({ state, revision: first[0].revision });
+		expect(next[0]).toMatchObject({ state, revision: first[0]?.revision });
 	});
 
 	it("stops aborted arguments and turns ending without a result", () => {
 		const first = deriveSubjects(input(), []);
-		expect(deriveSubjects(input({ stream: { ...assistant(), stopReason: "aborted" }, streamDone: true }), first)[0].state).toBe("stopped");
-		expect(deriveSubjects(input({ working: false }), first)[0].state).toBe("stopped");
+		expect(deriveSubjects(input({ stream: { ...assistant(), stopReason: "aborted" }, streamDone: true }), first)[0]?.state).toBe("stopped");
+		expect(deriveSubjects(input({ working: false }), first)[0]?.state).toBe("stopped");
 		expect(deriveSubjects(input({ stream: null, working: false }), first)[0]).toMatchObject({ state: "stopped", revision: 1, text: "<svg>" });
 	});
 
@@ -85,7 +87,7 @@ describe("current-turn live subjects", () => {
 	it("marks collab elision and switches to saved file when the tool completes", () => {
 		const stream = assistant("draw", "write", { path: "report.md", content: "large…[250000 chars elided for collab session]" });
 		const first = deriveSubjects(input({ stream }), []);
-		expect(first[0].elided).toBe(true);
+		expect(first[0]?.elided).toBe(true);
 		const next = deriveSubjects(input({ stream: null, entries: [user(), entry(stream), entry(result())], working: false }), first);
 		expect(next).toHaveLength(1);
 		expect(next[0]).toMatchObject({ id: "call:draw", kind: "file", format: "markdown", text: null, elided: false, state: "saved", revision: 2 });
@@ -96,7 +98,7 @@ describe("current-turn live subjects", () => {
 		const next = deriveSubjects(input({ stream, activeTools: new Map([["draw", running("draw", { path: "poster.svg", content: "…[12 chars elided for collab session]" })]]), changes: [{ watchId: "w", path: "/project/work/poster.svg", size: 200, mtimeMs: 500 }] }), []);
 		expect(next).toHaveLength(1);
 		expect(next[0]).toMatchObject({ id: "call:draw", kind: "file", format: "svg", elided: false, toolCallId: "draw" });
-		expect(deriveSubjects(input({ stream, activeTools: new Map([["draw", running("draw", { path: "poster.svg", content: "…[12 chars elided for collab session]" })]]), changes: [{ watchId: "w", path: "/project/work/poster.svg", size: 200, mtimeMs: 500 }], now: 2000 }), next)[0].revision).toBe(next[0].revision);
+		expect(deriveSubjects(input({ stream, activeTools: new Map([["draw", running("draw", { path: "poster.svg", content: "…[12 chars elided for collab session]" })]]), changes: [{ watchId: "w", path: "/project/work/poster.svg", size: 200, mtimeMs: 500 }], now: 2000 }), next)[0]?.revision).toBe(next[0]?.revision);
 	});
 
 	it("folds a write's own save into its source subject and keeps a later command's save as a file", () => {
@@ -141,6 +143,7 @@ describe("current-turn live subjects", () => {
 	it("shows structured image generation arguments without inventing defaults", () => {
 		const stream = assistant("image", "generate_image", { subject: "A bird", action: "perched", scene: "a tree", composition: "Close view", style: "Ink", aspect_ratio: "3:4", image_size: "1024x1536", provider: "openai" });
 		const [subject] = deriveSubjects(input({ stream }), []);
+		if (!subject) throw new Error("Expected request subject");
 		expect(subject).toMatchObject({ kind: "request", format: "generate-image", state: "writing", request: { prompt: "A bird, perched, a tree. Close view. Ink.", size: "1024x1536", aspectRatio: "3:4", model: "openai", count: null } });
 		expect(deriveSubjects(input({ stream: assistant("image", "generate_image", { prompt: "A flower", model: "image-1", count: 2 }) }), [subject])[0]).toMatchObject({ revision: 2, request: { prompt: "A flower", model: "image-1", count: 2 } });
 	});
@@ -151,7 +154,7 @@ describe("current-turn live subjects", () => {
 		const first = deriveSubjects(input({ stream, activeTools: new Map([["draw", tool]]) }), []);
 		expect(first[0]).toMatchObject({ id: "call:draw", kind: "images", format: "result-images", state: "running", images: [{ mimeType: "image/png", data: "aGV5" }] });
 		const next = deriveSubjects(input({ stream: null, entries: [user(), entry(stream), entry(result())] }), first);
-		expect(next[0]).toMatchObject({ state: "saved", images: first[0].images, revision: 1 });
+		expect(next[0]).toMatchObject({ state: "saved", images: first[0]?.images, revision: 1 });
 	});
 
 	it("reads eval aggregate and per-cell detail images without duplicates", () => {
@@ -159,16 +162,16 @@ describe("current-turn live subjects", () => {
 		const stream = assistant("draw", "eval", { code: "display(plot)" });
 		const tool = { ...running("draw", { code: "display(plot)" }, "eval"), partialResult: { content: [{ type: "text", text: "Figure 1" }], details: { images: [image], cells: [{ displayOutputs: [image] }] } } };
 		const first = deriveSubjects(input({ stream, activeTools: new Map([["draw", tool]]) }), []);
-		expect(first[0].images).toEqual([{ mimeType: "image/png", data: "aGV5" }]);
+		expect(first[0]?.images).toEqual([{ mimeType: "image/png", data: "aGV5" }]);
 		const perCell = { ...tool, partialResult: { content: [], details: { cells: [{ displayOutputs: [image] }] } } };
-		expect(deriveSubjects(input({ stream, activeTools: new Map([["draw", perCell]]) }), first)[0].revision).toBe(1);
+		expect(deriveSubjects(input({ stream, activeTools: new Map([["draw", perCell]]) }), first)[0]?.revision).toBe(1);
 	});
 
 	it("resolves relative command paths using the call's cwd and keeps absolute paths intact", () => {
 		const tool = running("draw", { cwd: "./build", code: 'save("plot.png")' }, "eval");
 		expect(namedPaths(input({ stream: null, activeTools: new Map([["draw", tool]]) }))).toContain("/project/work/build/plot.png");
-		expect(deriveSubjects(input({ stream: assistant("draw", "write", { path: "/elsewhere/poster.svg", content: "<svg/>" }) }), [])[0].path).toBe("/elsewhere/poster.svg");
-		expect(deriveSubjects(input({ folder: null }), [])[0].path).toBeNull();
+		expect(deriveSubjects(input({ stream: assistant("draw", "write", { path: "/elsewhere/poster.svg", content: "<svg/>" }) }), [])[0]?.path).toBe("/elsewhere/poster.svg");
+		expect(deriveSubjects(input({ folder: null }), [])[0]?.path).toBeNull();
 	});
 
 	it("recognizes device-based generator and eval calls", () => {
@@ -192,8 +195,8 @@ describe("current-turn live subjects", () => {
 	it("revises a file only on a new stable save, even at unchanged byte length", () => {
 		const change = { watchId: "w", path: "/project/work/plot.png", size: 20, mtimeMs: 500 };
 		const first = deriveSubjects(input({ stream: null, changes: [change] }), []);
-		expect(deriveSubjects(input({ stream: null, changes: [change], now: 1500 }), first)[0].revision).toBe(1);
-		expect(deriveSubjects(input({ stream: null, changes: [change, { ...change, mtimeMs: 700 }] }), first)[0]).toMatchObject({ id: first[0].id, revision: 2, updatedAt: 700 });
+		expect(deriveSubjects(input({ stream: null, changes: [change], now: 1500 }), first)[0]?.revision).toBe(1);
+		expect(deriveSubjects(input({ stream: null, changes: [change, { ...change, mtimeMs: 700 }] }), first)[0]).toMatchObject({ id: first[0]?.id, revision: 2, updatedAt: 700 });
 	});
 
 	it("extracts running arguments and printed paths with the Outputs parser", () => {
@@ -296,10 +299,13 @@ describe("recognized render subjects", () => {
 		expect(namedPaths(snapshot)).toContain(pattern.folder);
 		const first = deriveSubjects(snapshot, []);
 		expect(first).toHaveLength(1);
-		expect(first[0]).toMatchObject({ kind: "render", format: "video", path: "/project/work/out.mp4", videoFrame: { path: "/project/work/frames/frame0002.png", mtimeMs: 50 } });
-		const second = deriveSubjects({ ...snapshot, changes: [{ ...snapshot.changes[0]!, path: "/project/work/frames/frame0003.png", mtimeMs: 60 }] }, first);
-		expect(second[0].revision).toBe(first[0].revision + 1);
-		expect(second[0].videoFrame?.path).toContain("frame0003.png");
+		const [firstSubject] = first;
+		const [baseChange] = snapshot.changes;
+		if (!firstSubject || !baseChange) throw new Error("Expected initial subject and change");
+		expect(firstSubject).toMatchObject({ kind: "render", format: "video", path: "/project/work/out.mp4", videoFrame: { path: "/project/work/frames/frame0002.png", mtimeMs: 50 } });
+		const second = deriveSubjects({ ...snapshot, changes: [{ ...baseChange, path: "/project/work/frames/frame0003.png", mtimeMs: 60 }] }, first);
+		expect(second[0]?.revision).toBe(firstSubject.revision + 1);
+		expect(second[0]?.videoFrame?.path).toContain("frame0003.png");
 	});
 	it("uses the newest completed Manim animation clip and then the final movie under one identity", () => {
 		const command = "manim -ql scene.py Sample";
@@ -329,7 +335,7 @@ describe("recognized render subjects", () => {
 		const saved = deriveSubjects(snapshot, previous);
 		expect(saved).toHaveLength(1);
 		expect(saved[0]).toMatchObject({ id: "call:draw", kind: "file", format: "video", path: "/project/work/out.mp4", size: 5000 });
-		expect(deriveSubjects({ ...snapshot, now: 2000 }, saved)[0].revision).toBe(saved[0].revision);
+		expect(deriveSubjects({ ...snapshot, now: 2000 }, saved)[0]?.revision).toBe(saved[0]?.revision);
 	});
 
 	it("recognizes bash and eval render calls while leaving unknown commands alone", () => {
@@ -362,10 +368,12 @@ describe("recognized render subjects", () => {
 		const command = "ffmpeg -i input.mov -frames:v 180 out.mp4";
 		const snapshot = input({ stream: null, activeTools: new Map([["draw", running("draw", { command }, "bash")]]), changes: [{ watchId: "w", path: "/project/work/out.mp4", size: 300, mtimeMs: 500 }] });
 		const first = deriveSubjects(snapshot, []);
+		const [firstVideo] = first;
+		if (!firstVideo) throw new Error("Expected initial video subject");
 		const tool = { ...running("draw", { command }, "bash"), partialResult: { content: [{ type: "text", text: "frame=120" }] } };
 		const next = deriveSubjects({ ...snapshot, activeTools: new Map([["draw", tool]]) }, first);
-		expect(next[0].progress?.done).toBe(120);
-		expect(next[0].revision).toBe(first[0].revision);
+		expect(next[0]?.progress?.done).toBe(120);
+		expect(next[0]?.revision).toBe(firstVideo.revision);
 	});
 });
 
@@ -375,11 +383,13 @@ it("updates a declared sequence's count and remaining frame after its newest ima
 		{ watchId: "w", path: "/project/work/frames/frame0006.png", size: 250, mtimeMs: 900, sequence: { pattern, count: 6 } },
 	] });
 	const first = deriveSubjects(snapshot, []);
+	const [firstSequence] = first;
+	if (!firstSequence) throw new Error("Expected initial sequence subject");
 	const next = deriveSubjects({ ...snapshot, changes: [
 		{ watchId: "w", path: "/project/work/frames/frame0005.png", size: 240, mtimeMs: 800, sequence: { pattern, count: 5 } },
 	] }, first);
 	expect(next).toHaveLength(1);
-	expect(next[0]).toMatchObject({ id: "call:draw", path: "/project/work/frames/frame0005.png", sequence: { pattern, count: 5 }, revision: first[0].revision + 1 });
+	expect(next[0]).toMatchObject({ id: "call:draw", path: "/project/work/frames/frame0005.png", sequence: { pattern, count: 5 }, revision: firstSequence.revision + 1 });
 });
 
 describe("Office preview file discovery", () => {

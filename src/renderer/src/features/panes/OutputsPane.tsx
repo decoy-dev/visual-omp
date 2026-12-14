@@ -44,7 +44,8 @@ const INLINE_LABEL: Record<string, string> = {
 function useOutputName(output: ChatOutput): string {
 	const { t } = useTranslation("panes");
 	if (output.path) return baseName(output.path);
-	return t(Object.hasOwn(INLINE_LABEL, output.tool) ? INLINE_LABEL[output.tool] : "outputs.inline.other");
+	const labelKey = Object.hasOwn(INLINE_LABEL, output.tool) ? INLINE_LABEL[output.tool] : undefined;
+	return t(labelKey ?? "outputs.inline.other");
 }
 
 /** Time today, else the date only, so the label stays short in a narrow dock. */

@@ -5,7 +5,7 @@ import { buildChart, planChart, worthCharting } from "./vendor/omp/chart-plan";
 import { renderChartSvg } from "./render-chart";
 import type { ChartKind, ChartSpec } from "./vendor/omp/chart-plan";
 
-const rows = [["A", "10"], ["B", "20"], ["C", "50"], ["D", "80"]];
+const rows: readonly [string, string][] = [["A", "10"], ["B", "20"], ["C", "50"], ["D", "80"]];
 
 describe("omp table charts", () => {
 	it("charts useful numeric comparisons with an accessible name and theme colors", () => {
@@ -70,8 +70,8 @@ describe("omp table charts", () => {
 		expect(plan?.kind).toBe("multiples");
 		const spec = buildChart(table, plan!)!;
 		expect(spec.series.map(series => series.name)).toEqual(["old C++ (ms)", "Python (ms)", "median per request"]);
-		expect(spec.series[0].points.map(point => point?.value)).toEqual([717, 1298, 2320, 5536, 10181]);
-		expect(spec.series[1].points.map(point => point?.value)).toEqual([715, 1294, 2325, 5545, 10180]);
+		expect(spec.series[0]?.points.map(point => point?.value)).toEqual([717, 1298, 2320, 5536, 10181]);
+		expect(spec.series[1]?.points.map(point => point?.value)).toEqual([715, 1294, 2325, 5545, 10180]);
 		expect(worthCharting(spec)).toBe(true);
 		const svg = tableChart(header, rows);
 		expect(svg).toContain("<svg");

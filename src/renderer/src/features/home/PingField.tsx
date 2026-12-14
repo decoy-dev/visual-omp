@@ -48,8 +48,8 @@ function toRgb(probe: CanvasRenderingContext2D, color: string): [number, number,
 	probe.fillStyle = "#000";
 	probe.fillStyle = color.trim() || "#000";
 	probe.fillRect(0, 0, 1, 1);
-	const d = probe.getImageData(0, 0, 1, 1).data;
-	return [d[0], d[1], d[2]];
+	const [r = 0, g = 0, b = 0] = probe.getImageData(0, 0, 1, 1).data;
+	return [r, g, b];
 }
 
 export function PingField({ className }: { className?: string }): ReactNode {
@@ -140,8 +140,8 @@ export function PingField({ className }: { className?: string }): ReactNode {
 		}
 
 		function spawnPing() {
-			const main = pings[0];
-			const echo = pings[1];
+			const [main, echo] = pings;
+			if (!main || !echo) return;
 			main.active = true;
 			main.x = width * (0.2 + 0.6 * Math.random());
 			main.y = height * (0.2 + 0.6 * Math.random());
@@ -182,25 +182,25 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			if (!ctx) return;
 			ctx.clearRect(0, 0, width, height);
 			const { base, amp, accentPeak } = dark ? DARK : LIGHT;
-			const baseColor = colors[0];
+			const baseColor = colors[0] ?? "#000";
 			ctx.fillStyle = baseColor;
 			let styled = false;
 			for (let i = 0; i < dotCount; i++) {
-				const x = dots[i * 2];
-				const y = dots[i * 2 + 1];
+				const x = dots[i * 2] ?? 0;
+				const y = dots[i * 2 + 1] ?? 0;
 				const v = 0.5 + 0.25 * Math.sin(x * 0.011 + time * 0.13) + 0.25 * Math.sin(y * 0.017 - time * 0.09 + x * 0.004);
-				const a = falloff[i] * (base + amp * v);
+				const a = (falloff[i] ?? 0) * (base + amp * v);
 				let alpha = a;
 				let mix = 0;
 				let grow = 0;
 				for (let p = 0; p < live; p++) {
 					const o = p * 5;
-					const dx = x - pingState[o];
-					const dy = y - pingState[o + 1];
-					const behind = pingState[o + 2] - Math.sqrt(dx * dx + dy * dy);
+					const dx = x - (pingState[o] ?? 0);
+					const dy = y - (pingState[o + 1] ?? 0);
+					const behind = (pingState[o + 2] ?? 0) - Math.sqrt(dx * dx + dy * dy);
 					if (behind < 0 || behind > PING_BAND) continue;
-					const fade = pingState[o + 3];
-					const cap = pingState[o + 4];
+					const fade = pingState[o + 3] ?? 0;
+					const cap = pingState[o + 4] ?? 0;
 					const u = behind / PING_BAND;
 					const w = (1 - u * u * u * u) * fade; // ease-out-quart, peak at the leading edge
 					let pa = a + (NEUTRAL_PEAK * cap - a) * w;
@@ -215,7 +215,7 @@ export function PingField({ className }: { className?: string }): ReactNode {
 				}
 				const step = Math.round(mix * MIX_STEPS);
 				if (step > 0) {
-					ctx.fillStyle = colors[step];
+					ctx.fillStyle = colors[step] ?? baseColor;
 					styled = true;
 				} else if (styled) {
 					ctx.fillStyle = baseColor;

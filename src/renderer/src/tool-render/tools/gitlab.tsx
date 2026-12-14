@@ -139,16 +139,16 @@ function ArgsGrid({ args }: { args: Record<string, unknown> }): ReactNode {
 function jobVisual(job: Record<string, unknown>): { icon: ReactNode; cls: string; label: string } {
 	const status = str(job.status);
 	if (status && inTable(SUCCESS_STATUSES, status)) {
-		return { icon: "✓", cls: "tv-ok-text", label: SUCCESS_STATUSES[status] };
+		return { icon: "✓", cls: "tv-ok-text", label: SUCCESS_STATUSES[status] ?? status };
 	}
 	if (status && inTable(NEUTRAL_STATUSES, status)) {
-		const entry = NEUTRAL_STATUSES[status]!;
-		return { icon: entry.icon, cls: "tv-muted", label: entry.label };
+		const entry = NEUTRAL_STATUSES[status];
+		if (entry) return { icon: entry.icon, cls: "tv-muted", label: entry.label };
 	}
 	if (status && inTable(FAILURE_STATUSES, status)) {
 		return job.allowFailure === true
 			? { icon: "!", cls: "tv-warn-text", label: "Allowed to fail" }
-			: { icon: "✕", cls: "tv-err-text", label: FAILURE_STATUSES[status] };
+			: { icon: "✕", cls: "tv-err-text", label: FAILURE_STATUSES[status] ?? status };
 	}
 	if (status && inTable(RUNNING_STATUSES, status)) return { icon: "●", cls: "tv-warn-text", label: "Running" };
 	if (status && inTable(PENDING_STATUSES, status)) {

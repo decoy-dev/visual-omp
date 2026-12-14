@@ -136,7 +136,7 @@ export const PreviewPane = memo(function PreviewPane({ session, projectPath }: P
 					body={t("preview.empty")}
 					actions={
 						detected[0] ? (
-							<Button data-context-url={detected[0]} size="sm" variant="primary" icon={<Globe />} onClick={() => navigate(detected[0])}>
+							<Button data-context-url={detected[0]} size="sm" variant="primary" icon={<Globe />} onClick={() => { if (detected[0]) navigate(detected[0]); }}>
 								{t("preview.openDetected", { url: detected[0].replace(/^https?:\/\//, "") })}
 							</Button>
 						) : undefined

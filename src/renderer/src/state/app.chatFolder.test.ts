@@ -67,7 +67,7 @@ describe("chat entry point folders", () => {
 		const { useApp } = await loadApp();
 		const id = await useApp.getState().newChat();
 		expect(id).not.toBeNull();
-		expect(useApp.getState().tabs[0].projectPath).toBe("/tmp");
+		expect(useApp.getState().tabs[0]?.projectPath).toBe("/tmp");
 	});
 	it("keeps an explicitly supplied project folder", async () => {
 		const { useApp } = await loadApp();
@@ -95,7 +95,7 @@ describe("chat entry point folders", () => {
 		const { useApp, focusedTabId } = await loadApp();
 		const primary = await useApp.getState().newChat("/primary");
 		useApp.getState().toggleSplit();
-		expect(useApp.getState().tabs[1].projectPath).toBe("/primary");
+		expect(useApp.getState().tabs[1]?.projectPath).toBe("/primary");
 		const secondary = await useApp.getState().newChat("/secondary", { split: true });
 		const state = useApp.getState();
 		expect(focusedTabId(state)).toBe(secondary);
@@ -114,7 +114,7 @@ describe("chat entry point folders", () => {
 		const path = await registerDraftProject("/picked");
 		useComposerDrafts.getState().setHomeFolder(path);
 		expect(env.invoke).toHaveBeenCalledWith("project:add", "/picked");
-		expect(useApp.getState().projects[0].path).toBe("/canonical");
+		expect(useApp.getState().projects[0]?.path).toBe("/canonical");
 		expect(useComposerDrafts.getState().homeFolder).toBe("/canonical");
 		expect(useApp.getState().activeProject).toBeNull();
 	});
@@ -122,8 +122,9 @@ describe("chat entry point folders", () => {
 
 it("resolves saved project references before discovery without starting omp", async () => {
 	const { useApp, controllerFor } = await loadApp();
-	const tabs = [{ id: "restored", projectPath: "/private/tmp/project", sessionFile: "/saved/chat.jsonl", title: null }];
-	env.storage.set("visual-omp:layout", JSON.stringify({ state: { tabs, activeTabId: "restored", activeProject: tabs[0].projectPath, expandedProjects: [tabs[0].projectPath, "/tmp/project"] }, version: 2 }));
+	const restoredTab = { id: "restored", projectPath: "/private/tmp/project", sessionFile: "/saved/chat.jsonl", title: null };
+	const tabs = [restoredTab];
+	env.storage.set("visual-omp:layout", JSON.stringify({ state: { tabs, activeTabId: "restored", activeProject: restoredTab.projectPath, expandedProjects: [restoredTab.projectPath, "/tmp/project"] }, version: 2 }));
 	// Reload after seeding localStorage to exercise synchronous hydration at module initialization.
 	vi.resetModules();
 	const restored = await import("./app");
@@ -131,7 +132,7 @@ it("resolves saved project references before discovery without starting omp", as
 		if (channel === "app:info") return { defaultChatFolder: "/tmp" };
 		if (channel === "project:paths") return (args[0] as string[]).map(path => path.replace("/private/tmp/", "/tmp/"));
 		if (channel === "sessions:projects") {
-			expect(restored.useApp.getState().tabs[0].projectPath).toBe("/tmp/project");
+			expect(restored.useApp.getState().tabs[0]?.projectPath).toBe("/tmp/project");
 			expect(restored.controllerFor("restored")?.projectPath).toBe("/tmp/project");
 		}
 		return [];

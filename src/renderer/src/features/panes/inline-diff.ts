@@ -40,7 +40,9 @@ export function wordDiff(before: string, after: string): { removed: Range[]; add
 	for (let i = a.length - 1; i >= 0; i--) {
 		for (let j = b.length - 1; j >= 0; j--) {
 			table[i * width + j] =
-				a[i] === b[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+				a[i] === b[j]
+					? (table[(i + 1) * width + j + 1] ?? 0) + 1
+					: Math.max(table[(i + 1) * width + j] ?? 0, table[i * width + j + 1] ?? 0);
 		}
 	}
 	const removed: Range[] = [];
@@ -50,15 +52,23 @@ export function wordDiff(before: string, after: string): { removed: Range[]; add
 	let offA = 0;
 	let offB = 0;
 	while (i < a.length || j < b.length) {
-		if (i < a.length && j < b.length && a[i] === b[j]) {
-			offA += a[i++].length;
-			offB += b[j++].length;
-		} else if (j < b.length && (i === a.length || table[i * width + j + 1] >= table[(i + 1) * width + j])) {
-			added.push([offB, offB + b[j].length]);
-			offB += b[j++].length;
+		const tokenA = i < a.length ? a[i] : undefined;
+		const tokenB = j < b.length ? b[j] : undefined;
+		if (tokenA !== undefined && tokenB !== undefined && tokenA === tokenB) {
+			offA += tokenA.length;
+			offB += tokenB.length;
+			i++;
+			j++;
+		} else if (tokenB !== undefined && (tokenA === undefined || (table[i * width + j + 1] ?? 0) >= (table[(i + 1) * width + j] ?? 0))) {
+			added.push([offB, offB + tokenB.length]);
+			offB += tokenB.length;
+			j++;
+		} else if (tokenA !== undefined) {
+			removed.push([offA, offA + tokenA.length]);
+			offA += tokenA.length;
+			i++;
 		} else {
-			removed.push([offA, offA + a[i].length]);
-			offA += a[i++].length;
+			break;
 		}
 	}
 	return { removed: mergeRanges(removed), added: mergeRanges(added) };
@@ -72,17 +82,20 @@ export function hunkEmphasis(lines: readonly GitDiffLine[]): Map<number, Range[]
 	const emphasis = new Map<number, Range[]>();
 	let i = 0;
 	while (i < lines.length) {
-		if (lines[i].kind !== "del") {
+		if (lines[i]?.kind !== "del") {
 			i++;
 			continue;
 		}
 		const delStart = i;
-		while (i < lines.length && lines[i].kind === "del") i++;
+		while (i < lines.length && lines[i]?.kind === "del") i++;
 		const addStart = i;
-		while (i < lines.length && lines[i].kind === "add") i++;
+		while (i < lines.length && lines[i]?.kind === "add") i++;
 		const pairs = Math.min(addStart - delStart, i - addStart);
 		for (let k = 0; k < pairs; k++) {
-			const { removed, added } = wordDiff(lines[delStart + k].text, lines[addStart + k].text);
+			const delLine = lines[delStart + k];
+			const addLine = lines[addStart + k];
+			if (!delLine || !addLine) continue;
+			const { removed, added } = wordDiff(delLine.text, addLine.text);
 			emphasis.set(delStart + k, removed);
 			emphasis.set(addStart + k, added);
 		}

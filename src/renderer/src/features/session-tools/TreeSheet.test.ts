@@ -105,7 +105,8 @@ it.each([
 	expect(rewind.disabled).toBe(false);
 	expect(useComposerDrafts.getState().drafts.tab).toBe("Existing app draft");
 	expect(fake.toast).toHaveBeenCalledOnce();
-	const action = fake.toast.mock.calls[0][0].action as { label: string; onClick(): void };
+	const action = fake.toast.mock.calls[0]?.[0]?.action as { label: string; onClick(): void } | undefined;
+	if (!action) throw new Error("Expected toast action");
 	expect(action.label).toBe("Open omp screen");
 	action.onClick();
 	expect(fake.command).not.toHaveBeenCalled();

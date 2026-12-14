@@ -106,7 +106,7 @@ describe("Mermaid revision ordering", () => {
 		await act(async () => { first.resolve('<svg><title>Old</title></svg>'); });
 		expect(host.querySelector("img")).toBeNull();
 		expect(mermaid).toHaveBeenCalledTimes(2);
-		expect(mermaid.mock.calls[1][0]).toBe("graph TD; A-->D");
+		expect(mermaid.mock.calls[1]?.[0]).toBe("graph TD; A-->D");
 		await act(async () => { newest.resolve('<svg><title>Newest</title></svg>'); });
 		expect(host.querySelector("img")?.alt).toBe("Newest");
 		const src = host.querySelector("img")?.src;

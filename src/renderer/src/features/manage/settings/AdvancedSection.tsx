@@ -195,14 +195,17 @@ function VirtualSettings({ rows, omp }: { rows: readonly AdvancedRow[]; omp: Omp
 	const to = view.top + view.height + OVERSCAN_PX;
 	const visible: number[] = [];
 	for (let index = 0; index < rows.length; index++) {
-		if (offsets[index + 1] >= from && offsets[index] <= to) visible.push(index);
+		const rowTop = offsets[index] ?? 0;
+		const rowBottom = offsets[index + 1] ?? total;
+		if (rowBottom >= from && rowTop <= to) visible.push(index);
 	}
 
 	return (
 		<div ref={list} id="manage-advanced-list" role="list" aria-label={t("advanced.listLabel")} style={{ height: total }} className="relative">
 			{visible.map(index => {
 				const row = rows[index];
-				const style = { top: offsets[index], height: row.kind === "group" ? groupHeight : rowHeight };
+				if (!row) return null;
+				const style = { top: offsets[index] ?? 0, height: row.kind === "group" ? groupHeight : rowHeight };
 				return row.kind === "group" ? (
 					<div key={`g:${row.domain}`} role="listitem" style={style} className="absolute inset-x-0 flex items-end pb-2">
 						<h2 className="text-sm font-medium text-fg-muted">

@@ -21,10 +21,11 @@ export function csvMarkdown(source: string, delimiter: "," | "\t", writing: bool
 		} else field += char;
 	}
 	if (!writing && !quoted && (field || row.length)) { row.push(field); rows.push(row); }
-	if (!rows.length) return "";
-	const columns = rows[0].length;
+	const header = rows[0];
+	if (!header) return "";
+	const columns = header.length;
 	const line = (cells: string[]) => `| ${Array.from({ length: columns }, (_, index) => (cells[index] ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>")).join(" | ")} |`;
-	return [line(rows[0]), `| ${Array.from({ length: columns }, () => "---").join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
+	return [line(header), `| ${Array.from({ length: columns }, () => "---").join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
 }
 
 export function Frame({ subject, onHeight }: LiveFrameProps) {

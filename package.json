@@ -21,7 +21,7 @@
     "tour": "node scripts/dev/release-tour.mjs",
     "build": "electron-vite build && npm run guard:renderer",
     "preview": "electron-vite preview",
-    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "typecheck": "tsc -b tsconfig.charts-vendor.json && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "lint": "biome lint",
     "check:vendor": "node scripts/check-vendor-checksums.mjs",
     "guard:renderer": "node scripts/guard-renderer-bundle.mjs",

@@ -52,7 +52,7 @@ function resetText(row: LimitRow, now: number, t: TFunction<"extensions">): stri
 	if (row.resetsAt === null) return null;
 	if (row.resetsAt <= now) return t("usage.limits.awaiting");
 	const time = formatDuration(row.resetsAt - now);
-	return row.resetLabel ? t("usage.limits.resetVerbIn", { verb: row.resetLabel[0].toUpperCase() + row.resetLabel.slice(1), time }) : t("usage.limits.resetsIn", { time });
+	return row.resetLabel ? t("usage.limits.resetVerbIn", { verb: row.resetLabel.charAt(0).toUpperCase() + row.resetLabel.slice(1), time }) : t("usage.limits.resetsIn", { time });
 }
 
 const TRANSLATED_UNITS = new Set(["tokens", "requests", "credits", "minutes", "bytes"]);

@@ -23,8 +23,8 @@ describe("theme tokens", () => {
 		// tokens.css: fg-muted 0.45, fg-faint 0.535, control-border 0.62 (light); 0.745, 0.645, 0.56 (dark).
 		const light = sheetTokens(teal.light, "light");
 		const dark = sheetTokens(teal.dark, "dark");
-		expect([light["--fg-muted"], light["--fg-faint"], light["--control-border"]].map(lightness)).toEqual([expect.closeTo(0.45, 1), expect.closeTo(0.535, 1), expect.closeTo(0.62, 1)]);
-		expect([dark["--fg-muted"], dark["--fg-faint"], dark["--control-border"]].map(lightness)).toEqual([expect.closeTo(0.745, 1), expect.closeTo(0.645, 1), expect.closeTo(0.56, 1)]);
+		expect(([light["--fg-muted"] ?? "", light["--fg-faint"] ?? "", light["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.45, 1), expect.closeTo(0.535, 1), expect.closeTo(0.62, 1)]);
+		expect(([dark["--fg-muted"] ?? "", dark["--fg-faint"] ?? "", dark["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.745, 1), expect.closeTo(0.645, 1), expect.closeTo(0.56, 1)]);
 		expect(light["--accent-fg"]).toBe("#ffffff");
 		expect(contrastRatio(dark["--accent-fg"]!, teal.dark.accent)).toBeGreaterThanOrEqual(4.5);
 	});

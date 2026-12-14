@@ -621,7 +621,7 @@ export function backgroundJobs(entries: readonly SessionEntry[], ompLive: boolea
 				ownerIds.add(tool.toolCallId);
 			}
 		}
-		return ownerIds.size === 1 ? [...ownerIds][0] : null;
+		return ownerIds.size === 1 ? ([...ownerIds][0] ?? null) : null;
 	};
 	/**
 	 * Live output from a tool update frame. omp's bash producer strips `output` from `onUpdate` details and
@@ -960,7 +960,9 @@ export function devServerUrls(entries: readonly SessionEntry[], activeTools?: Re
 	const seen = new Set<string>();
 	const urls: string[] = [];
 	for (let i = texts.length - 1; i >= 0; i--) {
-		for (const match of texts[i].replace(ANSI, "").matchAll(LOCAL_URL)) {
+		const text = texts[i];
+		if (!text) continue;
+		for (const match of text.replace(ANSI, "").matchAll(LOCAL_URL)) {
 			const url = normalizeLocalUrl(match[0]);
 			if (!seen.has(url)) {
 				seen.add(url);
@@ -1071,7 +1073,7 @@ function inlineImage(value: unknown): InlineImage | null {
 	const mimeType = str(value.mimeType);
 	if (!data || !mimeType) return null;
 	const blob = BLOB_REF.exec(data);
-	return blob ? { kind: "blob", hash: blob[1] } : { kind: "data", mimeType, data };
+	return blob?.[1] !== undefined ? { kind: "blob", hash: blob[1] } : { kind: "data", mimeType, data };
 }
 
 /** The file a `read` showed: omp's resolved source, else the argument without its selector. */
@@ -1174,7 +1176,9 @@ export function commandPaths(args: Record<string, unknown>, output: string, cont
 	argumentStrings(args, texts);
 	const vars = new Map<string, string>();
 	for (const text of texts) {
-		for (const match of clip(text).matchAll(ASSIGNMENT)) vars.set(match[1], cleanToken(match[2] ?? match[3] ?? match[4] ?? "", vars) ?? "");
+		for (const match of clip(text).matchAll(ASSIGNMENT)) {
+			if (match[1] !== undefined) vars.set(match[1], cleanToken(match[2] ?? match[3] ?? match[4] ?? "", vars) ?? "");
+		}
 	}
 	const cwd = str(args.cwd);
 	const base = { ...context, cwd: (cwd && resolveOutputPath(cwd, context)) || context.cwd };
@@ -1185,13 +1189,16 @@ export function commandPaths(args: Record<string, unknown>, output: string, cont
 		if (path && path !== "/" && !SYSTEM_PATH.test(path) && paths.size < PATHS_PER_CALL) paths.set(outputPathKey(path, context.platform), path);
 	};
 	const scanOutput = (text: string) => {
-		for (const match of text.matchAll(OUTPUT_TOKEN)) take(match[1]);
+		for (const match of text.matchAll(OUTPUT_TOKEN)) {
+			if (match[1] !== undefined) take(match[1]);
+		}
 	};
 	for (const text of texts) {
 		for (const match of clip(text).matchAll(ARGUMENT_TOKEN)) {
 			const quoted = match[1] ?? match[2];
-			if (quoted === undefined) take(match[3]);
-			else if (quotedLooksLikePath(quoted)) take(quoted);
+			if (quoted === undefined) {
+				if (match[3] !== undefined) take(match[3]);
+			} else if (quotedLooksLikePath(quoted)) take(quoted);
 			// A quoted span that isn't a path may be prose between apostrophes; rooted paths inside it still count.
 			else scanOutput(quoted);
 		}
@@ -1508,15 +1515,17 @@ export function planChecklist(text: string): PlanStep[] | null {
 	for (const line of text.split("\n")) {
 		const marker = /^\s*(```+|~~~+)/.exec(line)?.[1];
 		if (marker) {
-			if (fence === null) fence = marker[0];
-			else if (marker[0] === fence) fence = null;
+			const fenceChar = marker.charAt(0);
+			if (fence === null) fence = fenceChar;
+			else if (fenceChar === fence) fence = null;
 			continue;
 		}
 		if (fence !== null) continue;
 		const match = CHECKBOX.exec(line);
-		if (!match) continue;
-		const indent = match[1].replace(/\t/g, "  ").length;
-		steps.push({ text: match[3].trim(), checked: match[2] !== " ", depth: Math.min(3, Math.floor(indent / 2)) });
+		const [, indentText, stateChar, body] = match ?? [];
+		if (indentText === undefined || stateChar === undefined || body === undefined) continue;
+		const indent = indentText.replace(/\t/g, "  ").length;
+		steps.push({ text: body.trim(), checked: stateChar !== " ", depth: Math.min(3, Math.floor(indent / 2)) });
 	}
 	return steps.length > 0 ? steps : null;
 }

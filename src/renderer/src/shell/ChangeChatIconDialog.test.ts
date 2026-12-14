@@ -72,7 +72,7 @@ it("requires an emoji and code for a plain title, renames the saved chat and ref
 	await act(async () => button("Save icon").click());
 	expect(fake.invoke).toHaveBeenCalledWith("sessions:rename", saved.file, "👩🏽‍💻 PREV: Build live previews");
 	expect(fake.runCommand).not.toHaveBeenCalled();
-	expect(fake.tabs[0].title).toBe("👩🏽‍💻 PREV: Build live previews");
+	expect(fake.tabs[0]?.title).toBe("👩🏽‍💻 PREV: Build live previews");
 	expect(fake.loadHistory).toHaveBeenCalledOnce();
 	expect(fake.loadSessions).toHaveBeenCalledWith(saved.cwd);
 	expect(close).toHaveBeenCalledOnce();

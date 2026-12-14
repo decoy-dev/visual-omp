@@ -344,7 +344,8 @@ describe("planLimits", () => {
 		const providers = planLimits(fixture);
 		expect(providers.map(provider => provider.provider)).toEqual(["anthropic", "kimi-code", "openai-codex"]);
 
-		const claude = providers[0].accounts[0];
+		const claude = providers[0]?.accounts[0];
+		if (!claude) throw new Error("Expected anthropic account");
 		expect(claude.rows.map(row => [row.id, row.state])).toEqual([
 			["anthropic:5h", "ok"],
 			["anthropic:7d", "ok"],
@@ -355,7 +356,8 @@ describe("planLimits", () => {
 		expect(claude.rows[2]).toMatchObject({ durationMs: 604_800_000, qualifier: "Fable" });
 
 		// Kimi's two 7-day rows report alike but have no shared identity, so both stay; the readable label tells them apart.
-		const kimi = providers[1].accounts[0].rows;
+		const kimi = providers[1]?.accounts[0]?.rows;
+		if (!kimi) throw new Error("Expected kimi rows");
 		expect(kimi.map(row => [row.id, row.durationMs, row.qualifier])).toEqual([
 			["kimi-code:0", 604_800_000, "Weekly limit"],
 			["kimi-code:1", 18_000_000, null],
@@ -371,9 +373,9 @@ describe("planLimits", () => {
 			accountsWithoutUsage: [{ provider: "anthropic", type: "oauth", email: "unreported@example.com", policy: { ...policy, state: "unknown" } }],
 		};
 		const providers = planLimits(snapshot);
-		expect(providers.find(provider => provider.provider === fixture.reports[0].provider)?.accounts[0].policy).toEqual(policy);
+		expect(providers.find(provider => provider.provider === fixture.reports[0]?.provider)?.accounts[0]?.policy).toEqual(policy);
 		expect(providers.flatMap(provider => provider.accounts).find(account => account.name === "unreported@example.com")?.policy?.state).toBe("unknown");
-		expect(providers.find(provider => provider.provider === "openai-codex")?.accounts[0].policy).toBeUndefined();
+		expect(providers.find(provider => provider.provider === "openai-codex")?.accounts[0]?.policy).toBeUndefined();
 	});
 
 	it("names accounts by email and organization and keeps raw plan ids in the technical details", () => {
@@ -384,14 +386,15 @@ describe("planLimits", () => {
 
 	it("reads saved resets with their expiries and what the next one clears", () => {
 		const providers = planLimits(fixture);
-		const codex = providers.find(provider => provider.provider === "openai-codex")?.accounts[0].resets;
+		const codex = providers.find(provider => provider.provider === "openai-codex")?.accounts[0]?.resets;
 		expect(codex).toEqual({ count: 2, usable: null, expiries: [Date.parse("2026-10-22T20:27:34.150512Z"), Date.parse("2026-10-29T18:53:17.936235Z")], clears: [] });
-		const claude = providers.find(provider => provider.provider === "anthropic")?.accounts[0].resets;
+		const claude = providers.find(provider => provider.provider === "anthropic")?.accounts[0]?.resets;
 		expect(claude).toMatchObject({ count: 1, usable: 1, clears: ["anthropic:5h", "anthropic:7d", "anthropic:reset:seven_day_overage_included"] });
-		expect(providers.find(provider => provider.provider === "kimi-code")?.accounts[0].resets).toBeNull();
+		expect(providers.find(provider => provider.provider === "kimi-code")?.accounts[0]?.resets).toBeNull();
+		if (!codex) throw new Error("Expected codex resets");
 		// After the first expiry passes, the soonest is the next one; after the last, none.
-		expect(soonestExpiry(codex!, Date.parse("2026-10-23T00:00:00Z"))).toBe(Date.parse("2026-10-29T18:53:17.936235Z"));
-		expect(soonestExpiry(codex!, Date.parse("2026-11-01T00:00:00Z"))).toBeNull();
+		expect(soonestExpiry(codex, Date.parse("2026-10-23T00:00:00Z"))).toBe(Date.parse("2026-10-29T18:53:17.936235Z"));
+		expect(soonestExpiry(codex, Date.parse("2026-11-01T00:00:00Z"))).toBeNull();
 	});
 
 	it("leaves spent credits out of the expiries and an empty bank out entirely", () => {
@@ -404,7 +407,7 @@ describe("planLimits", () => {
 				{ ...report("anthropic", [limit("anthropic:5h", 0.1)]), resetCredits: { availableCount: 0, credits: [] } },
 			]),
 		);
-		const resets = (provider: string) => providers.find(entry => entry.provider === provider)?.accounts[0].resets;
+		const resets = (provider: string) => providers.find(entry => entry.provider === provider)?.accounts[0]?.resets;
 		expect(resets("openai-codex")?.expiries).toEqual([Date.parse("2026-10-30T00:00:00Z")]);
 		expect(resets("anthropic")).toBeNull();
 	});
@@ -412,7 +415,7 @@ describe("planLimits", () => {
 	it("names what the next reset clears only when the report identifies the next credit", () => {
 		const credit = { id: "grant-1", usable: true, clears: ["anthropic:5h"] };
 		const clears = (resetCredits: UsageReport["resetCredits"]) =>
-			planLimits(snapshot([{ ...report("anthropic", [limit("anthropic:5h", 0.5)]), resetCredits }]))[0].accounts[0].resets?.clears;
+			planLimits(snapshot([{ ...report("anthropic", [limit("anthropic:5h", 0.5)]), resetCredits }]))[0]?.accounts[0]?.resets?.clears;
 		expect(clears({ availableCount: 1, nextCreditId: "grant-1", credits: [credit] })).toEqual(["anthropic:5h"]);
 		// Without a named next credit, or naming one the report doesn't list, the coverage is unknown.
 		expect(clears({ availableCount: 1, credits: [credit] })).toEqual([]);
@@ -422,8 +425,8 @@ describe("planLimits", () => {
 	it("reads a missing amount as unavailable and a warning status as near the limit", () => {
 		const rows = planLimits(
 			snapshot([report("anthropic", [limit("anthropic:5h", 0.2), { ...limit("anthropic:7d", 0), amount: { unit: "unknown" } }, limit("anthropic:7d:x", 0.5, { status: "warning" })])]),
-		)[0].accounts[0].rows;
-		expect(rows.map(row => [row.id, row.state])).toEqual([
+		)[0]?.accounts[0]?.rows;
+		expect(rows?.map(row => [row.id, row.state])).toEqual([
 			["anthropic:5h", "ok"],
 			["anthropic:7d", "unavailable"],
 			["anthropic:7d:x", "near"],
@@ -443,11 +446,11 @@ describe("planLimits", () => {
 			],
 		});
 		expect(providers.map(provider => provider.provider)).toEqual(["openai-codex", "anthropic", "kimi-code"]);
-		expect(providers[0].accounts.map(account => [account.kind, account.name, account.disabled.map(credential => credential.id)])).toEqual([
+		expect(providers[0]?.accounts.map(account => [account.kind, account.name, account.disabled.map(credential => credential.id)])).toEqual([
 			["report", "me@example.com", [1]],
 			["disabled", "old@example.com", [2]],
 		]);
-		expect(providers[2].accounts[0]).toMatchObject({ kind: "unavailable", name: "kimi@example.com", rows: [] });
+		expect(providers[2]?.accounts[0]).toMatchObject({ kind: "unavailable", name: "kimi@example.com", rows: [] });
 	});
 });
 
@@ -456,6 +459,7 @@ describe("providerSummary", () => {
 
 	it("shows the status bar's window and keeps other near or reached windows as alerts", () => {
 		const [claude] = summary(snapshot([report("anthropic", [limit("anthropic:7d", 0.95), limit("anthropic:5h", 0.4), limit("anthropic:7d:fable", 0.75)])]));
+		if (!claude) throw new Error("Expected anthropic summary");
 		expect(claude.binding?.row.id).toBe("anthropic:5h");
 		expect(claude.alerts.map(alert => [alert.row.id, alert.row.state])).toEqual([
 			["anthropic:7d", "near"],
@@ -470,6 +474,7 @@ describe("providerSummary", () => {
 				{ ...report("anthropic", [limit("anthropic:5h", 0.3), limit("anthropic:7d", 1)]), metadata: { email: "b@example.com" } },
 			]),
 		);
+		if (!claude) throw new Error("Expected anthropic summary");
 		expect(claude.binding).toMatchObject({ account: { name: "b@example.com" }, row: { id: "anthropic:7d", state: "reached" } });
 		expect(claude.alerts).toEqual([]);
 	});
@@ -479,6 +484,7 @@ describe("providerSummary", () => {
 			...snapshot([report("kimi-code", [{ ...limit("kimi-code:5h", 0), amount: { unit: "unknown" } }])]),
 			disabledCredentials: [{ id: 1, provider: "openai-codex", type: "oauth", email: "old@example.com", cause: "expired" }],
 		});
+		if (!codex || !kimi) throw new Error("Expected codex and kimi summaries");
 		expect(kimi).toMatchObject({ binding: null, alerts: [], disabled: [] });
 		expect(kimi.unknown).toHaveLength(1);
 		expect(codex).toMatchObject({ binding: null, unknown: [] });
@@ -489,6 +495,7 @@ describe("providerSummary", () => {
 		const [claude] = summary(
 			snapshot([report("anthropic", [limit("anthropic:5h", 0.2), { ...limit("anthropic:7d", 0, { status: "exhausted" }), amount: { unit: "unknown" } }])]),
 		);
+		if (!claude) throw new Error("Expected anthropic summary");
 		expect(claude.binding?.row.id).toBe("anthropic:5h");
 		expect(claude.alerts.map(alert => [alert.row.id, alert.row.state, alert.row.fraction])).toEqual([["anthropic:7d", "reached", null]]);
 	});
@@ -499,6 +506,7 @@ describe("providerSummary", () => {
 				{ ...report("anthropic", [{ ...limit("anthropic:7d", 0), amount: { unit: "unknown" } }]), metadata: { email: "second@example.com" } },
 			]),
 		);
+		if (!claude) throw new Error("Expected anthropic summary");
 		expect(claude.binding).toBeNull();
 		expect(claude.unknown.map(account => account.name)).toEqual(["first@example.com", "second@example.com"]);
 	});

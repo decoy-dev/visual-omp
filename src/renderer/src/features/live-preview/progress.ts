@@ -27,7 +27,7 @@ function ffmpegTotals(options: RenderInvocation["ffmpegOptions"], text: string):
 	const read = (args: readonly string[]) => {
 		const values = new Map<string, string[]>();
 		for (let index = 0; index < args.length; index++) {
-			const [name, ...inline] = args[index].split("=");
+			const [name = "", ...inline] = (args[index] ?? "").split("=");
 			if (!["-frames:v", "-vframes", "-t", "-to", "-ss"].includes(name)) continue;
 			const key = name === "-vframes" ? "-frames:v" : name;
 			const value = inline.length ? inline.join("=") : args[++index];
@@ -51,10 +51,11 @@ function ffmpegTotals(options: RenderInvocation["ffmpegOptions"], text: string):
 		return Number.isSafeInteger(frames) && frames > 0 ? { frames, duration: null } : unknown;
 	}
 	const logged = [...text.matchAll(/\bDuration:\s*(\d+:\d+:\d+(?:\.\d+)?)/g)];
+	const loggedDuration = logged[0]?.[1];
 	// Input seeking changes the available source duration; output -to uses the output's own origin.
 	const total = duration !== undefined ? seconds(duration)
 		: end !== undefined ? (seconds(end) ?? Number.NaN) - outputStart
-			: logged.length === 1 ? (seconds(logged[0][1]) ?? Number.NaN) - inputStart - outputStart : null;
+			: logged.length === 1 && loggedDuration !== undefined ? (seconds(loggedDuration) ?? Number.NaN) - inputStart - outputStart : null;
 	return { frames: null, duration: total !== null && Number.isFinite(total) && total > 0 ? total : null };
 }
 

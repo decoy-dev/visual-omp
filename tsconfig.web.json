@@ -6,9 +6,8 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "strict": true,
-    // Off for the renderer only: vendored omp collab-web code (collab/, tool-render/, transcript/)
-    // is written without it and stays byte-identical to upstream for easy syncing. Main keeps it on.
-    "noUncheckedIndexedAccess": false,
+    // Leaf verbatim upstream trees live in tsconfig.charts-vendor.json (composite project reference).
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
@@ -21,5 +20,7 @@
       "@oh-my-pi/pi-utils/math-delimiters": ["./src/renderer/src/collab/math-delimiters.ts"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*", "src/test/**/*", "src/preload/api.d.ts", "test-support/tsp/testing/**/*", "test-support/tsp/shared/**/*", "test-support/shell-visualization/**/*"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "src/test/**/*", "src/preload/api.d.ts", "test-support/tsp/testing/**/*", "test-support/tsp/shared/**/*", "test-support/shell-visualization/**/*"],
+  "exclude": ["src/renderer/src/ui/charts/vendor/omp/**/*", "src/renderer/src/collab/math-delimiters.ts"],
+  "references": [{ "path": "./tsconfig.charts-vendor.json" }]
 }

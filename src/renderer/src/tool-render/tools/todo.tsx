@@ -228,7 +228,10 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 			}
 		}
 	}
-	const labels = order.map(op => (counts[op] > 1 ? `${op}×${counts[op]}` : op));
+	const labels = order.map(op => {
+		const count = counts[op] ?? 0;
+		return count > 1 ? `${op}×${count}` : op;
+	});
 	return (
 		<>
 			<Badges items={labels.length > 0 ? labels : ["update"]} />

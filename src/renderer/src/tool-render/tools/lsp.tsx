@@ -81,12 +81,17 @@ function SourcePreview({ location }: { location: LocationRow }): ReactNode {
 	if (location.context.length === 0) return null;
 	return (
 		<div className="tv-out">
-			<pre className="tv-pre">{lines.map((tokens, index) => (
-				<span key={index} className={location.context[index].line === location.line ? "font-semibold" : undefined}>
-					{index > 0 ? "\n" : ""}<span className="tv-faint">{location.context[index].line}: </span>
-					<bdi dir="ltr">{tokens.map((token, i) => <span key={i} className={SYN_CLASS[token.role]}>{token.text}</span>)}{shown[index].text.length > characters ? "…" : ""}</bdi>
-				</span>
-			))}</pre>
+			<pre className="tv-pre">{lines.map((tokens, index) => {
+				const contextRow = location.context[index];
+				const shownRow = shown[index];
+				if (!contextRow) return null;
+				return (
+					<span key={index} className={contextRow.line === location.line ? "font-semibold" : undefined}>
+						{index > 0 ? "\n" : ""}<span className="tv-faint">{contextRow.line}: </span>
+						<bdi dir="ltr">{tokens.map((token, i) => <span key={i} className={SYN_CLASS[token.role]}>{token.text}</span>)}{shownRow && shownRow.text.length > characters ? "…" : ""}</bdi>
+					</span>
+				);
+			})}</pre>
 			{shown.some(row => row.text.length > characters) && <button type="button" className="tv-expand" onClick={() => setCharacters(value => value + 2000)}>Show more source text</button>}
 			{location.context.length > limit && <button type="button" className="tv-expand" onClick={() => setLimit(value => value + 8)}>Show {Math.min(8, location.context.length - limit)} more source lines</button>}
 		</div>

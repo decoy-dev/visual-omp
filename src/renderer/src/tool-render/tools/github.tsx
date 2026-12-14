@@ -173,8 +173,8 @@ function ArgsGrid({ args }: { args: Record<string, unknown> }): ReactNode {
 function jobVisual(job: Record<string, unknown>): { icon: ReactNode; cls: string; label: string } {
 	const conclusion = str(job.conclusion);
 	const status = str(job.status);
-	if (conclusion && inTable(SUCCESS_CONCLUSIONS, conclusion)) return { icon: "✓", cls: "tv-ok-text", label: SUCCESS_CONCLUSIONS[conclusion] };
-	if (conclusion && inTable(FAILURE_CONCLUSIONS, conclusion)) return { icon: "✕", cls: "tv-err-text", label: FAILURE_CONCLUSIONS[conclusion] };
+	if (conclusion && inTable(SUCCESS_CONCLUSIONS, conclusion)) return { icon: "✓", cls: "tv-ok-text", label: SUCCESS_CONCLUSIONS[conclusion] ?? conclusion };
+	if (conclusion && inTable(FAILURE_CONCLUSIONS, conclusion)) return { icon: "✕", cls: "tv-err-text", label: FAILURE_CONCLUSIONS[conclusion] ?? conclusion };
 	if (status && inTable(RUNNING_STATUSES, status)) return { icon: "●", cls: "tv-warn-text", label: "Running" };
 	if (status && inTable(PENDING_STATUSES, status)) return { icon: <Hourglass size={14} aria-hidden="true" />, cls: "tv-muted", label: "Pending" };
 	return { icon: "○", cls: "tv-faint", label: "Unknown status" };

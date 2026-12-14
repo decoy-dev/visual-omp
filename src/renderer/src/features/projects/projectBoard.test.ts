@@ -33,8 +33,8 @@ describe("project board membership", () => {
 		]);
 		const groups = projectBoard(path, tabs, [], { question: "finished", error: "needsInput" }, views);
 		expect(keys(groups.waiting)).toEqual(tabs.map(tab => tab.id));
-		expect(groups.waiting[0].status).toBe("needsInput");
-		expect(groups.waiting[1].status).toBe("error");
+		expect(groups.waiting[0]?.status).toBe("needsInput");
+		expect(groups.waiting[1]?.status).toBe("error");
 		expect(groups.working).toEqual([]);
 		expect(groups.unseen).toEqual([]);
 	});
@@ -113,7 +113,9 @@ describe("waiting announcements", () => {
 		expect(tracker.update(groups(true))).toEqual([]);
 		expect(tracker.update(groups(false))).toEqual([]);
 		expect(tracker.update(groups(true))).toHaveLength(1);
-		tabs[0] = { ...tabs[0], title: "Changed title" };
+		const [firstTab] = tabs;
+		if (!firstTab) throw new Error("Expected first tab");
+		tabs[0] = { ...firstTab, title: "Changed title" };
 		expect(tracker.update(groups(true))).toEqual([]);
 		tracker.update(groups(false));
 		expect(tracker.update(groups(true))).toHaveLength(1);

@@ -16,9 +16,14 @@ export function recentSequenceFrames(entries: readonly DirEntry[], pattern: Prev
 		if (entry.kind !== "file" || !entry.name.startsWith(pattern.prefix) || !entry.name.endsWith(pattern.suffix)) continue;
 		const number = entry.name.slice(pattern.prefix.length, entry.name.length - pattern.suffix.length);
 		if (!/^\d+$/.test(number) || (pattern.digits !== null && number.length !== pattern.digits)) continue;
-		if (frames.length === 12 && frameOrder.compare(entry.name, frames[0].name) <= 0) continue;
+		const oldest = frames[0];
+		if (frames.length === 12 && oldest && frameOrder.compare(entry.name, oldest.name) <= 0) continue;
 		let index = frames.length;
-		while (index > 0 && frameOrder.compare(entry.name, frames[index - 1].name) < 0) index--;
+		while (index > 0) {
+			const prev = frames[index - 1];
+			if (!prev || frameOrder.compare(entry.name, prev.name) >= 0) break;
+			index--;
+		}
 		frames.splice(index, 0, entry);
 		if (frames.length > 12) frames.shift();
 	}

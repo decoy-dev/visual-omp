@@ -152,23 +152,25 @@ function tokenizeMarkup(line: string, state: LineState): { tokens: SynToken[]; s
 		TAG_Y.lastIndex = i;
 		const tag = TAG_Y.exec(line);
 		if (tag) {
-			push(tokens, "punct", tag[0].slice(0, tag[0].length - tag[1].length));
-			push(tokens, "keyword", tag[1]);
+			const tagName = tag[1] ?? "";
+			push(tokens, "punct", tag[0].slice(0, tag[0].length - tagName.length));
+			push(tokens, "keyword", tagName);
 			i += tag[0].length;
 			// Attributes until the tag closes on this line.
 			while (i < line.length && line[i] !== ">") {
+				const ch = line.charAt(i);
 				ATTR_Y.lastIndex = i;
 				const attr = ATTR_Y.exec(line);
 				if (attr) {
 					push(tokens, "function", attr[0]);
 					i += attr[0].length;
-				} else if (line[i] === '"' || line[i] === "'") {
-					const end = stringEnd(line, i + 1, line[i]);
+				} else if (ch === '"' || ch === "'") {
+					const end = stringEnd(line, i + 1, ch);
 					const stop = end < 0 ? line.length : end;
 					push(tokens, "string", line.slice(i, stop));
 					i = stop;
 				} else {
-					push(tokens, line[i] === "=" || line[i] === "/" ? "punct" : "text", line[i]);
+					push(tokens, ch === "=" || ch === "/" ? "punct" : "text", ch);
 					i++;
 				}
 			}
@@ -216,7 +218,7 @@ export function tokenizeLine(line: string, lang: string | null, state: LineState
 	if (state === "triple-sq" && !closeOpen("'''", "string")) return { tokens, state };
 
 	while (i < line.length) {
-		const ch = line[i];
+		const ch = line.charAt(i);
 		if (ch === " " || ch === "\t") {
 			WS_Y.lastIndex = i;
 			const ws = WS_Y.exec(line)?.[0] ?? ch;

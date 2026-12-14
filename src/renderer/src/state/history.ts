@@ -82,7 +82,7 @@ export function resolveSessionLeafId(entries: readonly TreeNode[], byId: Readonl
 	// and restore the newest entry that selected itself.
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
-		if (entry.activeLeafId === undefined || entry.activeLeafId === entry.id) return entry.id;
+		if (entry && (entry.activeLeafId === undefined || entry.activeLeafId === entry.id)) return entry.id;
 	}
 	return null;
 }

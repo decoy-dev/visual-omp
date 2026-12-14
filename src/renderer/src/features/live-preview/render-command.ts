@@ -28,7 +28,7 @@ function literalPath(value: string | undefined): string | null {
 
 function splitPath(path: string): { folder: string; name: string } {
 	const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-	return { folder: index < 0 ? "." : index === 2 && /^[A-Za-z]:/.test(path) ? path.slice(0, 3) : path.slice(0, index) || path[0], name: path.slice(index + 1) };
+	return { folder: index < 0 ? "." : index === 2 && /^[A-Za-z]:/.test(path) ? path.slice(0, 3) : path.slice(0, index) || (path[0] ?? ""), name: path.slice(index + 1) };
 }
 
 function sequence(path: string, placeholder: RegExp): PreviewSequencePattern | null {
@@ -52,14 +52,15 @@ function shellCommands(source: string): string[][] {
 	const pushCommand = () => { pushWord(); if (args.length) commands.push(args); args = []; redirected = false; };
 	for (let index = 0; index < source.length; index++) {
 		const ch = source[index];
+		if (ch === undefined) continue;
 		if (quote) {
 			if (ch === quote) quote = "";
-			else if (ch === "\\" && quote !== "'" && /[\\"`$\n]/.test(source[index + 1] ?? "")) word += source[++index];
+			else if (ch === "\\" && quote !== "'" && /[\\"`$\n]/.test(source[index + 1] ?? "")) word += source[++index] ?? "";
 			else word += ch;
 			continue;
 		}
 		if (ch === "'" || ch === '"') { quote = ch; started = true; }
-		else if (ch === "\\" && /[\s\\'";|&<>]/.test(source[index + 1] ?? "")) { const next = source[++index]; if (next !== "\n") { word += next; started = true; } }
+		else if (ch === "\\" && /[\s\\'";|&<>]/.test(source[index + 1] ?? "")) { const next = source[++index]; if (next !== undefined && next !== "\n") { word += next; started = true; } }
 		else if (ch === "#" && !started) { while (index < source.length && source[index] !== "\n") index++; pushCommand(); }
 		else if (/[;|&\n]/.test(ch)) pushCommand();
 		else if (/[<>]/.test(ch)) { pushWord(); redirected = true; }
@@ -82,6 +83,7 @@ function embeddedCommands(source: string): string[][] {
 	const calls = new RegExp(String.raw`\b(?:subprocess\.(?:run|Popen|call|check_call|check_output)|(?:Bun\.)?spawn(?:Sync)?|exec(?:Sync|File|FileSync)?|(?:Bun\.)?\$)\s*(?:\(\s*)?(\[[^\]\n]*\]|${literal})`, "g");
 	for (const match of source.matchAll(calls)) {
 		const argument = match[1];
+		if (!argument) continue;
 		if (argument.startsWith("[")) {
 			const values = [...argument.matchAll(new RegExp(literal, "g"))];
 			if (argument.slice(1, -1).replace(new RegExp(literal, "g"), "").replace(/[\s,]/g, "")) continue;
@@ -94,7 +96,9 @@ function embeddedCommands(source: string): string[][] {
 	}
 	const bash = new RegExp(String.raw`\b(?:tool\.)?bash\s*\(\s*\{\s*(?:[\s\S]*?\b)?command\s*:\s*(${literal})`, "g");
 	for (const match of source.matchAll(bash)) {
-		const shell = decodeLiteral(match[1]);
+		const arg = match[1];
+		if (!arg) continue;
+		const shell = decodeLiteral(arg);
 		if (shell !== null) commands.push(...shellCommands(shell));
 	}
 	return commands;
@@ -114,8 +118,10 @@ function executable(args: string[]): string[] {
 
 function option(args: string[], ...names: string[]): string | null {
 	for (let index = args.length - 1; index >= 0; index--) {
-		if (names.includes(args[index])) return literalPath(args[index + 1]);
-		for (const name of names) if (args[index].startsWith(`${name}=`)) return literalPath(args[index].slice(name.length + 1));
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (names.includes(arg)) return literalPath(args[index + 1]);
+		for (const name of names) if (arg.startsWith(`${name}=`)) return literalPath(arg.slice(name.length + 1));
 	}
 	return null;
 }
@@ -124,6 +130,7 @@ function positionals(args: string[], switches: Readonly<Record<string, true>>): 
 	const values: string[] = [];
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
+		if (arg === undefined) continue;
 		if (arg.startsWith("-")) { if (!switches[arg] && !arg.includes("=")) index++; }
 		else values.push(arg);
 	}
@@ -136,6 +143,7 @@ function ffmpegOptions(args: string[]): RenderInvocation["ffmpegOptions"] {
 	let pending: string[] = [];
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
+		if (arg === undefined) continue;
 		if (arg === "-i") {
 			if (outputs.length || !args[index + 1]) return null;
 			inputs.push(pending);
@@ -154,7 +162,9 @@ function ffmpegOptions(args: string[]): RenderInvocation["ffmpegOptions"] {
 			pending = [];
 		}
 	}
-	return inputs.length === 1 && outputs.length === 1 && pending.length === 0 ? { input: inputs[0], output: outputs[0] } : null;
+	const [input0] = inputs;
+	const [output0] = outputs;
+	return inputs.length === 1 && outputs.length === 1 && input0 && output0 && pending.length === 0 ? { input: input0, output: output0 } : null;
 }
 
 function parseArgs(raw: string[], output: string): RenderCommand | null {
@@ -192,9 +202,10 @@ function parseArgs(raw: string[], output: string): RenderCommand | null {
 			let prefixPath = literalPath(imageLog);
 			if (!prefixPath) {
 				const scriptIndex = rest.findIndex(arg => /\.py$/i.test(arg));
-				const scene = rest[scriptIndex + 1];
-				if (scriptIndex >= 0 && scene && /^[A-Za-z_]\w*$/.test(scene) && !rest.some(arg => /^(?:--config_file|--config-file)(?:=|$)/.test(arg)) && !rest.slice(scriptIndex + 2).some(arg => !arg.startsWith("-"))) {
-					const script = splitPath(rest[scriptIndex]).name.replace(/\.py$/i, "");
+				const scriptPath = scriptIndex >= 0 ? rest[scriptIndex] : undefined;
+				const scene = scriptIndex >= 0 ? rest[scriptIndex + 1] : undefined;
+				if (scriptPath !== undefined && scene && /^[A-Za-z_]\w*$/.test(scene) && !rest.some(arg => /^(?:--config_file|--config-file)(?:=|$)/.test(arg)) && !rest.slice(scriptIndex + 2).some(arg => !arg.startsWith("-"))) {
+					const script = splitPath(scriptPath).name.replace(/\.py$/i, "");
 					const mediaOption = option(rest, "--media_dir", "--media-dir");
 					const outputOption = option(rest, "--output_file", "-o");
 					const invalidMedia = rest.some(arg => /^(?:--media_dir|--media-dir)(?:=|$)/.test(arg)) && mediaOption === null;

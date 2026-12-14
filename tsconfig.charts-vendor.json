@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM"],
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "./src/renderer/src",
+    "outDir": "./node_modules/.cache/tsc-charts-vendor",
+    "tsBuildInfoFile": "./node_modules/.cache/tsc-charts-vendor/tsconfig.tsbuildinfo",
+    "types": []
+  },
+  "include": [
+    "src/renderer/src/ui/charts/vendor/omp/**/*.ts",
+    "src/renderer/src/collab/math-delimiters.ts"
+  ]
+}

@@ -244,6 +244,7 @@ describe("side panel per chat", () => {
 	it("keeps a viewed chat open after the user leaves it once its panel is set up", async () => {
 		const { useApp } = await loadApp();
 		const [a, b] = tabs;
+		if (!a || !b) throw new Error("missing fixture tabs");
 		useApp.setState({ tabs: [b, a], activeTabId: "a", view: "chat" });
 		// Creates the chats' controllers, as for restored chats, and turns the release rule on.
 		await useApp.getState().init();

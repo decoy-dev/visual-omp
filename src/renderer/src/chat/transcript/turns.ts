@@ -352,9 +352,9 @@ export function transcriptLayout(entries: readonly SessionEntry[], options: Layo
 		let between: BlockRef[] = [];
 		const flush = () => {
 			const calls = run.filter(ref => ref.block.type === "toolCall");
-			if (calls.length > 0) {
+			const leader = run[0];
+			if (calls.length > 0 && leader) {
 				const ids = calls.map(ref => (ref.block.type === "toolCall" ? ref.block.id : ""));
-				const leader = run[0];
 				const start = messageTime.get(ids[0] ?? "");
 				const plan: ToolGroupPlan = {
 					key: ids[0] ?? leader.entryId,

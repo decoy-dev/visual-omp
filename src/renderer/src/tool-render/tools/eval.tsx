@@ -46,20 +46,23 @@ function tokenizeCellAttrs(input: string): string[] {
 	const tokens: string[] = [];
 	let i = 0;
 	while (i < input.length) {
-		while (i < input.length && /\s/.test(input[i])) i++;
+		while (i < input.length && /\s/.test(input[i] ?? "")) i++;
 		if (i >= input.length) break;
 		let tok = "";
-		while (i < input.length && !/\s/.test(input[i])) {
+		while (i < input.length) {
 			const ch = input[i];
+			if (ch === undefined || /\s/.test(ch)) break;
 			if (ch === '"' || ch === "'") {
 				tok += ch;
 				i++;
 				while (i < input.length && input[i] !== ch) {
-					tok += input[i];
+					const inner = input[i];
+					if (inner !== undefined) tok += inner;
 					i++;
 				}
-				if (i < input.length) {
-					tok += input[i];
+				const closing = input[i];
+				if (closing !== undefined) {
+					tok += closing;
 					i++;
 				}
 			} else {
@@ -85,9 +88,10 @@ function parseEvalCellsCell(text: string): EvalCell[] {
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 	const cells: EvalCell[] = [];
 	let i = 0;
-	while (i < lines.length && lines[i].trim() === "") i++;
+	while (i < lines.length && (lines[i] ?? "").trim() === "") i++;
 	while (i < lines.length) {
-		const m = CELL.exec(lines[i]);
+		const headerLine = lines[i] ?? "";
+		const m = CELL.exec(headerLine);
 		if (!m) {
 			i++;
 			continue;
@@ -104,7 +108,7 @@ function parseEvalCellsCell(text: string): EvalCell[] {
 				continue;
 			}
 			const am = ATTR.exec(tok);
-			if (am && tok.includes(":")) {
+			if (am?.[1] && tok.includes(":")) {
 				const key = am[1].toLowerCase();
 				const value = am[2] ?? am[3] ?? am[4] ?? "";
 				const lc = evalLangAlias(key);
@@ -140,17 +144,23 @@ function parseEvalCellsCell(text: string): EvalCell[] {
 		i++;
 		const codeLines: string[] = [];
 		while (i < lines.length) {
-			if (END.test(lines[i])) {
+			const line = lines[i];
+			if (line === undefined) break;
+			if (END.test(line)) {
 				i++;
 				break;
 			}
-			if (CELL.test(lines[i])) break;
-			codeLines.push(lines[i]);
+			if (CELL.test(line)) break;
+			codeLines.push(line);
 			i++;
 		}
-		while (codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "") codeLines.pop();
+		while (true) {
+			const last = codeLines.at(-1);
+			if (last === undefined || last.trim() !== "") break;
+			codeLines.pop();
+		}
 		cells.push({ lang: lang ?? "py", title, attrs, code: codeLines.join("\n") });
-		while (i < lines.length && lines[i].trim() === "") i++;
+		while (i < lines.length && (lines[i] ?? "").trim() === "") i++;
 	}
 	return cells;
 }
@@ -166,9 +176,9 @@ function parseEvalCellsBegin(text: string): EvalCell[] {
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 	const cells: EvalCell[] = [];
 	let i = 0;
-	while (i < lines.length && lines[i].trim() === "") i++;
+	while (i < lines.length && (lines[i] ?? "").trim() === "") i++;
 	while (i < lines.length) {
-		const beginMatch = BEGIN.exec(lines[i]);
+		const beginMatch = BEGIN.exec(lines[i] ?? "");
 		if (!beginMatch) {
 			i++;
 			continue;
@@ -178,19 +188,21 @@ function parseEvalCellsBegin(text: string): EvalCell[] {
 		let title = "";
 		const attrs: string[] = [];
 		while (i < lines.length) {
-			const tm = TITLE.exec(lines[i]);
-			if (tm) {
+			const metaLine = lines[i];
+			if (metaLine === undefined) break;
+			const tm = TITLE.exec(metaLine);
+			if (tm?.[1] !== undefined) {
 				if (!title) title = tm[1];
 				i++;
 				continue;
 			}
-			const to = TIMEOUT.exec(lines[i]);
-			if (to) {
+			const to = TIMEOUT.exec(metaLine);
+			if (to?.[1] !== undefined) {
 				attrs.push(`t=${to[1]}`);
 				i++;
 				continue;
 			}
-			if (RESET.test(lines[i])) {
+			if (RESET.test(metaLine)) {
 				attrs.push("rst");
 				i++;
 				continue;
@@ -199,17 +211,23 @@ function parseEvalCellsBegin(text: string): EvalCell[] {
 		}
 		const codeLines: string[] = [];
 		while (i < lines.length) {
-			if (END.test(lines[i])) {
+			const codeLine = lines[i];
+			if (codeLine === undefined) break;
+			if (END.test(codeLine)) {
 				i++;
 				break;
 			}
-			if (BEGIN.test(lines[i])) break;
-			codeLines.push(lines[i]);
+			if (BEGIN.test(codeLine)) break;
+			codeLines.push(codeLine);
 			i++;
 		}
-		while (codeLines.length > 0 && codeLines[codeLines.length - 1].trim() === "") codeLines.pop();
+		while (true) {
+			const last = codeLines.at(-1);
+			if (last === undefined || last.trim() !== "") break;
+			codeLines.pop();
+		}
 		cells.push({ lang, title, attrs, code: codeLines.join("\n") });
-		while (i < lines.length && lines[i].trim() === "") i++;
+		while (i < lines.length && (lines[i] ?? "").trim() === "") i++;
 	}
 	return cells;
 }
@@ -229,18 +247,18 @@ function parseEvalCellsLegacy(input: string): EvalCell[] {
 			let lang = inheritedLang;
 			let title = "";
 			const langMatch = info.match(/^(py|js|ts|rb|jl)(?::"([^"]*)")?/);
-			if (langMatch) {
+			if (langMatch?.[1]) {
 				lang = langMatch[1];
 				if (langMatch[2]) title = langMatch[2];
 			}
 			if (!title) {
 				const idMatch = info.match(/id:"([^"]*)"/);
-				if (idMatch) title = idMatch[1];
+				if (idMatch?.[1]) title = idMatch[1];
 			}
 			inheritedLang = lang;
 			const attrs: string[] = [];
 			const tMatch = info.match(/(?:^|\s)t:(\S+)/);
-			if (tMatch) attrs.push(`t=${tMatch[1]}`);
+			if (tMatch?.[1]) attrs.push(`t=${tMatch[1]}`);
 			if (/(?:^|\s)rst(?:\s|$)/.test(info)) attrs.push("rst");
 			current = { lang, title, attrs, code: "" };
 		} else {
@@ -390,8 +408,8 @@ function renderCells(args: Record<string, unknown>, name: string, detailCells: D
 
 function Summary({ name, args, result }: ToolRenderProps): ReactNode {
 	const cells = renderCells(args, name, detailCellsOf(detailsRecord(result)));
-	if (cells.length === 0) return <span className="tv-muted">{argsDigest(args)}</span>;
 	const first = cells[0];
+	if (!first) return <span className="tv-muted">{argsDigest(args)}</span>;
 	const label = first.title || normalizeWs(first.code.split("\n").find(l => l.trim() !== "") ?? "");
 	const langs = [...new Set(cells.map(c => c.lang))];
 	return (

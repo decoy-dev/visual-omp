@@ -157,13 +157,15 @@ it("keeps the older chip selected through elision and displays its saved file", 
 
 it("announces state changes without repeating changing intent and size", async () => {
 	await render();
+	const initial = env.subjects[0];
+	if (!initial) throw new Error("Expected initial subject");
 	const announcements = () => [...element.querySelectorAll("[role='status']")].map(node => node.textContent);
 	expect(announcements()).toEqual(["Writing"]);
-	await act(async () => useLivePreview.getState().update("chat", [{ ...env.subjects[0], revision: 2, intent: "Refining the layout", size: 2048 }], []));
+	await act(async () => useLivePreview.getState().update("chat", [{ ...initial, revision: 2, intent: "Refining the layout", size: 2048 }], []));
 	expect(element.textContent).toContain("Refining the layout");
 	expect(element.textContent).toContain("2 KB");
 	expect(announcements()).toEqual(["Writing"]);
-	await act(async () => useLivePreview.getState().update("chat", [{ ...env.subjects[0], state: "saved" }], []));
+	await act(async () => useLivePreview.getState().update("chat", [{ ...initial, state: "saved" }], []));
 	expect(announcements()).toEqual(["Saved"]);
 });
 
@@ -197,11 +199,13 @@ describe("Adapter load recovery", () => {
 	it("retries a failed adapter when the subject changes revision, then keeps the loaded adapter", async () => {
 		env.loadAdapter.mockRejectedValueOnce(new Error("Chunk unavailable"));
 		await render();
+		const initial = env.subjects[0];
+		if (!initial) throw new Error("Expected initial subject");
 		expect(element.textContent).toContain("Try again");
-		await act(async () => useLivePreview.getState().update("chat", [{ ...env.subjects[0], revision: 2, text: "Updated preview" }], []));
+		await act(async () => useLivePreview.getState().update("chat", [{ ...initial, revision: 2, text: "Updated preview" }], []));
 		expect(env.loadAdapter).toHaveBeenCalledTimes(2);
 		expect(element.querySelector("[data-frame]")?.textContent).toBe("Updated preview");
-		await act(async () => useLivePreview.getState().update("chat", [{ ...env.subjects[0], revision: 3, text: "Latest preview" }], []));
+		await act(async () => useLivePreview.getState().update("chat", [{ ...initial, revision: 3, text: "Latest preview" }], []));
 		await act(async () => vi.advanceTimersByTimeAsync(125));
 		expect(element.querySelector("[data-frame]")?.textContent).toBe("Latest preview");
 		expect(env.loadAdapter).toHaveBeenCalledTimes(2);
@@ -216,11 +220,13 @@ it("retains the hidden preview while its store updates, then shows only the late
 		expect(element.querySelector("[data-frame]")?.textContent).toBe("one");
 		await act(async () => { visibility = "hidden"; document.dispatchEvent(new Event("visibilitychange")); });
 		await act(async () => {
-			useLivePreview.getState().update("chat", [{ ...env.subjects[0], revision: 2, text: "Intermediate preview" }], []);
-			useLivePreview.getState().update("chat", [{ ...env.subjects[0], revision: 3, text: "Latest preview" }], []);
+			const initial = env.subjects[0];
+			if (!initial) throw new Error("Expected initial subject");
+			useLivePreview.getState().update("chat", [{ ...initial, revision: 2, text: "Intermediate preview" }], []);
+			useLivePreview.getState().update("chat", [{ ...initial, revision: 3, text: "Latest preview" }], []);
 			await vi.advanceTimersByTimeAsync(1000);
 		});
-		expect(useLivePreview.getState().chats.chat.subjects[0].text).toBe("Latest preview");
+		expect(useLivePreview.getState().chats.chat?.subjects[0]?.text).toBe("Latest preview");
 		expect(element.querySelector("[data-frame]")?.textContent).toBe("one");
 		await act(async () => { visibility = "visible"; document.dispatchEvent(new Event("visibilitychange")); });
 		await act(async () => vi.advanceTimersByTimeAsync(125));

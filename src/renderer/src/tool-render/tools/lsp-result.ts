@@ -49,13 +49,13 @@ export function parseLocationResult(text: string, action: string | null): Locati
 	for (const raw of header ? lines.slice(1) : lines) {
 		const current = rows.at(-1);
 		const context = current ? CONTEXT_RE.exec(raw) : null;
-		if (current && context) {
+		if (current && context?.[1] !== undefined && context[2] !== undefined) {
 			current.context.push({ line: context[1], text: context[2] });
 			continue;
 		}
 		// Older results can contain unindented location rows.
 		const match = LOCATION_RE.exec(raw) ?? (!header ? /^(.+):(\d+):(\d+)$/.exec(raw) : null);
-		if (match) rows.push({ file: match[1], line: match[2], col: match[3], context: [] });
+		if (match?.[1] !== undefined && match[2] !== undefined && match[3] !== undefined) rows.push({ file: match[1], line: match[2], col: match[3], context: [] });
 		else if (raw.trim()) other.push(raw);
 	}
 	if (rows.length === 0) return null;
@@ -84,9 +84,13 @@ export function parseDiagnosticResult(text: string, action: string | null): Diag
 		const line = raw.trim();
 		if (!line) continue;
 		const header = /^(#+)\s+(.*)$/.exec(raw);
-		if (header) {
+		if (header?.[1] !== undefined && header[2] !== undefined) {
 			const depth = header[1].length;
-			while (directories.length && directories[directories.length - 1].depth >= depth) directories.pop();
+			while (true) {
+				const top = directories.at(-1);
+				if (!top || top.depth < depth) break;
+				directories.pop();
+			}
 			const name = header[2];
 			const path = `${directories.at(-1)?.path ?? ""}${name}`;
 			const output = { text: raw, grouped: false };
@@ -99,7 +103,7 @@ export function parseDiagnosticResult(text: string, action: string | null): Diag
 		}
 		const status = line.replace(STATUS_GLYPH_RE, "");
 		const statusFile = /^(.*): (?:all language servers failed|some servers failed|no diagnostics report yet|No language server found|no issues|\d+ \w+\(s\))/.exec(status);
-		if (statusFile) files.add(statusFile[1]);
+		if (statusFile?.[1] !== undefined) files.add(statusFile[1]);
 		if (/\ball language servers failed\b|: No language server found\b/.test(status)) {
 			failures.push(status);
 			recognized = true;
@@ -116,8 +120,8 @@ export function parseDiagnosticResult(text: string, action: string | null): Diag
 			recognized = true;
 		} else {
 			const relative = file && /^\d+:\d+\s+\[/.test(line);
-			const match = DIAGNOSTIC_RE.exec(relative ? `${file!.path}:${line}` : line);
-			if (match) {
+			const match = DIAGNOSTIC_RE.exec(relative && file ? `${file.path}:${line}` : line);
+			if (match?.[1] !== undefined && match[2] !== undefined && match[3] !== undefined && match[4] !== undefined && match[5] !== undefined) {
 				if (relative && file) {
 					file.output.grouped = true;
 					for (const directory of directories) directory.output.grouped = true;

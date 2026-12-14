@@ -73,7 +73,9 @@ describe("project board rendered history states", () => {
 	});
 
 	it("keeps recent rows and their disclosure available while saved history loads", async () => {
-		useApp.setState({ tabs: Array.from({ length: 7 }, (_, index) => ({ ...tabs[0], id: `open-${index}`, title: `Draft ${index}` })) });
+		const [baseTab] = tabs;
+		if (!baseTab) throw new Error("Expected base tab");
+		useApp.setState({ tabs: Array.from({ length: 7 }, (_, index) => ({ ...baseTab, id: `open-${index}`, title: `Draft ${index}` })) });
 		await render(undefined);
 		expect(container.querySelectorAll("li")).toHaveLength(5);
 		const disclosure = container.querySelector<HTMLButtonElement>('button[aria-controls]')!;

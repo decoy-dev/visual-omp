@@ -817,10 +817,12 @@ export function useScrollFollow(
 				if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || spaceUp) unpin();
 			},
 			touchstart(event: TouchEvent) {
-				touchY = event.touches.length === 1 ? event.touches[0].clientY : null;
+				const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+				touchY = touch ? touch.clientY : null;
 			},
 			touchmove(event: TouchEvent) {
-				const next = event.touches.length === 1 ? event.touches[0].clientY : null;
+				const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+				const next = touch ? touch.clientY : null;
 				if (!event.defaultPrevented && touchY !== null && next !== null && next > touchY) unpin();
 				touchY = next;
 			},

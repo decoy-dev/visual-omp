@@ -25,12 +25,12 @@ export function sameStreamModel(left: AssistantMessage | null, right: AssistantM
 	let a = 0;
 	let b = 0;
 	for (;;) {
-		while (a < left.content.length && left.content[a].type !== 'fallback') a++;
-		while (b < right.content.length && right.content[b].type !== 'fallback') b++;
+		while (a < left.content.length && left.content[a]?.type !== 'fallback') a++;
+		while (b < right.content.length && right.content[b]?.type !== 'fallback') b++;
 		if (a === left.content.length || b === right.content.length) return a === left.content.length && b === right.content.length;
 		const first = left.content[a++];
 		const second = right.content[b++];
-		if (first.type !== 'fallback' || second.type !== 'fallback' || first.from?.model !== second.from?.model || first.to?.model !== second.to?.model) return false;
+		if (!first || !second || first.type !== 'fallback' || second.type !== 'fallback' || first.from?.model !== second.from?.model || first.to?.model !== second.to?.model) return false;
 	}
 }
 export function sameModelSelection(left: ModelSelection, right: ModelSelection): boolean {

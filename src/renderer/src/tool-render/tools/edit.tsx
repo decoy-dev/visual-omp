@@ -34,7 +34,7 @@ function inputPaths(input: string): string[] {
 			continue;
 		}
 		const fromApplyPatch = APPLY_PATCH_HEADER_RE.exec(line.trim());
-		if (fromApplyPatch) paths.push(fromApplyPatch[1].trim());
+		if (fromApplyPatch?.[1]) paths.push(fromApplyPatch[1].trim());
 	}
 	if (paths.length === 0 && isMagicInput(stripped)) {
 		for (const run of splitMagicSections(stripped).runs) {
@@ -115,9 +115,10 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const diff = details && result?.isError !== true ? str(details.diff) : null;
 	const stats = diff ? diffStats(diff) : null;
 	const firstLine = input ? truncate(normalizeWs(input.split("\n", 1)[0] ?? ""), 80) : "";
+	const primaryPath = paths[0];
 	return (
 		<>
-			{paths.length > 0 ? <PathText path={paths[0]} /> : <span>{firstLine}</span>}
+			{primaryPath !== undefined ? <PathText path={primaryPath} /> : <span>{firstLine}</span>}
 			{paths.length > 1 && (
 				<>
 					{" "}

@@ -89,6 +89,7 @@ describe("chatsCsv", () => {
 	it("labels the estimate and separates cache-inclusive from fresh input tokens, in the given order", () => {
 		const rows = [{ ...chat("b", null, 0.5, 100, 900), cacheWriteTokens: 50 }, chat("a", 'Say "hi", then', 2)];
 		const [header, first, second] = chatsCsv(rows, "Untitled chat").trimEnd().split("\r\n");
+		if (!header || !first || !second) throw new Error("Expected header and two CSV rows");
 		const columns = header.split(",");
 		expect(columns).toContain("estimated_api_cost_usd");
 		expect(columns).not.toContain("cost_usd");
@@ -167,14 +168,14 @@ describe("period totals", () => {
 		}));
 		const chats = [...new Set(calls.map(call => call.chat))].map(id => {
 			const own = calls.filter(call => call.chat === id);
-			return { ...chat(id, id, own.reduce((sum, call) => sum + call.cost, 0)), cwd: own[0].cwd, requests: own.length };
+			return { ...chat(id, id, own.reduce((sum, call) => sum + call.cost, 0)), cwd: own[0]?.cwd ?? "", requests: own.length };
 		});
 		const kpi = calls.reduce((sum, call) => sum + call.cost, 0);
 
 		expect(dailyAverage(days) * days.length).toBeCloseTo(kpi, 10);
 		expect(costByProject(chats).reduce((sum, project) => sum + project.cost, 0)).toBeCloseTo(kpi, 10);
 		const [header, ...lines] = chatsCsv(chats, "Untitled chat").trimEnd().split("\r\n");
-		const column = header.split(",").indexOf("estimated_api_cost_usd");
+		const column = header ? header.split(",").indexOf("estimated_api_cost_usd") : -1;
 		const csvTotal = lines.reduce((sum, line) => sum + Number(line.split(",")[column]), 0);
 		// The CSV rounds each chat to 4 decimals, so its sum stays within half a ten-thousandth per chat.
 		expect(Math.abs(csvTotal - kpi)).toBeLessThanOrEqual(0.00005 * chats.length);
@@ -200,11 +201,11 @@ describe("activityWeeks", () => {
 		const days = trailingDays(wednesday, 30);
 		const sunday = activityWeeks(days, 3, 0);
 		expect(sunday).toHaveLength(3);
-		expect(sunday[2].map(cell => cell?.day.date ?? null)).toEqual(["2026-10-18", "2026-10-19", "2026-10-20", "2026-10-21", null, null, null]);
-		expect(sunday[0][0]?.day.date).toBe("2026-10-04");
+		expect(sunday[2]?.map(cell => cell?.day.date ?? null)).toEqual(["2026-10-18", "2026-10-19", "2026-10-20", "2026-10-21", null, null, null]);
+		expect(sunday[0]?.[0]?.day.date).toBe("2026-10-04");
 
 		const monday = activityWeeks(days, 1, 1);
-		expect(monday[0].map(cell => cell?.day.date ?? null)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21", null, null, null, null]);
+		expect(monday[0]?.map(cell => cell?.day.date ?? null)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21", null, null, null, null]);
 	});
 
 	it("keeps whole calendar days across a daylight saving change", () => {
@@ -216,13 +217,13 @@ describe("activityWeeks", () => {
 
 	it("leaves days before the summary empty", () => {
 		const grid = activityWeeks(trailingDays(wednesday, 3), 2, 0);
-		expect(grid[0].every(cell => cell === null)).toBe(true);
-		expect(grid[1].map(cell => cell?.day.date ?? null)).toEqual([null, "2026-10-19", "2026-10-20", "2026-10-21", null, null, null]);
+		expect(grid[0]?.every(cell => cell === null)).toBe(true);
+		expect(grid[1]?.map(cell => cell?.day.date ?? null)).toEqual([null, "2026-10-19", "2026-10-20", "2026-10-21", null, null, null]);
 	});
 
 	it("ranks active days in quarters: idle days 0, the busiest quarter 4, equal days alike", () => {
 		const counts = [0, 10, 20, 30, 40, 50, 60, 70, 70];
-		const days = trailingDays(wednesday, counts.length, back => counts[counts.length - 1 - back]);
+		const days = trailingDays(wednesday, counts.length, back => counts[counts.length - 1 - back] ?? 0);
 		const levels = new Map(activityWeeks(days, 2, 0).flat().flatMap(cell => (cell ? [[cell.day.requests, cell.level] as const] : [])));
 		expect([0, 10, 20, 30, 40, 50, 60, 70].map(count => levels.get(count))).toEqual([0, 1, 1, 2, 2, 3, 3, 4]);
 

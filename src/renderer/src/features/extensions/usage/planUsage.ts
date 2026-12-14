@@ -78,7 +78,7 @@ export function providerName(provider: string): string {
 		PROVIDER_NAMES[provider] ??
 		provider
 			.split(/[-_]/g)
-			.map(part => (part ? part[0].toUpperCase() + part.slice(1) : ""))
+			.map(part => (part ? part.charAt(0).toUpperCase() + part.slice(1) : ""))
 			.join(" ")
 	);
 }
@@ -107,6 +107,7 @@ export function chatModel(live: WireModel | undefined, entries: readonly Session
 	let reply: ModelRef | null = null;
 	for (let index = entries.length - 1; index >= 0; index--) {
 		const entry = entries[index];
+		if (!entry) continue;
 		if (entry.type === "model_change") {
 			const changed = parseModelSelector(entry.model);
 			if (changed) return changed;
@@ -193,9 +194,11 @@ const DURATION_TOKEN = /(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?
  */
 export function parseWindowDuration(text: string): number | null {
 	const tokens = [...text.matchAll(DURATION_TOKEN)];
-	if (tokens.length !== 1) return null;
-	const [, amount, unit] = tokens[0];
-	return Number(amount) * DURATION_UNIT_MS[unit[0].toLowerCase()];
+	const [match] = tokens;
+	if (tokens.length !== 1 || !match) return null;
+	const [, amount, unit] = match;
+	const factor = unit ? DURATION_UNIT_MS[unit.charAt(0).toLowerCase()] : undefined;
+	return amount !== undefined && factor !== undefined ? Number(amount) * factor : null;
 }
 
 /** omp's window duration, else one read from the window id, scope or label; null when none can be read. */
@@ -278,24 +281,25 @@ function providerWindows(reports: readonly UsageReport[], modelIds: readonly str
 			groups.set(limit.id, rows);
 		}
 	});
-	const present = [...groups.values()].map(rows => rows.filter((row): row is UsageLimit => row !== undefined));
-	const firsts = present.map(([limit]) => limit);
-	const durations = firsts.map(windowName);
+	const entries = [...groups.values()].flatMap(rows => {
+		const limits = rows.filter((row): row is UsageLimit => row !== undefined);
+		const [first] = limits;
+		return first ? [{ rows, limits, first }] : [];
+	});
+	const durations = entries.map(({ first }) => windowName(first));
 	// Rows that share a compact name (`7d` and its Fable tier) keep apart by their tier.
 	const names = durations.map((name, index) => {
-		const tier = firsts[index].scope.tier;
+		const tier = entries[index]?.first.scope.tier;
 		return tier && durations.some((other, otherIndex) => otherIndex !== index && other === name) ? `${name} ${tier}` : name;
 	});
-	return [...groups.values()].map((rows, index): RankedWindow => {
-		const limits = present[index];
-		const first = limits[0];
+	return entries.map(({ rows, limits, first }, index): RankedWindow => {
 		const stat = reports.length > 1 ? capacityStat(stats, first) : undefined;
 		const known = limits.map(usedFraction).filter((fraction): fraction is number => fraction !== null);
 		const fraction =
 			stat && stat.accounts > 0 ? stat.usedAccounts / stat.accounts : known.length > 0 ? known.reduce((sum, value) => sum + value, 0) / known.length : null;
 		const status = pooledStatus(rows.map(row => row?.status));
 		const resets = limits.map(limit => limit.window?.resetsAt).filter((at): at is number => at !== undefined);
-		const name = names[index];
+		const name = names[index] ?? first.label;
 		const clash = names.some((other, otherIndex) => otherIndex !== index && other === name);
 		const readable = /\s/.test(first.label) && parseWindowDuration(first.label) === null;
 		const usage: WindowUsage = {
@@ -508,7 +512,7 @@ function limitRows(report: UsageReport): LimitRow[] {
 			monthly: durationMs === null && preference === 2,
 			preference,
 			label: limit.label.startsWith(prefix) ? limit.label.slice(prefix.length) : limit.label,
-			qualifier: tier ? tier[0].toUpperCase() + tier.slice(1) : modelId ? bareModelId(modelId) : null,
+			qualifier: tier ? tier.charAt(0).toUpperCase() + tier.slice(1) : modelId ? bareModelId(modelId) : null,
 			fraction,
 			amount,
 			state: reached ? "reached" : near ? "near" : fraction === null && amount === null ? "unavailable" : "ok",
@@ -610,7 +614,11 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 	}
 
 	const providers = [...groups].map(([provider, accounts]) => ({ provider, accounts: accounts.sort(compareAccounts) }));
-	return providers.sort((a, b) => compareAccounts(a.accounts[0], b.accounts[0]));
+	return providers.sort((a, b) => {
+		const left = a.accounts[0];
+		const right = b.accounts[0];
+		return left && right ? compareAccounts(left, right) : 0;
+	});
 }
 
 /** A limit window of one account. */

@@ -74,7 +74,7 @@ describe("HTML preview grants", () => {
 		expect(events.toast).not.toHaveBeenCalled();
 		navigate({ token: "token", url: "https://example.com/" });
 		expect(events.toast).toHaveBeenCalledOnce();
-		events.toast.mock.calls[0][0].action.onClick();
+		events.toast.mock.calls[0]?.[0]?.action?.onClick();
 		expect(invoke).toHaveBeenCalledWith("app:openExternal", "https://example.com/");
 	});
 
@@ -118,12 +118,14 @@ describe("HTML preview grants", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(250); });
 		await show(subject({ revision: 2, text: "<h1>Second</h1>" }));
 		const frames = [...host.querySelectorAll("iframe")];
+		const [firstFrame, secondFrame] = frames;
 		expect(frames).toHaveLength(2);
-		expect(frames[0].style.visibility).toBe("visible");
-		expect(frames[1].style.visibility).toBe("hidden");
-		await act(() => frames[1].dispatchEvent(new Event("load")));
-		expect(frames[0].style.visibility).toBe("hidden");
-		expect(frames[1].style.visibility).toBe("visible");
+		if (!firstFrame || !secondFrame) throw new Error("Expected two iframes");
+		expect(firstFrame.style.visibility).toBe("visible");
+		expect(secondFrame.style.visibility).toBe("hidden");
+		await act(() => secondFrame.dispatchEvent(new Event("load")));
+		expect(firstFrame.style.visibility).toBe("hidden");
+		expect(secondFrame.style.visibility).toBe("visible");
 	});
 
 	it.each(["missing", "tooLarge", "notFile", "revoked"])("keeps the good frame when preparing a saved document reports %s, then recovers on the next valid save", async reason => {

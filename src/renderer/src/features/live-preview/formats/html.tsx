@@ -30,7 +30,9 @@ export function Frame(props: LiveFrameProps & { fileViewer?: boolean }) {
 	useEffect(() => {
 		const element = viewport.current;
 		if (!element || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(([entry]) => setBounds({ width: entry.contentRect.width, height: entry.contentRect.height }));
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry) setBounds({ width: entry.contentRect.width, height: entry.contentRect.height });
+		});
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, []);

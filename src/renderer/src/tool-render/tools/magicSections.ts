@@ -21,7 +21,7 @@ export function splitMagicSections(input: string): { runs: MagicRun[]; outside: 
 	let fenced = false;
 	for (const line of input.replace(/\r\n/g, "\n").split("\n")) {
 		const header = fenced ? null : PATH_HEADER.exec(line);
-		if (header) {
+		if (header?.[1] !== undefined) {
 			current = { path: header[1], text: "" };
 			runs.push(current);
 			continue;

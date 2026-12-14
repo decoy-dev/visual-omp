@@ -52,7 +52,7 @@ function computeFigurePalette(element: Element): Record<string, string> {
 			if (context.fillStyle === "#010203") return [name, color];
 		}
 		context.fillRect(0, 0, 1, 1);
-		const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+		const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
 		return [name, `rgba(${r}, ${g}, ${b}, ${a / 255})`];
 	}));
 }
@@ -165,11 +165,12 @@ export function sanitizeSvg(source: string, palette: Readonly<Record<string, str
 		if (width > 0 && height > 0 && Number.isFinite(width + height)) root.setAttribute("viewBox", `0 0 ${width} ${height}`);
 	}
 	const box = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
-	if (box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0) {
+	const [, , viewWidth, viewHeight] = box;
+	if (box.length === 4 && box.every(Number.isFinite) && viewWidth !== undefined && viewHeight !== undefined && viewWidth > 0 && viewHeight > 0) {
 		// viewBox units are natural CSS pixels, with the same 4096px edge cap as omp's renderer.
-		const scale = Math.min(1, 4096 / box[2], 4096 / box[3]);
-		root.setAttribute("width", String(box[2] * scale));
-		root.setAttribute("height", String(box[3] * scale));
+		const scale = Math.min(1, 4096 / viewWidth, 4096 / viewHeight);
+		root.setAttribute("width", String(viewWidth * scale));
+		root.setAttribute("height", String(viewHeight * scale));
 	}
 	return new XMLSerializer().serializeToString(root);
 }

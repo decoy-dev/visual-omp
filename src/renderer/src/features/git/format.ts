@@ -17,7 +17,7 @@ export function ciState(pr: GhPullRequest): CiState {
 /** "fix/checkout-total" → "Checkout total" (the last path segment, in words). */
 export function humanizeBranch(branch: string): string {
 	const words = (branch.split("/").pop() ?? branch).replace(/[-_]+/g, " ").trim();
-	return words ? words[0].toUpperCase() + words.slice(1) : branch;
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : branch;
 }
 
 /**

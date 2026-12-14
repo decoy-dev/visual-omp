@@ -32,7 +32,7 @@ export interface ShareBarProps {
 const DOTS = ["var(--accent)", "var(--syn-function)", "var(--syn-number)", "var(--syn-type)"];
 
 function dotColor(index: number): string {
-	const color = DOTS[index % DOTS.length];
+	const color = DOTS[index % DOTS.length] ?? "var(--accent)";
 	return index < DOTS.length ? color : `oklch(from ${color} l calc(c * 0.7) h)`;
 }
 

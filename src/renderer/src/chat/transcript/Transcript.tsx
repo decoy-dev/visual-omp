@@ -617,7 +617,7 @@ export function AssistantBlocks({
 	});
 	// Visible text and open thoughts take time to reveal; collapsed thoughts and tool calls show when reached.
 	const timeline: PlayoutBlock[] = message.content.map((block, index) => {
-		const text = blockTexts[index];
+		const text = blockTexts[index] ?? null;
 		if (text !== null) return { length: text.length, timed: true };
 		if (block.type === "thinking") return { length: block.thinking.length, timed: isOpen(index) };
 		return { length: 0, timed: false };
@@ -631,8 +631,8 @@ export function AssistantBlocks({
 	const refs = useFileRefs(revealing ? null : message.timestamp, texts, files);
 	let textOrdinal = 0;
 	const textOrdinals = blockTexts.map(text => (text !== null ? textOrdinal++ : -1));
-	for (const [index, block] of message.content.entries()) {
-		const text = blockTexts[index];
+	for (const [index] of message.content.entries()) {
+		const text = blockTexts[index] ?? null;
 		if (text !== null && shownLength(playout, index, text.length) > 0) lastText = index;
 	}
 	const failed = !revealing && stoppedVisibly(message);
@@ -640,9 +640,10 @@ export function AssistantBlocks({
 		<div className="flex flex-col">
 			{message.content.map((block, index) => {
 				if (layout?.hidden.has(index)) return null;
-				const text = blockTexts[index];
+				const text = blockTexts[index] ?? null;
 				if (text !== null) {
 					if (shownLength(playout, index, text.length) <= 0 && playout) return null;
+					const ordinal = textOrdinals[index] ?? -1;
 					return (
 						<Fragment key={block.type === "toolCall" ? block.id : index}>
 							<ReplyText
@@ -651,7 +652,7 @@ export function AssistantBlocks({
 								index={index}
 								revealing={revealing}
 								caret={revealing && index === lastText}
-								refs={refs?.[textOrdinals[index]]}
+								refs={ordinal >= 0 ? refs?.[ordinal] : undefined}
 							/>
 							{block.type === "toolCall" && isReplyWrite(block.name, block.arguments) && results.get(block.id)?.isError && <ResultText result={results.get(block.id)} />}
 						</Fragment>

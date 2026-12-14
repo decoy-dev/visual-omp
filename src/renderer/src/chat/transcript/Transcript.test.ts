@@ -57,7 +57,8 @@ describe("narration replies", () => {
 		const html = renderToStaticMarkup(createElement(AssistantBlocks, { message, mode, results: new Map(), active: new Map(), pending: false }));
 		expect(html).toContain("<strong>check passed</strong>");
 		expect(html).not.toContain("aria-expanded");
-		expect(pace.blocks).toEqual([{ length: message.content[0].type === "thinking" ? message.content[0].thinking.length : 0, timed: true }]);
+		const first = message.content[0];
+		expect(pace.blocks).toEqual([{ length: first?.type === "thinking" ? first.thinking.length : 0, timed: true }]);
 	});
 
 	it("assigns narration the reply-text file-reference ordinal between ordinary text blocks", () => {

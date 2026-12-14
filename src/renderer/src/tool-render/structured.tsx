@@ -39,7 +39,7 @@ export function DataTable({ columns, rows }: { columns: Array<{ head: string; nu
 		<div className="tv-data-table" tabIndex={0} role="region" aria-label={t("structured.table")}>
 			<table>
 				<thead><tr>{shownColumns.map((column, index) => <th scope="col" key={index} className={column.numeric ? "tv-numeric" : undefined}>{column.head}</th>)}</tr></thead>
-				<tbody>{rows.slice(0, visibleRows).map((row, index) => <tr key={index}>{row.slice(0, visibleColumns).map((text, column) => <td key={column} className={columns[column].numeric ? "tv-numeric" : undefined}>{text}</td>)}</tr>)}</tbody>
+				<tbody>{rows.slice(0, visibleRows).map((row, index) => <tr key={index}>{row.slice(0, visibleColumns).map((text, column) => <td key={column} className={columns[column]?.numeric ? "tv-numeric" : undefined}>{text}</td>)}</tr>)}</tbody>
 			</table>
 		</div>
 		<div className="tv-table-actions">

@@ -1006,7 +1006,7 @@ describe("chatOutputs", () => {
 			...tool("r4", "read", { path: "notes.md" }, 4, { details: { resolvedPath: "/proj/notes.md" } }),
 		];
 		expect(summary(entries)).toEqual(["image read /tmp/poster.png @3", "image read /proj/shots/b.png @2"]);
-		expect(chatOutputs(entries, context)[1].inline).toEqual({ kind: "blob", hash: BLOB });
+		expect(chatOutputs(entries, context)[1]?.inline).toEqual({ kind: "blob", hash: BLOB });
 	});
 
 	it.each(["tmp", "var", "etc"])("merges macOS /%s aliases at the newest use with the chat folder's spelling", folder => {
@@ -1038,7 +1038,7 @@ describe("chatOutputs", () => {
 
 	it("recognizes a text read through the other macOS spelling before writing", () => {
 		const entries = [...tool("r1", "read", { path: "/private/tmp/work/a.txt" }, 10), ...tool("w1", "write", { path: "/tmp/work/a.txt" }, 20)];
-		expect(chatOutputs(entries, { ...context, cwd: "/tmp/work", platform: "darwin" })[0].relation).toBe("changed");
+		expect(chatOutputs(entries, { ...context, cwd: "/tmp/work", platform: "darwin" })[0]?.relation).toBe("changed");
 	});
 
 	it("keeps images without a path as separate items and merges frames only by image paths", () => {
@@ -1048,7 +1048,7 @@ describe("chatOutputs", () => {
 			...tool("v2", "read", { path: "/tmp/clip.mp4:40" }, 3, { blocks: [image(PNG)] }),
 		];
 		expect(summary(entries)).toEqual(["image read v2#0 @3", "image read v1#0 @2", "image browser b1#1 @1", "image browser b1#0 @1"]);
-		expect(chatOutputs(entries, context)[0].path).toBe("/tmp/clip.mp4");
+		expect(chatOutputs(entries, context)[0]?.path).toBe("/tmp/clip.mp4");
 	});
 
 	it("pairs generated images with their saved paths, through a device write too", () => {
@@ -1120,7 +1120,7 @@ describe("chatOutputs", () => {
 			...tool("r1", "read", { path: "/var/T/omp-image-2.webp" }, 4, { blocks: [image(PNG)] }),
 		];
 		expect(relations(entries)).toEqual(["created /var/T/omp-image-2.webp", "created /proj/added.ts", "changed /proj/old.ts"]);
-		expect(chatOutputs(entries, context)[2].action).toBe("edited");
+		expect(chatOutputs(entries, context)[2]?.action).toBe("edited");
 	});
 
 	it("calls a write over a file the chat never opened written, since it may be new or replaced, and keeps that through later edits", () => {
@@ -1238,7 +1238,7 @@ describe("madeCandidates", () => {
 		const command = String.raw`python render.py --out "C:\Users\me\Out" && dir C:/Users/me/Out/*.pdf`;
 		const output = [String.raw`Saved C:\Users\me\Out\flyer.pdf.`, String.raw`Shared to \\nas\team\flyers\flyer.pdf`, String.raw`['C:\\Users\\me\\Out\\a.png']`].join("\n");
 		const entries = [callAt("w1", "bash", { command }, 1000), resultAt("w1", "bash", output, 2000)];
-		expect(madeCandidates(entries, context)[0].paths).toEqual([
+		expect(madeCandidates(entries, context)[0]?.paths).toEqual([
 			String.raw`C:\Users\me\Out`,
 			"C:/Users/me/Out",
 			String.raw`C:\Users\me\Out\flyer.pdf`,
@@ -1251,7 +1251,7 @@ describe("madeCandidates", () => {
 		const code = "fig.savefig('/tmp/chart.png')\nopen(\"report/summary.pdf\", \"wb\")\nprint('It is saved to /tmp/out.pdf, isn' + 't it')";
 		const entries = [callAt("e1", "eval", { language: "py", code, cwd: "/work" }, 100), resultAt("e1", "eval", "", 200)];
 		// The `cwd` argument names a folder too, so it is checked like any other path.
-		expect(madeCandidates(entries, context)[0].paths).toEqual(["/tmp/chart.png", "/work/report/summary.pdf", "/tmp/out.pdf", "/work"]);
+		expect(madeCandidates(entries, context)[0]?.paths).toEqual(["/tmp/chart.png", "/work/report/summary.pdf", "/tmp/out.pdf", "/work"]);
 	});
 
 	it("starts the window at omp's recorded start, else at the call, else at the result", () => {
@@ -1286,7 +1286,7 @@ describe("madeCandidates", () => {
 		const output = `${fetched}\nsaved /tmp/crawl/report.pdf\ncopied //tmp/crawl/copy.pdf and //nas/share/flyer.pdf`;
 		const entries = [callAt("u", "bash", { command: "node crawl.mjs https://example.com/start git+ssh://host/repo" }, 1000), resultAt("u", "bash", output, 2000)];
 		// Forty addresses come first, so any address taken as a path would push the made files past the per-call limit.
-		expect(madeCandidates(entries, context)[0].paths).toEqual(["/tmp/crawl/report.pdf", "//tmp/crawl/copy.pdf", "//nas/share/flyer.pdf"]);
+		expect(madeCandidates(entries, context)[0]?.paths).toEqual(["/tmp/crawl/report.pdf", "//tmp/crawl/copy.pdf", "//nas/share/flyer.pdf"]);
 	});
 });
 
