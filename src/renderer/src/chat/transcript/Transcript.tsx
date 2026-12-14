@@ -111,6 +111,7 @@ export interface TranscriptBodyProps {
 	onHelper?: (helper: Helper) => void;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	onScheduleReset?: () => void;
 	lastInterruptedId?: string | null;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
@@ -170,6 +171,14 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 			void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
 		});
 	}, [session]);
+	const onScheduleReset = useCallback(() => {
+		const current = session.getSnapshot();
+		if (current.working || current.readOnly) return;
+		session.noteSent();
+		void session.command("/schedule reset").catch(error => {
+			void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
+		});
+	}, [session]);
 	const continueAction = useContinueAction(session);
 	const lastInterruptedId = useMemo(() => {
 		if (view.working || view.readOnly || !continueAction.supported) return null;
@@ -216,7 +225,7 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 			helpers={helpers} pinned={pinned} helpersMayRun={helpersMayRun} commandResults={commandResults} room={roomKey(view)}
 			tspNotices={tspNotices} made={outputs?.made} localRuns={runProjection.runs} pendingQuestion={pendingQuestion}
 			footer={footer} emptyState={emptyState} onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
-			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry}
+			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry} onScheduleReset={onScheduleReset}
 			lastInterruptedId={lastInterruptedId}
 			onContinue={continueAction.supported ? onContinue : undefined}
 			continueDisabled={!continueAction.eligible || continueAction.pending}
@@ -236,7 +245,7 @@ export function TranscriptBody({
 	activeTools = EMPTY_TOOLS, phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED,
 	helpersMayRun = false, commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS,
 	made, pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper,
-	readOnly = false, onRetry, lastInterruptedId = null, onContinue, continueDisabled = false, findEnabled = false,
+	readOnly = false, onRetry, onScheduleReset, lastInterruptedId = null, onContinue, continueDisabled = false, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
 	const { t } = useTranslation("chat");
 	const inPlaceQuestion = pendingQuestion?.inPlace === true;
@@ -366,7 +375,7 @@ export function TranscriptBody({
 		visible, initialSeenUser, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
 		placedAfterResults: placedResults.after, placedEndResults: end >= entries.length ? placedResults.end : NO_RESULTS, placedAfterNotices: placedNotices.after,
 		results, activeTools, mode, working, onCommand, layout, work, fallbacks, renderUser, replyFiles,
-		activeFindRowKey, activeFindReveal, readOnly, onRetry, lastInterruptedId, onContinue, continueDisabled, forming, projectPath: scope.projectPath, tabId: scope.tabId,
+		activeFindRowKey, activeFindReveal, readOnly, onRetry, onScheduleReset, lastInterruptedId, onContinue, continueDisabled, forming, projectPath: scope.projectPath, tabId: scope.tabId,
 		openFile, onDismissResult,
 	});
 

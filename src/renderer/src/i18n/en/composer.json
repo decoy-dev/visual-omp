@@ -203,7 +203,61 @@
 			"save": "Save",
 			"reset": "Use default",
 			"discard": "Cancel"
+		},
+		"breakdown": {
+			"title": "What uses context",
+			"loading": "Measuring context…",
+			"failed": "Couldn't load the context breakdown.",
+			"unavailable": "Detailed context breakdown and trim controls require omp 19.4.10 or newer.",
+			"readOnly": "Read-only chat. Context changes are turned off.",
+			"categories": {
+				"system": "System prompt",
+				"tools": "Tool definitions",
+				"messages": "Conversation",
+				"thinking": "Thinking blocks",
+				"media": "Images and media",
+				"other": "Other"
+			}
+		},
+		"shake": {
+			"title": "Trim context now",
+			"hint": "Drops older heavy items right away without calling the model.",
+			"elide": "Elide tool results",
+			"images": "Drop images",
+			"thinking": "Drop thinking",
+			"running": "Trimming…",
+			"saved_one": "Freed {{formatted}} token.",
+			"saved_other": "Freed {{formatted}} tokens.",
+			"nothingSaved": "Nothing extra to trim right now.",
+			"failed": "Couldn't trim context"
+		},
+		"compactionModes": {
+			"title": "Compaction style",
+			"smolscan": "Compact with smolscan",
+			"spotlight": "Compact with spotlight"
 		}
+	},
+	"schedule": {
+		"trigger": "Schedule message…",
+		"triggerTip": "Schedule when omp should send this message",
+		"title": "Schedule a message",
+		"description": "Runs this prompt later while omp keeps running in this chat.",
+		"promptLabel": "Message",
+		"promptPlaceholder": "What should omp run later?",
+		"whenLabel": "Run when",
+		"modes": {
+			"delay": "After a delay",
+			"at": "At a time",
+			"idle": "When idle",
+			"reset": "When rate limit resets"
+		},
+		"delayLabel": "Delay",
+		"delayPlaceholder": "15m or 2h",
+		"timeLabel": "Time",
+		"timePlaceholder": "14:30",
+		"everyIdle": "Repeat whenever omp becomes idle",
+		"submit": "Schedule",
+		"failed": "Couldn't schedule this message"
 	},
 	"voice": {
 		"start": "Dictate a message",

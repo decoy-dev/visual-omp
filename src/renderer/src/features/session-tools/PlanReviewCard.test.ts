@@ -745,3 +745,24 @@ it("opens session-auto-confirm sheet instead of calling yolo when switching to A
 	expect(invoke.mock.calls.filter(call => call[0] === "host:tsp-event")).toHaveLength(1);
 	await act(async () => update(withoutReview()));
 });
+
+it("adds margin annotations on plan blocks and sends them when refining", async () => {
+	await render();
+	const annotateBtn = element.querySelector<HTMLButtonElement>('button[aria-label*="Annotate line" i]')!;
+	expect(annotateBtn).not.toBeNull();
+	await act(async () => { annotateBtn.click(); });
+
+	const area = element.querySelector<HTMLTextAreaElement>("textarea")!;
+	expect(area).not.toBeNull();
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+		setter.call(area, "Keep changes minimal in step 1");
+		area.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await click("Add");
+	expect(element.textContent).toContain("Keep changes minimal in step 1");
+
+	await click("Send notes to refine");
+	await act(async () => update(withoutReview()));
+	expect(useComposerDrafts.getState().drafts["plan-test"]).toContain("Keep changes minimal in step 1");
+});

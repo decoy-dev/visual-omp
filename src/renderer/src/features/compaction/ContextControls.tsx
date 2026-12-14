@@ -1,0 +1,365 @@
+import { ArrowClockwise, Eraser, Image, Scissors, Sparkle, Trash } from "@phosphor-icons/react";
+import { compareSemver } from "@shared/semver";
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button, cn, toast } from "@/ui";
+import { useApp } from "../../state/app";
+import type { SessionController } from "../../state/session";
+
+export type ContextBreakdownCategory = "system" | "tools" | "messages" | "thinking" | "media" | "other";
+
+export interface ContextBreakdownSegment {
+	id: ContextBreakdownCategory;
+	tokens: number;
+	share: number;
+}
+
+export interface NormalizedContextBreakdown {
+	segments: readonly ContextBreakdownSegment[];
+	totalTokens: number;
+	contextWindow: number | null;
+}
+
+const SEGMENT_ORDER: readonly ContextBreakdownCategory[] = ["system", "tools", "messages", "thinking", "media", "other"];
+
+const SEGMENT_TONES: Record<ContextBreakdownCategory, string> = {
+	system: "bg-accent",
+	tools: "bg-info",
+	messages: "bg-ok",
+	thinking: "bg-warn",
+	media: "bg-fg-muted",
+	other: "bg-border-strong",
+};
+
+/** Breakdown, `/shake`, and `/compact smolscan|spotlight` require omp 19.4.10 or newer. */
+export function supportsOmp19410ContextTools(ompVersion: string | null | undefined): boolean {
+	return Boolean(ompVersion && compareSemver(ompVersion, "19.4.10") >= 0);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function finiteNumber(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function firstNumber(record: Record<string, unknown>, keys: readonly string[]): number | null {
+	for (const key of keys) {
+		const candidate = finiteNumber(record[key]);
+		if (candidate !== null) return candidate;
+	}
+	return null;
+}
+
+function categoryForName(name: string): ContextBreakdownCategory {
+	const lower = name.trim().toLowerCase();
+	if (lower.includes("system") || lower.includes("instruction") || lower.includes("prompt")) return "system";
+	if (lower.includes("tool")) return "tools";
+	if (lower.includes("think") || lower.includes("reason")) return "thinking";
+	if (lower.includes("media") || lower.includes("image") || lower.includes("attach")) return "media";
+	if (lower.includes("message") || lower.includes("conversation") || lower.includes("history")) return "messages";
+	return "other";
+}
+
+/** Normalize omp's `getContextBreakdown()` payload into ordered segments and totals. */
+export function normalizeContextBreakdown(raw: unknown, fallbackWindow: number | null = null): NormalizedContextBreakdown | null {
+	const root = asRecord(raw);
+	if (!root) return null;
+	if ("ok" in root) {
+		if (root.ok !== true) return null;
+		return normalizeContextBreakdown(root.breakdown, fallbackWindow);
+	}
+	const counts: Record<ContextBreakdownCategory, number> = {
+		system: 0,
+		tools: 0,
+		messages: 0,
+		thinking: 0,
+		media: 0,
+		other: 0,
+	};
+	const arraySource = Array.isArray(root.segments)
+		? root.segments
+		: Array.isArray(root.categories)
+			? root.categories
+			: Array.isArray(root.items)
+				? root.items
+				: null;
+	if (arraySource) {
+		for (const item of arraySource) {
+			const entry = asRecord(item);
+			if (!entry) continue;
+			const label = typeof entry.id === "string"
+				? entry.id
+				: typeof entry.category === "string"
+					? entry.category
+					: typeof entry.key === "string"
+						? entry.key
+						: typeof entry.name === "string"
+							? entry.name
+							: typeof entry.label === "string"
+								? entry.label
+								: "other";
+			const tokens = firstNumber(entry, ["tokens", "count", "value", "totalTokens"]);
+			if (tokens !== null && tokens > 0) counts[categoryForName(label)] += tokens;
+		}
+	} else {
+		const nested = asRecord(root.categories) ?? asRecord(root.breakdown) ?? root;
+		const pairs: readonly [ContextBreakdownCategory, readonly string[]][] = [
+			["system", ["system", "systemTokens", "systemPrompt", "systemPromptTokens"]],
+			["tools", ["tools", "toolTokens", "toolsTokens", "toolDefinitions", "toolDefinitionsTokens"]],
+			["messages", ["messages", "messageTokens", "conversation", "conversationTokens", "history", "historyTokens"]],
+			["thinking", ["thinking", "thinkingTokens", "reasoning", "reasoningTokens"]],
+			["media", ["media", "mediaTokens", "images", "imageTokens", "attachments"]],
+			["other", ["other", "otherTokens", "overhead"]],
+		];
+		for (const [category, keys] of pairs) {
+			const n = firstNumber(nested, keys);
+			if (n !== null && n > 0) counts[category] = n;
+		}
+	}
+	const sum = SEGMENT_ORDER.reduce((acc, id) => acc + counts[id], 0);
+	const reportedTotal = firstNumber(root, ["totalTokens", "total", "usedTokens", "tokens"]);
+	const totalTokens = Math.max(sum, reportedTotal ?? 0);
+	if (reportedTotal !== null && reportedTotal > sum && counts.other === 0 && sum > 0) {
+		counts.other = reportedTotal - sum;
+	}
+	const denominator = totalTokens > 0 ? totalTokens : sum;
+	const segments: ContextBreakdownSegment[] = [];
+	for (const id of SEGMENT_ORDER) {
+		const tokens = counts[id];
+		if (tokens <= 0 && denominator > 0) continue;
+		if (tokens <= 0) continue;
+		segments.push({
+			id,
+			tokens,
+			share: denominator > 0 ? (tokens / denominator) * 100 : 0,
+		});
+	}
+	const contextWindow = firstNumber(root, ["contextWindow", "window", "limit", "maxTokens"]) ?? fallbackWindow;
+	if (segments.length === 0 && totalTokens <= 0) return null;
+	return { segments, totalTokens, contextWindow };
+}
+
+function formatTokens(tokens: number): string {
+	return tokens >= 10_000 ? `${Math.round(tokens / 1000)}k` : tokens.toLocaleString();
+}
+
+export interface ContextControlsProps {
+	session: SessionController;
+	hostId: string | null;
+	generation: number | null;
+	ompVersion: string | null;
+	contextTokens: number | null;
+	contextWindow: number | null;
+	readOnly: boolean;
+	working: boolean;
+}
+
+type ShakeKind = "elide" | "images" | "thinking";
+type CompactMode = "smolscan" | "spotlight";
+
+export function ContextControls({
+	session,
+	hostId,
+	generation,
+	ompVersion,
+	contextTokens,
+	contextWindow,
+	readOnly,
+	working,
+}: ContextControlsProps) {
+	const { t } = useTranslation("composer");
+	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
+	const supported = supportsOmp19410ContextTools(ompVersion ?? installedOmpVersion);
+	const [breakdown, setBreakdown] = useState<NormalizedContextBreakdown | null>(null);
+	const [loading, setLoading] = useState(false);
+	const [shaking, setShaking] = useState<ShakeKind | null>(null);
+	const [compactingMode, setCompactingMode] = useState<CompactMode | null>(null);
+
+	const loadBreakdown = useCallback(async (signal?: { cancelled: boolean }) => {
+		if (!supported || !hostId || generation === null) {
+			setBreakdown(null);
+			setLoading(false);
+			return null;
+		}
+		setLoading(true);
+		try {
+			const raw = await window.vomp.invoke("native:contextBreakdown", hostId, generation);
+			if (signal?.cancelled) return null;
+			const normalized = normalizeContextBreakdown(raw, contextWindow);
+			setBreakdown(normalized);
+			return normalized;
+		} catch {
+			if (!signal?.cancelled) setBreakdown(null);
+			return null;
+		} finally {
+			if (!signal?.cancelled) setLoading(false);
+		}
+	}, [supported, hostId, generation, contextWindow]);
+
+	useEffect(() => {
+		const signal = { cancelled: false };
+		void loadBreakdown(signal);
+		return () => { signal.cancelled = true; };
+	}, [loadBreakdown]);
+
+	if (!supported) {
+		return null;
+	}
+
+	const canControl = !readOnly && hostId !== null;
+	const runShake = async (kind: ShakeKind) => {
+		if (!canControl || shaking !== null) return;
+		const before = session.getSnapshot().guest?.state?.contextUsage?.tokens ?? breakdown?.totalTokens ?? contextTokens;
+		setShaking(kind);
+		try {
+			await session.command(`/shake ${kind}`, () => {});
+			const refreshed = await loadBreakdown();
+			const after = session.getSnapshot().guest?.state?.contextUsage?.tokens ?? refreshed?.totalTokens ?? null;
+			if (before !== null && after !== null) {
+				const saved = Math.max(0, before - after);
+				toast({
+					message: saved > 0
+						? t("context.shake.saved", { count: saved, formatted: saved.toLocaleString() })
+						: t("context.shake.nothingSaved"),
+				});
+			}
+		} catch (error) {
+			toast({
+				tone: "err",
+				message: t("context.shake.failed"),
+				description: error instanceof Error ? error.message : String(error),
+			});
+		} finally {
+			setShaking(null);
+		}
+	};
+
+	const runCompactMode = async (mode: CompactMode) => {
+		if (!canControl || compactingMode !== null) return;
+		setCompactingMode(mode);
+		try {
+			if (working || generation === null) {
+				await session.send(`/compact ${mode}`);
+				return;
+			}
+			const result = await window.vomp.invoke("native:compact", hostId, generation, { mode });
+			if (!result.ok) {
+				if (result.reason === "unavailable") {
+					await session.command(`/compact ${mode}`, () => {});
+				} else {
+					throw new Error(result.message ?? t("context.compactFailed"));
+				}
+			}
+		} catch (error) {
+			toast({
+				tone: "err",
+				message: t("context.compactFailed"),
+				description: error instanceof Error ? error.message : String(error),
+			});
+		} finally {
+			setCompactingMode(null);
+		}
+	};
+
+	return (
+		<div aria-label={t("context.title")} className="mt-3 space-y-3 border-t border-border pt-3">
+			<div data-context-breakdown="" aria-label={t("context.breakdown.title")}>
+				<div className="flex items-center justify-between gap-2">
+					<p className="text-sm font-medium text-fg">{t("context.breakdown.title")}</p>
+					{loading && <span className="text-xs text-fg-muted">{t("context.breakdown.loading")}</span>}
+				</div>
+				{breakdown && breakdown.segments.length > 0 && (
+					<div className="mt-2 space-y-2">
+						<div className="flex h-2 w-full overflow-hidden rounded-full bg-inset" aria-hidden="true">
+							{breakdown.segments.map(segment => (
+								<div
+									key={segment.id}
+									className={cn("h-full shrink-0", SEGMENT_TONES[segment.id])}
+									style={{ width: `${Math.max(segment.share, 2)}%` }}
+								/>
+							))}
+						</div>
+						<ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+							{breakdown.segments.map(segment => (
+								<li key={segment.id} className="flex items-center justify-between gap-1.5 text-fg-muted">
+									<span className="flex min-w-0 items-center gap-1.5">
+										<span className={cn("size-2 shrink-0 rounded-full", SEGMENT_TONES[segment.id])} aria-hidden />
+										<span className="truncate">{t(`context.breakdown.categories.${segment.id}`)}</span>
+									</span>
+									<span className="tabular-nums text-fg">{formatTokens(segment.tokens)}</span>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+			</div>
+
+			<div data-context-shake="" aria-label={t("context.shake.title")} className="space-y-1.5">
+				<div className="flex items-center justify-between gap-2">
+					<p className="text-sm font-medium text-fg">{t("context.shake.title")}</p>
+				</div>
+				<p className="text-xs text-fg-muted">{t("context.shake.hint")}</p>
+				<div role="group" aria-label={t("context.shake.title")} className="flex flex-wrap gap-1.5 pt-0.5">
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={!canControl || shaking !== null}
+						loading={shaking === "elide"}
+						icon={<Scissors aria-hidden />}
+						onClick={() => { void runShake("elide"); }}
+					>
+						{t("context.shake.elide")}
+					</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={!canControl || shaking !== null}
+						loading={shaking === "images"}
+						icon={<Image aria-hidden />}
+						onClick={() => { void runShake("images"); }}
+					>
+						{t("context.shake.images")}
+					</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={!canControl || shaking !== null}
+						loading={shaking === "thinking"}
+						icon={<Trash aria-hidden />}
+						onClick={() => { void runShake("thinking"); }}
+					>
+						{t("context.shake.thinking")}
+					</Button>
+				</div>
+			</div>
+
+			<div data-context-modes="" aria-label={t("context.compactionModes.title")} className="space-y-1.5">
+				<p className="text-sm font-medium text-fg">{t("context.compactionModes.title")}</p>
+				<div role="group" aria-label={t("context.compactionModes.title")} className="flex flex-wrap gap-1.5">
+					<Button
+						size="sm"
+						variant="ghost"
+						disabled={!canControl || compactingMode !== null}
+						loading={compactingMode === "smolscan"}
+						icon={<Eraser aria-hidden />}
+						onClick={() => { void runCompactMode("smolscan"); }}
+					>
+						{t("context.compactionModes.smolscan")}
+					</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						disabled={!canControl || compactingMode !== null}
+						loading={compactingMode === "spotlight"}
+						icon={working ? <ArrowClockwise aria-hidden /> : <Sparkle aria-hidden />}
+						onClick={() => { void runCompactMode("spotlight"); }}
+					>
+						{t("context.compactionModes.spotlight")}
+					</Button>
+				</div>
+			</div>
+		</div>
+	);
+}

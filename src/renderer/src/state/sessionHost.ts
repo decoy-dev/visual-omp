@@ -61,6 +61,7 @@ export class SessionHostLifecycle {
 	/** On screen in the chat area of a visible window; sets how often the guest publishes visual-only updates. */
 	#foreground = false;
 	#unsubscribeHost: (() => void) | null = null;
+	#unsubscribeNative: (() => void) | null = null;
 	#asyncWaitCheck: AsyncWaitCheck | null = null;
 	#completionRevision = 0;
 	#starting: Promise<void> | null = null;
@@ -173,6 +174,39 @@ export class SessionHostLifecycle {
 		return promise;
 	}
 
+	#syncNativeSnapshot(
+		hostId: string,
+		snapshot: {
+			scheduledPrompts?: HostState["scheduledPrompts"];
+			scheduledPromptsTotal?: number;
+			ompVersion?: string;
+			asyncJobsGeneration?: number;
+		},
+	): void {
+		if (this.#host.isDisposed()) return;
+		const current = this.#host.getView().host;
+		if (!current || current.hostId !== hostId) return;
+		if (snapshot.asyncJobsGeneration !== undefined && snapshot.asyncJobsGeneration !== current.generation) return;
+		const nextScheduled = snapshot.scheduledPrompts ?? current.scheduledPrompts;
+		const nextTotal = snapshot.scheduledPromptsTotal ?? current.scheduledPromptsTotal;
+		const nextVersion = snapshot.ompVersion ?? current.ompVersion;
+		if (
+			nextScheduled === current.scheduledPrompts
+			&& nextTotal === current.scheduledPromptsTotal
+			&& nextVersion === current.ompVersion
+		) {
+			return;
+		}
+		this.#host.setPatch({
+			host: {
+				...current,
+				...(nextScheduled !== undefined ? { scheduledPrompts: nextScheduled } : {}),
+				...(nextTotal !== undefined ? { scheduledPromptsTotal: nextTotal } : {}),
+				...(nextVersion !== undefined ? { ompVersion: nextVersion } : {}),
+			},
+		});
+	}
+
 	/** Adopt an omp that is already running for this chat (renderer reload, window reopened). */
 	attach(host: HostState): void {
 		if (this.#host.isDisposed()) return;
@@ -180,6 +214,10 @@ export class SessionHostLifecycle {
 		this.#unsubscribeHost?.();
 		this.#unsubscribeHost = window.vomp.on("host:state", state => {
 			if (state.hostId === host.hostId) this.#onHostState(state);
+		});
+		this.#unsubscribeNative?.();
+		this.#unsubscribeNative = window.vomp.on("native:changed", ({ hostId, snapshot }) => {
+			if (hostId === host.hostId) this.#syncNativeSnapshot(hostId, snapshot);
 		});
 		this.#onHostState(host);
 	}
@@ -189,10 +227,24 @@ export class SessionHostLifecycle {
 		this.#host.setPatch({ mode: "starting", error: null });
 		this.#unsubscribeHost?.();
 		const pending: HostState[] = [];
+		const pendingNative: Array<{
+			hostId: string;
+			snapshot: {
+				scheduledPrompts?: HostState["scheduledPrompts"];
+				scheduledPromptsTotal?: number;
+				ompVersion?: string;
+				asyncJobsGeneration?: number;
+			};
+		}> = [];
 		let hostId: string | null = null;
 		this.#unsubscribeHost = window.vomp.on("host:state", state => {
 			if (hostId === null) pending.push(state);
 			else if (state.hostId === hostId) this.#onHostState(state);
+		});
+		this.#unsubscribeNative?.();
+		this.#unsubscribeNative = window.vomp.on("native:changed", ({ hostId: eventHostId, snapshot }) => {
+			if (hostId === null) pendingNative.push({ hostId: eventHostId, snapshot });
+			else if (eventHostId === hostId) this.#syncNativeSnapshot(eventHostId, snapshot);
 		});
 		let state: HostState;
 		try {
@@ -206,6 +258,8 @@ export class SessionHostLifecycle {
 			const msg = stripIpcError(error);
 			this.#unsubscribeHost?.();
 			this.#unsubscribeHost = null;
+			this.#unsubscribeNative?.();
+			this.#unsubscribeNative = null;
 			if (!this.#host.isDisposed()) this.#host.setPatch({ mode: "exited", working: false, error: msg });
 			throw new Error(msg);
 		}
@@ -219,6 +273,7 @@ export class SessionHostLifecycle {
 		hostId = state.hostId;
 		this.#onHostState(state);
 		for (const later of pending) if (later.hostId === hostId) this.#onHostState(later);
+		for (const item of pendingNative) if (item.hostId === hostId) this.#syncNativeSnapshot(item.hostId, item.snapshot);
 	}
 
 	#onHostState(host: HostState): void {
@@ -482,6 +537,8 @@ export class SessionHostLifecycle {
 		this.#closeGuest();
 		this.#unsubscribeHost?.();
 		this.#unsubscribeHost = null;
+		this.#unsubscribeNative?.();
+		this.#unsubscribeNative = null;
 	}
 
 	async stopAfterDispose(): Promise<void> {

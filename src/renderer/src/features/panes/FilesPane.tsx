@@ -3,7 +3,7 @@
  * syntax colors, inline images, PDFs and folder listings. A tab can show any path, inside the project
  * or not. ⌘click or right-click → "Mention in chat" puts `@path` in the composer of the focused chat.
  */
-import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, SidebarSimple } from "@phosphor-icons/react";
+import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, Plus, SidebarSimple, Trash } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, type MouseEvent, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +32,7 @@ import { focusRingInset } from "../../ui/styles";
 import { copyText, mentionInChat, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
 import { openInPreferredEditor } from "../../ui/openEditor";
 import { ResizeHandle } from "../../shell/ResizeHandle";
+import { useComposerDrafts } from "../../chat/composer/drafts";
 import { useApp } from "../../state/app";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { errorText } from "../extensions/format";
@@ -41,12 +42,15 @@ import { PaneToolbar, Section, SectionCount, TabStrip, usePaneVisible } from "./
 import { relativePath } from "@shared/outputPaths";
 import { useCanonicalProjectPath } from "../projects/folders/canonical";
 import { IMAGE_EXT, OPENABLE_EXT, PDF_EXT } from "./derive";
+import { type FileAnnotation, formatFileAnnotationPrompt, useFileAnnotations } from "./fileAnnotations";
 import { EMPTY_VIEW, filesView, TREE_MAX_WIDTH, TREE_MIN_WIDTH, useFiles } from "./files-store";
 import { useGit } from "./git-store";
 import { languageFor, SYN_CLASS, tokenizeLines } from "./highlight";
 import { ExpandPreview, loadFileImage, MediaPlayer, PdfFrame, PreviewImage, ThumbnailFrame, Unavailable, useNearView, ZoomImage } from "./media";
 import { useFileSource } from "./file-source";
 import { useVirtualLines } from "./virtualLines";
+
+const EMPTY_FILE_NOTES: readonly FileAnnotation[] = [];
 
 /** Lines rendered before "Show all" in the viewer. */
 const VIEW_LINE_BUDGET = 4000;
@@ -245,10 +249,17 @@ function formatSize(bytes: number): string {
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const CodeView = memo(function CodeView({ path, text, scrollContainerRef }: { path: string; text: string; scrollContainerRef: RefObject<HTMLDivElement | null> }) {
+const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scrollContainerRef }: { path: string; displayPath: string; tabId: string | null; text: string; scrollContainerRef: RefObject<HTMLDivElement | null> }) {
 	const { t } = useTranslation("panes");
 	const [showAll, setShowAll] = useState(false);
+	const [annotatingLine, setAnnotatingLine] = useState<number | null>(null);
+	const [noteDraft, setNoteDraft] = useState("");
+	const fileNotes = useFileAnnotations(state => state.byPath[path] ?? EMPTY_FILE_NOTES);
 	const contentRef = useRef<HTMLPreElement>(null);
+	useEffect(() => {
+		setAnnotatingLine(null);
+		setNoteDraft("");
+	}, [path]);
 	const lines = useMemo(
 		() => (text.includes("\r") ? text.replace(/\r\n/g, "\n").split("\n") : text.includes("\n") ? text.split("\n") : [text]),
 		[text],
@@ -269,6 +280,7 @@ const CodeView = memo(function CodeView({ path, text, scrollContainerRef }: { pa
 	);
 	const virtual = useVirtualLines(scrollContainerRef, contentRef, tokens.length, {
 		threshold: CODE_VIRTUAL_THRESHOLD,
+		disabled: annotatingLine !== null || fileNotes.length > 0,
 	});
 	const visibleTokens = virtual.virtualized ? tokens.slice(virtual.start, virtual.end) : tokens;
 	const gutter = String(lines.length).length;
@@ -279,23 +291,97 @@ const CodeView = memo(function CodeView({ path, text, scrollContainerRef }: { pa
 					{virtual.topPx > 0 && <div aria-hidden style={{ height: virtual.topPx }} />}
 					{visibleTokens.map((line, offset) => {
 						const index = virtual.start + offset;
+						const lineNumber = index + 1;
 						const only = line[0];
+						const lineNotes = fileNotes.filter(note => note.line === lineNumber);
+						const editingHere = annotatingLine === lineNumber;
+						const submitNote = () => {
+							const trimmed = noteDraft.trim();
+							if (!trimmed) return;
+							const formatted = formatFileAnnotationPrompt(displayPath, lineNumber, trimmed);
+							useFileAnnotations.getState().add(path, lineNumber, trimmed);
+							const targetTab = tabId ?? useApp.getState().activeTabId;
+							if (targetTab) {
+								useComposerDrafts.getState().insert(targetTab, formatted);
+							}
+							setAnnotatingLine(null);
+							setNoteDraft("");
+						};
 						return (
-							<div key={index} data-vline={index} className="flex">
-								<span aria-hidden className="shrink-0 select-none px-3 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 3}ch` }}>
-									{index + 1}
-								</span>
-								<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-all pr-3", SYN_CLASS.text)}>
-									{line.length === 1 && only && only.role === "text"
-										? only.text
-										: line.map((token, i) => (
-											// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
-											<span key={i} className={SYN_CLASS[token.role]}>
-												{token.text}
-											</span>
-										))}
-									{"\n"}
-								</span>
+							<div key={index} data-vline={index} className="flex flex-col">
+								<div className="flex items-start">
+									<button
+										type="button"
+										aria-label={t("files.annotateLine", { line: lineNumber })}
+										title={t("files.annotateLine", { line: lineNumber })}
+										onClick={() => {
+											setAnnotatingLine(current => current === lineNumber ? null : lineNumber);
+											setNoteDraft("");
+										}}
+										className="ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm font-ui text-fg-faint opacity-45 transition-opacity hover:bg-hover hover:text-fg hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+									>
+										<Plus className="size-3" aria-hidden />
+									</button>
+									<span aria-hidden className="shrink-0 select-none pr-3 pl-1 text-right text-fg-faint tabular-nums" style={{ width: `${gutter + 2}ch` }}>
+										{lineNumber}
+									</span>
+									<span className={cn("min-w-0 flex-1 whitespace-pre-wrap break-all pr-3", SYN_CLASS.text)}>
+										{line.length === 1 && only && only.role === "text"
+											? only.text
+											: line.map((token, i) => (
+												// biome-ignore lint/suspicious/noArrayIndexKey: static tokens
+												<span key={i} className={SYN_CLASS[token.role]}>
+													{token.text}
+												</span>
+											))}
+										{"\n"}
+									</span>
+								</div>
+								{lineNotes.map(note => (
+									<div key={note.id} className="mx-3 my-1 flex items-start justify-between gap-2 rounded-sm border border-border bg-panel p-2 font-ui text-sm leading-normal">
+										<p className="min-w-0 flex-1 whitespace-pre-wrap text-fg">{note.text}</p>
+										<IconButton
+											size="sm"
+											label={t("files.deleteNote")}
+											icon={<Trash />}
+											onClick={() => useFileAnnotations.getState().remove(path, note.id)}
+										/>
+									</div>
+								))}
+								{editingHere && (
+									<div className="mx-3 my-1 space-y-2 rounded-sm border border-border bg-panel p-2 font-ui text-sm leading-normal">
+										<textarea
+											rows={2}
+											value={noteDraft}
+											aria-label={t("files.noteLabel", { file: displayPath, line: lineNumber })}
+											placeholder={t("files.notePlaceholder")}
+											onChange={event => setNoteDraft(event.target.value)}
+											onKeyDown={event => {
+												if (event.key === "Escape") {
+													event.preventDefault();
+													event.stopPropagation();
+													setAnnotatingLine(null);
+													setNoteDraft("");
+												} else if (event.key === "Enter" && !event.shiftKey) {
+													event.preventDefault();
+													submitNote();
+												}
+											}}
+											className="w-full resize-none rounded-sm border border-control bg-panel px-2.5 py-1.5 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-ring focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+										/>
+										<div className="flex items-center justify-between gap-2">
+											<span className="text-xs text-fg-muted">{t("files.noteHint")}</span>
+											<div className="flex items-center gap-1.5">
+												<Button size="sm" variant="ghost" onClick={() => { setAnnotatingLine(null); setNoteDraft(""); }}>
+													{t("files.cancelNote")}
+												</Button>
+												<Button size="sm" variant="primary" disabled={!noteDraft.trim()} onClick={submitNote}>
+													{t("files.addNote")}
+												</Button>
+											</div>
+										</div>
+									</div>
+								)}
 							</div>
 						);
 					})}
@@ -411,6 +497,7 @@ function Viewer({
 	path,
 	projectPath,
 	canonicalProjectPath,
+	tabId,
 	viewKey,
 	home,
 	version,
@@ -419,6 +506,7 @@ function Viewer({
 	path: string;
 	projectPath: string;
 	canonicalProjectPath: string | null;
+	tabId: string | null;
 	viewKey: string;
 	home: string | null;
 	version: number;
@@ -587,7 +675,13 @@ function Viewer({
 								<p className="flex-1">{t("files.tooLarge", { size: formatSize(content.size) })}</p>
 								<Button size="sm" variant="secondary" onClick={() => openWithDefaultApp(path, t)}>{t("outputs.openDefault")}</Button>
 							</div>}
-							<CodeView path={path} text={content.text} scrollContainerRef={scrollContainerRef} />
+							<CodeView
+								path={path}
+								displayPath={viewerPath(projectPath, path, home, canonicalProjectPath)}
+								tabId={tabId}
+								text={content.text}
+								scrollContainerRef={scrollContainerRef}
+							/>
 						</>
 					) : (
 						<EmptyState
@@ -744,7 +838,7 @@ const FilesTreePanel = memo(function FilesTreePanel({
 	const treeRef = useRef<HTMLUListElement>(null);
 	const [filter, setFilter] = useState("");
 	const [focusedFilteredPath, setFocusedFilteredPath] = useState<string | null>(null);
-	const [fileIndex, setFileIndex] = useState<{ projectPath: string; version: number; files: readonly string[] } | null>(null);
+	const [fileIndex, setFileIndex] = useState<{ projectPath: string; key: string; files: readonly string[] } | null>(null);
 	const [indexReload, setIndexReload] = useState(0);
 
 	useEffect(() => {
@@ -753,20 +847,18 @@ const FilesTreePanel = memo(function FilesTreePanel({
 		setFileIndex(null);
 	}, [projectPath]);
 
-	useEffect(() => {
-		if (refreshGeneration > 0) setFileIndex(null);
-	}, [refreshGeneration]);
-
 	const filterQuery = filter.trim().toLowerCase();
+	const hasFilter = filterQuery.length > 0;
+	const indexKey = `${gitVersion}:${refreshGeneration}:${indexReload}`;
 
 	useEffect(() => {
-		if (!visible || !filterQuery) return;
+		if (!visible || !hasFilter) return;
 		const cached = projectFilesCache.get(projectPath);
 		if (cached && cached.version === gitVersion) {
 			setFileIndex(current =>
-				current && current.projectPath === projectPath && current.version === gitVersion
+				current && current.projectPath === projectPath && current.key === indexKey
 					? current
-					: { projectPath, version: gitVersion, files: cached.files },
+					: { projectPath, key: indexKey, files: cached.files },
 			);
 			return;
 		}
@@ -776,19 +868,19 @@ const FilesTreePanel = memo(function FilesTreePanel({
 			.then(list => {
 				if (!active || !Array.isArray(list)) return;
 				projectFilesCache.set(projectPath, { version: gitVersion, files: list });
-				setFileIndex({ projectPath, version: gitVersion, files: list });
+				setFileIndex({ projectPath, key: indexKey, files: list });
 			})
 			.catch(() => undefined);
 		return () => {
 			active = false;
 		};
-	}, [visible, filterQuery, projectPath, gitVersion, indexReload]);
+	}, [visible, hasFilter, projectPath, gitVersion, indexKey]);
 
 	const filteredFiles = useMemo(() => {
 		if (!filterQuery) return null;
 		const cached = projectFilesCache.get(projectPath);
 		const indexed =
-			fileIndex && fileIndex.projectPath === projectPath && fileIndex.version === gitVersion
+			fileIndex && fileIndex.projectPath === projectPath
 				? fileIndex.files
 				: cached && cached.version === gitVersion
 					? cached.files
@@ -831,7 +923,6 @@ const FilesTreePanel = memo(function FilesTreePanel({
 					icon={<ArrowsClockwise />}
 					onClick={() => {
 						projectFilesCache.delete(projectPath);
-						setFileIndex(null);
 						setIndexReload(n => n + 1);
 						void useFiles.getState().load(projectPath);
 					}}
@@ -1019,7 +1110,7 @@ function FilesView({ projectPath, tabId }: { projectPath: string; tabId: string 
 					}
 				/>
 				{state.active && (
-					<Viewer key={viewKey} path={state.active} projectPath={projectPath} canonicalProjectPath={canonicalProjectPath} viewKey={viewKey} home={home} version={git.version} onOpenFile={openFile} />
+					<Viewer key={viewKey} path={state.active} projectPath={projectPath} canonicalProjectPath={canonicalProjectPath} tabId={tabId} viewKey={viewKey} home={home} version={git.version} onOpenFile={openFile} />
 				)}
 			</div>
 		</>

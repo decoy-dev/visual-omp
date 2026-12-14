@@ -314,7 +314,16 @@
 		"openEntry": "Open {{name}}",
 		"itemCount_one": "{{count}} item",
 		"itemCount_other": "{{count}} items",
-		"showAllItems": "Show all {{count}} items"
+		"showAllItems": "Show all {{count}} items",
+		"annotateLine": "Comment on line {{line}}",
+		"noteLabel": "Note on {{file}}, line {{line}}",
+		"notePlaceholder": "What should omp check or change here?",
+		"noteHint": "Enter to add to your message · Shift+Enter for a new line",
+		"addNote": "Add",
+		"cancelNote": "Cancel",
+		"editNote": "Edit note",
+		"deleteNote": "Delete note",
+		"noteAdded": "Added note for {{file}}:{{line}} to your message."
 	},
 	"preview": {
 		"back": "Go to previous page",

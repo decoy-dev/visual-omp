@@ -490,4 +490,86 @@ describe("Viewer refresh and prefetch isolation", () => {
 		await act(async () => button(copy.files.showFullFile).click());
 		expect(host.textContent).toContain("/*END*/");
 	});
+
+	it("adds a margin line annotation in CodeView and inserts it into composer drafts", async () => {
+		const { useComposerDrafts } = await import("../../chat/composer/drafts");
+		useComposerDrafts.getState().forget("chat");
+		env.invoke.mockImplementation(async (channel: string) =>
+			channel === "panes:inspect" ? { kind: "text", text: "export const value = 1;\nexport const next = 2;", size: 46 } : undefined,
+		);
+		await show("/project/src/app.ts");
+		const annotateButtons = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label*="Comment on line"]')];
+		expect(annotateButtons.length).toBeGreaterThanOrEqual(2);
+		const annotateBtn = annotateButtons[1]!;
+		await act(async () => { annotateBtn.click(); });
+
+		const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+		expect(textarea).not.toBeNull();
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+			setter.call(textarea, "Check boundary here");
+			textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => button("Add").click());
+
+		const draft = useComposerDrafts.getState().drafts["chat"] ?? "";
+		expect(draft).toContain("src/app.ts");
+		expect(draft).toContain("line 2");
+		expect(draft).toContain("Check boundary here");
+		expect(host.textContent).toContain("Check boundary here");
+	});
+
+	it("keeps quick-filter matches visible and re-fetches fs:files when debounced git.version refresh fires", async () => {
+		const refreshProject = "/project-filter-refresh";
+		const roots = [
+			{ name: "README.md", path: `${refreshProject}/README.md`, kind: "file" as const },
+			{ name: "src", path: `${refreshProject}/src`, kind: "dir" as const },
+		];
+		const deferred = Promise.withResolvers<string[]>();
+		let filesCallCount = 0;
+		env.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "fs:list") return roots;
+			if (channel === "fs:files") {
+				filesCallCount += 1;
+				return filesCallCount === 1 ? ["README.md", "src/alpha.ts"] : deferred.promise;
+			}
+			return undefined;
+		});
+		useFiles.setState({ byView: { chat: { ...EMPTY_VIEW } }, children: { [refreshProject]: roots } });
+		env.visible = true;
+		env.gitVersion = 1;
+
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: refreshProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		const searchInput = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+			setter.call(searchInput, "alpha");
+			searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+		const tree = () => host.querySelector('[role="tree"]')?.textContent ?? "";
+		expect(filesCallCount).toBe(1);
+		expect(tree()).toContain("alpha.ts");
+
+		// Trigger debounced git refresh while the filter remains active.
+		env.gitVersion = 2;
+		await act(async () => {
+			root.render(createElement(FilesPane, { session: { tabId: "chat" }, projectPath: refreshProject } as Parameters<typeof FilesPane>[0]));
+		});
+		await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+
+		expect(filesCallCount).toBeGreaterThanOrEqual(2);
+		expect(tree()).toContain("alpha.ts");
+
+		await act(async () => {
+			deferred.resolve(["README.md", "src/alpha.ts", "src/alpha-two.ts"]);
+			await Promise.resolve();
+		});
+		expect(tree()).toContain("alpha-two.ts");
+	});
 });

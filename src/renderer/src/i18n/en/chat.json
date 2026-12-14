@@ -78,6 +78,9 @@
 	"copyCommand": "Copy command",
 	"copyLink": "Copy link",
 	"retry": "Retry",
+	"retryWhenLimitResets": "Retry when limit resets",
+	"retryWhenLimitResetsHint": "Schedule a retry for when the provider rate limit resets.",
+	"retryWhenLimitResetsScheduled": "Scheduled a retry for when the rate limit resets.",
 	"compaction": {
 		"handoff": {
 			"label": "Handed off",

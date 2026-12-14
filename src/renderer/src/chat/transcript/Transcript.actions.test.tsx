@@ -416,4 +416,114 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 			mocks.invoke.mockImplementation(async (_channel: string) => null);
 		}
 	});
+
+	it("shows Retry when limit resets only on writable rate-limit errors and dispatches /schedule reset", async () => {
+		const rateLimitEntry: SessionEntry = {
+			type: "message",
+			id: "a-rl",
+			parentId: "u-1",
+			timestamp: new Date(2000).toISOString(),
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				model: "claude-sonnet-4-6",
+				usage,
+				stopReason: "error",
+				errorMessage: "Rate limit exceeded (429). Usage limit resets in 12m.",
+				timestamp: 2000,
+			},
+		};
+		const networkErrEntry: SessionEntry = {
+			type: "message",
+			id: "a-net",
+			parentId: "u-1",
+			timestamp: new Date(2000).toISOString(),
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				model: "claude-sonnet-4-6",
+				usage,
+				stopReason: "error",
+				errorMessage: "Network timeout",
+				timestamp: 2000,
+			},
+		};
+		const userEntry: SessionEntry = {
+			type: "message",
+			id: "u-1",
+			parentId: null,
+			timestamp: new Date(1000).toISOString(),
+			message: { role: "user", content: "Run check", timestamp: 1000 },
+		};
+		const emptyNotices: readonly never[] = [];
+		const makeView = (entries: SessionEntry[], readOnly: boolean): SessionView => ({
+			mode: "history",
+			host: null,
+			guest: null,
+			history: { header: null, entries, title: null, all: [] },
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} satisfies SessionView);
+
+		const command = vi.fn(async () => {});
+		const noteSent = vi.fn();
+		let currentView = makeView([userEntry, rateLimitEntry], false);
+		const session = {
+			tabId: "rate-limit-test",
+			projectPath: "/fixture",
+			sessionFile: null,
+			subscribe: () => () => {},
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			noteSent,
+			command,
+			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+		} as unknown as SessionController;
+
+		await act(async () =>
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		const resetBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Retry when limit resets");
+		expect(resetBtn).toBeDefined();
+		await act(async () => { resetBtn!.click(); });
+		expect(noteSent).toHaveBeenCalledTimes(1);
+		expect(command).toHaveBeenCalledWith("/schedule reset");
+
+		currentView = makeView([userEntry, networkErrEntry], false);
+		await act(async () =>
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry when limit resets")).toBe(false);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry")).toBe(true);
+
+		currentView = makeView([userEntry, rateLimitEntry], true);
+		await act(async () =>
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry when limit resets")).toBe(false);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry")).toBe(false);
+	});
 });

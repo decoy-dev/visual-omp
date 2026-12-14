@@ -1,10 +1,11 @@
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { lazyView, LoadFailedNotice } from "../../registry/lazy";
 import { setResumeGuard } from "../../registry/guards";
 import { chatSlots, globals, sheets, type ChatSlotProps } from "../../registry/slots";
 import { askLargeResume, LargeResumeHost } from "./largeResume";
 import { NativeCardFailed, NativeCardLoading, NativeCardPresentation } from "./NativeCardLoading";
 import { ModelButton, PermissionButton, ThinkingButton } from "./pickers";
+import { RuntimeOptionsButton } from "./RuntimeOptionsButton";
 import "./modes";
 
 const PlanReviewCard = lazyView(() => import("./PlanReviewCard").then(m => m.PlanReviewCard), NativeCardLoading, NativeCardFailed);
@@ -16,6 +17,7 @@ chatSlots.register({ id: "session-permission", placement: "composerTools", order
 chatSlots.register({ id: "session-model", placement: "composerTools", order: 70, component: ModelButton });
 chatSlots.register({ id: "session-account", placement: "composerTools", order: 75, component: AccountButton });
 chatSlots.register({ id: "session-thinking", placement: "composerTools", order: 80, component: ThinkingButton });
+chatSlots.register({ id: "session-runtime-options", placement: "composerTools", order: 85, component: RuntimeOptionsButton });
 chatSlots.register({ id: "session-large-handoff", placement: "aboveComposer", order: 5, component: LargeHandoffRow });
 chatSlots.register({ id: "session-plan-review", placement: "transcriptEnd", order: 10,
 	component: (props: ChatSlotProps) => createElement(NativeCardPresentation, { ...props, kind: "plan" }, createElement(PlanReviewCard, props)) });
@@ -26,7 +28,19 @@ chatSlots.register({ id: "session-omp-dialog", placement: "transcriptEnd", order
 sheets.register({ id: "session-tree", component: lazyView(() => import("./TreeSheet").then(m => m.TreeSheet)) });
 sheets.register({ id: "session-advisor", component: lazyView(() => import("./AdvisorSheet").then(m => m.AdvisorSheet)) });
 
+function NativeCardPreloader() {
+	useEffect(() => {
+		const timer = window.setTimeout(() => {
+			void PlanReviewCard.preload().catch(() => {});
+			void OmpDialogCard.preload().catch(() => {});
+		}, 0);
+		return () => window.clearTimeout(timer);
+	}, []);
+	return null;
+}
+
 // Before omp resumes a very large saved chat, the user chooses to resume it, start a new chat or cancel. The questions
 // load with the app; the dialog loads from its own chunk on the first question or in idle time (`./largeResume`).
 setResumeGuard(askLargeResume);
 globals.register({ id: "session-large-resume", component: LargeResumeHost });
+globals.register({ id: "session-native-card-preload", component: NativeCardPreloader });

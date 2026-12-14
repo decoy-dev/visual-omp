@@ -1,0 +1,58 @@
+import { SlidersHorizontal } from "@phosphor-icons/react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { lazyView } from "../../registry/lazy";
+import type { SessionController, SessionView } from "../../state/session";
+import { useVisualSelection } from "../../state/visualSnapshot";
+import { Popover, PopoverContent, PopoverTrigger } from "../../ui";
+import { rowPicker } from "../../ui/styles";
+import { RuntimeOptionsContent } from "./RuntimeOptionsContent";
+
+const selectRuntimeTrigger = (view: SessionView) => ({
+	readOnly: view.readOnly,
+	working: view.working,
+	mode: view.mode,
+	hasHost: view.host !== null,
+});
+
+export function RuntimeOptionsButton({ session }: { session: SessionController }) {
+	const { t } = useTranslation("session");
+	const [open, setOpen] = useState(false);
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectRuntimeTrigger, (a, b) =>
+		a.readOnly === b.readOnly && a.working === b.working && a.mode === b.mode && a.hasHost === b.hasHost,
+	);
+	const disabled = state.readOnly;
+	return (
+		<Popover open={open && !disabled} onOpenChange={(next) => {
+			if (disabled) return;
+			setOpen(next);
+		}}>
+			<PopoverTrigger asChild>
+				<button
+					type="button"
+					disabled={disabled}
+					aria-label={t("runtime.label")}
+					title={t("runtime.label")}
+					className={rowPicker}
+				>
+					<SlidersHorizontal className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+					<span className="truncate">{t("runtime.label")}</span>
+				</button>
+			</PopoverTrigger>
+			<PopoverContent
+				width={300}
+				side="top"
+				align="end"
+				title={t("runtime.title")}
+				description={t("runtime.description")}
+			>
+				<RuntimeOptionsContent
+					session={session}
+					readOnly={state.readOnly}
+					working={state.working}
+					onDone={() => setOpen(false)}
+				/>
+			</PopoverContent>
+		</Popover>
+	);
+}

@@ -458,3 +458,11 @@ function elapsedOf(ids: readonly string[], messageTime: ReadonlyMap<string, numb
 	if (start === undefined || !Number.isFinite(start) || start <= 0 || end < start) return null;
 	return end - start;
 }
+
+const RATE_LIMIT_RE = /\b(?:429|rate[\s_-]*limit(?:ed|ing|s)?|too many requests|quota exceeded|usage limit|requests per minute|tokens per minute|try again in)\b/i;
+
+/** Whether an assistant failure looks like a provider rate or usage limit rather than a transport or runtime error. */
+export function isRateLimitErrorMessage(errorMessage: string | null | undefined): boolean {
+	if (!errorMessage) return false;
+	return RATE_LIMIT_RE.test(errorMessage);
+}

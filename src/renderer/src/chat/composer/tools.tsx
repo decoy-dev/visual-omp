@@ -16,6 +16,7 @@ import { lazyView } from "../../registry/lazy";
 import { type ChatSlotProps, chatSlots } from "../../registry/slots";
 import { Button, cn, ContextRing, contextZone, Popover, PopoverContent, PopoverTrigger, Progress, toast, Tooltip } from "../../ui";
 import type { ComposerMode } from "./drafts";
+import { ContextControls } from "../../features/compaction/ContextControls";
 import { SuggestionsTool } from "./SuggestionsTool";
 
 // Loaded when the popover first opens; the omp settings it previews are read as soon as the ring appears.
@@ -42,12 +43,16 @@ function ContextTool({ session }: ChatSlotProps) {
 			mode: view.mode,
 			hostId: view.host?.hostId ?? null,
 			generation: view.host?.generation ?? null,
+			ompVersion: view.host?.ompVersion ?? null,
 			...handoffViewInputs(session, view),
 		};
 	}, [session]);
 	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectContext, shallow);
 	const shown = state.percent !== null;
-	useEffect(() => { if (shown) prefetchCompactionSettings(session.projectPath); }, [shown, session.projectPath]);
+	useEffect(() => {
+		if (!shown) return;
+		prefetchCompactionSettings(session.projectPath);
+	}, [shown, session.projectPath]);
 	if (state.percent === null) return null;
 	const percent = Math.round(state.percent);
 	const zone = contextZone(state.percent);
@@ -93,7 +98,7 @@ function ContextTool({ session }: ChatSlotProps) {
 					</button>
 				</PopoverTrigger>
 			</Tooltip>
-			<PopoverContent width={320} side="top" align="end">
+			<PopoverContent width={320} side="top" align="end" aria-label={t("context.title")}>
 				<p className="text-md font-semibold text-fg">{t("context.title")}</p>
 				<p className="mt-1 text-sm text-fg-muted">{t("context.body")}</p>
 				<div className="mt-3 flex items-baseline justify-between text-sm">
@@ -133,6 +138,16 @@ function ContextTool({ session }: ChatSlotProps) {
 				</Button>
 				{state.working && <p className="mt-2 text-xs text-fg-faint">{t("context.compactBusy")}</p>}
 				<ChatCompaction session={session} />
+				<ContextControls
+					session={session}
+					hostId={state.hostId}
+					generation={state.generation}
+					ompVersion={state.ompVersion}
+					contextTokens={state.tokens}
+					contextWindow={state.contextWindow}
+					readOnly={state.readOnly}
+					working={state.working}
+				/>
 			</PopoverContent>
 		</Popover>
 	);

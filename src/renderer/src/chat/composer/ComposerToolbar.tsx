@@ -1,17 +1,18 @@
-import { ArrowUp, At, BookBookmark, Command, GraduationCap, Microphone, PaperPlaneRight, Paperclip, Plus, Square } from "@phosphor-icons/react";
+import { ArrowUp, At, BookBookmark, Clock, Command, GraduationCap, Microphone, PaperPlaneRight, Paperclip, Plus, Square } from "@phosphor-icons/react";
 import type { ComposerModelItem } from "@shared/contracts/composer";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, type RefObject, useRef } from "react";
+import { memo, type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { chatSlots } from "../../registry/slots";
 import type { SessionController } from "../../state/session";
-import { duration, Kbd, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, spring, Tooltip } from "../../ui";
+import { duration, Kbd, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, spring, Tooltip } from "../../ui";
 import { ModelTagMenu } from "./ComposerTags";
 import { type ComposerMode, useComposerDrafts } from "./drafts";
 import type { FuzzyMatch } from "./fuzzy";
 import { MentionPicker } from "./MentionPicker";
 import type { LibraryTab } from "./PromptLibrary";
 import { SlashMenu, type slashOptions } from "./SlashMenu";
+import { SchedulePopoverContent } from "./SchedulePopover";
 import { QUICK_MODES } from "./tools";
 import { useVoiceRequests, VoiceTool } from "./VoiceTool";
 
@@ -78,6 +79,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
 	 * skips returning focus to the plus button for them; dismissing the menu (Esc, outside click) still returns it there.
 	 */
 	const menuRedirect = useRef(false);
+	const [scheduleOpen, setScheduleOpen] = useState(false);
 	const fromMenu = (action: () => void) => () => {
 		menuRedirect.current = true;
 		action();
@@ -150,6 +152,35 @@ export const ComposerToolbar = memo(function ComposerToolbar({
 			</Menu>
 			<div data-composer-actions className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
 				<VoiceTool session={session} />
+				<Popover
+					open={scheduleOpen && !readOnly}
+					onOpenChange={(next) => {
+						if (readOnly) return;
+						setScheduleOpen(next);
+					}}
+				>
+					<Tooltip content={t("schedule.triggerTip")}>
+						<PopoverTrigger asChild>
+							<button
+								type="button"
+								disabled={readOnly}
+								aria-label={t("schedule.trigger")}
+								className="inline-flex size-8 items-center justify-center rounded-sm text-fg-muted outline-none transition-colors duration-(--dur-fast) enabled:hover:bg-hover enabled:hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
+							>
+								<Clock className="size-4" aria-hidden />
+							</button>
+						</PopoverTrigger>
+					</Tooltip>
+					<PopoverContent width={320} side="top" align="end" title={t("schedule.title")} description={t("schedule.description")}>
+						{scheduleOpen && (
+							<SchedulePopoverContent
+								session={session}
+								initialDraft={useComposerDrafts.getState().drafts[tabId] ?? ""}
+								onDone={() => setScheduleOpen(false)}
+							/>
+						)}
+					</PopoverContent>
+				</Popover>
 				<AnimatePresence initial={false} mode="popLayout">
 					{(working || questionPending) && (
 						<motion.span key="stop" layoutDependency={actionSet} {...actionMotion}>

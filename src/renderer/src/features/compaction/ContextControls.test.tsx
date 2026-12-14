@@ -1,0 +1,210 @@
+// @vitest-environment happy-dom
+import type { HostState } from "@shared/ipc";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useApp } from "../../state/app";
+import type { SessionController, SessionView } from "../../state/session";
+import { clearToasts, MotionProvider, TooltipProvider, useToasts } from "../../ui";
+import { ContextControls, normalizeContextBreakdown, supportsOmp19410ContextTools } from "./ContextControls";
+import "../../i18n";
+
+const originalCancel = window.Animation?.prototype.cancel;
+if (originalCancel) {
+	window.Animation.prototype.cancel = function (this: Animation) {
+		this.finished.catch(() => {});
+		originalCancel.call(this);
+	};
+}
+
+function ToastProbe() {
+	const toasts = useToasts();
+	return createElement("output", { "data-testid": "toasts" }, toasts.map(item => item.message).join("\n"));
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	document.documentElement.dataset.motion = "reduced";
+	clearToasts();
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+	useApp.setState({ omp: null });
+});
+
+afterEach(async () => {
+	await act(async () => root.unmount());
+	container.remove();
+	clearToasts();
+});
+
+describe("ContextControls (A-52)", () => {
+	it("enforces the omp 19.4.10 semver boundary", () => {
+		expect(supportsOmp19410ContextTools(null)).toBe(false);
+		expect(supportsOmp19410ContextTools("19.4.9")).toBe(false);
+		expect(supportsOmp19410ContextTools("19.4.10")).toBe(true);
+		expect(supportsOmp19410ContextTools("19.4.11")).toBe(true);
+	});
+
+	it("normalizes both array and object context breakdown payloads", () => {
+		expect(normalizeContextBreakdown({ ok: false })).toBeNull();
+		const fromArray = normalizeContextBreakdown({
+			totalTokens: 100_000,
+			contextWindow: 200_000,
+			categories: [
+				{ id: "system", tokens: 10_000 },
+				{ id: "tools", tokens: 20_000 },
+				{ id: "conversation", tokens: 50_000 },
+				{ id: "thinking", tokens: 15_000 },
+				{ id: "media", tokens: 5_000 },
+			],
+		});
+		expect(fromArray?.totalTokens).toBe(100_000);
+		expect(fromArray?.segments.map(s => s.id)).toEqual(["system", "tools", "messages", "thinking", "media"]);
+
+		const fromFlat = normalizeContextBreakdown({ system: 5_000, messages: 15_000 });
+		expect(fromFlat?.totalTokens).toBe(20_000);
+		expect(fromFlat?.segments.map(s => [s.id, s.tokens])).toEqual([
+			["system", 5_000],
+			["messages", 15_000],
+		]);
+	});
+
+	it("hides breakdown, /shake, and smolscan/spotlight on omp 19.4.9", async () => {
+		const invoke = vi.fn(async () => null);
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const session = { tabId: "t1", getSnapshot: () => ({} as SessionView), command: vi.fn() } as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.4.9",
+							contextTokens: 80_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+
+		expect(invoke).not.toHaveBeenCalled();
+		expect(container.querySelectorAll("button")).toHaveLength(0);
+	});
+
+	it("renders breakdown, dispatches /shake with token savings toast, and runs smolscan/spotlight on 19.4.10+", async () => {
+		let tokens = 120_000;
+		const invoke = vi.fn(async (channel: string) => {
+			if (channel === "native:contextBreakdown") {
+				return {
+					ok: true,
+					breakdown: {
+						totalTokens: tokens,
+						contextWindow: 200_000,
+						system: 15_000,
+						tools: 30_000,
+						conversation: 55_000,
+						thinking: 13_000,
+						media: 7_000,
+					},
+				};
+			}
+			if (channel === "native:compact") return { ok: false, reason: "unavailable" };
+			return null;
+		});
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+
+		const command = vi.fn(async (line: string) => {
+			if (line === "/shake elide") tokens = 90_000;
+		});
+		const session = {
+			tabId: "t1",
+			getSnapshot: () => ({
+				host: { hostId: "h1", generation: 1 } as HostState,
+				guest: { state: { contextUsage: { tokens, contextWindow: 200_000, percent: Math.round((tokens / 200_000) * 100) } } },
+			} as unknown as SessionView),
+			command,
+			send: vi.fn(),
+		} as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement("div", null,
+							createElement(ContextControls, {
+								session,
+								hostId: "h1",
+								generation: 1,
+								ompVersion: "19.4.10",
+								contextTokens: 120_000,
+								contextWindow: 200_000,
+								readOnly: false,
+								working: false,
+							}),
+							createElement(ToastProbe),
+						),
+					),
+				),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(container.textContent).toContain("System prompt");
+			expect(container.textContent).toContain("Images and media");
+		});
+
+		const buttonNamed = (re: RegExp) =>
+			[...container.querySelectorAll<HTMLButtonElement>("button")].find(b => re.test(b.textContent ?? ""))!;
+		const elideBtn = buttonNamed(/elide/i);
+		await act(async () => { elideBtn.click(); });
+
+		expect(command).toHaveBeenCalledWith("/shake elide", expect.any(Function));
+		await vi.waitFor(() => {
+			expect(container.querySelector('[data-testid="toasts"]')?.textContent).toContain("30,000 tokens");
+		});
+
+		const smolscanBtn = buttonNamed(/smolscan/i);
+		await act(async () => { smolscanBtn.click(); });
+		expect(invoke).toHaveBeenCalledWith("native:compact", "h1", 1, { mode: "smolscan" });
+		expect(command).toHaveBeenCalledWith("/compact smolscan", expect.any(Function));
+	});
+
+	it("disables all trim and compact buttons in readOnly mode", async () => {
+		const invoke = vi.fn(async () => ({ ok: true, breakdown: { system: 10_000, messages: 20_000 } }));
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const session = { tabId: "t1", getSnapshot: () => ({} as SessionView), command: vi.fn() } as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.4.11",
+							contextTokens: 30_000,
+							contextWindow: 200_000,
+							readOnly: true,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+
+		const buttons = [...container.querySelectorAll<HTMLButtonElement>("button")];
+		expect(buttons.length).toBe(5);
+		expect(buttons.every(b => b.disabled)).toBe(true);
+	});
+});

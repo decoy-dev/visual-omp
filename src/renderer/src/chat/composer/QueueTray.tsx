@@ -34,6 +34,7 @@ interface QueueTrayProps {
 	/** Form layout leaves with its paired native node, without a second collapse animation. */
 	formQuestion?: boolean;
 	sendBlocked?: boolean;
+	scheduleCancelBlocked?: boolean;
 	/** omp may still hold rejected text or images (`SessionView.strandedImages`). */
 	strandedImages: boolean;
 }
@@ -208,7 +209,7 @@ function revealQuestion(reqId: number, reduced: boolean): void {
  * The tray stays mounted in the composer and opens or closes itself. After the last queued message leaves, the
  * section is held open until that row's exit animation finishes, then collapses.
  */
-export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_SCHEDULED_PROMPTS, scheduledTotal, readOnly = false, questionId, askWaiting = false, formQuestion = false, sendBlocked = false, strandedImages }: QueueTrayProps) {
+export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_SCHEDULED_PROMPTS, scheduledTotal, readOnly = false, questionId, askWaiting = false, formQuestion = false, sendBlocked = false, scheduleCancelBlocked = false, strandedImages }: QueueTrayProps) {
 	const { t } = useTranslation("composer");
 	const [expanded, setExpanded] = useState(false);
 	const [sendingExpanded, setSendingExpanded] = useState(false);
@@ -357,7 +358,7 @@ export function QueueTray({ session, queue, sendingNow = [], scheduled = EMPTY_S
 					shownCount={scheduledCount}
 					omitted={scheduledOmitted}
 					readOnly={readOnly}
-					cancelDisabled={strandedImages || sendBlocked || questionId !== null || askWaiting}
+					cancelDisabled={strandedImages || scheduleCancelBlocked || questionId !== null || askWaiting}
 					hasBelow={sendingHeld || held}
 					onEmptyExit={() => {
 						if (scheduledRowCount.current === 0) hadScheduledRows.current = false;

@@ -1,11 +1,11 @@
 /**
  * DESIGN §4.9 Plan Review card: projects omp's semantic plan overlay and activates its option ids.
  */
-import { CaretDown, Check, ClipboardText } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { CaretDown, Check, ClipboardText, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
-import { Button, Card, Chip, cn, Expand, FadeIn, Input, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, Rise, Segmented } from "@/ui";
+import { Button, Card, Chip, cn, Expand, FadeIn, IconButton, Input, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, Rise, Segmented, Textarea } from "@/ui";
 import { useComposerDrafts } from "../../chat/composer/drafts";
 import type { ChatSlotProps } from "../../registry/slots";
 import type { SessionView } from "../../state/session";
@@ -15,11 +15,14 @@ import { PlanChecklist } from "../panes/PlanChecklist";
 import { acknowledgeAuto, autoAcknowledged, setApprovalMode } from "./approval";
 import { reportFailure } from "./drive";
 import { exitPlan } from "./plan";
+import { formatPlanAnnotationsPrompt, type PlanAnnotation, splitPlanBlocks, usePlanAnnotations } from "./planAnnotations";
 import type { PlanReviewScreen } from "./screen";
 import { useTspPlanReview } from "./planReviewTsp";
 import { usePresentationClaim } from "../../state/tsp/presentation-claims";
 import { useApp } from "../../state/app";
 import { planSliderEvent, type PlanAction, type TspPlanSave } from "@shared/tsp/plan-review";
+
+const EMPTY_PLAN_NOTES: readonly PlanAnnotation[] = [];
 
 /**
  * omp 18.22.0's "Save plan" prompt, answered inside the card: a file name (empty keeps omp's suggested name),
@@ -81,6 +84,11 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	const [expanded, setExpanded] = useState(true);
 	const [busy, setBusy] = useState<PlanAction | "discard" | null>(null);
 	const [done, setDone] = useState<PlanAction | null>(null);
+	const notes = usePlanAnnotations(state => state.byTab[session.tabId] ?? EMPTY_PLAN_NOTES);
+	const [annotatingLine, setAnnotatingLine] = useState<number | null>(null);
+	const [noteDraft, setNoteDraft] = useState("");
+	const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+	const [editingNoteText, setEditingNoteText] = useState("");
 	const open = review !== null;
 	const covered = useApp(state => !!state.terminalTabId || !!state.sheet);
 	const runExecuteRef = useRef<() => void>(() => {});
@@ -112,6 +120,7 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	}
 	if (!review || !tsp.review) return null;
 	const planText = tsp.review.body ?? null;
+	const planBlocks = planText ? splitPlanBlocks(planText) : [];
 	// While omp's Save prompt is open, only the prompt answers; the review's own choices wait.
 	const unavailable = tsp.disabled || tsp.review.committed === true || savePrompt !== null;
 	const listed = (action: PlanAction) => tsp.review?.options.some(option => option.action === action && !option.disabled) === true;
@@ -124,15 +133,46 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 	const title = tsp.review.title || t("plan.untitled");
 	const slider = review.slider && review.slider.roles.length > 1 ? review.slider : null;
 
+	const saveNewNote = () => {
+		if (annotatingLine === null || !noteDraft.trim()) return;
+		usePlanAnnotations.getState().add(session.tabId, annotatingLine, noteDraft);
+		setAnnotatingLine(null);
+		setNoteDraft("");
+	};
+
+	const saveEditedNote = () => {
+		if (!editingNoteId || !editingNoteText.trim()) return;
+		usePlanAnnotations.getState().update(session.tabId, editingNoteId, editingNoteText);
+		setEditingNoteId(null);
+		setEditingNoteText("");
+	};
+
+	const handleNoteKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>, onSave: () => void, onCancel: () => void) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			onCancel();
+			return;
+		}
+		if (event.key === "Enter" && !event.shiftKey) {
+			event.preventDefault();
+			onSave();
+		}
+	};
+
 	const act = async (action: PlanAction, before?: () => Promise<void>) => {
 		if (busy || unavailable || !offered(action) || !tsp.review) return;
 		setBusy(action);
 		try {
+			const refineDraft = action === "refine" && notes.length > 0
+				? formatPlanAnnotationsPrompt(notes)
+				: t("plan.refinePrefix");
 			await before?.();
 			await tsp.choose(tsp.review, action);
 			if (action === "refine") {
 				tsp.assertCurrent();
-				useComposerDrafts.getState().setDraft(session.tabId, t("plan.refinePrefix"));
+				if (notes.length > 0) usePlanAnnotations.getState().clear(session.tabId);
+				useComposerDrafts.getState().setDraft(session.tabId, refineDraft);
 				useComposerDrafts.getState().focus(session.tabId);
 			}
 			setDone(action === "save" || action === "saveCopy" ? null : action);
@@ -186,7 +226,103 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 							{planText ? (
 								<>
 									<PlanChecklist text={planText} className="mb-3" />
-									<Markdown text={planText} />
+									<div className="space-y-1">
+										{planBlocks.map(block => {
+											const blockNotes = notes.filter(note => note.line >= block.startLine && note.line <= block.endLine);
+											const editingHere = annotatingLine === block.startLine;
+											return (
+												<div key={block.key} className="space-y-1.5">
+													<div className="group flex items-start gap-2">
+														<button
+															type="button"
+															disabled={!!busy || unavailable}
+															aria-label={t("planNotes.annotateLine", { line: block.startLine })}
+															title={t("planNotes.annotateLine", { line: block.startLine })}
+															onClick={() => {
+																setEditingNoteId(null);
+																setAnnotatingLine(current => current === block.startLine ? null : block.startLine);
+																setNoteDraft("");
+															}}
+															className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-faint opacity-60 transition-opacity hover:bg-hover hover:text-fg hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-30"
+														>
+															<Plus className="size-3.5" aria-hidden />
+														</button>
+														<div className="min-w-0 flex-1">
+															<Markdown text={block.text} />
+														</div>
+													</div>
+													{blockNotes.map(note => (
+														<div key={note.id} className="ml-7 rounded-sm border border-border bg-panel p-2 text-sm">
+															{editingNoteId === note.id ? (
+																<div className="space-y-2">
+																	<Textarea
+																		rows={2}
+																		value={editingNoteText}
+																		aria-label={t("planNotes.lineLabel", { line: note.line })}
+																		placeholder={t("planNotes.placeholder")}
+																		onChange={event => setEditingNoteText(event.target.value)}
+																		onKeyDown={event => handleNoteKeyDown(event, saveEditedNote, () => setEditingNoteId(null))}
+																	/>
+																	<div className="flex items-center justify-between gap-2">
+																		<span className="text-xs text-fg-muted">{t("planNotes.hint")}</span>
+																		<div className="flex items-center gap-1.5">
+																			<Button size="sm" variant="ghost" onClick={() => setEditingNoteId(null)}>{t("planNotes.cancel")}</Button>
+																			<Button size="sm" variant="primary" disabled={!editingNoteText.trim()} onClick={saveEditedNote}>{t("planNotes.add")}</Button>
+																		</div>
+																	</div>
+																</div>
+															) : (
+																<div className="flex items-start justify-between gap-2">
+																	<p className="min-w-0 flex-1 whitespace-pre-wrap text-fg">{note.text}</p>
+																	<div className="flex shrink-0 items-center gap-1">
+																		<IconButton
+																			size="sm"
+																			label={t("planNotes.edit")}
+																			icon={<PencilSimple />}
+																			onClick={() => {
+																				setAnnotatingLine(null);
+																				setEditingNoteId(note.id);
+																				setEditingNoteText(note.text);
+																			}}
+																		/>
+																		<IconButton
+																			size="sm"
+																			label={t("planNotes.delete")}
+																			icon={<Trash />}
+																			onClick={() => usePlanAnnotations.getState().remove(session.tabId, note.id)}
+																		/>
+																	</div>
+																</div>
+															)}
+														</div>
+													))}
+													{editingHere && (
+														<div className="ml-7 space-y-2 rounded-sm border border-border bg-panel p-2">
+															<Textarea
+																rows={2}
+																value={noteDraft}
+																aria-label={t("planNotes.annotateLine", { line: block.startLine })}
+																placeholder={t("planNotes.placeholder")}
+																onChange={event => setNoteDraft(event.target.value)}
+																onKeyDown={event => handleNoteKeyDown(event, saveNewNote, () => { setAnnotatingLine(null); setNoteDraft(""); })}
+															/>
+															<div className="flex items-center justify-between gap-2">
+																<span className="text-xs text-fg-muted">{t("planNotes.hint")}</span>
+																<div className="flex items-center gap-1.5">
+																	<Button size="sm" variant="ghost" onClick={() => { setAnnotatingLine(null); setNoteDraft(""); }}>
+																		{t("planNotes.cancel")}
+																	</Button>
+																	<Button size="sm" variant="primary" disabled={!noteDraft.trim()} onClick={saveNewNote}>
+																		{t("planNotes.add")}
+																	</Button>
+																</div>
+															</div>
+														</div>
+													)}
+												</div>
+											);
+										})}
+									</div>
 								</>
 							) : (
 								<p className="text-sm text-fg-muted">{t("plan.missing")}</p>
@@ -194,6 +330,19 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 						</PresenceSwap>
 					</div>
 				</Expand>
+				{notes.length > 0 && (
+					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-inset px-4 py-2 text-sm">
+						<span className="text-fg-muted">{t("planNotes.count", { count: notes.length })}</span>
+						<div className="flex items-center gap-2">
+							<Button size="sm" variant="ghost" disabled={!!busy} onClick={() => usePlanAnnotations.getState().clear(session.tabId)}>
+								{t("planNotes.clear")}
+							</Button>
+							<Button size="sm" variant="secondary" disabled={!!busy || unavailable || !offered("refine")} loading={busy === "refine"} onClick={() => void act("refine")}>
+								{t("planNotes.sendToRefine")}
+							</Button>
+						</div>
+					</div>
+				)}
 				<Expand open={slider !== null}>
 					{slider && (
 						<div className="mx-4 mt-3 flex flex-wrap items-center gap-2">

@@ -244,4 +244,173 @@ describe("QueueTray scheduled prompts", () => {
 		await act(async () => { root.render(renderTray(0)); });
 		await vi.waitFor(() => expect(element.querySelector("[data-scheduled-tray]")).toBeNull(), { timeout: 2_000 });
 	});
+
+	it("updates scheduled prompts on native:changed events in SessionHostLifecycle", async () => {
+		const { SessionHostLifecycle } = await import("../../state/sessionHost");
+		const listeners = new Map<string, (payload: unknown) => void>();
+		const prevVomp = window.vomp;
+		Object.defineProperty(window, "vomp", {
+			configurable: true,
+			value: {
+				platform: "darwin",
+				invoke: vi.fn(),
+				on: (channel: string, cb: (payload: unknown) => void) => {
+					listeners.set(channel, cb);
+					return () => listeners.delete(channel);
+				},
+			},
+		});
+		let view: SessionView = {
+			mode: "live",
+			host: {
+				hostId: "h-sync",
+				cwd: "/repo",
+				phase: "live",
+				transport: "tsp",
+				link: null,
+				generation: 2,
+				sessionId: "s-1",
+				sessionFile: null,
+				pid: 1,
+				exitCode: null,
+				error: null,
+				cols: 80,
+				rows: 24,
+			},
+			guest: null,
+			history: null,
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly: false,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} as unknown as SessionView;
+		const hostMock = {
+			tabId: "t-sync",
+			getProjectPath: () => "/repo",
+			setProjectPath: vi.fn(),
+			getSessionFile: () => null,
+			setSessionFile: vi.fn(),
+			isDisposed: () => false,
+			getView: () => view,
+			setPatch: (patch: Partial<SessionView>) => { view = { ...view, ...patch }; },
+			emit: vi.fn(),
+			subscribeView: () => () => {},
+			markInput: vi.fn(),
+			waitChecksForStart: async () => {},
+			maybeResolveSessionFile: async () => {},
+			onRoomReset: vi.fn(),
+			onHostExit: vi.fn(),
+			onReceivePromptFailures: vi.fn(),
+			reconcileTspQueue: vi.fn(),
+			sendingNowList: () => [],
+			clearSendingNow: vi.fn(),
+			clearSettledSendingNow: vi.fn(),
+			tspQueueSettling: () => false,
+			getRestartFromGeneration: () => null,
+			getRequiresRelaunch: () => false,
+			clearStranded: vi.fn(),
+			markRestartAttempt: vi.fn(),
+			clearRestartAttempt: vi.fn(),
+			runCommand: vi.fn(),
+			resumeQueue: vi.fn(),
+			bumpTurnStarts: vi.fn(),
+			checkGuestUpdates: vi.fn(),
+		};
+		try {
+			const lifecycle = new SessionHostLifecycle(hostMock, []);
+			lifecycle.attach(view.host!);
+			const onNative = listeners.get("native:changed");
+			expect(onNative).toBeTypeOf("function");
+
+			const scheduled = [{ id: 42, text: "run nightly benchmark", dueAt: Date.now() + 600_000, createdAt: Date.now() }];
+			onNative!({
+				hostId: "h-sync",
+				snapshot: {
+					ompVersion: "19.4.11",
+					asyncJobs: [],
+					scheduledPrompts: scheduled,
+					scheduledPromptsTotal: 1,
+					asyncJobsGeneration: 2,
+				},
+			});
+			expect(view.host?.scheduledPrompts).toEqual(scheduled);
+			expect(view.host?.scheduledPromptsTotal).toBe(1);
+			expect(view.host?.ompVersion).toBe("19.4.11");
+
+			// Ignores stale generation updates.
+			onNative!({
+				hostId: "h-sync",
+				snapshot: {
+					asyncJobs: [],
+					scheduledPrompts: [],
+					scheduledPromptsTotal: 0,
+					asyncJobsGeneration: 1,
+				},
+			});
+			expect(view.host?.scheduledPrompts).toEqual(scheduled);
+			lifecycle.closeHandles();
+			expect(listeners.has("native:changed")).toBe(false);
+		} finally {
+			Object.defineProperty(window, "vomp", { configurable: true, value: prevVomp });
+		}
+	});
+
+	it("keeps scheduled Cancel enabled when sendBlocked is true and disables it when scheduleCancelBlocked is true", async () => {
+		const prompt: ScheduledPrompt = { id: 9, text: "Check build status", dueAt: Date.now() + 15 * 60_000, createdAt: 1000 };
+		const current = makeSnapshot([prompt]);
+		const command = vi.fn(async () => {});
+		const session = { tabId: "t1", getSnapshot: () => current, command } as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(QueueTray, {
+							session,
+							queue: [],
+							scheduled: [prompt],
+							scheduledTotal: 1,
+							questionId: null,
+							sendBlocked: true,
+							scheduleCancelBlocked: false,
+							strandedImages: false,
+						}),
+					),
+				),
+			);
+		});
+
+		const cancelBtn = element.querySelector<HTMLButtonElement>('button[aria-label="Cancel scheduled prompt"]')!;
+		expect(cancelBtn.disabled).toBe(false);
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(QueueTray, {
+							session,
+							queue: [],
+							scheduled: [prompt],
+							scheduledTotal: 1,
+							questionId: null,
+							sendBlocked: false,
+							scheduleCancelBlocked: true,
+							strandedImages: false,
+						}),
+					),
+				),
+			);
+		});
+
+		const disabledBtn = element.querySelector<HTMLButtonElement>('button[aria-label="Cancel scheduled prompt"]')!;
+		expect(disabledBtn.disabled).toBe(true);
+	});
 });

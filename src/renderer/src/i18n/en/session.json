@@ -285,5 +285,37 @@
     "newChat": "Start new chat",
     "resume": "Resume chat",
     "newChatFailed": "The new chat could not be opened."
+  },
+  "runtime": {
+    "label": "Runtime options",
+    "title": "Runtime options",
+    "description": "Pacing, extended context and prewalk settings for this chat.",
+    "speedSection": "Reply speed",
+    "slow": "Slow",
+    "fast": "Fast",
+    "ultrafast": "Ultrafast",
+    "togglesSection": "Context and analysis",
+    "extendedContext": "Extended context",
+    "extendedContextDetail": "Use the 1M context window (/extended-context).",
+    "prewalk": "Prewalk",
+    "prewalkDetail": "Arm or cancel a one-shot model handoff (/prewalk).",
+    "readOnly": "Read-only chat. Runtime options cannot be changed.",
+    "sent": "Sent {{command}} to omp.",
+    "failed": "Couldn't change that runtime option"
+  },
+  "planNotes": {
+    "annotateLine": "Annotate line {{line}}",
+    "placeholder": "What should omp change in this part of the plan?",
+    "hint": "Enter to add · Shift+Enter for a new line",
+    "add": "Add",
+    "cancel": "Cancel",
+    "edit": "Edit note",
+    "delete": "Delete note",
+    "lineLabel": "Line {{line}}",
+    "count_one": "{{count}} plan note",
+    "count_other": "{{count}} plan notes",
+    "clear": "Clear notes",
+    "sendToRefine": "Send notes to refine",
+    "failed": "Couldn't send plan notes"
   }
 }

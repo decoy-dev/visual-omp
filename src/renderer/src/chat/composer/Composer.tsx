@@ -36,7 +36,14 @@ import { type HistoryDraft, promptHistory, PromptHistoryCursor } from "./history
 import { useProjectFiles } from "./MentionPicker";
 import { PredictionRecovery } from "./PredictionRecovery";
 import { useGhostText } from "./predictions";
-import { type LibraryTab, PromptLibrary } from "./PromptLibrary";
+import { DialogLoadFailed, lazyView } from "../../registry/lazy";
+import type { LibraryTab } from "./PromptLibrary";
+
+const PromptLibrary = lazyView(
+	() => import("./PromptLibrary").then((m) => m.PromptLibrary),
+	null,
+	({ retry, onClose }) => <DialogLoadFailed retry={retry} close={onClose} />,
+);
 import { QueueTray } from "./QueueTray";
 import { composerSelection } from "./selection";
 import { tspComposerReason } from "./send";
@@ -158,6 +165,10 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	}, [mentionKey]);
 
 	const [library, setLibrary] = useState<LibraryTab | null>(null);
+	const [libraryMounted, setLibraryMounted] = useState(false);
+	useEffect(() => {
+		if (library !== null) setLibraryMounted(true);
+	}, [library]);
 	const pickerId = useId();
 	const [slash, setSlash] = useState<SlashContext | null>(null);
 	const [slashSelection, setSlashSelection] = useState<{ key: string; index: number; moved: boolean } | null>(null);
@@ -381,7 +392,15 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 			<QueueTray
 				session={session} queue={view.queue} sendingNow={view.sendingNow} scheduled={scheduled.prompts} scheduledTotal={scheduled.total}
 				readOnly={readOnly} questionId={questionId} formQuestion={displayScope !== null} askWaiting={view.questionPending || formPresented}
-				sendBlocked={Boolean(tspReason)} strandedImages={view.strandedImages}
+				sendBlocked={Boolean(tspReason)}
+				scheduleCancelBlocked={
+					drawerOpen
+					|| btwReasonBlocked
+					|| view.tspComposer?.blockedBy === "approval"
+					|| view.tspAvailability?.reasonCode === "matched-question"
+					|| view.tspAvailability?.reasonCode === "ask-editor"
+				}
+				strandedImages={view.strandedImages}
 			/>
 			<div
 				className={cn(
@@ -464,14 +483,16 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				</div>
 			</div>
 			<ComposerSettingsFooter session={session} tspReason={tspReason} formQuestionBlocked={formQuestionBlocked} btwReasonBlocked={btwReasonBlocked} btwDraft={btwDraft} />
-			<PromptLibrary
-				open={library !== null} tab={library ?? "saved"} projectPath={projectPath} draft={draft} onTabChange={setLibrary}
-				onClose={() => { setLibrary(null); requestAnimationFrame(() => textarea.current?.focus()); }}
-				onPick={(text, replace) => {
-					if (replace) replaceRange(0, draft.length, text);
-					else useComposerDrafts.getState().insert(tabId, text);
-				}}
-			/>
+			{(library !== null || libraryMounted) && (
+				<PromptLibrary
+					open={library !== null} tab={library ?? "saved"} projectPath={projectPath} draft={draft} onTabChange={setLibrary}
+					onClose={() => { setLibrary(null); requestAnimationFrame(() => textarea.current?.focus()); }}
+					onPick={(text, replace) => {
+						if (replace) replaceRange(0, draft.length, text);
+						else useComposerDrafts.getState().insert(tabId, text);
+					}}
+				/>
+			)}
 		</div>
 	);
 });

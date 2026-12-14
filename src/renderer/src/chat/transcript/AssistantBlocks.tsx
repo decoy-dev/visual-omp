@@ -1,5 +1,5 @@
 import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-wire";
-import { ArrowClockwise, ArrowUUpLeft, CaretDown, Code as CodeIcon, Copy, GitFork, Link as LinkIcon, Play, TerminalWindow, Warning, XCircle } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowUUpLeft, CaretDown, Clock, Code as CodeIcon, Copy, GitFork, Link as LinkIcon, Play, TerminalWindow, Warning, XCircle } from "@phosphor-icons/react";
 import type { FileRef } from "@shared/contracts/fileRefs";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +24,7 @@ import { thoughtKey, type ThoughtChoices, thoughtOpen, writingThought } from "./
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
 import { TranscriptTime, type TranscriptTimestamp } from "./TranscriptTime";
-import { type ContentBlock, type EntryLayout, replyText, stoppedVisibly, TAIL_ENTRY, type TranscriptLayout } from "./turns";
+import { type ContentBlock, type EntryLayout, isRateLimitErrorMessage, replyText, stoppedVisibly, TAIL_ENTRY, type TranscriptLayout } from "./turns";
 
 export type TranscriptMode = "normal" | "thinking" | "verbose";
 
@@ -244,6 +244,7 @@ export function AssistantBlocks({
 	findTarget,
 	readOnly = false,
 	onRetry,
+	onScheduleReset,
 	retryDisabled = false,
 	onContinue,
 	continueDisabled = false,
@@ -271,6 +272,7 @@ export function AssistantBlocks({
 	findTarget?: FindRevealTarget;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	onScheduleReset?: () => void;
 	retryDisabled?: boolean;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
@@ -449,11 +451,16 @@ export function AssistantBlocks({
 							{message.errorMessage && <span className="selectable ml-2 text-fg-muted">{message.errorMessage}</span>}
 						</span>
 					</span>
-					{!pending && !readOnly && (onRetry || (message.stopReason === "aborted" && onContinue)) && (
+					{!pending && !readOnly && (onRetry || (message.stopReason === "error" && isRateLimitErrorMessage(message.errorMessage) && onScheduleReset) || (message.stopReason === "aborted" && onContinue)) && (
 						<div className="flex items-center gap-1.5">
 							{message.stopReason === "aborted" && onContinue && (
 								<Button size="sm" variant="primary" disabled={continueDisabled} icon={<Play aria-hidden />} title={t("continue.hint")} onClick={onContinue}>
 									{t("continue.label")}
+								</Button>
+							)}
+							{message.stopReason === "error" && isRateLimitErrorMessage(message.errorMessage) && onScheduleReset && (
+								<Button size="sm" variant="primary" disabled={retryDisabled} icon={<Clock aria-hidden />} title={t("retryWhenLimitResetsHint")} onClick={onScheduleReset}>
+									{t("retryWhenLimitResets")}
 								</Button>
 							)}
 							{onRetry && (

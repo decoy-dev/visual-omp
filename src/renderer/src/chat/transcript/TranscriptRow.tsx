@@ -48,6 +48,7 @@ export interface RowProps {
 	findTarget?: FindRevealTarget;
 	readOnly?: boolean;
 	onRetry?: () => void;
+	onScheduleReset?: () => void;
 	retryDisabled?: boolean;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
@@ -71,7 +72,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
-	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.retryDisabled !== next.retryDisabled || prev.onContinue !== next.onContinue || prev.continueDisabled !== next.continueDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
+	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.onScheduleReset !== next.onScheduleReset || prev.retryDisabled !== next.retryDisabled || prev.onContinue !== next.onContinue || prev.continueDisabled !== next.continueDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
 		return false;
 	}
 	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
@@ -130,6 +131,7 @@ function RowContent({
 	findTarget,
 	readOnly,
 	onRetry,
+	onScheduleReset,
 	retryDisabled,
 	onContinue,
 	continueDisabled,
@@ -161,6 +163,7 @@ function RowContent({
 						findTarget={findTarget}
 						readOnly={readOnly}
 						onRetry={onRetry}
+						onScheduleReset={onScheduleReset}
 						retryDisabled={retryDisabled}
 						onContinue={onContinue}
 						continueDisabled={continueDisabled}
@@ -330,6 +333,7 @@ export function buildTranscriptRows({
 	activeFindReveal,
 	readOnly,
 	onRetry,
+	onScheduleReset,
 	lastInterruptedId,
 	onContinue,
 	continueDisabled,
@@ -361,6 +365,7 @@ export function buildTranscriptRows({
 	activeFindReveal: FindRevealTarget | undefined;
 	readOnly: boolean;
 	onRetry?: () => void;
+	onScheduleReset?: () => void;
 	lastInterruptedId?: string | null;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
@@ -439,6 +444,7 @@ export function buildTranscriptRows({
 				findTarget={entry.id === activeFindRowKey ? activeFindReveal : undefined}
 				readOnly={readOnly}
 				onRetry={onRetry}
+				onScheduleReset={onScheduleReset}
 				retryDisabled={working}
 				onContinue={entry.id === lastInterruptedId ? onContinue : undefined}
 				continueDisabled={continueDisabled}
