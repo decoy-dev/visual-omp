@@ -308,7 +308,7 @@ export class SessionController {
 
 	/** A message sent now must wait its turn in the queue. */
 	get busy(): boolean {
-		return this.#view.mode !== "live" || this.#lineAhead;
+		return this.#view.mode !== "live" || this.#hostLifecycle.isHibernating() || this.#lineAhead;
 	}
 
 	get #lineAhead(): boolean {
@@ -358,7 +358,7 @@ export class SessionController {
 		this.#delivery.assertTspApproval(message.text);
 		const askTarget = side ? undefined : this.#delivery.askPromptTarget(message.text);
 		const approval = !side && Boolean(this.#view.host) && (this.#view.host!.tspComposer?.blockedBy === "approval" || (this.#view.guest?.uiRequest && isApprovalRequest(this.#view.guest.uiRequest)));
-		if ((askTarget || approval) && !this.#view.strandedImages) {
+		if (!this.#hostLifecycle.isHibernating() && (askTarget || approval) && !this.#view.strandedImages) {
 			this.markInput();
 			this.noteSent();
 			return this.#delivery.deliverDirect(message, askTarget);
@@ -394,7 +394,7 @@ export class SessionController {
 		const known = this.btwLine(message.text, message.images);
 		this.#delivery.assertTspApproval(known ?? message.text);
 		const askTarget = known ? undefined : this.#delivery.askPromptTarget(message.text);
-		const sendingId = !known && (this.#view.working || this.#view.mode !== "live") ? createQueueItemId() : undefined;
+		const sendingId = !known && (this.#view.working || this.#view.mode !== "live" || this.#hostLifecycle.isHibernating()) ? createQueueItemId() : undefined;
 		if (sendingId) {
 			this.#queue.setSendingNow(sendingId, { item: { id: sendingId, ...message }, room: this.#delivery.room });
 			this.#queue.syncSendingNow();
@@ -563,7 +563,7 @@ export class SessionController {
 		if (view.working || view.guest?.working || view.guest?.awaitingAsyncWork === true) return false;
 		if ((view.guest?.activeTools?.size ?? 0) > 0) return false;
 		if (view.guest?.uiRequest || (view.guest?.pendingUiRequests?.length ?? 0) > 0 || pendingAsk(view)) return false;
-		if (view.host.tspComposer?.blockedBy === "approval" || Boolean(view.host.tspEditorRestore)) return false;
+		if (view.host.tspComposer?.blockedBy === "approval" || view.host.tspEditorRestore != null) return false;
 		if (view.queue.length > 0 || view.sendingNow.length > 0 || this.#lineAhead) return false;
 		if ((view.host.scheduledPromptsTotal ?? 0) > 0 || (view.host.scheduledPrompts?.length ?? 0) > 0) return false;
 		return true;
@@ -574,7 +574,6 @@ export class SessionController {
 		if (!this.canHibernate(ctx)) return false;
 		const stopped = await this.#hostLifecycle.hibernate();
 		if (!stopped || this.#disposed) return stopped;
-		this.#delivery.bumpRoom();
 		if (this.#sessionFile && this.#view.mode === "history") {
 			await this.#follow.loadHistory().catch(() => undefined);
 		}

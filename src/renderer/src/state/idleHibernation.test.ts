@@ -97,7 +97,10 @@ const fakes = vi.hoisted(() => {
 		}),
 	};
 	vi.stubGlobal("window", { vomp });
-	return { FakeGuest, guests, invoked, vomp, setSessionText: (next: string) => { sessionText = next; } };
+	const emit = (channel: string, payload: unknown) => {
+		for (const listener of listeners.get(channel) ?? []) listener(payload);
+	};
+	return { FakeGuest, guests, invoked, vomp, emit, setSessionText: (next: string) => { sessionText = next; } };
 });
 
 vi.mock("../collab/lib/client", () => ({ APP_GUEST_NAME: "visual-omp", GuestClient: fakes.FakeGuest }));
@@ -287,6 +290,93 @@ describe("SessionController hibernation safety and resume (A-45)", () => {
 			expect(fakes.invoked.filter(call => call.channel === "host:stop")).toHaveLength(1);
 		} finally {
 			fakes.vomp.invoke.mockImplementation(origImpl);
+		}
+	});
+
+	it("queues sendWithOwnership behind pending hibernation and delivers after resume instead of submitting to closing host", async () => {
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const stopDeferred = Promise.withResolvers<void>();
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				return stopDeferred.promise;
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			const hibernating = controller.hibernate(BASE_CTX);
+			expect(controller.busy).toBe(true);
+
+			const sending = controller.sendWithOwnership("resume please");
+			await Promise.resolve();
+			expect(controller.getSnapshot().queue).toHaveLength(1);
+			expect(fakes.invoked.some(call => call.channel === "host:submit")).toBe(false);
+			expect(fakes.invoked.filter(call => call.channel === "host:start")).toHaveLength(1);
+
+			stopDeferred.resolve();
+			expect(await hibernating).toBe(true);
+			await vi.waitFor(() => expect(fakes.guests).toHaveLength(2));
+			fakes.guests[1]!.emit({ phase: "live", working: false, awaitingAsyncWork: false, uiRequest: null, activeTools: new Map() });
+			await expect(sending).resolves.toMatchObject({ kind: "queued" });
+			expect(fakes.invoked.filter(call => call.channel === "host:start")).toHaveLength(2);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+		}
+	});
+
+	it("serializes restart behind pending hibernation without invoking host:prepare-restart on the closing host", async () => {
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const stopDeferred = Promise.withResolvers<void>();
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				return stopDeferred.promise;
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			const hibernating = controller.hibernate(BASE_CTX);
+			const restarting = controller.restart();
+			await Promise.resolve();
+			expect(fakes.invoked.some(call => call.channel === "host:prepare-restart")).toBe(false);
+
+			stopDeferred.resolve();
+			await expect(hibernating).resolves.toBe(true);
+			await restarting;
+			expect(fakes.invoked.some(call => call.channel === "host:prepare-restart")).toBe(false);
+			expect(fakes.invoked.filter(call => call.channel === "host:start")).toHaveLength(2);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+		}
+	});
+
+	it("replays buffered exited host state if hibernation host:stop fails", async () => {
+		const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+		const controller = await startLiveController("/sessions/s1.jsonl");
+		const hostSnapshot = controller.getSnapshot().host!;
+		const stopDeferred = Promise.withResolvers<void>();
+		const origImpl = fakes.vomp.invoke.getMockImplementation()!;
+		fakes.vomp.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+			if (channel === "host:stop") {
+				fakes.invoked.push({ channel, args });
+				return stopDeferred.promise;
+			}
+			return origImpl(channel, ...args);
+		});
+		try {
+			const hibernating = controller.hibernate(BASE_CTX);
+			fakes.emit("host:state", { ...hostSnapshot, phase: "exited", exitCode: 1, error: "crashed" });
+			expect(controller.getSnapshot().mode).toBe("live");
+
+			stopDeferred.reject(new Error("stop declined"));
+			await expect(hibernating).resolves.toBe(false);
+			expect(controller.getSnapshot().mode).toBe("exited");
+			expect(controller.getSnapshot().host?.exitCode).toBe(1);
+		} finally {
+			fakes.vomp.invoke.mockImplementation(origImpl);
+			consoleErr.mockRestore();
 		}
 	});
 });

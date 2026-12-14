@@ -67,6 +67,7 @@ export class SessionHostLifecycle {
 	#restarting: Promise<void> | null = null;
 	#hibernating: Promise<boolean> | null = null;
 	#hibernatingHostId: string | null = null;
+	#deferredExitedHost: HostState | null = null;
 	#restoreNext = false;
 	/** omp ran for this chat (started live or adopted), so a relaunch skips the large-chat warning. */
 	#hosted = false;
@@ -85,6 +86,10 @@ export class SessionHostLifecycle {
 		return this.#starting !== null || this.#restarting !== null || this.#hibernating !== null;
 	}
 
+	isHibernating(): boolean {
+		return this.#hibernating !== null;
+	}
+
 	guestClient(): GuestClient | null {
 		return this.#guest;
 	}
@@ -95,17 +100,20 @@ export class SessionHostLifecycle {
 	}
 
 	/** Stop an idle live omp process cleanly and return the tab to saved history mode for later resume. */
-	async hibernate(): Promise<boolean> {
+	hibernate(): Promise<boolean> {
 		if (this.#hibernating) return this.#hibernating;
 		const view = this.#host.getView();
 		const host = view.host;
-		if (this.#host.isDisposed() || !host || host.phase !== "live" || this.isTransitioning()) return false;
+		if (this.#host.isDisposed() || !host || host.phase !== "live" || this.isTransitioning()) return Promise.resolve(false);
 		const hostId = host.hostId;
 		this.#hibernatingHostId = hostId;
+		this.#deferredExitedHost = null;
 		const run = (async () => {
 			const stopped = await this.#stopHostChecked(hostId);
+			if (stopped) this.#deferredExitedHost = null;
 			if (!stopped || this.#host.isDisposed()) return stopped;
 			this.#hosted = true;
+			this.#host.onRoomReset();
 			this.closeHandles();
 			this.#host.setPatch({
 				host: null,
@@ -122,6 +130,9 @@ export class SessionHostLifecycle {
 		})().finally(() => {
 			if (this.#hibernating === run) this.#hibernating = null;
 			if (this.#hibernatingHostId === hostId) this.#hibernatingHostId = null;
+			const deferred = this.#deferredExitedHost;
+			this.#deferredExitedHost = null;
+			if (deferred && !this.#host.isDisposed()) this.#onHostState(deferred);
 		});
 		this.#hibernating = run;
 		return run;
@@ -229,7 +240,10 @@ export class SessionHostLifecycle {
 		}
 		if (host.sessionFile) this.#host.setSessionFile(host.sessionFile);
 		if (host.phase === "exited") {
-			if (this.#hibernatingHostId === host.hostId) return;
+			if (this.#hibernatingHostId === host.hostId) {
+				this.#deferredExitedHost = host;
+				return;
+			}
 			if (view.working) this.#reportCompletion(view.guest, 16);
 			this.#host.onHostExit(host);
 			this.#closeGuest();
@@ -410,6 +424,10 @@ export class SessionHostLifecycle {
 	}
 
 	async restart(beforeRestart?: () => void): Promise<void> {
+		if (this.#hibernating) {
+			await this.#hibernating.catch(() => false);
+			return this.restart(beforeRestart);
+		}
 		const view = this.#host.getView();
 		const failed = view.host;
 		beforeRestart?.();

@@ -199,7 +199,9 @@ export const useApp = create<AppState>()(
 			},
 
 			async setPrefs(patch: Partial<AppPreferences>) {
-				set({ prefs: await window.vomp.invoke("app:prefs:set", patch) });
+				const prefs = await window.vomp.invoke("app:prefs:set", patch);
+				set({ prefs });
+				syncHibernationSweepTimer(prefs?.hibernateIdleChats === true);
 			},
 
 			async refreshOmp() {
