@@ -882,7 +882,6 @@ describe("exact native prompt observation", () => {
 			format: "cjs",
 			platform: "node",
 			alias: { "@shared": resolve(process.cwd(), "src/shared") },
-			external: ["@oh-my-pi/pi-tui/prompt/magic-keywords"],
 		});
 		const compiled = result.outputFiles[0]?.text ?? "";
 		const module = { exports: {} as { NATIVE_EXTENSION_SOURCE?: string } };

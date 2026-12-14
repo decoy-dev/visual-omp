@@ -4,10 +4,6 @@ import { expandedPromptTextMatches } from "../../shared/prompt-input";
 import { sessionAccountSnapshot } from "./native-accounts";
 import { readComposerAssist } from "./native-composer";
 
-export const NATIVE_LEGACY_KEYWORDS_FILENAME = "visual-omp-legacy-keywords.mjs";
-export const NATIVE_LEGACY_KEYWORDS_SOURCE = 'export { magicKeywordRanges } from "@oh-my-pi/pi-tui/prompt/magic-keywords";\n';
-const legacyKeywordsModule = "./" + NATIVE_LEGACY_KEYWORDS_FILENAME;
-
 /** Written into each app-hosted chat's private directory. Optional omp SDK and pi-tui exports load lazily at runtime. */
 export const NATIVE_EXTENSION_SOURCE = String.raw`
 import { existsSync } from "node:fs";
@@ -55,7 +51,6 @@ export default function visualOmpNative(pi) {
 	let keywordEngine;
 	const DIRTY_CHECK_MS = 500;
 	// Optional host exports resolve dynamically so omp subpath moves never block extension load or prompt submission.
-	const legacyKeywords = ${JSON.stringify(legacyKeywordsModule)};
 	const sdkModule = typeof ompSdk === "object" && ompSdk ? Promise.resolve(ompSdk) : import("@oh-my-pi/pi-coding-agent").catch(() => ({}));
 	const themeHelpers = (async () => {
 		const sdk = await sdkModule;
@@ -104,7 +99,7 @@ export default function visualOmpNative(pi) {
 		import("@oh-my-pi/pi-coding-agent/modes/magic-keywords"),
 		settingsModule,
 		sdkModule,
-		import("@oh-my-pi/pi-coding-agent/session/magic-keywords").catch(() => import(legacyKeywords)),
+		import("@oh-my-pi/pi-coding-agent/session/magic-keywords"),
 	]).then(([words, handles, sdk, prose]) => {
 		if (!Array.isArray(words.MAGIC_KEYWORDS) || typeof prose.magicKeywordRanges !== "function" || typeof handles?.cfgMagicKeywordsEnabled?.get !== "function" || !handles?.cfgMagicKeyword) return;
 		keywordEngine = {

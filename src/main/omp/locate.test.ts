@@ -6,7 +6,7 @@ import { runOmp } from "./cli";
 import { ompPath, ompStatus, onOmpStatusChange } from "./locate";
 
 const processState = vi.hoisted(() => ({
-	version: "18.15.0",
+	version: "19.4.0",
 	path: "/fixture/omp" as string | null,
 	envPath: "",
 	binaryVersions: {} as Record<string, string>,
@@ -32,7 +32,7 @@ vi.mock("../prefs", () => ({ getPrefs: () => ({ ompPath: processState.path }) })
 onOmpStatusChange(processState.changed);
 
 beforeEach(() => {
-	processState.version = "18.15.0";
+	processState.version = "19.4.0";
 	processState.path = "/fixture/omp";
 	processState.envPath = "";
 	processState.binaryVersions = {};
@@ -61,30 +61,30 @@ async function binaries() {
 		await mkdir(resolve(file, ".."), { recursive: true });
 		await writeFile(file, "", { mode: 0o755 });
 	}
-	processState.binaryVersions = { [appRelative]: "18.15.0", [absolute]: "18.15.0", [projectRelative]: "18.13.3" };
-	processState.version = "18.13.3";
+	processState.binaryVersions = { [appRelative]: "19.4.0", [absolute]: "19.4.0", [projectRelative]: "19.3.9" };
+	processState.version = "19.3.9";
 	return { appDir, projectDir, relativeBinDir, name, appRelative, projectRelative, absolute };
 }
 
 describe("minimum omp version", () => {
-	it.each(["18.4.0", "18.11.0", "18.13.3", "18.14.0", "18.14.1", "18.14.2", "18.15.0-beta.1"])("refuses %s for normal commands while retaining the updater path", async version => {
+	it.each(["18.4.0", "18.14.0", "18.15.0", "19.0.0", "19.3.9", "19.4.0-beta.1"])("refuses %s for normal commands while retaining the updater path", async version => {
 		processState.version = version;
 		const status = await ompStatus(true);
-		expect(status).toMatchObject({ found: true, supported: false, version, minVersion: "18.15.0" });
-		await expect(ompPath()).rejects.toThrow("visual-omp needs 18.15.0 or newer");
+		expect(status).toMatchObject({ found: true, supported: false, version, minVersion: "19.4.0" });
+		await expect(ompPath()).rejects.toThrow("visual-omp needs 19.4.0 or newer");
 		await expect(ompPath({ allowUnsupported: true })).resolves.toBe(resolve("/fixture/omp"));
 	});
 
-	it.each(["18.15.0", "18.15.0+build.1", "18.15.1", "19.0.0"])("accepts %s", async version => {
+	it.each(["19.4.0", "19.4.0+build.1", "19.4.11", "19.4.12", "20.0.0"])("accepts %s", async version => {
 		processState.version = version;
 		expect(await ompStatus(true)).toMatchObject({ found: true, supported: true, problem: null });
 		await expect(ompPath()).resolves.toBe(resolve("/fixture/omp"));
 	});
 
 	it("refreshes the detected version after an update", async () => {
-		processState.version = "18.13.3";
+		processState.version = "19.3.9";
 		expect((await ompStatus(true)).supported).toBe(false);
-		processState.version = "18.15.0";
+		processState.version = "19.4.0";
 		expect((await ompStatus()).supported).toBe(false);
 		expect((await ompStatus(true)).supported).toBe(true);
 		await expect(ompPath()).resolves.toBe(resolve("/fixture/omp"));
@@ -109,7 +109,7 @@ describe("omp executable identity", () => {
 		expect(isAbsolute(await ompPath())).toBe(true);
 
 		const result = await runOmp(["--version"], { cwd: paths.projectDir });
-		expect(result.stdout).toContain("18.15.0");
+		expect(result.stdout).toContain("19.4.0");
 		expect(processState.executed).toEqual([paths.absolute, paths.absolute]);
 		expect(processState.executed).not.toContain(paths.projectRelative);
 	});
@@ -123,7 +123,7 @@ describe("omp executable identity", () => {
 		cwd.mockReturnValue(paths.projectDir);
 		expect(await ompPath()).toBe(paths.appRelative);
 		const result = await runOmp(["--version"], { cwd: paths.projectDir });
-		expect(result.stdout).toContain("18.15.0");
+		expect(result.stdout).toContain("19.4.0");
 		expect(processState.executed).toEqual([paths.appRelative, paths.appRelative]);
 		expect(processState.executed).not.toContain(paths.projectRelative);
 	});
@@ -136,7 +136,7 @@ describe("omp executable identity", () => {
 		expect(processState.pending).toHaveLength(1);
 		processState.path = "/fixture/new-omp";
 		const current = await ompStatus();
-		expect(current).toMatchObject({ path: resolve("/fixture/new-omp"), version: "18.15.0" });
+		expect(current).toMatchObject({ path: resolve("/fixture/new-omp"), version: "19.4.0" });
 		expect(processState.changed).toHaveBeenCalledOnce();
 		processState.pending[0]!();
 		expect(await oldCheck).toEqual(current);
@@ -147,10 +147,10 @@ describe("omp executable identity", () => {
 	it("publishes version changes once and also discards metadata when omp becomes unavailable", async () => {
 		await ompStatus(true);
 		processState.changed.mockClear();
-		processState.version = "18.18.5";
+		processState.version = "19.4.1";
 		await Promise.all([ompStatus(true), ompStatus(true)]);
 		expect(processState.changed).toHaveBeenCalledOnce();
-		expect(processState.changed).toHaveBeenLastCalledWith(expect.objectContaining({ version: "18.18.5" }));
+		expect(processState.changed).toHaveBeenLastCalledWith(expect.objectContaining({ version: "19.4.1" }));
 		await ompStatus(true);
 		expect(processState.changed).toHaveBeenCalledOnce();
 		processState.version = "";
@@ -171,7 +171,7 @@ describe("omp executable identity", () => {
 		try {
 			processState.path = paths.absolute;
 			const first = await ompStatus(true);
-			expect(first).toMatchObject({ found: true, path: paths.absolute, version: "18.15.0" });
+			expect(first).toMatchObject({ found: true, path: paths.absolute, version: "19.4.0" });
 			expect(processState.executed).toEqual([paths.absolute]);
 
 			// Simulate fresh module launch using only the persisted binary cache.
@@ -183,7 +183,7 @@ describe("omp executable identity", () => {
 			fresh.onOmpStatusChange(processState.changed);
 
 			const optimistic = await fresh.ompStatus(false);
-			expect(optimistic).toMatchObject({ found: true, path: paths.absolute, version: "18.15.0" });
+			expect(optimistic).toMatchObject({ found: true, path: paths.absolute, version: "19.4.0" });
 			expect(processState.executed).toEqual([]);
 
 			// Background live revalidation runs and detects changed version when binary updates.
@@ -192,13 +192,13 @@ describe("omp executable identity", () => {
 
 			// Modifying the binary invalidates the optimistic cache on next launch.
 			await writeFile(paths.absolute, "updated", { mode: 0o755 });
-			processState.binaryVersions[paths.absolute] = "19.0.0";
+			processState.binaryVersions[paths.absolute] = "19.4.2";
 			vi.resetModules();
 			processState.executed = [];
 			const invalidated = await import("./locate");
 			invalidated.setOmpCacheDir(cacheDir);
 			const next = await invalidated.ompStatus(false);
-			expect(next.version).toBe("19.0.0");
+			expect(next.version).toBe("19.4.2");
 			expect(processState.executed).toEqual([paths.absolute]);
 			invalidated.setOmpCacheDir(null);
 		} finally {

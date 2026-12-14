@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { COLLAB_PROTO } from "@oh-my-pi/pi-wire";
-import { NATIVE_EXTENSION_SOURCE, NATIVE_LEGACY_KEYWORDS_FILENAME, NATIVE_LEGACY_KEYWORDS_SOURCE } from "./native-extension";
+import { NATIVE_EXTENSION_SOURCE } from "./native-extension";
 import { OMP_BUILTIN_COMMANDS } from "../services/omp-builtin-commands";
 import { parseConfigList, parseModels } from "../services/omp-config";
 import { parseOmpUpdateCheck } from "../services/updates";
@@ -162,10 +162,7 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 	check("native extension loads and publishes snapshot through omp", async () => {
 		const extDir = await mkdtemp(join(root, "native-ext-"));
 		const extPath = join(extDir, "visual-omp-native.mjs");
-		await Promise.all([
-			writeFile(extPath, NATIVE_EXTENSION_SOURCE, { mode: 0o600 }),
-			writeFile(join(extDir, NATIVE_LEGACY_KEYWORDS_FILENAME), NATIVE_LEGACY_KEYWORDS_SOURCE, { mode: 0o600 }),
-		]);
+		await writeFile(extPath, NATIVE_EXTENSION_SOURCE, { mode: 0o600 });
 		const gotSnapshot = Promise.withResolvers<{ ompVersion?: string }>();
 		void gotSnapshot.promise.catch(() => {});
 		const server = createServer((req, res) => {

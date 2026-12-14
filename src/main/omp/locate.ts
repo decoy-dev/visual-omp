@@ -11,7 +11,7 @@ import { resolveExecutable } from "../services/executable";
 import { OmpRefusedError, ompStartError } from "./refused";
 
 /** Oldest omp supported by visual-omp's native interface and collab handling. */
-export const MIN_OMP_VERSION = "18.15.0";
+export const MIN_OMP_VERSION = "19.4.0";
 export { MAX_SUPPORTED_OMP_VERSION };
 
 const INSTALL_COMMAND =
