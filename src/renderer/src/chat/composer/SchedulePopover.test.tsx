@@ -34,8 +34,10 @@ afterEach(async () => {
 describe("SchedulePopover (A-53)", () => {
 	it("builds /schedule commands for delay, time, idle/every, and reset modes", () => {
 		expect(buildScheduleCommand({ kind: "delay", prompt: "Run\n  checks", delay: "15m" })).toBe("/schedule 15m Run checks");
+		expect(buildScheduleCommand({ kind: "delay", prompt: "Run checks", delay: "soon" })).toBeNull();
 		expect(buildScheduleCommand({ kind: "delay", prompt: "", delay: "15m" })).toBeNull();
 		expect(buildScheduleCommand({ kind: "at", prompt: "Deploy app", atTime: "14:30" })).toBe("/schedule 14:30 Deploy app");
+		expect(buildScheduleCommand({ kind: "at", prompt: "Deploy app", atTime: "25:99" })).toBeNull();
 		expect(buildScheduleCommand({ kind: "idle", prompt: "Check logs", every: false })).toBe("/schedule idle Check logs");
 		expect(buildScheduleCommand({ kind: "idle", prompt: "Check logs", every: true })).toBe("/schedule every Check logs");
 		expect(buildScheduleCommand({ kind: "reset", prompt: "" })).toBe("/schedule reset");

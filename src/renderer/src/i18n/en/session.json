@@ -299,6 +299,8 @@
     "extendedContextDetail": "Use the 1M context window (/extended-context).",
     "prewalk": "Prewalk",
     "prewalkDetail": "Arm or cancel a one-shot model handoff (/prewalk).",
+    "prewalkArm": "Arm",
+    "prewalkCancel": "Cancel",
     "readOnly": "Read-only chat. Runtime options cannot be changed.",
     "sent": "Sent {{command}} to omp.",
     "failed": "Couldn't change that runtime option"
@@ -308,6 +310,7 @@
     "placeholder": "What should omp change in this part of the plan?",
     "hint": "Enter to add · Shift+Enter for a new line",
     "add": "Add",
+    "save": "Save",
     "cancel": "Cancel",
     "edit": "Edit note",
     "delete": "Delete note",
@@ -316,6 +319,7 @@
     "count_other": "{{count}} plan notes",
     "clear": "Clear notes",
     "sendToRefine": "Send notes to refine",
-    "failed": "Couldn't send plan notes"
+    "promptIntro": "Refine the plan with these notes:",
+    "promptLine": "- Line {{line}}: {{text}}"
   }
 }

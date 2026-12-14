@@ -6,7 +6,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { Button, Card, Chip, cn, Expand, FadeIn, IconButton, Input, Menu, MenuContent, MenuItem, MenuTrigger, PresenceSwap, Rise, Segmented, Textarea } from "@/ui";
-import { useComposerDrafts } from "../../chat/composer/drafts";
+import { composerText, useComposerDrafts } from "../../chat/composer/drafts";
 import type { ChatSlotProps } from "../../registry/slots";
 import type { SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
@@ -164,16 +164,27 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 		if (busy || unavailable || !offered(action) || !tsp.review) return;
 		setBusy(action);
 		try {
-			const refineDraft = action === "refine" && notes.length > 0
-				? formatPlanAnnotationsPrompt(notes)
-				: t("plan.refinePrefix");
+			const feedbackNotes = action === "refine" && notes.length > 0
+				? formatPlanAnnotationsPrompt(
+					notes,
+					t("planNotes.promptIntro"),
+					(line, text) => t("planNotes.promptLine", { line, text }),
+				)
+				: undefined;
+			const refineDraft = feedbackNotes ?? t("plan.refinePrefix");
 			await before?.();
-			await tsp.choose(tsp.review, action);
+			const resolvedVia = await tsp.choose(tsp.review, action, feedbackNotes);
 			if (action === "refine") {
 				tsp.assertCurrent();
 				if (notes.length > 0) usePlanAnnotations.getState().clear(session.tabId);
-				useComposerDrafts.getState().setDraft(session.tabId, refineDraft);
-				useComposerDrafts.getState().focus(session.tabId);
+				if (resolvedVia !== "native") {
+					const existing = composerText(useComposerDrafts.getState(), session.tabId);
+					const nextDraft = existing.trim().length > 0
+						? (existing.includes(refineDraft) ? existing : `${existing.replace(/\s+$/, "")}\n\n${refineDraft}`)
+						: refineDraft;
+					useComposerDrafts.getState().setDraft(session.tabId, nextDraft);
+					useComposerDrafts.getState().focus(session.tabId);
+				}
 			}
 			setDone(action === "save" || action === "saveCopy" ? null : action);
 		} catch (error) {
@@ -257,6 +268,7 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 																<div className="space-y-2">
 																	<Textarea
 																		rows={2}
+																		autoFocus
 																		value={editingNoteText}
 																		aria-label={t("planNotes.lineLabel", { line: note.line })}
 																		placeholder={t("planNotes.placeholder")}
@@ -267,7 +279,7 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 																		<span className="text-xs text-fg-muted">{t("planNotes.hint")}</span>
 																		<div className="flex items-center gap-1.5">
 																			<Button size="sm" variant="ghost" onClick={() => setEditingNoteId(null)}>{t("planNotes.cancel")}</Button>
-																			<Button size="sm" variant="primary" disabled={!editingNoteText.trim()} onClick={saveEditedNote}>{t("planNotes.add")}</Button>
+																			<Button size="sm" variant="primary" disabled={!editingNoteText.trim()} onClick={saveEditedNote}>{t("planNotes.save")}</Button>
 																		</div>
 																	</div>
 																</div>
@@ -300,6 +312,7 @@ export function PlanReviewCard({ session }: ChatSlotProps) {
 														<div className="ml-7 space-y-2 rounded-sm border border-border bg-panel p-2">
 															<Textarea
 																rows={2}
+																autoFocus
 																value={noteDraft}
 																aria-label={t("planNotes.annotateLine", { line: block.startLine })}
 																placeholder={t("planNotes.placeholder")}

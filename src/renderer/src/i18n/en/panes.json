@@ -320,10 +320,10 @@
 		"notePlaceholder": "What should omp check or change here?",
 		"noteHint": "Enter to add to your message · Shift+Enter for a new line",
 		"addNote": "Add",
+		"saveNote": "Save",
 		"cancelNote": "Cancel",
 		"editNote": "Edit note",
-		"deleteNote": "Delete note",
-		"noteAdded": "Added note for {{file}}:{{line}} to your message."
+		"deleteNote": "Delete note"
 	},
 	"preview": {
 		"back": "Go to previous page",

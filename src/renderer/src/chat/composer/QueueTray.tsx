@@ -62,11 +62,8 @@ function ScheduledSection({
 	const { t } = useTranslation("composer");
 	const now = useNow(15_000);
 	const [expanded, setExpanded] = useState(false);
-	const [cancelling, setCancelling] = useState<ReadonlySet<number>>(() => new Set());
+	const [cancelling, setCancelling] = useState<ReadonlySet<string>>(() => new Set());
 	const mountedRef = useRef(true);
-	useEffect(() => {
-		setCancelling(new Set());
-	}, [session]);
 	useEffect(() => {
 		mountedRef.current = true;
 		return () => { mountedRef.current = false; };
@@ -82,12 +79,13 @@ function ScheduledSection({
 	const hidden = scheduled.length - rows.length;
 
 	const cancelPrompt = (item: ScheduledPrompt) => {
-		if (cancelling.has(item.id)) return;
+		const key = `${session.tabId}:${item.id}`;
+		if (cancelling.has(key)) return;
 		const before = session.getSnapshot();
 		const expectedHostId = before.host?.hostId ?? null;
 		const expectedGeneration = before.host?.generation ?? null;
 		const expectedSessionId = before.host?.sessionId ?? before.guest?.header?.id ?? before.history?.header?.id ?? null;
-		setCancelling(current => new Set(current).add(item.id));
+		setCancelling(current => new Set(current).add(key));
 		session.command(`/schedule cancel ${item.id}`, () => {
 			// Recheck host, room generation, session identity and exact prompt inside serialized submission
 			// so a session switch while queued can never cancel a different prompt that reuses the same numeric id.
@@ -121,9 +119,9 @@ function ScheduledSection({
 		}).finally(() => {
 			if (!mountedRef.current) return;
 			setCancelling(current => {
-				if (!current.has(item.id)) return current;
+				if (!current.has(key)) return current;
 				const next = new Set(current);
-				next.delete(item.id);
+				next.delete(key);
 				return next;
 			});
 		});
@@ -167,7 +165,7 @@ function ScheduledSection({
 										size="sm"
 										label={t("scheduled.cancel")}
 										icon={<X />}
-										disabled={cancelDisabled || cancelling.has(item.id)}
+										disabled={cancelDisabled || cancelling.has(`${session.tabId}:${item.id}`)}
 										onClick={() => cancelPrompt(item)}
 									/>
 								)}

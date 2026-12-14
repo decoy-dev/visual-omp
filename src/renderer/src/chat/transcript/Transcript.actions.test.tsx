@@ -515,6 +515,32 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry when limit resets")).toBe(false);
 		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry")).toBe(true);
 
+		const retryInEntry: SessionEntry = {
+			type: "message",
+			id: "a-retry-in",
+			parentId: "u-1",
+			timestamp: new Date(2000).toISOString(),
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				model: "claude-sonnet-4-6",
+				usage,
+				stopReason: "error",
+				errorMessage: "Network timeout, try again in 5 seconds",
+				timestamp: 2000,
+			},
+		};
+		currentView = makeView([userEntry, retryInEntry], false);
+		await act(async () =>
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry when limit resets")).toBe(false);
+		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry")).toBe(true);
+
 		currentView = makeView([userEntry, rateLimitEntry], true);
 		await act(async () =>
 			root.render(

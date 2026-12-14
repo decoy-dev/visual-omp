@@ -64,52 +64,112 @@ export const usePlanAnnotations = create<PlanAnnotationsState>((set) => ({
 	},
 }));
 
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+const HEADING_OR_HR_RE = /^\s*(?:#{1,6}\s|[-*_]{3,}\s*$)/;
+const LIST_ITEM_RE = /^\s*(?:[-*+]\s|\d+\.\s)/;
+const BLOCKQUOTE_RE = /^\s*>\s?/;
+const TABLE_ROW_RE = /^\s*\|/;
+
 /**
  * Split Markdown plan text into contiguous blocks with 1-based line numbers so margin annotation
- * buttons align to meaningful headings, list items, paragraphs and fenced code blocks without breaking rendering.
+ * buttons align to headings, list items (with nested/wrapped lines), blockquotes, tables, paragraphs
+ * and fenced code blocks without breaking multi-line Markdown structures.
  */
 export function splitPlanBlocks(markdown: string): readonly PlanBlock[] {
 	const rawLines = markdown.replace(/\r\n?/g, "\n").split("\n");
 	const blocks: PlanBlock[] = [];
 	let index = 0;
 	while (index < rawLines.length) {
-		const line = rawLines[index]!;
+		const line = rawLines[index];
+		if (line === undefined) break;
 		if (line.trim() === "") {
 			index++;
 			continue;
 		}
-		const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
-		if (fenceMatch) {
-			const marker = fenceMatch[1]![0]!;
-			const minLen = fenceMatch[1]!.length;
+		const fence = line.match(FENCE_RE)?.[1];
+		if (fence) {
+			const markerChar = fence.charAt(0);
+			const minLen = fence.length;
+			const closeRe = new RegExp(`^\\s*${markerChar}{${minLen},}\\s*$`);
 			const startLine = index + 1;
 			const buf = [line];
 			index++;
 			while (index < rawLines.length) {
-				const cur = rawLines[index]!;
+				const cur = rawLines[index];
+				if (cur === undefined) break;
 				buf.push(cur);
 				index++;
-				const close = cur.match(new RegExp(`^\\s*${marker}{${minLen},}\\s*$`));
-				if (close) break;
+				if (closeRe.test(cur)) break;
 			}
 			blocks.push({ key: `${startLine}`, startLine, endLine: index, text: buf.join("\n") });
 			continue;
 		}
-		if (/^\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|[-*_]{3,}\s*$)/.test(line)) {
+		if (HEADING_OR_HR_RE.test(line)) {
 			const startLine = index + 1;
 			blocks.push({ key: `${startLine}`, startLine, endLine: startLine, text: line });
 			index++;
 			continue;
 		}
+		if (BLOCKQUOTE_RE.test(line)) {
+			const startLine = index + 1;
+			const buf = [line];
+			index++;
+			while (index < rawLines.length) {
+				const cur = rawLines[index];
+				if (cur === undefined || !BLOCKQUOTE_RE.test(cur)) break;
+				buf.push(cur);
+				index++;
+			}
+			blocks.push({ key: `${startLine}`, startLine, endLine: index, text: buf.join("\n") });
+			continue;
+		}
+		if (TABLE_ROW_RE.test(line)) {
+			const startLine = index + 1;
+			const buf = [line];
+			index++;
+			while (index < rawLines.length) {
+				const cur = rawLines[index];
+				if (cur === undefined || !TABLE_ROW_RE.test(cur)) break;
+				buf.push(cur);
+				index++;
+			}
+			blocks.push({ key: `${startLine}`, startLine, endLine: index, text: buf.join("\n") });
+			continue;
+		}
+		if (LIST_ITEM_RE.test(line)) {
+			const startLine = index + 1;
+			const baseIndent = line.search(/\S/);
+			const buf = [line];
+			index++;
+			while (index < rawLines.length) {
+				const cur = rawLines[index];
+				if (cur === undefined || cur.trim() === "") break;
+				if (FENCE_RE.test(cur) || HEADING_OR_HR_RE.test(cur) || BLOCKQUOTE_RE.test(cur) || TABLE_ROW_RE.test(cur)) break;
+				const indent = cur.search(/\S/);
+				if (LIST_ITEM_RE.test(cur) && indent <= baseIndent) break;
+				buf.push(cur);
+				index++;
+			}
+			blocks.push({ key: `${startLine}`, startLine, endLine: index, text: buf.join("\n") });
+			continue;
+		}
 		const startLine = index + 1;
 		const buf = [line];
 		index++;
-		while (
-			index < rawLines.length
-			&& rawLines[index]!.trim() !== ""
-			&& !/^\s*(?:`{3,}|~{3,}|#{1,6}\s|[-*+]\s|\d+\.\s|>\s|[-*_]{3,}\s*$)/.test(rawLines[index]!)
-		) {
-			buf.push(rawLines[index]!);
+		while (index < rawLines.length) {
+			const cur = rawLines[index];
+			if (
+				cur === undefined
+				|| cur.trim() === ""
+				|| FENCE_RE.test(cur)
+				|| HEADING_OR_HR_RE.test(cur)
+				|| BLOCKQUOTE_RE.test(cur)
+				|| TABLE_ROW_RE.test(cur)
+				|| LIST_ITEM_RE.test(cur)
+			) {
+				break;
+			}
+			buf.push(cur);
 			index++;
 		}
 		blocks.push({ key: `${startLine}`, startLine, endLine: index, text: buf.join("\n") });
@@ -118,7 +178,11 @@ export function splitPlanBlocks(markdown: string): readonly PlanBlock[] {
 }
 
 /** Format saved plan notes into a refinement prompt for omp. */
-export function formatPlanAnnotationsPrompt(notes: readonly PlanAnnotation[], intro = "Refine the plan with these notes:"): string {
+export function formatPlanAnnotationsPrompt(
+	notes: readonly PlanAnnotation[],
+	intro = "Refine the plan with these notes:",
+	formatLine: (line: number, text: string) => string = (line, text) => `- Line ${line}: ${text}`,
+): string {
 	const sorted = [...notes].sort((a, b) => a.line - b.line);
-	return [intro, ...sorted.map((note) => `- Line ${note.line}: ${note.text}`)].join("\n");
+	return [intro, ...sorted.map((note) => formatLine(note.line, note.text))].join("\n");
 }

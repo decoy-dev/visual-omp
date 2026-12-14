@@ -159,6 +159,8 @@ export interface ContextControlsProps {
 type ShakeKind = "elide" | "images" | "thinking";
 type CompactMode = "smolscan" | "spotlight";
 
+type BreakdownStatus = "idle" | "ready" | "unavailable" | "failed";
+
 export function ContextControls({
 	session,
 	hostId,
@@ -171,15 +173,24 @@ export function ContextControls({
 }: ContextControlsProps) {
 	const { t } = useTranslation("composer");
 	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
-	const supported = supportsOmp19410ContextTools(ompVersion ?? installedOmpVersion);
+	const resolvedVersion = ompVersion ?? installedOmpVersion;
+	const supported = supportsOmp19410ContextTools(resolvedVersion);
 	const [breakdown, setBreakdown] = useState<NormalizedContextBreakdown | null>(null);
+	const [breakdownStatus, setBreakdownStatus] = useState<BreakdownStatus>("idle");
 	const [loading, setLoading] = useState(false);
 	const [shaking, setShaking] = useState<ShakeKind | null>(null);
 	const [compactingMode, setCompactingMode] = useState<CompactMode | null>(null);
 
 	const loadBreakdown = useCallback(async (signal?: { cancelled: boolean }) => {
-		if (!supported || !hostId || generation === null) {
+		if (!supported) {
 			setBreakdown(null);
+			setBreakdownStatus(resolvedVersion ? "unavailable" : "idle");
+			setLoading(false);
+			return null;
+		}
+		if (!hostId || generation === null) {
+			setBreakdown(null);
+			setBreakdownStatus("idle");
 			setLoading(false);
 			return null;
 		}
@@ -187,16 +198,26 @@ export function ContextControls({
 		try {
 			const raw = await window.vomp.invoke("native:contextBreakdown", hostId, generation);
 			if (signal?.cancelled) return null;
+			const rawRecord = asRecord(raw);
+			if (rawRecord && rawRecord.ok === false) {
+				setBreakdown(null);
+				setBreakdownStatus(rawRecord.reason === "unavailable" ? "unavailable" : "failed");
+				return null;
+			}
 			const normalized = normalizeContextBreakdown(raw, contextWindow);
 			setBreakdown(normalized);
+			setBreakdownStatus(normalized ? "ready" : "failed");
 			return normalized;
 		} catch {
-			if (!signal?.cancelled) setBreakdown(null);
+			if (!signal?.cancelled) {
+				setBreakdown(null);
+				setBreakdownStatus("failed");
+			}
 			return null;
 		} finally {
 			if (!signal?.cancelled) setLoading(false);
 		}
-	}, [supported, hostId, generation, contextWindow]);
+	}, [supported, resolvedVersion, hostId, generation, contextWindow]);
 
 	useEffect(() => {
 		const signal = { cancelled: false };
@@ -205,12 +226,15 @@ export function ContextControls({
 	}, [loadBreakdown]);
 
 	if (!supported) {
-		return null;
+		return resolvedVersion ? (
+			<p className="mt-3 border-t border-border pt-3 text-xs text-fg-muted">{t("context.breakdown.unavailable")}</p>
+		) : null;
 	}
 
+	const actionBusy = shaking !== null || compactingMode !== null;
 	const canControl = !readOnly && hostId !== null;
 	const runShake = async (kind: ShakeKind) => {
-		if (!canControl || shaking !== null) return;
+		if (!canControl || actionBusy) return;
 		const before = session.getSnapshot().guest?.state?.contextUsage?.tokens ?? breakdown?.totalTokens ?? contextTokens;
 		setShaking(kind);
 		try {
@@ -237,7 +261,7 @@ export function ContextControls({
 	};
 
 	const runCompactMode = async (mode: CompactMode) => {
-		if (!canControl || compactingMode !== null) return;
+		if (!canControl || actionBusy) return;
 		setCompactingMode(mode);
 		try {
 			if (working || generation === null) {
@@ -252,6 +276,7 @@ export function ContextControls({
 					throw new Error(result.message ?? t("context.compactFailed"));
 				}
 			}
+			await loadBreakdown();
 		} catch (error) {
 			toast({
 				tone: "err",
@@ -264,12 +289,19 @@ export function ContextControls({
 	};
 
 	return (
-		<div aria-label={t("context.title")} className="mt-3 space-y-3 border-t border-border pt-3">
-			<div data-context-breakdown="" aria-label={t("context.breakdown.title")}>
+		<section aria-label={t("context.title")} className="mt-3 space-y-3 border-t border-border pt-3">
+			{readOnly && <p className="text-xs text-fg-muted">{t("context.breakdown.readOnly")}</p>}
+			<section data-context-breakdown="" aria-label={t("context.breakdown.title")}>
 				<div className="flex items-center justify-between gap-2">
 					<p className="text-sm font-medium text-fg">{t("context.breakdown.title")}</p>
 					{loading && <span className="text-xs text-fg-muted">{t("context.breakdown.loading")}</span>}
 				</div>
+				{!loading && breakdownStatus === "unavailable" && (
+					<p className="mt-1 text-xs text-fg-muted">{t("context.breakdown.unavailable")}</p>
+				)}
+				{!loading && breakdownStatus === "failed" && (
+					<p className="mt-1 text-xs text-fg-muted">{t("context.breakdown.failed")}</p>
+				)}
 				{breakdown && breakdown.segments.length > 0 && (
 					<div className="mt-2 space-y-2">
 						<div className="flex h-2 w-full overflow-hidden rounded-full bg-inset" aria-hidden="true">
@@ -294,18 +326,19 @@ export function ContextControls({
 						</ul>
 					</div>
 				)}
-			</div>
+			</section>
 
-			<div data-context-shake="" aria-label={t("context.shake.title")} className="space-y-1.5">
+			<section data-context-shake="" aria-label={t("context.shake.title")} className="space-y-1.5">
 				<div className="flex items-center justify-between gap-2">
 					<p className="text-sm font-medium text-fg">{t("context.shake.title")}</p>
+					{shaking !== null && <span className="text-xs text-fg-muted">{t("context.shake.running")}</span>}
 				</div>
 				<p className="text-xs text-fg-muted">{t("context.shake.hint")}</p>
-				<div role="group" aria-label={t("context.shake.title")} className="flex flex-wrap gap-1.5 pt-0.5">
+				<fieldset aria-label={t("context.shake.title")} className="m-0 flex flex-wrap gap-1.5 border-0 p-0 pt-0.5">
 					<Button
 						size="sm"
 						variant="secondary"
-						disabled={!canControl || shaking !== null}
+						disabled={!canControl || actionBusy}
 						loading={shaking === "elide"}
 						icon={<Scissors aria-hidden />}
 						onClick={() => { void runShake("elide"); }}
@@ -315,7 +348,7 @@ export function ContextControls({
 					<Button
 						size="sm"
 						variant="secondary"
-						disabled={!canControl || shaking !== null}
+						disabled={!canControl || actionBusy}
 						loading={shaking === "images"}
 						icon={<Image aria-hidden />}
 						onClick={() => { void runShake("images"); }}
@@ -325,23 +358,23 @@ export function ContextControls({
 					<Button
 						size="sm"
 						variant="secondary"
-						disabled={!canControl || shaking !== null}
+						disabled={!canControl || actionBusy}
 						loading={shaking === "thinking"}
 						icon={<Trash aria-hidden />}
 						onClick={() => { void runShake("thinking"); }}
 					>
 						{t("context.shake.thinking")}
 					</Button>
-				</div>
-			</div>
+				</fieldset>
+			</section>
 
-			<div data-context-modes="" aria-label={t("context.compactionModes.title")} className="space-y-1.5">
+			<section data-context-modes="" aria-label={t("context.compactionModes.title")} className="space-y-1.5">
 				<p className="text-sm font-medium text-fg">{t("context.compactionModes.title")}</p>
-				<div role="group" aria-label={t("context.compactionModes.title")} className="flex flex-wrap gap-1.5">
+				<fieldset aria-label={t("context.compactionModes.title")} className="m-0 flex flex-wrap gap-1.5 border-0 p-0">
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={!canControl || compactingMode !== null}
+						disabled={!canControl || actionBusy}
 						loading={compactingMode === "smolscan"}
 						icon={<Eraser aria-hidden />}
 						onClick={() => { void runCompactMode("smolscan"); }}
@@ -351,15 +384,15 @@ export function ContextControls({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={!canControl || compactingMode !== null}
+						disabled={!canControl || actionBusy}
 						loading={compactingMode === "spotlight"}
 						icon={working ? <ArrowClockwise aria-hidden /> : <Sparkle aria-hidden />}
 						onClick={() => { void runCompactMode("spotlight"); }}
 					>
 						{t("context.compactionModes.spotlight")}
 					</Button>
-				</div>
-			</div>
-		</div>
+				</fieldset>
+			</section>
+		</section>
 	);
 }

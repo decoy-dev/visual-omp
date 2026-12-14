@@ -3,7 +3,7 @@
  * syntax colors, inline images, PDFs and folder listings. A tab can show any path, inside the project
  * or not. ⌘click or right-click → "Mention in chat" puts `@path` in the composer of the focused chat.
  */
-import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, Plus, SidebarSimple, Trash } from "@phosphor-icons/react";
+import { ArrowSquareOut, ArrowsClockwise, CaretRight, CodeSimple, Copy, FileCode, FileIcon, FileImage, Folder, FolderOpen, FolderSimpleDashed, PencilSimple, Plus, SidebarSimple, Trash } from "@phosphor-icons/react";
 import { editorName } from "@shared/editors";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, type MouseEvent, memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -26,13 +26,14 @@ import {
 	Segmented,
 	Spinner,
 	spring,
+	Textarea,
 	useMotionReduced,
 } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
 import { copyText, mentionInChat, openWithDefaultApp, revealLabel } from "../../ui/contextActions";
 import { openInPreferredEditor } from "../../ui/openEditor";
 import { ResizeHandle } from "../../shell/ResizeHandle";
-import { useComposerDrafts } from "../../chat/composer/drafts";
+import { composerText, useComposerDrafts } from "../../chat/composer/drafts";
 import { useApp } from "../../state/app";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { errorText } from "../extensions/format";
@@ -42,7 +43,7 @@ import { PaneToolbar, Section, SectionCount, TabStrip, usePaneVisible } from "./
 import { relativePath } from "@shared/outputPaths";
 import { useCanonicalProjectPath } from "../projects/folders/canonical";
 import { IMAGE_EXT, OPENABLE_EXT, PDF_EXT } from "./derive";
-import { type FileAnnotation, formatFileAnnotationPrompt, useFileAnnotations } from "./fileAnnotations";
+import { type FileAnnotation, formatFileAnnotationPrompt, removeFileAnnotationFromDraft, replaceFileAnnotationInDraft, useFileAnnotations } from "./fileAnnotations";
 import { EMPTY_VIEW, filesView, TREE_MAX_WIDTH, TREE_MIN_WIDTH, useFiles } from "./files-store";
 import { useGit } from "./git-store";
 import { languageFor, SYN_CLASS, tokenizeLines } from "./highlight";
@@ -252,14 +253,20 @@ function formatSize(bytes: number): string {
 const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scrollContainerRef }: { path: string; displayPath: string; tabId: string | null; text: string; scrollContainerRef: RefObject<HTMLDivElement | null> }) {
 	const { t } = useTranslation("panes");
 	const [showAll, setShowAll] = useState(false);
+	const [trackedPath, setTrackedPath] = useState(path);
 	const [annotatingLine, setAnnotatingLine] = useState<number | null>(null);
 	const [noteDraft, setNoteDraft] = useState("");
-	const fileNotes = useFileAnnotations(state => state.byPath[path] ?? EMPTY_FILE_NOTES);
-	const contentRef = useRef<HTMLPreElement>(null);
-	useEffect(() => {
+	const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+	const [editingNoteText, setEditingNoteText] = useState("");
+	if (trackedPath !== path) {
+		setTrackedPath(path);
 		setAnnotatingLine(null);
 		setNoteDraft("");
-	}, [path]);
+		setEditingNoteId(null);
+		setEditingNoteText("");
+	}
+	const fileNotes = useFileAnnotations(state => state.byPath[path] ?? EMPTY_FILE_NOTES);
+	const contentRef = useRef<HTMLPreElement>(null);
 	const lines = useMemo(
 		() => (text.includes("\r") ? text.replace(/\r\n/g, "\n").split("\n") : text.includes("\n") ? text.split("\n") : [text]),
 		[text],
@@ -280,10 +287,55 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 	);
 	const virtual = useVirtualLines(scrollContainerRef, contentRef, tokens.length, {
 		threshold: CODE_VIRTUAL_THRESHOLD,
-		disabled: annotatingLine !== null || fileNotes.length > 0,
+		disabled: annotatingLine !== null || editingNoteId !== null,
 	});
 	const visibleTokens = virtual.virtualized ? tokens.slice(virtual.start, virtual.end) : tokens;
 	const gutter = String(lines.length).length;
+
+	const submitNote = (lineNumber: number) => {
+		const trimmed = noteDraft.trim();
+		if (!trimmed) return;
+		const formatted = formatFileAnnotationPrompt(displayPath, lineNumber, trimmed);
+		useFileAnnotations.getState().add(path, lineNumber, trimmed);
+		const targetTab = tabId ?? useApp.getState().activeTabId;
+		if (targetTab) {
+			useComposerDrafts.getState().insert(targetTab, formatted);
+		}
+		setAnnotatingLine(null);
+		setNoteDraft("");
+	};
+
+	const saveEditedNote = (note: FileAnnotation) => {
+		const trimmed = editingNoteText.trim();
+		if (!trimmed) return;
+		const prevFormatted = formatFileAnnotationPrompt(displayPath, note.line, note.text);
+		const nextFormatted = formatFileAnnotationPrompt(displayPath, note.line, trimmed);
+		useFileAnnotations.getState().update(path, note.id, trimmed);
+		const targetTab = tabId ?? useApp.getState().activeTabId;
+		if (targetTab) {
+			const draft = composerText(useComposerDrafts.getState(), targetTab);
+			const nextDraft = replaceFileAnnotationInDraft(draft, prevFormatted, nextFormatted);
+			if (nextDraft !== draft) useComposerDrafts.getState().setDraft(targetTab, nextDraft);
+		}
+		setEditingNoteId(null);
+		setEditingNoteText("");
+	};
+
+	const deleteNote = (note: FileAnnotation) => {
+		const formatted = formatFileAnnotationPrompt(displayPath, note.line, note.text);
+		useFileAnnotations.getState().remove(path, note.id);
+		const targetTab = tabId ?? useApp.getState().activeTabId;
+		if (targetTab) {
+			const draft = composerText(useComposerDrafts.getState(), targetTab);
+			const nextDraft = removeFileAnnotationFromDraft(draft, formatted);
+			if (nextDraft !== draft) useComposerDrafts.getState().setDraft(targetTab, nextDraft);
+		}
+		if (editingNoteId === note.id) {
+			setEditingNoteId(null);
+			setEditingNoteText("");
+		}
+	};
+
 	return (
 		<div className="selectable min-h-full bg-inset py-2 font-mono text-code leading-5">
 			<pre ref={contentRef} className="m-0">
@@ -295,18 +347,6 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 						const only = line[0];
 						const lineNotes = fileNotes.filter(note => note.line === lineNumber);
 						const editingHere = annotatingLine === lineNumber;
-						const submitNote = () => {
-							const trimmed = noteDraft.trim();
-							if (!trimmed) return;
-							const formatted = formatFileAnnotationPrompt(displayPath, lineNumber, trimmed);
-							useFileAnnotations.getState().add(path, lineNumber, trimmed);
-							const targetTab = tabId ?? useApp.getState().activeTabId;
-							if (targetTab) {
-								useComposerDrafts.getState().insert(targetTab, formatted);
-							}
-							setAnnotatingLine(null);
-							setNoteDraft("");
-						};
 						return (
 							<div key={index} data-vline={index} className="flex flex-col">
 								<div className="flex items-start">
@@ -315,6 +355,7 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 										aria-label={t("files.annotateLine", { line: lineNumber })}
 										title={t("files.annotateLine", { line: lineNumber })}
 										onClick={() => {
+											setEditingNoteId(null);
 											setAnnotatingLine(current => current === lineNumber ? null : lineNumber);
 											setNoteDraft("");
 										}}
@@ -338,20 +379,70 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 									</span>
 								</div>
 								{lineNotes.map(note => (
-									<div key={note.id} className="mx-3 my-1 flex items-start justify-between gap-2 rounded-sm border border-border bg-panel p-2 font-ui text-sm leading-normal">
-										<p className="min-w-0 flex-1 whitespace-pre-wrap text-fg">{note.text}</p>
-										<IconButton
-											size="sm"
-											label={t("files.deleteNote")}
-											icon={<Trash />}
-											onClick={() => useFileAnnotations.getState().remove(path, note.id)}
-										/>
+									<div key={note.id} className="mx-3 my-1 rounded-sm border border-border bg-panel p-2 font-ui text-sm leading-normal">
+										{editingNoteId === note.id ? (
+											<div className="space-y-2">
+												<Textarea
+													rows={2}
+													autoFocus
+													value={editingNoteText}
+													aria-label={t("files.noteLabel", { file: displayPath, line: note.line })}
+													placeholder={t("files.notePlaceholder")}
+													onChange={event => setEditingNoteText(event.target.value)}
+													onKeyDown={event => {
+														if (event.key === "Escape") {
+															event.preventDefault();
+															event.stopPropagation();
+															setEditingNoteId(null);
+															setEditingNoteText("");
+														} else if (event.key === "Enter" && !event.shiftKey) {
+															event.preventDefault();
+															saveEditedNote(note);
+														}
+													}}
+												/>
+												<div className="flex items-center justify-between gap-2">
+													<span className="text-xs text-fg-muted">{t("files.noteHint")}</span>
+													<div className="flex items-center gap-1.5">
+														<Button size="sm" variant="ghost" onClick={() => { setEditingNoteId(null); setEditingNoteText(""); }}>
+															{t("files.cancelNote")}
+														</Button>
+														<Button size="sm" variant="primary" disabled={!editingNoteText.trim()} onClick={() => saveEditedNote(note)}>
+															{t("files.saveNote")}
+														</Button>
+													</div>
+												</div>
+											</div>
+										) : (
+											<div className="flex items-start justify-between gap-2">
+												<p className="min-w-0 flex-1 whitespace-pre-wrap text-fg">{note.text}</p>
+												<div className="flex shrink-0 items-center gap-1">
+													<IconButton
+														size="sm"
+														label={t("files.editNote")}
+														icon={<PencilSimple />}
+														onClick={() => {
+															setAnnotatingLine(null);
+															setEditingNoteId(note.id);
+															setEditingNoteText(note.text);
+														}}
+													/>
+													<IconButton
+														size="sm"
+														label={t("files.deleteNote")}
+														icon={<Trash />}
+														onClick={() => deleteNote(note)}
+													/>
+												</div>
+											</div>
+										)}
 									</div>
 								))}
 								{editingHere && (
 									<div className="mx-3 my-1 space-y-2 rounded-sm border border-border bg-panel p-2 font-ui text-sm leading-normal">
-										<textarea
+										<Textarea
 											rows={2}
+											autoFocus
 											value={noteDraft}
 											aria-label={t("files.noteLabel", { file: displayPath, line: lineNumber })}
 											placeholder={t("files.notePlaceholder")}
@@ -364,10 +455,9 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 													setNoteDraft("");
 												} else if (event.key === "Enter" && !event.shiftKey) {
 													event.preventDefault();
-													submitNote();
+													submitNote(lineNumber);
 												}
 											}}
-											className="w-full resize-none rounded-sm border border-control bg-panel px-2.5 py-1.5 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-ring focus:outline-2 focus:outline-offset-2 focus:outline-ring"
 										/>
 										<div className="flex items-center justify-between gap-2">
 											<span className="text-xs text-fg-muted">{t("files.noteHint")}</span>
@@ -375,7 +465,7 @@ const CodeView = memo(function CodeView({ path, displayPath, tabId, text, scroll
 												<Button size="sm" variant="ghost" onClick={() => { setAnnotatingLine(null); setNoteDraft(""); }}>
 													{t("files.cancelNote")}
 												</Button>
-												<Button size="sm" variant="primary" disabled={!noteDraft.trim()} onClick={submitNote}>
+												<Button size="sm" variant="primary" disabled={!noteDraft.trim()} onClick={() => submitNote(lineNumber)}>
 													{t("files.addNote")}
 												</Button>
 											</div>
@@ -836,16 +926,17 @@ const FilesTreePanel = memo(function FilesTreePanel({
 	const roots = useFiles(s => s.children[projectPath]);
 	const expanded = useFiles(s => (s.byView[viewKey] ?? EMPTY_VIEW).expanded);
 	const treeRef = useRef<HTMLUListElement>(null);
+	const [trackedProject, setTrackedProject] = useState(projectPath);
 	const [filter, setFilter] = useState("");
 	const [focusedFilteredPath, setFocusedFilteredPath] = useState<string | null>(null);
 	const [fileIndex, setFileIndex] = useState<{ projectPath: string; key: string; files: readonly string[] } | null>(null);
 	const [indexReload, setIndexReload] = useState(0);
-
-	useEffect(() => {
+	if (trackedProject !== projectPath) {
+		setTrackedProject(projectPath);
 		setFilter("");
 		setFocusedFilteredPath(null);
 		setFileIndex(null);
-	}, [projectPath]);
+	}
 
 	const filterQuery = filter.trim().toLowerCase();
 	const hasFilter = filterQuery.length > 0;
@@ -885,7 +976,7 @@ const FilesTreePanel = memo(function FilesTreePanel({
 				: cached && cached.version === gitVersion
 					? cached.files
 					: null;
-		const source = indexed ?? collectLoadedFiles(projectPath, useFiles.getState().children, projectPath);
+		const source = indexed ?? (roots ? collectLoadedFiles(projectPath, useFiles.getState().children, projectPath) : []);
 		const normalizedQuery = filterQuery.replaceAll("\\", "/");
 		const matches: FilteredFileItem[] = [];
 		for (const rel of source) {

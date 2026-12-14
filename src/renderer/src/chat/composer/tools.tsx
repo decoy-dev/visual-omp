@@ -16,6 +16,7 @@ import { lazyView } from "../../registry/lazy";
 import { type ChatSlotProps, chatSlots } from "../../registry/slots";
 import { Button, cn, ContextRing, contextZone, Popover, PopoverContent, PopoverTrigger, Progress, toast, Tooltip } from "../../ui";
 import type { ComposerMode } from "./drafts";
+// Imported synchronously so Radix PopoverContent mounts breakdown and trim controls on the opening frame.
 import { ContextControls } from "../../features/compaction/ContextControls";
 import { SuggestionsTool } from "./SuggestionsTool";
 

@@ -1,11 +1,11 @@
 import { SlidersHorizontal } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { lazyView } from "../../registry/lazy";
 import type { SessionController, SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui";
 import { rowPicker } from "../../ui/styles";
+// Imported synchronously so Radix PopoverContent mounts controls on the opening frame.
 import { RuntimeOptionsContent } from "./RuntimeOptionsContent";
 
 const selectRuntimeTrigger = (view: SessionView) => ({
@@ -15,12 +15,16 @@ const selectRuntimeTrigger = (view: SessionView) => ({
 	hasHost: view.host !== null,
 });
 
+const sameRuntimeTrigger = (
+	a: ReturnType<typeof selectRuntimeTrigger>,
+	b: ReturnType<typeof selectRuntimeTrigger>,
+) =>
+	a.readOnly === b.readOnly && a.working === b.working && a.mode === b.mode && a.hasHost === b.hasHost;
+
 export function RuntimeOptionsButton({ session }: { session: SessionController }) {
 	const { t } = useTranslation("session");
 	const [open, setOpen] = useState(false);
-	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectRuntimeTrigger, (a, b) =>
-		a.readOnly === b.readOnly && a.working === b.working && a.mode === b.mode && a.hasHost === b.hasHost,
-	);
+	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectRuntimeTrigger, sameRuntimeTrigger);
 	const disabled = state.readOnly;
 	return (
 		<Popover open={open && !disabled} onOpenChange={(next) => {

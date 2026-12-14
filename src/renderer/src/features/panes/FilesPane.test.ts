@@ -21,7 +21,7 @@ vi.mock("../../state/app", () => {
 });
 vi.mock("../../ui", () => ({
 	cn: (...values: unknown[]) => values.filter(Boolean).join(" "), duration: {}, ease: {}, spring: {},
-	Button: ({ children, onClick }: { children: ReactNode; onClick(): void }) => createElement("button", { onClick }, children),
+	Button: ({ children, onClick, disabled }: { children: ReactNode; onClick(): void; disabled?: boolean }) => createElement("button", { onClick, disabled }, children),
 	IconButton: ({ label, onClick }: { label: string; onClick(): void }) => createElement("button", { "aria-label": label, onClick }),
 	SearchInput: ({ value, onValueChange, placeholder, "aria-label": ariaLabel }: { value: string; onValueChange(v: string): void; placeholder?: string; "aria-label"?: string }) =>
 		createElement("input", {
@@ -32,6 +32,15 @@ vi.mock("../../ui", () => ({
 			onChange: (event: Event) => onValueChange((event.target as HTMLInputElement).value),
 		}),
 	Segmented: ({ value, options, onValueChange }: { value: string; options: { value: string; label: string }[]; onValueChange(value: string): void }) => createElement("div", null, options.map(option => createElement("button", { key: option.value, "aria-pressed": option.value === value, onClick: () => onValueChange(option.value) }, option.label))),
+	Textarea: ({ value, onChange, onKeyDown, placeholder, "aria-label": ariaLabel, rows }: Record<string, unknown>) =>
+		createElement("textarea", {
+			rows,
+			value,
+			placeholder,
+			"aria-label": ariaLabel,
+			onChange: (event: Event) => (onChange as ((e: Event) => void) | undefined)?.(event),
+			onKeyDown: (event: KeyboardEvent) => (onKeyDown as ((e: KeyboardEvent) => void) | undefined)?.(event),
+		}),
 	EmptyState: ({ title, body }: { title: string; body: string }) => createElement("p", null, title, body),
 	Expand: ({ children, open }: { children: ReactNode; open: boolean }) => open ? children : null,
 	PresenceSwap: ({ children }: { children: ReactNode }) => children,
@@ -59,10 +68,12 @@ vi.mock("./common", () => ({
 	TabStrip: () => null, Section: () => null, SectionCount: () => null,
 	usePaneVisible: () => env.visible,
 }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => {
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => {
 	let value: unknown = copy;
 	for (const part of key.split(".")) value = (value as Record<string, unknown>)?.[part];
-	return String(value ?? key);
+	let text = String(value ?? key);
+	if (vars) text = text.replace(/\{\{(\w+)\}\}/g, (_, k) => String(vars[k] ?? ""));
+	return text;
 } }) }));
 import { FilesPane } from "./FilesPane";
 import { EMPTY_VIEW, useFiles } from "./files-store";
@@ -571,5 +582,42 @@ describe("Viewer refresh and prefetch isolation", () => {
 			await Promise.resolve();
 		});
 		expect(tree()).toContain("alpha-two.ts");
+	});
+
+	it("edits and deletes saved margin annotations while keeping unrelated composer draft text intact", async () => {
+		const { useComposerDrafts } = await import("../../chat/composer/drafts");
+		useComposerDrafts.getState().forget("chat");
+		useComposerDrafts.getState().setDraft("chat", "Existing request");
+		env.invoke.mockImplementation(async (channel: string) =>
+			channel === "panes:inspect" ? { kind: "text", text: "const x = 1;\nconst y = 2;", size: 26 } : undefined,
+		);
+		await show("/project/src/edit.ts");
+
+		const annotateBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Comment on line 1"]')!;
+		await act(async () => { annotateBtn.click(); });
+		const newArea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+			setter.call(newArea, "Rename x");
+			newArea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => button("Add").click());
+		expect(useComposerDrafts.getState().drafts["chat"]).toBe("Existing request In src/edit.ts at line 1: Rename x");
+
+		const editBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit note"]')!;
+		await act(async () => { editBtn.click(); });
+		const editArea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+			setter.call(editArea, "Use const threshold");
+			editArea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => button("Save").click());
+		expect(useComposerDrafts.getState().drafts["chat"]).toBe("Existing request In src/edit.ts at line 1: Use const threshold");
+
+		const deleteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete note"]')!;
+		await act(async () => { deleteBtn.click(); });
+		expect(useComposerDrafts.getState().drafts["chat"]).toBe("Existing request");
+		expect(host.textContent).not.toContain("Use const threshold");
 	});
 });

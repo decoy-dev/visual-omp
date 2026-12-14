@@ -186,6 +186,7 @@ export class SessionHostLifecycle {
 		if (this.#host.isDisposed()) return;
 		const current = this.#host.getView().host;
 		if (!current || current.hostId !== hostId) return;
+		// Only fenced when the payload carries an asyncJobsGeneration; partial snapshots without it still sync the active host.
 		if (snapshot.asyncJobsGeneration !== undefined && snapshot.asyncJobsGeneration !== current.generation) return;
 		const nextScheduled = snapshot.scheduledPrompts ?? current.scheduledPrompts;
 		const nextTotal = snapshot.scheduledPromptsTotal ?? current.scheduledPromptsTotal;

@@ -30,10 +30,15 @@ sheets.register({ id: "session-advisor", component: lazyView(() => import("./Adv
 
 function NativeCardPreloader() {
 	useEffect(() => {
+		if (typeof requestIdleCallback === "function") {
+			const idleId = requestIdleCallback(() => {
+				void PlanReviewCard.preload().catch(() => {});
+			}, { timeout: 500 });
+			return () => cancelIdleCallback(idleId);
+		}
 		const timer = window.setTimeout(() => {
 			void PlanReviewCard.preload().catch(() => {});
-			void OmpDialogCard.preload().catch(() => {});
-		}, 0);
+		}, 250);
 		return () => window.clearTimeout(timer);
 	}, []);
 	return null;

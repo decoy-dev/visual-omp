@@ -27,7 +27,7 @@ import { placeTspNotices, type TspNotice } from "../../state/tsp/notices";
 import { useTspSelection } from "../../state/tsp/useTsp";
 import { useVisualSnapshot } from "../../state/visualSnapshot";
 import { copyCode } from "../../transcript/Markdown";
-import { Button, cn, duration, ease, Rise, spring } from "../../ui";
+import { Button, cn, duration, ease, Rise, spring, toast } from "../../ui";
 import { TargetContextMenu } from "../../ui/TargetContextMenu";
 import { useDisplayedEntries } from "../branch";
 import { useContinueAction } from "../ContinueAction";
@@ -120,6 +120,7 @@ export interface TranscriptBodyProps {
 }
 
 export const Transcript = memo(function Transcript({ session, view: viewProp, mode }: TranscriptProps): ReactNode {
+	const { t } = useTranslation("chat");
 	const subscribed = useVisualSnapshot(viewProp !== undefined ? noopSubscribe : session.subscribe, viewProp !== undefined ? nullSnapshot : session.getSnapshot);
 	const view = viewProp ?? subscribed!;
 	const allSlots = chatSlots.use();
@@ -175,10 +176,12 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 		const current = session.getSnapshot();
 		if (current.working || current.readOnly) return;
 		session.noteSent();
-		void session.command("/schedule reset").catch(error => {
+		void session.command("/schedule reset").then(() => {
+			toast({ message: t("retryWhenLimitResetsScheduled") });
+		}).catch(error => {
 			void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
 		});
-	}, [session]);
+	}, [session, t]);
 	const continueAction = useContinueAction(session);
 	const lastInterruptedId = useMemo(() => {
 		if (view.working || view.readOnly || !continueAction.supported) return null;

@@ -7,11 +7,12 @@ import { chatSlots } from "../../registry/slots";
 import type { SessionController } from "../../state/session";
 import { duration, Kbd, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, spring, Tooltip } from "../../ui";
 import { ModelTagMenu } from "./ComposerTags";
-import { type ComposerMode, useComposerDrafts } from "./drafts";
+import { type ComposerMode, composerText, useComposerDrafts } from "./drafts";
 import type { FuzzyMatch } from "./fuzzy";
 import { MentionPicker } from "./MentionPicker";
 import type { LibraryTab } from "./PromptLibrary";
 import { SlashMenu, type slashOptions } from "./SlashMenu";
+// Imported synchronously so Radix PopoverContent mounts schedule controls on the opening frame.
 import { SchedulePopoverContent } from "./SchedulePopover";
 import { QUICK_MODES } from "./tools";
 import { useVoiceRequests, VoiceTool } from "./VoiceTool";
@@ -175,7 +176,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
 						{scheduleOpen && (
 							<SchedulePopoverContent
 								session={session}
-								initialDraft={useComposerDrafts.getState().drafts[tabId] ?? ""}
+								initialDraft={composerText(useComposerDrafts.getState(), tabId)}
 								onDone={() => setScheduleOpen(false)}
 							/>
 						)}

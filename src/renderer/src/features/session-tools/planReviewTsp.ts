@@ -65,7 +65,7 @@ export function useTspPlanReview(session: SessionController | null) {
 		try { await window.vomp.invoke("host:tsp-event", next.hostId, next.generation, event, next.epoch); }
 		finally { cleanup(); }
 	};
-	const choose = async (target: TspPlanReview, action: PlanAction | "discard") => {
+	const choose = async (target: TspPlanReview, action: PlanAction | "discard", feedback?: string): Promise<"native" | "tsp"> => {
 		// Read again after any awaited permission-config change and construct input from this document.
 		const { next, live } = liveReview(target);
 		// omp 18.22.0 lists Refine only while its own review has annotations or deleted sections. Without them, Cancel closes
@@ -89,16 +89,23 @@ export function useTspPlanReview(session: SessionController | null) {
 		};
 		pending.current.add(cancelNative);
 		try {
-			// Route supported choices directly through ExtensionContext.resolvePlanReview (including default "save" path).
+			// Route supported choices directly through ExtensionContext.resolvePlanReview (including refine when feedback is supplied).
 			// Keep TSP fallback when the bridge/host reports unavailable, or for non-default saveCopy/discard/blank-refine flows.
-			if (action === "execute" || action === "compact" || action === "keep" || action === "save") {
+			if (
+				action === "execute"
+				|| action === "compact"
+				|| action === "keep"
+				|| action === "save"
+				|| (action === "refine" && Boolean(feedback))
+			) {
 				const nativeResult = await window.vomp.invoke("native:resolvePlanReview", next.hostId, next.generation, {
 					reviewId: live.id,
 					choice: action,
+					...(feedback ? { feedback } : {}),
 				});
 				pending.current.delete(cancelNative);
 				if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
-					if (nativeResult.ok) return;
+					if (nativeResult.ok) return "native";
 					if (nativeResult.reason !== "unavailable") {
 						throw new Error(nativeResult.message || "Plan Review is no longer available.");
 					}
@@ -138,6 +145,7 @@ export function useTspPlanReview(session: SessionController | null) {
 			await Promise.all([write, promise]);
 			// Queue only after the physical review has left, or once an unrecognized prompt covers it; the watcher owns the post-layout opening.
 			if ((action === "save" || handoff) && session) openRequestedScreen(session, assertCurrent());
+			return "tsp";
 		} finally {
 			release(); off(); offSession();
 			pending.current.delete(cancelNative);

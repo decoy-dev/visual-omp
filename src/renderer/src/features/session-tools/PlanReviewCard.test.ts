@@ -766,3 +766,89 @@ it("adds margin annotations on plan blocks and sends them when refining", async 
 	await act(async () => update(withoutReview()));
 	expect(useComposerDrafts.getState().drafts["plan-test"]).toContain("Keep changes minimal in step 1");
 });
+
+it("keeps multi-line blockquotes, tables and nested lists grouped, uses Save on edit, sends native feedback, and preserves existing draft on TSP fallback", async () => {
+	const { splitPlanBlocks } = await import("./planAnnotations");
+	const grouped = splitPlanBlocks([
+		"# Plan",
+		"> Quote line 1",
+		"> Quote line 2",
+		"",
+		"| A | B |",
+		"| --- | --- |",
+		"| 1 | 2 |",
+		"",
+		"- Top item",
+		"  - Nested detail",
+		"  continued detail",
+	].join("\n"));
+	expect(grouped.map(b => [b.startLine, b.endLine])).toEqual([
+		[1, 1],
+		[2, 3],
+		[5, 7],
+		[9, 11],
+	]);
+
+	// Native resolvePlanReview receives localized notes feedback without overwriting drafts.
+	useComposerDrafts.getState().setDraft("plan-test", "Already typed note");
+	await render();
+	const annotateBtn = element.querySelector<HTMLButtonElement>('button[aria-label*="Annotate line" i]')!;
+	await act(async () => { annotateBtn.click(); });
+	const newArea = element.querySelector<HTMLTextAreaElement>("textarea")!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+		setter.call(newArea, "Initial note");
+		newArea.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await click("Add");
+
+	const editBtn = element.querySelector<HTMLButtonElement>('button[aria-label="Edit note"]')!;
+	await act(async () => { editBtn.click(); });
+	const editArea = element.querySelector<HTMLTextAreaElement>("textarea")!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+		setter.call(editArea, "Updated plan note");
+		editArea.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await click("Save");
+	expect(element.textContent).toContain("Updated plan note");
+
+	invoke.mockImplementation(async (channel: string) =>
+		channel === "host:tsp-snapshot"
+			? snapshot
+			: channel === "native:resolvePlanReview"
+				? { ok: true }
+				: undefined,
+	);
+	await click("Send notes to refine");
+	const nativeCalls = invoke.mock.calls.filter(c => c[0] === "native:resolvePlanReview");
+	expect(nativeCalls).toHaveLength(1);
+	expect(nativeCalls[0]![3]).toEqual({
+		reviewId: "layer.ov-q",
+		choice: "refine",
+		feedback: "Refine the plan with these notes:\n- Line 1: Updated plan note",
+	});
+	expect(useComposerDrafts.getState().drafts["plan-test"]).toBe("Already typed note");
+
+	// TSP fallback appends refine notes to existing draft instead of overwriting it.
+	await act(async () => { annotateBtn.click(); });
+	const area2 = element.querySelector<HTMLTextAreaElement>("textarea")!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+		setter.call(area2, "Fallback note");
+		area2.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await click("Add");
+	invoke.mockImplementation(async (channel: string) =>
+		channel === "host:tsp-snapshot"
+			? snapshot
+			: channel === "native:resolvePlanReview"
+				? { ok: false, reason: "unavailable" }
+				: undefined,
+	);
+	await click("Send notes to refine");
+	await act(async () => update(withoutReview()));
+	expect(useComposerDrafts.getState().drafts["plan-test"]).toBe(
+		"Already typed note\n\nRefine the plan with these notes:\n- Line 1: Fallback note",
+	);
+});

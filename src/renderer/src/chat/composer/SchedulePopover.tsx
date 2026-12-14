@@ -1,5 +1,5 @@
 import { Clock } from "@phosphor-icons/react";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Checkbox, Input, Segmented, Textarea, toast } from "@/ui";
 import type { SessionController } from "../../state/session";
@@ -14,7 +14,10 @@ export interface ScheduleCommandInput {
 	every?: boolean;
 }
 
-/** Build an `/schedule ...` command line for omp, or null when required arguments are empty. */
+const VALID_DELAY_RE = /^(?:\d+[smhd])+$/i;
+const VALID_TIME_RE = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
+
+/** Build an `/schedule ...` command line for omp, or null when required arguments are empty or invalid. */
 export function buildScheduleCommand({ kind, prompt, delay, atTime, every }: ScheduleCommandInput): string | null {
 	const text = prompt.trim().replace(/\s+/g, " ");
 	if (kind === "reset") {
@@ -26,10 +29,10 @@ export function buildScheduleCommand({ kind, prompt, delay, atTime, every }: Sch
 	}
 	if (kind === "delay") {
 		const when = (delay ?? "").trim();
-		return when ? `/schedule ${when} ${text}` : null;
+		return VALID_DELAY_RE.test(when) ? `/schedule ${when} ${text}` : null;
 	}
 	const when = (atTime ?? "").trim();
-	return when ? `/schedule ${when} ${text}` : null;
+	return VALID_TIME_RE.test(when) ? `/schedule ${when} ${text}` : null;
 }
 
 export interface SchedulePopoverContentProps {
@@ -46,6 +49,11 @@ export function SchedulePopoverContent({ session, initialDraft, onDone }: Schedu
 	const [atTime, setAtTime] = useState("14:30");
 	const [every, setEvery] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
 	const promptId = useId();
 	const delayId = useId();
 	const timeId = useId();
@@ -67,7 +75,7 @@ export function SchedulePopoverContent({ session, initialDraft, onDone }: Schedu
 				description: error instanceof Error ? error.message : String(error),
 			});
 		} finally {
-			setSubmitting(false);
+			if (mountedRef.current) setSubmitting(false);
 		}
 	};
 

@@ -19,7 +19,7 @@ import { type ClipboardEvent, type KeyboardEvent, memo, type ReactNode, useCallb
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { useApp } from "../../state/app";
-import type { SessionController } from "../../state/session";
+import { isApprovalRequest, type SessionController } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
 import { Button, cn, toast, Tooltip } from "../../ui";
 import { useBranchEntries } from "../branch";
@@ -36,13 +36,13 @@ import { type HistoryDraft, promptHistory, PromptHistoryCursor } from "./history
 import { useProjectFiles } from "./MentionPicker";
 import { PredictionRecovery } from "./PredictionRecovery";
 import { useGhostText } from "./predictions";
-import { DialogLoadFailed, lazyView } from "../../registry/lazy";
+import { lazyView, LoadFailedDialog } from "../../registry/lazy";
 import type { LibraryTab } from "./PromptLibrary";
 
 const PromptLibrary = lazyView(
 	() => import("./PromptLibrary").then((m) => m.PromptLibrary),
 	null,
-	({ retry, onClose }) => <DialogLoadFailed retry={retry} close={onClose} />,
+	({ retry, onClose, open }) => <LoadFailedDialog retry={retry} onClose={onClose} open={open} />,
 );
 import { QueueTray } from "./QueueTray";
 import { composerSelection } from "./selection";
@@ -397,6 +397,8 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 					drawerOpen
 					|| btwReasonBlocked
 					|| view.tspComposer?.blockedBy === "approval"
+					|| view.tspComposer?.blockedBy === "panel"
+					|| (view.uiRequest !== null && isApprovalRequest(view.uiRequest))
 					|| view.tspAvailability?.reasonCode === "matched-question"
 					|| view.tspAvailability?.reasonCode === "ask-editor"
 				}

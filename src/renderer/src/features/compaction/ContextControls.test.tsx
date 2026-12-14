@@ -206,5 +206,78 @@ describe("ContextControls (A-52)", () => {
 		const buttons = [...container.querySelectorAll<HTMLButtonElement>("button")];
 		expect(buttons.length).toBe(5);
 		expect(buttons.every(b => b.disabled)).toBe(true);
+		expect(container.textContent).toContain("Read-only chat");
+	});
+
+	it("surfaces breakdown failures, 19.4.9 unavailable notice, and refreshes breakdown after native:compact", async () => {
+		let callCount = 0;
+		const invoke = vi.fn(async (channel: string) => {
+			if (channel === "native:contextBreakdown") {
+				callCount += 1;
+				return callCount === 1
+					? { ok: false, reason: "error", message: "boom" }
+					: { ok: true, breakdown: { system: 8_000, messages: 12_000 } };
+			}
+			if (channel === "native:compact") return { ok: true };
+			return null;
+		});
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const session = {
+			tabId: "t1",
+			getSnapshot: () => ({ host: { hostId: "h1", generation: 1 } as HostState } as unknown as SessionView),
+			command: vi.fn(),
+		} as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.4.9",
+							contextTokens: 80_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+		expect(container.textContent).toContain("omp 19.4.10 or newer");
+		expect(container.querySelectorAll("button")).toHaveLength(0);
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.4.11",
+							contextTokens: 80_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(container.textContent).toContain("Couldn't load the context breakdown.");
+		});
+
+		const spotlightBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => /spotlight/i.test(b.textContent ?? ""))!;
+		await act(async () => { spotlightBtn.click(); });
+		await vi.waitFor(() => {
+			expect(container.textContent).toContain("System prompt");
+			expect(container.textContent).toContain("Conversation");
+		});
+		expect(callCount).toBe(2);
 	});
 });
