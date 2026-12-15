@@ -346,4 +346,34 @@ describe("recorded TSP composer input", () => {
 		}
 		expect(writes.filter(write => write.includes('"ev":"action"'))).toHaveLength(6);
 	});
+
+	it("captures omp 19.6 omp.notice.info error notices during failed image submission", async () => {
+		vi.useFakeTimers();
+		try {
+			let sequence = 1;
+			const session = new TspSession({ cols: 100, dark: false, reduceMotion: true, write: data => {
+				if (data.includes("\x1b[200~")) {
+					receive("f", { sf: "s", s: ++sequence, ops: [
+						["set", "input", { text: "/bad.png", cursor: 8 }],
+						["add", "failure", "main", null, { id: "failure", k: "row", p: { role: "omp.notice.info", tone: "info" }, c: [{ id: "failure/text", k: "text", p: { spans: [{ t: "Failed to read pasted image path" }] } }] }],
+					] });
+				} else if (data.includes('"text":"Keep draft"')) {
+					receive("f", { sf: "s", s: ++sequence, ops: [["set", "input", { text: "Keep draft", cursor: 10 }]] });
+				}
+			} });
+			const receive = (verb: string, body: unknown) => session.receive({ verb, params: {}, body: JSON.stringify(body) });
+			receive("q", { q: "hello", v: [1], features: ["send", "edit"] });
+			receive("o", { id: "s", mode: "inline", role: "omp.session" });
+			receive("f", { sf: "s", s: sequence, ops: [
+				["add", "main", "s", null, { id: "main", k: "col" }],
+				["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "editor", k: "col", p: { role: "omp.editor" }, c: [{ id: "input", k: "editor", p: { text: "Keep draft", cursor: 10, sendable: true } }] }, { id: "chips", k: "row", p: { role: "omp.composer.chips" } }] }],
+				["focus", "input"],
+			] });
+			const pending = expect(session.submitImages("Check image", "/bad.png", () => {})).rejects.toMatchObject({ message: expect.stringContaining("Failed to read pasted image path") });
+			await vi.runAllTimersAsync();
+			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

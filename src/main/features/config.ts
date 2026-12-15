@@ -355,8 +355,8 @@ const ModelTagsSchema = z.record(
 	z.object({ name: z.string().optional(), color: z.string().optional(), hidden: z.boolean().optional() }).loose(),
 );
 const StorageSchema = z.enum(["global", "project"]);
-const DefaultThinkingSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
-const RoleThinkingSchema = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const DefaultThinkingSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
+const RoleThinkingSchema = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
 
 function stringRecord(value: JsonValue | undefined): Record<string, string> {
 	const parsed = StringRecordSchema.safeParse(value ?? {});

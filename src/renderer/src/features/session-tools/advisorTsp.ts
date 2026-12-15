@@ -1,9 +1,9 @@
 import type { AdvisorFile, AdvisorScope } from "@shared/contracts/advisor";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { advisorOverlay, type AdvisorOverlay, type TspAdvisorAction } from "@shared/tsp/advisor";
+import { commandNodeText } from "@shared/tsp/command-result";
 import { nodeHasLeft } from "@shared/tsp/dialogs";
-import { TSP_ADVISOR, TSP_ROLES } from "@shared/tsp/roles";
-import { walkNodes } from "@shared/tsp/view-state";
+import { TSP_ADVISOR, TSP_NOTICE_ROLES, TSP_ROLES } from "@shared/tsp/roles";
 import { presentationClaims } from "../../state/tsp/presentation-claims";
 import { screenActivity } from "../../state/tsp/screen-activity";
 import { isApprovalRequest, type SessionController } from "../../state/session";
@@ -95,18 +95,31 @@ export async function applyAdvisorSemantic(session: SessionController, scope: Ad
 			target = switched.overlay;
 		}
 		const beforeSnapshot = requireSnapshot();
-		const before = new Map(beforeSnapshot.surfaces.flatMap(surface => [...walkNodes(surface.document)].filter(node => node.k === "toast").map(node => [`${surface.open.id}:${node.id}`, node.p?.text ?? ""] as const)));
+		type DocNode = (typeof beforeSnapshot.surfaces)[number]["document"];
+		const isAdvisorNotice = (node: DocNode): boolean =>
+			node.k === "toast"
+			|| (node.k === "col" && node.p?.role === TSP_ROLES.toastStatus && node.p?.hidden === true)
+			|| (typeof node.p?.role === "string" && Object.hasOwn(TSP_NOTICE_ROLES, node.p.role));
+		const collectNotices = (root: DocNode, out: DocNode[] = []): DocNode[] => {
+			if (isAdvisorNotice(root)) out.push(root);
+			if (!root.p?.hidden) for (const child of root.c ?? []) collectNotices(child, out);
+			return out;
+		};
+		const noticeKey = (node: DocNode) => `${node.k}:${node.p?.hidden ? "h" : "v"}:${commandNodeText(node)}`;
+		const before = new Map(beforeSnapshot.surfaces.flatMap(surface => collectNotices(surface.document).map(node => [`${surface.open.id}:${node.id}`, noticeKey(node)] as const)));
 		await send(target, "apply");
 		await waitFor(() => {
 			const currentSnapshot = watch.snapshot;
 			if (!currentSnapshot) throw new Error("The chat changed before advisor configuration finished applying.");
 			let saved = false;
-			for (const surface of currentSnapshot.surfaces) for (const node of walkNodes(surface.document)) {
-				if (node.k !== "toast" || surface.closed || surface.suspended || surface.documentGeneration !== currentSnapshot.generation) continue;
-				const text = node.p?.text ?? "";
-				if (before.get(`${surface.open.id}:${node.id}`) === text) continue;
-				if (text.startsWith(TSP_ADVISOR.errorPrefix)) throw new Error(text);
-				if (node.p?.role === TSP_ROLES.toastStatus && text.startsWith(scope === "project" ? TSP_ADVISOR.savedProject : TSP_ADVISOR.savedUser)) saved = true;
+			for (const surface of currentSnapshot.surfaces) {
+				if (surface.closed || surface.suspended || surface.documentGeneration !== currentSnapshot.generation) continue;
+				for (const node of collectNotices(surface.document)) {
+					if (before.get(`${surface.open.id}:${node.id}`) === noticeKey(node)) continue;
+					const text = commandNodeText(node);
+					if (text.startsWith(TSP_ADVISOR.errorPrefix)) throw new Error(text);
+					if (node.p?.role === TSP_ROLES.toastStatus && (text.startsWith(scope === "project" ? TSP_ADVISOR.savedProject : TSP_ADVISOR.savedUser) || (node.k === "col" && node.p?.hidden === true))) saved = true;
+				}
 			}
 			return saved && nodeHasLeft(currentSnapshot.surfaces, target.surface.open.id, target.node.id);
 		}, "omp did not confirm applying the advisor configuration.");

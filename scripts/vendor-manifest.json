@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
   "upstreamRepo": "can1357/oh-my-pi",
-  "ref": "v19.4.11",
-  "commit": "466650e50829dfbc461ec28540dc2394d9cabe0f",
+  "ref": "v19.6.1",
+  "commit": "5ab17fa19e9128932c8cf8a923704e82870fd913",
   "files": [
     {
       "localPath": "src/renderer/src/ui/charts/vendor/omp/table-data.ts",
       "upstreamPath": "packages/coding-agent/src/auto-graph/table-data.ts",
-      "upstreamRef": "v19.4.11",
-      "sha256": "28e469232e32eb557b582e275ed775cb9de796a6cda2a79dd366ccd7e478da7c"
+      "upstreamRef": "v19.6.1",
+      "sha256": "d54d50302e3b30110a26cebb849fa79d4d0eb6f75c85186423f9266b753ea454"
     },
     {
       "localPath": "src/renderer/src/ui/charts/vendor/omp/chart-plan.ts",
       "upstreamPath": "packages/coding-agent/src/auto-graph/chart-plan.ts",
-      "upstreamRef": "v19.4.11",
+      "upstreamRef": "v19.6.1",
       "sha256": "550d146ede9509c177efde27daac00aa665aa65defd9aa7d3f9c54c32073c157"
     },
     {
       "localPath": "src/renderer/src/ui/charts/vendor/omp/chart-svg.ts",
       "upstreamPath": "packages/coding-agent/src/auto-graph/chart-svg.ts",
-      "upstreamRef": "v19.4.11",
+      "upstreamRef": "v19.6.1",
       "sha256": "8f344fd07f53cb51059e74d5f251410f269b05e717e76e8bf27684d731834665"
     },
     {
@@ -31,8 +31,8 @@
     {
       "localPath": "src/renderer/src/collab/math-delimiters.ts",
       "upstreamPath": "packages/utils/src/math-delimiters.ts",
-      "upstreamRef": "v19.4.11",
-      "sha256": "1fd01c736dc04b6bf7dbf004b249c60c5c94204a258519924eec19545b001dac"
+      "upstreamRef": "v19.6.1",
+      "sha256": "d71de20f8d282ce3e2a313dd003e5fd3b02d68e2e90bb86aaa988a41beb0b433"
     }
   ]
 }

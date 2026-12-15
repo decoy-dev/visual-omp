@@ -47,6 +47,7 @@ export type NormalizedRichTextPart =
 	| { kind: "secret"; label: string }
 	| { kind: "image"; label: string; title?: string }
 	| { kind: "video"; label: string; title?: string }
+	| { kind: "audio"; label: string; title?: string }
 	| { kind: "paste"; fallbackLabel: string; content: unknown }
 	| { kind: "model"; label: string; title?: string }
 	| { kind: "skill"; label: string }
@@ -118,6 +119,11 @@ export function normalizeRichTextPart(part: unknown): NormalizedRichTextPart | n
 		case "video": {
 			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);
 			return { kind: "video", label: n !== null ? `Video #${n}` : "Video", title: formatRichTextDims(part.dims) };
+		}
+		case "audio": {
+			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);
+			const duration = finiteNonNegative(part.duration);
+			return { kind: "audio", label: n !== null ? `Audio #${n}` : "Audio", title: duration !== null ? `${Math.round(duration)}s` : undefined };
 		}
 		case "paste": {
 			const n = finiteNonNegative(part.ref) ?? finiteNonNegative(part.n);

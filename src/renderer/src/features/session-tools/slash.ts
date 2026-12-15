@@ -39,7 +39,7 @@ const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins
  * `routeSlash` starts omp first and waits for it, so a declined large-chat warning rejects to the composer, which puts
  * the typed line back. The commands themselves report their own failures and would leave the composer empty.
  */
-const NEEDS_OMP: ReadonlySet<string> = new Set(["restart", "plan", "vibe", "export", "pause"]);
+const NEEDS_OMP: ReadonlySet<string> = new Set(["restart", "plan", "vibe", "precise", "export", "pause"]);
 const GOAL_ACTIONS: readonly string[] = ["pause", "resume", "drop"];
 
 /**
@@ -183,6 +183,7 @@ const ROUTES: Record<string, Route> = {
 	loop: bare(command("chat.loop")),
 	plan: bare(command("chat.plan")),
 	vibe: bare(command("chat.vibe")),
+	precise: bare(command("chat.precise")),
 	pause: bare(session => {
 		void toggleChatPause(session);
 		return true;

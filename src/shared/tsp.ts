@@ -146,6 +146,8 @@ export interface TspSpan {
 	status?: TspTrayStatus;
 	/** A card shown while the pointer rests on an `md` mark (`marks.{i}`), as {@link TspCommonProps.hovercard}. */
 	hovercard?: TspPropNode;
+	/** On an `md` mark labeling a collapsed paste: its whole text, which a click on the mark shows (Tern: read-only in its draft editor). */
+	expansion?: string;
 }
 
 /** Text given either as one plain string or as styled spans. */
@@ -411,7 +413,7 @@ export interface TspCardProps {
 	/** `bare`: no ring, fill or insets — a plain head row over the body, for grouped/compact presentations inside another frame. */
 	variant?: "bare";
 	/** An attachment chip (`omp.composer.chip`): what it attaches. */
-	kind?: "image" | "video" | "paste";
+	kind?: "image" | "video" | "audio" | "paste";
 	/** A pasted-text chip (`omp.composer.chip`): the full pasted text. */
 	expansion?: string;
 }
@@ -1202,11 +1204,13 @@ export interface TspAgentProps {
 
 /**
  * A thinking-effort glyph: a small ring that fills rung by rung with the level and
- * turns into a flickering fireball at `max`. Leaf; the terminal draws everything.
+ * turns into a flickering fireball at `max`. `persistent` uses a separate infinity glyph.
  */
 export interface TspEffortProps {
-	/** `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; anything else (e.g. `auto`) draws an empty dashed ring. */
+	/** Unresolved levels, including `auto`, draw an empty dashed ring. */
 	level: string;
+	/** Selectable levels for a native composer menu, including `auto` and `off`. */
+	levels?: readonly string[];
 }
 
 /**
@@ -1214,7 +1218,7 @@ export interface TspEffortProps {
  * (a symbol name, e.g. `context.compaction`) sits on the track, which breaks for it.
  */
 export interface TspMeterMark {
-	/** Position, 0–1. */
+	/** Position, 0 to 1. */
 	at: number;
 	tone?: TspTone;
 	title?: string;
@@ -1223,10 +1227,12 @@ export interface TspMeterMark {
 
 /** A value drawn as a bar, ring, block grid or wave (§8.2): context %, usage windows, agent context, a call's voice. */
 export interface TspMeterProps {
-	/** 0–1, or null for unknown. */
+	/** 0 to 1, or null for unknown. */
 	value: number | null;
 	/** `wave`: bars that swing with the value, animated by the host (a live voice or audio level); terminals and older hosts draw a bar. */
 	style?: "bar" | "ring" | "blocks" | "wave";
+	/** `wave` only: static normalized waveform peaks (`0 to 1`) drawn as mirrored bars instead of a live level swing. */
+	peaks?: readonly number[];
 	/** `blocks` only: exactly this many cells in one row, `round(value × steps)` of them filled (e.g. the effort chip's fallback meter). */
 	steps?: number;
 	/** Stacked parts instead of one fill (context breakdown); values sum to ≤ 1. */

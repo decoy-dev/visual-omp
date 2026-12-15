@@ -6,6 +6,7 @@ import { nativeTheme, systemPreferences } from "electron";
 import type { HostState } from "@shared/ipc";
 import type { BtwInputScope, BtwState, BtwTopicRef } from "@shared/contracts/btw";
 import type { TspComposerFacts, TspHostSnapshot, TspSurfaceSnapshot } from "@shared/tsp-host";
+import { commandNodeText } from "@shared/tsp/command-result";
 import { hookQuestions } from "@shared/tsp/hook-questions";
 import { tspHostPatch } from "@shared/tsp/patch";
 import { QuestionArbitrator } from "@shared/tsp/question-arbitrator";
@@ -237,7 +238,9 @@ export class HostTspController {
 		return (
 			this.#tsp?.snapshot().surfaces.some(surface =>
 				[...walkNodes(surface.document)].some(
-					node => node.k === "toast" && node.p?.role === TSP_ROLES.toastStatus && typeof node.p.text === "string" && node.p.text.startsWith(TSP_STATUS.closing),
+					node =>
+						(node.k === "toast" && node.p?.role === TSP_ROLES.toastStatus && typeof node.p.text === "string" && node.p.text.startsWith(TSP_STATUS.closing))
+						|| (node.p?.role === TSP_ROLES.noticeInfo && commandNodeText(node).startsWith(TSP_STATUS.stillClosing)),
 				),
 			) ?? false
 		);

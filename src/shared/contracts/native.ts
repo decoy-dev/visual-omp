@@ -4,12 +4,13 @@ const ModeStatus = z.enum(["inactive", "active", "paused"]);
 export const SessionModesSchema = z.object({
 	plan: z.object({ status: ModeStatus, planFilePath: z.string().optional() }),
 	vibe: z.object({ status: z.enum(["inactive", "active"]) }),
+	precise: z.object({ status: z.enum(["inactive", "active"]) }).optional(),
 	goal: z.object({ status: ModeStatus, objective: z.string().optional(), tokenBudget: z.number().optional() }),
 	loop: z.object({ status: ModeStatus }),
 });
 export type SessionModes = z.infer<typeof SessionModesSchema>;
 export const ModeRequestSchema = z.union([
-	z.object({ mode: z.enum(["plan", "vibe"]), action: z.enum(["enter", "exit"]) }),
+	z.object({ mode: z.enum(["plan", "vibe", "precise"]), action: z.enum(["enter", "exit"]) }),
 	z.object({ mode: z.literal("goal"), action: z.literal("enter"), objective: z.string().trim().min(1), tokenBudget: z.number().positive().optional() }),
 	z.object({ mode: z.literal("goal"), action: z.enum(["pause", "resume", "drop"]) }),
 	z.object({ mode: z.literal("loop"), action: z.literal("enter"), prompt: z.string().optional(), limit: z.union([z.object({ kind: z.literal("iterations"), iterations: z.number().int().positive() }), z.object({ kind: z.literal("duration"), durationMs: z.number().positive() })]).optional(), condition: z.object({ command: z.string().trim().min(1), until: z.boolean() }).optional() }),
@@ -69,7 +70,7 @@ export const NativeModelTargetSchema = z.object({
 });
 export type NativeModelTarget = z.infer<typeof NativeModelTargetSchema>;
 
-export const NativeThinkingLevelSchema = z.enum(["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export const NativeThinkingLevelSchema = z.enum(["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"]);
 export type NativeThinkingLevel = z.infer<typeof NativeThinkingLevelSchema>;
 
 export const NativeServiceTierRequestSchema = z.union([

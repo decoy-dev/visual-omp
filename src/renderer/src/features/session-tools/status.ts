@@ -21,6 +21,7 @@ export function statusWithModes(status: StatusLine | null, modes: SessionModes |
 		plan: modes.plan.status === "inactive" ? "off" : modes.plan.status === "active" ? "on" : "paused",
 		goal: modes.goal.status === "inactive" ? "off" : modes.goal.status,
 		vibe: modes.vibe.status === "active",
+		precise: modes.precise?.status === "active",
 		loop: modes.loop.status !== "inactive",
 	};
 }

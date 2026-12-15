@@ -23,7 +23,7 @@ export type AgentWritableScope = Exclude<AgentScope, "bundled">;
 export const AGENT_RESERVED_NAMES = ["main", "sub"] as const;
 
 /** Thinking selectors accepted in `thinking-level` frontmatter (omp v18). */
-export const AGENT_THINKING_LEVELS = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] as const;
+export const AGENT_THINKING_LEVELS = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"] as const;
 export type AgentThinkingLevel = (typeof AGENT_THINKING_LEVELS)[number];
 
 /** omp built-in tool names (v18) for the tool picker. Extension/MCP tool names are also valid. */

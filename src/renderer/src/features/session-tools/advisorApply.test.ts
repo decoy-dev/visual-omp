@@ -401,4 +401,33 @@ describe("advisorTsp TOCTOU resilience", () => {
 		expect(bridge.listeners.size).toBe(0);
 		expect(replay.listeners.size).toBe(0);
 	});
+
+	it("accepts omp 19.6 hidden feedback.state confirmation after saving and applying", async () => {
+		const replay = new Replay("user");
+		replay.mutate = snapshot => {
+			if (!replay.events.some(event => event.ev === "action" && event.act === "save")) return;
+			const surface = snapshot.surfaces.find(item => item.open.id === "s:1");
+			const main = surface?.document.c?.find(region => region.id === "main");
+			if (!main) return;
+			main.c = [...(main.c ?? []).filter(node => node.k !== "toast"), { id: "l", k: "col", p: { role: "omp.toast.status", hidden: true } }];
+		};
+		await expect(applyAdvisorConfig(replay.session, "user")).resolves.toEqual(file);
+		expect(bridge.invoke).toHaveBeenCalledWith("advisor:finishApply", "preservation-token");
+	});
+
+	it("surfaces omp 19.6 omp.notice.info advisor save errors", async () => {
+		const replay = new Replay("user");
+		replay.refuseClose = true;
+		replay.mutate = snapshot => {
+			if (!replay.events.some(event => event.ev === "action" && event.act === "save")) return;
+			const main = snapshot.surfaces.find(item => item.open.id === "s:1")?.document.c?.find(region => region.id === "main");
+			if (!main) return;
+			main.c = [
+				...(main.c ?? []),
+				{ id: "failure-row", k: "row", p: { role: "omp.notice.info", tone: "info" }, c: [{ id: "failure-text", k: "text", p: { spans: [{ t: "Advisor config: Fixture row error." }] } }] },
+			];
+		};
+		await expect(applyAdvisorConfig(replay.session, "user")).rejects.toThrow("Advisor config: Fixture row error.");
+		expect(bridge.invoke).toHaveBeenCalledWith("advisor:finishApply", "preservation-token");
+	});
 });

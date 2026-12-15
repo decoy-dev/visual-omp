@@ -71,6 +71,8 @@ const PROVIDER_NAMES: Record<string, string> = {
 	synthetic: "Synthetic",
 	umans: "Umans AI",
 	"coralbricks-subscription": "CoralBricks",
+	commandcode: "Command Code",
+	"muse-code": "Muse Code",
 };
 
 /** Short product name of a model provider; unknown ids are title-cased the way `omp usage` prints them. */
@@ -84,7 +86,7 @@ export function providerName(provider: string): string {
 	);
 }
 
-const THINKING_LEVELS: Record<string, true> = { inherit: true, off: true, minimal: true, low: true, medium: true, high: true, xhigh: true, max: true };
+const THINKING_LEVELS: Record<string, true> = { inherit: true, off: true, minimal: true, low: true, medium: true, high: true, xhigh: true, max: true, persistent: true };
 
 /** Parses omp's `provider/modelId[@route][:thinking]` selector (subagent `resolvedModel`). */
 export function parseModelSelector(selector: string): ModelRef | null {

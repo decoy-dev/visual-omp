@@ -103,7 +103,8 @@
       "medium": { "label": "Medium", "description": "Moderate reasoning for everyday work." },
       "high": { "label": "High", "description": "Careful reasoning for harder tasks." },
       "xhigh": { "label": "Extra high", "description": "Longer reasoning for difficult problems." },
-      "max": { "label": "Max", "description": "The model's highest reasoning effort." }
+      "max": { "label": "Max", "description": "The model's highest reasoning effort." },
+      "persistent": { "label": "Persistent", "description": "Extended persistent reasoning effort when supported." }
     }
   },
   "modes": {
@@ -114,6 +115,7 @@
       "goal": "Goal",
       "goalPaused": "Goal paused",
       "vibe": "Vibe mode",
+      "precise": "Precise mode",
       "loop": "Repeating"
     },
     "state": { "on": "On", "paused": "Paused", "active": "Active" }
@@ -125,6 +127,7 @@
     "goal": { "title": "Set a goal", "hint": "Describe the outcome you want. omp plans the steps and works toward it." },
     "guided": { "title": "Guided goal", "hint": "omp asks a few questions, then sets up a goal." },
     "vibe": { "title": "Vibe mode", "hint": "omp directs background helpers that do the editing and running, then checks their work." },
+    "precise": { "title": "Precise mode", "hint": "omp checks for cut corners and continues automatically." },
     "loop": { "title": "Repeat a task", "hint": "Repeat a request a set number of times, for a set time, or until a check passes." },
     "advisor": { "title": "Configure advisors", "hint": "Choose each advisor's model, tools, review cadence and catch-up policy." },
     "handoff": { "title": "Write a handoff", "hint": "Summarize this chat into a handoff document and continue from it with less context." },

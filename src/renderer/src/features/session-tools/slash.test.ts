@@ -307,5 +307,11 @@ describe("routeSlash", () => {
 		mocks.ompVersion = "19.4.11";
 		expect(await routeSlash(session, "/resume @agy")).toBe(true);
 		expect(mocks.openSheet).toHaveBeenLastCalledWith("project-import", { projectPath: "/project" });
+
+		mocks.runCommand.mockReturnValueOnce(false);
+		expect(await routeSlash(session, "/precise")).toBe(false);
+		expect(await routeSlash(session, "/precise")).toBe(true);
+		expect(ranCommands()).toContain("chat.precise");
+		expect(await routeSlash(session, "/precise focus on edge cases")).toBe(false);
 	});
 });

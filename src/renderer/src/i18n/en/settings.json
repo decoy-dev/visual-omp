@@ -47,6 +47,7 @@
 		"high": "High",
 		"xhigh": "Extra high",
 		"max": "Max",
+		"persistent": "Persistent",
 		"auto": "Auto (omp decides)"
 	},
 	"general": {

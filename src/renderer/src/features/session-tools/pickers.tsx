@@ -100,6 +100,7 @@ function activeWorkMode(status: StatusLine | null): string | null {
 	if (status.goal === "active") return "goal";
 	if (status.goal === "paused") return "goalPaused";
 	if (status.vibe) return "vibe";
+	if (status.precise) return "precise";
 	if (status.loop) return "loop";
 	return null;
 }
@@ -111,6 +112,7 @@ function activeWorkMode(status: StatusLine | null): string | null {
 const WORK_MODES: ReadonlyArray<{ id: string; dialog?: boolean; state(status: StatusLine | null): "on" | "paused" | "active" | null }> = [
 	{ id: "chat.plan", state: status => (status?.plan === "on" ? "on" : status?.plan === "paused" ? "paused" : null) },
 	{ id: "chat.vibe", state: status => (status?.vibe ? "on" : null) },
+	{ id: "chat.precise", state: status => (status?.precise ? "on" : null) },
 	{ id: "chat.goal", dialog: true, state: status => (status?.goal === "active" ? "active" : status?.goal === "paused" ? "paused" : null) },
 	{ id: "chat.loop", dialog: true, state: status => (status?.loop ? "on" : null) },
 	{ id: "chat.advisor", state: () => null },
@@ -121,7 +123,7 @@ function WorkModeItems({ session, status }: { session: SessionController; status
 	const { t } = useTranslation("session");
 	return WORK_MODES.map(({ id, dialog, state }) => {
 		const command = getCommand(id);
-		if (!command) return null;
+		if (!command || (command.when && !command.when({ session, projectPath: session.projectPath }))) return null;
 		const Icon = command.icon;
 		const current = state(status);
 		return (

@@ -153,4 +153,38 @@ describe("commandOutcome", () => {
 			expect(commandOutcomeSpec("/handoff --local extra")?.success).toBeUndefined();
 		});
 	});
+	describe("omp 19.6 notice delivery", () => {
+		const noticeRow = (id: string, role: string, text: string): TspNode => ({
+			id,
+			k: "row",
+			p: { role, tone: "info" },
+			c: [{ id: `${id}/icon`, k: "icon", p: { name: "info" } }, { id: `${id}/text`, k: "text", p: { spans: [{ t: text }] } }],
+		});
+		const hiddenState = (id = "state-1"): TspNode => ({ id, k: "col", p: { role: "omp.toast.status", hidden: true } });
+
+		it("completes /handoff --local and /jobs kill on omp.notice.info rows", () => {
+			const local = commandOutcomeSpec("/handoff --local")!;
+			const saved = "Local handoff: /tmp/session/artifacts/1.md\nReview it, then use /new in the same workspace and attach that file.";
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [noticeRow("n1", "omp.notice.info", saved)]), local))
+				.toMatchObject({ status: "success", lines: saved.split("\n"), nodes: [{ id: "n1" }] });
+			const jobsKill = commandOutcomeSpec("/jobs kill all")!;
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [noticeRow("n2", "omp.notice.info", "Cancelled 2 background jobs.")]), jobsKill))
+				.toMatchObject({ status: "success", lines: ["Cancelled 2 background jobs."], nodes: [{ id: "n2" }] });
+		});
+		it("includes omp.notice.success restates with settled compaction summaries", () => {
+			const section: TspNode = { id: "compact", k: "section", p: { role: "omp.compaction", head: [{ t: "Soft compacted" }] }, c: [{ id: "summary", k: "md", p: { key: "summary", text: "Summary." } }] };
+			const after = snapshot(3, [section, noticeRow("done", "omp.notice.success", "Soft compacted")]);
+			after.surfaces[0]!.settled = ["compact"];
+			expect(commandOutcome(snapshot(2, []), after, commandOutcomeSpec("/compact")!)?.nodes.map(node => node.id)).toEqual(["compact", "done"]);
+		});
+		it("completes /rename on a new hidden feedback.state node and fails on title generation notice", () => {
+			const renameSpec = commandOutcomeSpec("/rename")!;
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [hiddenState("s1")]), renameSpec)).toEqual({ status: "success", lines: [], nodes: [] });
+			// An unchanged hidden state node from an earlier command must not satisfy a subsequent /rename until a new one appears.
+			expect(commandOutcome(snapshot(3, [hiddenState("s1")]), snapshot(4, [hiddenState("s1")]), renameSpec)).toBeNull();
+			expect(commandOutcome(snapshot(3, [hiddenState("s1")]), snapshot(4, [hiddenState("s1"), hiddenState("s2")]), renameSpec)).toEqual({ status: "success", lines: [], nodes: [] });
+			expect(commandOutcome(snapshot(2, []), snapshot(3, [noticeRow("err", "omp.notice.info", "Could not generate a session title. Use /rename <title> to set one.")]), renameSpec))
+				.toMatchObject({ status: "error", lines: ["Could not generate a session title. Use /rename <title> to set one."], nodes: [{ id: "err" }] });
+		});
+	});
 });

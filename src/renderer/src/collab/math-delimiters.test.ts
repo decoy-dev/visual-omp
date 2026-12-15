@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MathBlockScan, MathSpans, mathBlockAt, mathSpanAt } from "./math-delimiters";
+import { MathBlockScan, MathSpans, mathBlockAt, mathCloserEnd, mathSpanAt } from "./math-delimiters";
 
 describe("v19.4.11 MathSpans and MathBlockScan", () => {
 	it("matches mathSpanAt on normal math and currency text", () => {
@@ -31,5 +31,12 @@ describe("v19.4.11 MathSpans and MathBlockScan", () => {
 		const scan = new MathBlockScan(src);
 		expect(scan.at(0)).toEqual(mathBlockAt(src));
 		expect(scan.at(12)).toBeUndefined();
+	});
+
+	it("supports v19.6.1 mathCloserEnd, rejects wordy dollar pairs, and ignores ${a}-${b} interpolations", () => {
+		expect(mathCloserEnd("$x+1$ trailing", 0)).toBe(5);
+		expect(mathCloserEnd("$unclosed", 0)).toBeUndefined();
+		expect(mathSpanAt("$$ig, and on$$", 0)).toBeUndefined();
+		expect(mathSpanAt("${a}-${b}", 0)).toBeUndefined();
 	});
 });

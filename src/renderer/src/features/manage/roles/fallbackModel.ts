@@ -28,7 +28,7 @@ export function fallbackEntry(raw: JsonValue, models: readonly ModelInfo[]): { m
 	if (literal) return { model: literal, thinking: null };
 	const colon = raw.lastIndexOf(":");
 	const suffix = raw.slice(colon + 1);
-	const levels: readonly string[] = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"];
+	const levels: readonly string[] = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"];
 	if (colon < 0 || !levels.includes(suffix)) return null;
 	const model = findModel(raw.slice(0, colon), models);
 	return model ? { model, thinking: suffix as RoleThinking } : null;

@@ -65,5 +65,6 @@ it("uses only the latest branch entry and never invents an effort", () => {
 	expect(thinkingState(null, [entry("low", "auto"), entry("high", "high")], null)).toEqual({ configured: "high", resolved: null, provisional: false });
 	expect(thinkingState("auto", [], null)).toEqual({ configured: "auto", resolved: null, provisional: false });
 	expect(thinkingState("auto", [entry("unknown", "auto")], null).resolved).toBeNull();
+	expect(configuredThinking("persistent", [], null)).toBe("persistent");
 	expect(configuredThinking("unsupported", [], "low")).toBeNull();
 });

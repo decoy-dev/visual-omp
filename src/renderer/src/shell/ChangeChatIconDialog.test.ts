@@ -164,3 +164,32 @@ it.each(["#️⃣", "👩🏻‍❤️‍💋‍👨🏿"])("explains a rejected
 	expect(input.getAttribute("aria-invalid")).toBeNull();
 	expect(button("Save icon").disabled).toBe(false);
 });
+it("uses native:setSessionName first for a live host before falling back to /rename", async () => {
+	const live = { getSnapshot: () => ({ mode: "live", host: { hostId: "h1", generation: 2 } }) } as unknown as SessionController;
+	fake.invoke.mockImplementation(async (channel: string) => channel === "app:emojiPanelSupported" ? true : channel === "native:setSessionName" ? { ok: true } : undefined);
+	await act(async () => root.render(createElement(ChangeChatIconDialog, { title: "🧪 PREV: Build previews", live, session: saved, close })));
+	await fill("Emoji", "🗄️");
+	await act(async () => button("Save icon").click());
+	expect(fake.invoke).toHaveBeenCalledWith("native:setSessionName", "h1", 2, "🗄️ PREV: Build previews");
+	expect(fake.runCommand).not.toHaveBeenCalled();
+	expect(close).toHaveBeenCalledOnce();
+});
+it("falls back to /rename when native:setSessionName is unavailable and accepts omp 19.6 hidden feedback.state status=success", async () => {
+	const live = { getSnapshot: () => ({ mode: "live", host: { hostId: "h1", generation: 2 } }) } as unknown as SessionController;
+	fake.invoke.mockImplementation(async (channel: string) => channel === "app:emojiPanelSupported" ? true : channel === "native:setSessionName" ? { ok: false, reason: "unavailable" } : undefined);
+	fake.runCommand.mockResolvedValue({ output: [], screen: [], status: "success" });
+	await act(async () => root.render(createElement(ChangeChatIconDialog, { title: "🧪 PREV: Build previews", live, session: saved, close })));
+	await fill("Emoji", "🗄️");
+	await act(async () => button("Save icon").click());
+	expect(fake.runCommand).toHaveBeenCalledWith(live, "/rename 🗄️ PREV: Build previews", expect.any(Object));
+	expect(close).toHaveBeenCalledOnce();
+});
+it("surfaces native:setSessionName errors instead of falling back to /rename", async () => {
+	const live = { getSnapshot: () => ({ mode: "live", host: { hostId: "h1", generation: 2 } }) } as unknown as SessionController;
+	fake.invoke.mockImplementation(async (channel: string) => channel === "app:emojiPanelSupported" ? true : channel === "native:setSessionName" ? { ok: false, reason: "error", message: "Native rename refused" } : undefined);
+	await act(async () => root.render(createElement(ChangeChatIconDialog, { title: "🧪 PREV: Build previews", live, session: saved, close })));
+	await act(async () => button("Save icon").click());
+	expect(fake.runCommand).not.toHaveBeenCalled();
+	expect(document.querySelector('[role="alert"]')?.textContent).toBe("Native rename refused");
+	expect(close).not.toHaveBeenCalled();
+});

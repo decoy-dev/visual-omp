@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compareSemver } from "@shared/semver";
 import type { TspNode } from "@shared/tsp";
 import type { TspRendererEvent } from "@shared/tsp-host";
+import { commandNodeText } from "@shared/tsp/command-result";
 import { hookDialogTarget } from "@shared/tsp/dialogs";
 import { planChoice, planReview } from "@shared/tsp/plan-review";
 import { TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
@@ -104,7 +105,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform === "win32")("TSP paint
 				expect(calls.length, `${step}: ${JSON.stringify(calls)}`).toBe(count);
 			};
 			const ready = () => current.tspSnapshot()?.availability.available === true;
-			const toast = (text: string) => !!find(node => node.k === "toast" && (node.p?.text ?? "").includes(text));
+			const toast = (text: string) => !!find(node => (node.k === "toast" || node.p?.role === TSP_ROLES.noticeInfo || node.p?.role === TSP_ROLES.noticeSuccess) && commandNodeText(node).includes(text));
 			const transcript = (text: string) => guest!.getSnapshot().entries.some(entry => entry.type === "message" && entry.message.role === "assistant" && entry.message.content.some(part => part.type === "text" && part.text.includes(text)));
 			let questionRevision = 0;
 			const mirrorQuestions = () => {
@@ -217,7 +218,7 @@ describe.skipIf(!process.env.OMP_BIN || process.platform === "win32")("TSP paint
 			await waitFor("plan review", () => {
 				if (planReview(current.tspSnapshot()!.surfaces)) return true;
 				const calls = (provider!.requests as ProviderRequest[]).map(request => ({ model: request.model, tail: request.messages.at(-1) }));
-				const notices = [...liveSurfaces(current.tspSnapshot()!.surfaces)].flatMap(surface => [...walkNodes(surface.document)]).filter(node => node.k === "toast" || node.p?.role === TSP_ROLES.noticeError);
+				const notices = [...liveSurfaces(current.tspSnapshot()!.surfaces)].flatMap(surface => [...walkNodes(surface.document)]).filter(node => node.k === "toast" || node.p?.role === TSP_ROLES.noticeInfo || node.p?.role === TSP_ROLES.noticeSuccess || node.p?.role === TSP_ROLES.noticeError);
 				expect(false, JSON.stringify({ calls, notices })).toBe(true);
 				return false;
 			});

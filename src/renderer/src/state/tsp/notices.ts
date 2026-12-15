@@ -169,7 +169,7 @@ export class TspNoticeProjection {
 					const id = `tsp:${snapshot.epoch}:${surface.open.id}:${node.id}`;
 					const version = JSON.stringify([surface.open.id, node.id, commandNodeText(node)]);
 					const reservation = [...this.#commands].find(command => command.revision === snapshot.revision && command.outcome?.nodes.some(candidate => JSON.stringify([candidate.sf, candidate.id, candidate.text]) === version));
-					if (content.trim() && !(node.p?.role === TSP_ROLES.toastStatus && OWN_COLLAB_NOTICE.test(content.trim())) && this.#observed.get(id) !== content) {
+					if (content.trim() && !((node.p?.role === TSP_ROLES.toastStatus || node.p?.role === TSP_ROLES.noticeInfo) && OWN_COLLAB_NOTICE.test(content.trim())) && this.#observed.get(id) !== content) {
 						this.#observed.set(id, content);
 						const rowId = reservation ? `${id}:command:${reservation.id}` : id;
 						const previous = this.#rows.get(rowId);

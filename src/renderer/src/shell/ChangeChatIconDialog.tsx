@@ -45,11 +45,21 @@ export function ChangeChatIconDialog({ title, live, session, close }: { title: s
 		setError(null);
 		try {
 			if (live) {
+				const snapshot = live.getSnapshot?.();
+				const host = snapshot?.mode === "live" ? snapshot.host : null;
+				if (host) {
+					const nativeResult = await window.vomp.invoke("native:setSessionName", host.hostId, host.generation, composed);
+					if (nativeResult && typeof nativeResult === "object" && "ok" in nativeResult) {
+						if (nativeResult.ok) { close(); return; }
+						if (nativeResult.reason !== "unavailable") throw new Error(nativeResult.message || t("changeIcon.unconfirmed"));
+					}
+				}
 				const result = await runCommand(live, `/rename ${composed}`, { timeoutMs: 10000 });
 				const outcome = commandOutcomeSpec("/rename")!;
 				const failure = result.output.find(line => outcome.errors?.some(pattern => pattern.test(line)));
 				if (failure || result.status === "error" || result.status === "cancelled") throw new Error(failure ?? (result.output.join("\n") || t("changeIcon.unconfirmed")));
-				if (!result.output.some(line => outcome.success?.test(line))) throw new Error([t("changeIcon.unconfirmed"), ...result.output].join("\n"));
+				const confirmed = result.output.some(line => outcome.success?.test(line)) || (result.status === "success" && result.output.length === 0);
+				if (!confirmed) throw new Error([t("changeIcon.unconfirmed"), ...result.output].join("\n"));
 			} else if (session) await renameSavedChat(session, composed);
 			close();
 		} catch (failure) {

@@ -107,7 +107,7 @@ export interface ConfigChangedEvent {
 export type ModelKind = "chat" | "tiny" | "image" | "tts" | "stt" | "search" | "judge" | "embedding" | "rerank" | "video";
 
 /** Provider reasoning effort a model supports. */
-export type ThinkingEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ThinkingEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
 
 /** USD per million tokens. */
 export interface ModelTokenCost {

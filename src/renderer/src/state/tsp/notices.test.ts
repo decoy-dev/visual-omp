@@ -130,4 +130,25 @@ describe("TSP transcript notices", () => {
 		projection.apply(snapshot([launch, { ...error("Unable to load model."), id: "arrival" }]));
 		expect(projection.getSnapshot()).toMatchObject([{ content: "Unable to load model." }]);
 	});
+	it("projects omp.notice.info and omp.notice.success rows and suppresses own-collab notices on omp.notice.info", () => {
+		const noticeRow = (id: string, role: string, text: string): TspNode => ({
+			id,
+			k: "row",
+			p: { role, tone: "info" },
+			c: [{ id: `${id}/text`, k: "text", p: { spans: [{ t: text }] } }],
+		});
+		const projection = new TspNoticeProjection();
+		projection.collab([user("u1")], []);
+		projection.apply(snapshot([
+			noticeRow("info-1", TSP_ROLES.noticeInfo, "Trace: http://localhost:9000"),
+			noticeRow("ok-1", TSP_ROLES.noticeSuccess, "Saved memory"),
+			noticeRow("own-1", TSP_ROLES.noticeInfo, "collab: visual-omp joined the collab session"),
+			noticeRow("guest-1", TSP_ROLES.noticeInfo, "collab: Alice joined the collab session"),
+		]));
+		expect(projection.getSnapshot()).toMatchObject([
+			{ level: "info", content: "Trace: http://localhost:9000" },
+			{ level: "info", content: "Saved memory" },
+			{ level: "info", content: "collab: Alice joined the collab session" },
+		]);
+	});
 });

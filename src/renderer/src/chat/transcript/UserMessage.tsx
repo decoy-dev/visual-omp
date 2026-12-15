@@ -45,6 +45,7 @@ function renderRichTextNodes(input: unknown, depth: number, keyPrefix: string): 
 				break;
 			case "image":
 			case "video":
+			case "audio":
 				nodes.push(
 					<span key={key} title={part.title} className="inline-flex items-center rounded-sm border border-border bg-raised px-1.5 font-mono text-xs text-fg-muted">
 						{part.label}

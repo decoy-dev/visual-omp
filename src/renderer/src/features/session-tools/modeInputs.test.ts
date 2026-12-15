@@ -16,6 +16,7 @@ describe("native mode inputs", () => {
 		expect(() => loopRequest("duration", "10x", "", "")).toThrow();
 	});
 	it("reads all mode states while the editor is hidden", () => {
-		expect(statusWithModes(null, { plan: { status: "paused" }, goal: { status: "active" }, vibe: { status: "inactive" }, loop: { status: "paused" } })).toEqual({ model: null, thinking: null, plan: "paused", goal: "active", vibe: false, loop: true });
+		expect(statusWithModes(null, { plan: { status: "paused" }, goal: { status: "active" }, vibe: { status: "inactive" }, precise: { status: "active" }, loop: { status: "paused" } })).toEqual({ model: null, thinking: null, plan: "paused", goal: "active", vibe: false, precise: true, loop: true });
+		expect(statusWithModes(null, { plan: { status: "inactive" }, goal: { status: "inactive" }, vibe: { status: "inactive" }, loop: { status: "inactive" } })).toEqual({ model: null, thinking: null, plan: "off", goal: "off", vibe: false, precise: false, loop: false });
 	});
 });

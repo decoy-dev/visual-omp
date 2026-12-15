@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.5.1 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.6.1 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -10,8 +10,9 @@
  * `/ultrafast` in omp 19.3.0, `/schedule` in omp 19.4.0, `/sampling` and `/secrets` in omp 19.4.2,
  * `/session unpin` in omp 19.4.3, `/cd` (alias of `/move`) and `/loop` steer/replace text in omp
  * 19.4.7, `/debug` subcommands, `/secrets rm #<n>` and updated `/branch` wording in omp 19.4.9,
- * `/perf` and expanded `/compact` modes in omp 19.4.10, `/resume @agy` in omp 19.4.11, and `/handoff --local`
- * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0). omp
+ * `/perf` and expanded `/compact` modes in omp 19.4.10, `/resume @agy` in omp 19.4.11, `/handoff --local`
+ * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0), `/precise` and `/effort persistent` in omp
+ * 19.6.0, and `/modelpreset clear` in omp 19.6.1. omp
  * 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added `[model]` to `/model`,
  * and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and
  * `usageSince` keep commands, aliases, subcommands, hints and descriptions matched to the omp
@@ -112,6 +113,7 @@ const BUILTINS: readonly BuiltinSpec[] = [
 	{ name: "plan", description: "Toggle plan mode (agent plans before executing)", hint: "[prompt]" },
 	{ name: "plan-review", description: "Re-open the plan review for the latest plan (plan mode only)" },
 	{ name: "vibe", description: "Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)", hint: "[prompt]" },
+	{ name: "precise", description: "Toggle precise mode (auto-continues when Jev detects cut corners)", hint: "[prompt]", addedIn: "19.6.0" },
 	{
 		name: "goal",
 		description: "Toggle goal mode (persistent autonomous objective for this session)",
@@ -213,10 +215,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		name: "modelpreset",
 		description: "Save and switch model presets (role models + thinking level)",
 		hint: "[save|switch|delete|list] [name]",
+		hintSince: [{ version: "19.6.1", hint: "[save|switch|clear|delete|list] [name]" }],
 		subcommands: [
 			{ name: "list", description: "List saved presets" },
 			{ name: "save", description: "Save the current role models and thinking level", usage: "<name>" },
 			{ name: "switch", description: "Apply a saved preset", usage: "<name>" },
+			{ name: "clear", description: "Leave the current preset for the configured role models", addedIn: "19.6.1" },
 			{ name: "delete", description: "Delete a saved preset", usage: "<name>" },
 		],
 	},
@@ -243,6 +247,7 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "high", description: "Deep reasoning (~16k tokens)" },
 			{ name: "xhigh", description: "Extended reasoning (~32k tokens)" },
 			{ name: "max", description: "Maximum reasoning the model supports" },
+			{ name: "persistent", description: "Sustained reasoning for long-running tasks", addedIn: "19.6.0" },
 			{ name: "auto", description: "Auto-detect per prompt" },
 		],
 	},

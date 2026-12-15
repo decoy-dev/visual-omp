@@ -2073,14 +2073,19 @@ describe("semantic transport", () => {
 		pty.exit?.({ exitCode: 0 }); await vi.advanceTimersByTimeAsync(100); await stopping;
 	});
 
-	it.each(["toast", "surface"])("acknowledges shutdown from a semantic %s before the short grace expires", async acknowledgement => {
+	it.each(["toast", "noticeInfo", "surface"])("acknowledges shutdown from a semantic %s before the short grace expires", async acknowledgement => {
 		await launchTsp("darwin", true);
 		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
 		tspComposer(); await connect();
 		const stopping = host.stop();
 		await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"text":"/exit"')));
 		if (acknowledgement === "surface") tspMessage("x", { id: "s:1", keep: true });
-		else tspMessage("f", { sf: "s:1", s: 2, ops: [["add", "closing", "s:1", null, { id: "closing", k: "toast", p: { role: "omp.toast.status", text: "Closing session…" } }]] });
+		else if (acknowledgement === "noticeInfo") {
+			tspMessage("f", { sf: "s:1", s: 2, ops: [["add", "closing", "s:1", null, {
+				id: "closing", k: "row", p: { role: "omp.notice.info", tone: "info" },
+				c: [{ id: "closing/text", k: "text", p: { spans: [{ t: "Still closing… (flushing memory backend / network)" }] } }],
+			}]] });
+		} else tspMessage("f", { sf: "s:1", s: 2, ops: [["add", "closing", "s:1", null, { id: "closing", k: "toast", p: { role: "omp.toast.status", text: "Closing session…" } }]] });
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(pty.confirm).not.toHaveBeenCalled();
 		pty.exit?.({ exitCode: 0 });

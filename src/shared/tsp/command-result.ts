@@ -13,6 +13,8 @@ export interface CommandOutcomeSpec {
 	compaction?: RegExp;
 	/** Status toasts that only restate a successful outcome; they are delivered with it, so no separate notice repeats them. */
 	restates?: RegExp;
+	/** Treat a new hidden feedback.state node as command completion when omp suppresses the redundant status toast. */
+	stateNotice?: boolean;
 	quietMs?: number;
 	elapsedMs?: number;
 }
@@ -36,10 +38,16 @@ export function commandNodeText(node: TspNode): string {
 	return [own, ...(node.c?.map(commandNodeText) ?? [])].filter(Boolean).join("\n");
 }
 const matches = (pattern: RegExp, text: string): boolean => new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).test(text);
+const isStatusRole = (role?: string): boolean => role === TSP_ROLES.toastStatus || role === TSP_ROLES.noticeInfo || role === TSP_ROLES.noticeSuccess;
 function feedback(root: TspNode): TspNode[] {
 	if (root.p?.hidden) return [];
-	if (root.p?.role === TSP_ROLES.toastStatus || root.p?.role === TSP_ROLES.noticeError || root.k === "section" && root.p?.role === TSP_ROLES.compaction) return [root];
+	if (isStatusRole(root.p?.role) || root.p?.role === TSP_ROLES.noticeError || root.k === "section" && root.p?.role === TSP_ROLES.compaction) return [root];
 	return root.c?.flatMap(feedback) ?? [];
+}
+function hiddenStateNotices(root: TspNode): TspNode[] {
+	if (root.k === "col" && root.p?.role === TSP_ROLES.toastStatus && root.p?.hidden) return [root];
+	if (root.p?.hidden) return [];
+	return root.c?.flatMap(hiddenStateNotices) ?? [];
 }
 /** Only semantic output changes or a newly settled summary can complete the pinned command. */
 export function commandOutcome(before: TspHostSnapshot, after: TspHostSnapshot, spec: CommandOutcomeSpec): CommandOutcome | null {
@@ -83,16 +91,26 @@ export function commandOutcome(before: TspHostSnapshot, after: TspHostSnapshot, 
 	}
 	const errors = candidates.filter(({ node, text }) => node.k !== "section" && spec.errors?.some(pattern => matches(pattern, text)));
 	const cancelled = candidates.filter(({ node, text }) => node.k !== "section" && spec.cancelled && matches(spec.cancelled, text));
-	const success = candidates.filter(({ node, text, completed }) => completed || node.p?.role === TSP_ROLES.toastStatus && spec.success && matches(spec.success, text));
+	const success = candidates.filter(({ node, text, completed }) => completed || isStatusRole(node.p?.role) && spec.success && matches(spec.success, text));
 	const selected = (errors.length ? errors : cancelled.length ? cancelled : success).slice(0, 1);
 	const restated = !errors.length && !cancelled.length && selected.length && spec.restates
-		? candidates.filter(({ node, text }) => node.p?.role === TSP_ROLES.toastStatus && matches(spec.restates!, text)) : [];
+		? candidates.filter(({ node, text }) => isStatusRole(node.p?.role) && matches(spec.restates!, text)) : [];
 	if (selected.length) return {
 		status: errors.length ? "error" : cancelled.length ? "cancelled" : "success",
 		// Collab draws completed summaries. Their text never becomes a second command row.
 		lines: selected.filter(({ completed }) => !completed).flatMap(item => item.text.split("\n")),
 		nodes: [...selected, ...restated].map(({ node, sf, text }) => ({ sf, id: node.id, text })),
 	};
+	if (!errors.length && !cancelled.length && spec.stateNotice) {
+		const stateChanged = after.surfaces.some(surface => {
+			if (surface.closed || surface.suspended || surface.documentGeneration !== after.generation) return false;
+			const old = before.surfaces.find(item => item.open.id === surface.open.id);
+			if (old && surface.sequence <= old.sequence) return false;
+			const previousHidden = new Set(old ? hiddenStateNotices(old.document).map(node => node.id) : []);
+			return hiddenStateNotices(surface.document).some(node => !previousHidden.has(node.id));
+		});
+		if (stateChanged) return { status: "success", lines: [], nodes: [] };
+	}
 	return spec.quietMs !== undefined && (spec.elapsedMs ?? 0) >= spec.quietMs && after.availability.available
 		? { status: "success", lines: [], nodes: [] } : null;
 }
@@ -130,7 +148,7 @@ const LOCAL_HANDOFF_SPEC: CommandOutcomeSpec = { success: /^Local handoff:\s+\S/
 export function commandOutcomeSpec(line: string): CommandOutcomeSpec | null {
 	const command = line.trim().split(/\s+/, 1)[0]?.toLowerCase();
 	switch (command) {
-		case "/rename": return { success: /^Session renamed to .+\.$/, errors: [/^Rename failed:\s*\S/i] };
+		case "/rename": return { success: /^Session renamed to .+\.$/, errors: [/^Rename failed:\s*\S/i, /^Session name cannot be empty\.$/i, /^Could not generate a session title\b/i], stateNotice: true };
 		case "/export": return { success: /^Session exported to:\s+\S/, errors: [/^Failed to export session:\s*\S/i] };
 		case "/compact": return { ...COMPACT_SPEC };
 		case "/handoff": return line.trim().slice("/handoff".length).trim() === "--local" ? { ...LOCAL_HANDOFF_SPEC } : { ...HANDOFF_SPEC };

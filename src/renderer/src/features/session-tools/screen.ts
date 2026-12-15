@@ -6,7 +6,7 @@ export type PlanState = "off" | "on" | "paused";
 export type GoalState = "off" | "active" | "paused";
 
 /** Thinking levels in omp's Shift+Tab cycle order (`model-controls.ts cycleThinkingLevel`). */
-export const THINKING_LEVELS = ["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const THINKING_LEVELS = ["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 export interface StatusLine {
@@ -15,6 +15,7 @@ export interface StatusLine {
 	plan: PlanState;
 	goal: GoalState;
 	vibe: boolean;
+	precise?: boolean;
 	loop: boolean;
 }
 

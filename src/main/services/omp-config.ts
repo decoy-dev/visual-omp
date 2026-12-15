@@ -379,7 +379,7 @@ function rootMap(doc: Document): YAMLMap {
 // ─── `omp models --json` ───────────────────────────────────────────────────
 
 const ModelKindSchema = z.enum(["chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"]);
-const ThinkingEffortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]);
+const ThinkingEffortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "persistent"]);
 const TokenCostSchema = z.object({
 	input: z.number(),
 	output: z.number(),
@@ -445,7 +445,7 @@ export function parseModels(json: unknown): ModelInfo[] {
 
 // ─── Role values ───────────────────────────────────────────────────────────
 
-const ROLE_THINKING: readonly RoleThinking[] = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"];
+const ROLE_THINKING: readonly RoleThinking[] = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"];
 
 function isRoleThinking(value: string): value is RoleThinking {
 	return ROLE_THINKING.some(level => level === value);

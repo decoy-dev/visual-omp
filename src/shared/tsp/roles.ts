@@ -16,6 +16,7 @@ import { commandReport } from "./reports";
 import { shellProps } from "./shell";
 
 export * from "./constants";
+export { isKnownRole } from "./known-roles";
 
 export function isClaimable(node: TspNode, surface?: TspSurfaceSnapshot): boolean {
 	if (node.k === "shell") return !node.p?.hidden && shellProps(node.p) !== null;

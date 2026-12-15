@@ -504,9 +504,9 @@ export function plainCell(markdown: string): { text: string; emphasis: boolean }
 	// Code spans are literal: `sessions/<cwd>/*.jsonl` keeps its `<cwd>` and `*`.
 	const spans: string[] = [];
 	text = text
-		.replace(/`([^`]*)`/g, (_, code: string) => `^@${spans.push(code) - 1}^@`)
+		.replace(/`([^`]*)`/g, (_, code: string) => `\u0000${spans.push(code) - 1}\u0000`)
 		// A backslash escape (`\$12.50`, `\*`) is its character, never markup.
-		.replace(/\\([!-/:-@[-`{-~])/g, (_, escaped: string) => `^@${spans.push(escaped) - 1}^@`)
+		.replace(/\\([!-/:-@[-`{-~])/g, (_, escaped: string) => `\u0000${spans.push(escaped) - 1}\u0000`)
 		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/(\*\*|__)(.+?)\1/g, "$2")
 		.replace(/(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])/g, "$1")
@@ -514,7 +514,7 @@ export function plainCell(markdown: string): { text: string; emphasis: boolean }
 		.replace(/~~(.+?)~~/g, "$1")
 		.replace(/<br\s*\/?>/gi, " ")
 		.replace(HTML_TAG, "")
-		.replace(/^@(\d+)^@/g, (_, at: string) => spans[Number(at)]!)
+		.replace(/\u0000(\d+)\u0000/g, (_, at: string) => spans[Number(at)]!)
 		.replace(/\s+/g, " ")
 		.trim();
 	return { text, emphasis };
@@ -868,17 +868,21 @@ export function analyzeTable(header: readonly string[], rows: readonly (readonly
 	}
 	rows = unlist(rows);
 	const raw = rows.map(row => headers.map((_, index) => parseCell(row[index] ?? "")));
-	// `Edit / read calls | 85 / 147`: a spaced slash in the row's name (text before its numbers) pairs two
-	// values; one in a note after them (`copies whole message / hallucinates bullets`) pairs nothing.
-	const paired = raw.map(cells =>
-		cells
+	// `Edit / read calls | 85 / 147`: a spaced slash in the row's name (text before its numbers) pairs the
+	// values written with one too; a tight `24/24` beside `Raw @find / @rep[n]` stays a score like the rest of
+	// its column, and a slash in a note after the numbers (`copies whole message / hallucinates bullets`)
+	// pairs nothing. Per cell: whether it writes the pair its row's name lists.
+	const paired = raw.map(cells => {
+		const named = cells
 			.slice(0, Math.max(0, cells.findIndex(isNumber)))
-			.some(cell => cell.kind === "text" && PAIR_SLASH.test(cell.text)),
-	);
+			.some(cell => cell.kind === "text" && PAIR_SLASH.test(cell.text));
+		return cells.map(cell => named && isNumber(cell) && PAIR_SLASH.test(cell.figure));
+	});
 	// Scores or plain fractions, never both in one column: the two read on different axes and one kind drops out.
 	const scoring = headers.map(
 		(text, index) =>
-			!PAIR_SLASH.test(text) && raw.every((cells, row) => paired[row] || fractionKind(cells[index]) !== "fraction"),
+			!PAIR_SLASH.test(text) &&
+			raw.every((cells, row) => paired[row]![index] || fractionKind(cells[index]) !== "fraction"),
 	);
 	// A column listing bare pairs (`214 / 104`) reads `22 / 49` as a pair too, not as a score.
 	const pairing = headers.map((_, index) =>
@@ -911,7 +915,7 @@ export function analyzeTable(header: readonly string[], rows: readonly (readonly
 			)
 				return asText(cell, "bundle");
 			if (pairing[index]) return asPair(cell);
-			return scoring[index] && !paired[row] ? asScore(cell) : cell;
+			return scoring[index] && !paired[row]![index] ? asScore(cell) : cell;
 		}),
 	);
 	const routes = headers.some(

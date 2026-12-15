@@ -1,7 +1,8 @@
 import type { TspKind, TspMenuItem, TspNode, TspText } from "@shared/tsp";
 import { shellProps } from "@shared/tsp/shell";
 import { readTerminalTheme, type TerminalColors } from "@shared/contracts/native";
-import { isHookNode, isKnownAction, isKnownRole, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
+import { isHookNode, isKnownAction, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
+import { isKnownRole } from "@shared/tsp/known-roles";
 import { HookDialog } from "../interactive/HookDialog";
 import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Newspaper, Warning, X } from "@phosphor-icons/react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";

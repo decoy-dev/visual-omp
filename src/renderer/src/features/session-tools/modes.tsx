@@ -1,5 +1,5 @@
 /** Session modes and actions for the palette, the session menu (`header` positions) and the composer permission popover. */
-import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, FileText, GitFork, Hourglass, Lightning, MagnifyingGlass, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
+import { ArrowBendUpRight, ArrowSquareOut, ArrowsClockwise, ArrowsIn, Broom, ChatCircleDots, CheckCircle, ClipboardText, ClockCounterClockwise, Cpu, Export, Eye, FileText, GitFork, Hourglass, Lightning, MagnifyingGlass, PencilSimple, Repeat, ShieldCheck, StopCircle, Target, TreeStructure } from "@phosphor-icons/react";
 import { formatShortcut, toast } from "@/ui";
 import { useTranscriptFind } from "../../chat/transcript/findStore";
 import { hasHelperFocus } from "../panes/helperFocus";
@@ -17,7 +17,7 @@ import { togglePlan } from "./plan";
 import { usePickerRequests } from "./pickers";
 import { sessionModes, setSessionMode } from "./nativeModes";
 import { exportChat } from "./export";
-import { SECRETS_MIN_OMP_VERSION, supportsOmpFeature } from "./versionGate";
+import { PRECISE_MIN_OMP_VERSION, SECRETS_MIN_OMP_VERSION, supportsOmpFeature } from "./versionGate";
 
 /** Rewind and fork parse the session file (zod schemas); that code loads with the first use (or in idle time). */
 const navigation = () => import("./navigate");
@@ -57,6 +57,13 @@ registerCommand({ id: "chat.vibe", title: "session:commands.vibe.title", hint: "
 	try {
 		const modes = await sessionModes(session);
 		await setSessionMode(session, { mode: "vibe", action: modes.vibe.status === "active" ? "exit" : "enter" });
+	} catch (error) { reportFailure(error); }
+} });
+registerCommand({ id: "chat.precise", title: "session:commands.precise.title", hint: "session:commands.precise.hint", slash: "/precise", group: "modes", icon: CheckCircle, header: 262, when: ctx => sessionWhen(ctx) && supportsOmpFeature(PRECISE_MIN_OMP_VERSION, ctx.session), run: async ({ session }) => {
+	if (!session) return;
+	try {
+		const modes = await sessionModes(session);
+		await setSessionMode(session, { mode: "precise", action: modes.precise?.status === "active" ? "exit" : "enter" });
 	} catch (error) { reportFailure(error); }
 } });
 registerCommand({ id: "chat.loop", title: "session:commands.loop.title", hint: "session:commands.loop.hint", slash: "/loop", group: "modes", icon: Repeat, header: 250, when: sessionWhen, run: ({ session }) => { if (session) openLoop(session); } });

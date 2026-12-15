@@ -1,5 +1,5 @@
 /**
- * Vendored from oh-my-pi v19.4.4 (`packages/wire/src/rich-text.ts`).
+ * Vendored from oh-my-pi v19.6.1 (`packages/wire/src/rich-text.ts`).
  * Copyright (c) 2025 Mario Zechner, 2025-2026 Can Bölük, 2026 Stencil Labs, Inc.
  * MIT licensed; see src/main/omp/tsp/LICENSE and NOTICE.
  */
@@ -33,6 +33,16 @@ export type RichTextAtom =
 			readonly ref?: number;
 			readonly dims?: RichTextPixelSize;
 			readonly blob?: string;
+			readonly link?: string;
+	  }
+	| {
+			readonly type: "audio";
+			readonly n: number;
+			/** Session-scoped wire reference number (`$$AUD<ref>$$`), assigned at submission. */
+			readonly ref?: number;
+			readonly duration?: number;
+			/** Normalized 0 to 1 amplitude peaks for waveform rendering in composer chips and hovercards. */
+			readonly waveform?: readonly number[];
 			readonly link?: string;
 	  }
 	| {

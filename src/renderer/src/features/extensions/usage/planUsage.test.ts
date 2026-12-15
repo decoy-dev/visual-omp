@@ -630,5 +630,8 @@ describe("providerSummary", () => {
 		expect(copilot.accounts[0]?.rows[1]).toMatchObject({ id: "github-copilot:ai_credits_pool", fraction: null, amount: { kind: "remaining", value: 250, unit: "credits" } });
 		const t = i18n.getFixedT("en", "extensions");
 		expect(formatBarlessAmount(copilot.accounts[0]?.rows[1]?.amount ?? null, "en-US", t)).toBe("250 credits remaining");
+		expect(providerName("commandcode")).toBe("Command Code");
+		expect(providerName("muse-code")).toBe("Muse Code");
+		expect(parseModelSelector("anthropic/claude-opus-5-5:persistent")).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5" });
 	});
 });

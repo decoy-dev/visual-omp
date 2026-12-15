@@ -29,12 +29,12 @@ const jsonVal = z.custom<unknown>(value => {
 const emptyArgs = z.tuple([]);
 
 const settingScope = z.enum(["global", "project"]);
-const roleThinking = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const roleThinking = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
 const approvalMode = z.enum(["always-ask", "always-ask-cached", "write", "yolo"]);
 const approvalPolicy = z.enum(["allow", "prompt", "deny"]);
 
 const agentWritableScope = z.enum(["user", "project"]);
-const agentThinkingLevel = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const agentThinkingLevel = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
 const agentDraftFields = {
 	name: str.optional(),
 	description: str.optional(),

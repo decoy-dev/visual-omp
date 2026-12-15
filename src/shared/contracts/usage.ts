@@ -59,6 +59,12 @@ export interface UsageScope {
 	sharedGroup?: string;
 }
 
+/** A model's share of usage so far, not a limit or a fraction of the full allowance. */
+export interface UsageModelShare {
+	modelId: string;
+	usedPercentage: number;
+}
+
 /**
  * One limit window or quota bucket of an account. omp resolves the used fraction as:
  * `amount.usedFraction` > `used / limit` > `used / 100` for percent units > `1 - remainingFraction`.
@@ -71,6 +77,8 @@ export interface UsageLimit {
 	window?: UsageWindow;
 	amount: UsageAmount;
 	status?: UsageStatus;
+	/** Informational breakdown of this limit's consumption, excluded from quota decisions. */
+	modelUsages?: UsageModelShare[];
 	notes?: string[];
 }
 

@@ -3,7 +3,7 @@ import { TSP_DEFAULT_APC_LIMIT, TSP_DEFAULT_CREDITS, TSP_KINDS, TSP_VERSION, typ
 import type { TspAvailability, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import { TspRendererEvent } from "../../../shared/tsp-host.schema";
 import { liveSurfaces, openOverlay, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
-import { isAskCardAction, isAskFormAction, isHookNode, isJobsSourceAction, isKnownAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_ROLES } from "../../../shared/tsp/roles";
+import { isAskCardAction, isAskFormAction, isHookNode, isJobsSourceAction, isKnownAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_NOTICE_ROLES, TSP_ROLES } from "../../../shared/tsp/roles";
 import { hookAnswerEvents } from "../../../shared/tsp/dialogs";
 import { TspHookAnswer } from "../../../shared/tsp/dialogs.schema";
 import { planReview } from "../../../shared/tsp/plan-review";
@@ -596,7 +596,7 @@ export class TspSession {
 		const originalImages = this.imageCount(target.surfaceId);
 		const tokens = paths.match(/(?:\\.|[^\s])+/g) ?? [];
 		const notices = () => [...walkNodes(this.#surfaces.get(target.surfaceId)!.doc.snapshot())]
-			.filter(node => node.p?.role === TSP_ROLES.toastStatus || node.p?.role === TSP_ROLES.noticeError || node.p?.role === TSP_ROLES.noticeWarning)
+			.filter(node => Boolean(node.p?.role && Object.hasOwn(TSP_NOTICE_ROLES, node.p.role)))
 			.map(node => ({ id: node.id, text: commandNodeText(node) }));
 		let pasteFinished = false;
 		let submitting = false;

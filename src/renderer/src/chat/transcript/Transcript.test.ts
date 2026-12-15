@@ -414,6 +414,8 @@ describe("structured user richText (omp 19.4.2+)", () => {
 			" ",
 			{ type: "video", n: 1, ref: 3, dims: { w: 1920, h: 1080 } },
 			" ",
+			{ type: "audio", n: 2, ref: 6, duration: 12.4 },
+			" ",
 			{ type: "paste", n: 1, content: ["Outer ", { type: "paste", n: 2, content: "inner @src/app.ts" }] },
 			" ",
 			{ type: "paste", n: 5, content: "   " },
@@ -444,6 +446,8 @@ describe("structured user richText (omp 19.4.2+)", () => {
 		expect(html).not.toContain('title="0x-5"');
 		expect(html).toContain('title="1920x1080"');
 		expect(html).toContain("Video #3");
+		expect(html).toContain('title="12s"');
+		expect(html).toContain("Audio #6");
 		expect(html).toContain("Outer ");
 		expect(html).toContain("@src/app.ts");
 		expect(html).toContain("Paste #5");
