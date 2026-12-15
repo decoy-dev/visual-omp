@@ -11,7 +11,7 @@ const sha256 = text => createHash("sha256").update(text).digest("hex");
 test("verifyVendorChecksums passes on matching verbatim vendor files", async () => {
 	const result = await verifyVendorChecksums();
 	assert.equal(result.checked, 5);
-	assert.equal(result.ref, "v19.4.11");
+	assert.equal(result.ref, "v19.6.1");
 });
 
 test("verifyVendorChecksums fails on tampered or missing vendor files", async t => {

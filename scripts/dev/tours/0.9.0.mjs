@@ -1,4 +1,4 @@
-// Release tour for visual-omp 0.9.0 (omp 19.4.0 through 19.4.11 support, security hardening, performance and UX upgrades):
+// Release tour for visual-omp 0.9.0 (omp 19.4.0 through 19.6.1 support, security hardening, performance and UX upgrades):
 // 1. Transcript action bar (Copy submenu, inline Retry), Send now queue clearing (BUG-01), Dock 1-click tabs and Files filter
 // 2. Context breakdown + /shake trim, runtime options (/fast, /ultrafast, /slow), Schedule message popover and /pause controls
 // 3. Commit changes ("Only this chat's changes"), multi-root workspace folders (/add-dir) and Files gutter margin notes
