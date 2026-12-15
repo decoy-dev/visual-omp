@@ -24,7 +24,7 @@ import { thoughtKey, type ThoughtChoices, thoughtOpen, writingThought } from "./
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
 import { TranscriptTime, type TranscriptTimestamp } from "./TranscriptTime";
-import { type ContentBlock, type EntryLayout, isRateLimitErrorMessage, replyText, stoppedVisibly, TAIL_ENTRY, type TranscriptLayout } from "./turns";
+import { type ContentBlock, type EntryLayout, isRateLimitErrorMessage, replyText, stoppedVisibly, TAIL_ENTRY, type TranscriptLayout, toolSupersedesResult } from "./turns";
 
 export type TranscriptMode = "normal" | "thinking" | "verbose";
 
@@ -136,8 +136,10 @@ function ToolStep({
 }): ReactNode {
 	const { t } = useTranslation("tools");
 	const live = active.get(block.id);
-	const result = results.get(block.id);
-	const running = !result && (live !== undefined || pending || (block.name === "ask" && work?.waitingAsks.has(block.id) === true));
+	const committedResult = results.get(block.id);
+	const activeLive = toolSupersedesResult(live, committedResult);
+	const result = activeLive ? undefined : committedResult;
+	const running = activeLive || (!result && (pending || (block.name === "ask" && work?.waitingAsks.has(block.id) === true)));
 	const time = <TranscriptTime timestamp={timestamp} previous={previousTime} className="ml-auto" />;
 	const targeted = findTarget?.toolCallId === block.id;
 	const todo = work?.layout.todos.get(block.id);
@@ -246,8 +248,10 @@ export function AssistantBlocks({
 	onRetry,
 	onScheduleReset,
 	retryDisabled = false,
+	retryLoading = false,
 	onContinue,
 	continueDisabled = false,
+	continueLoading = false,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -274,8 +278,10 @@ export function AssistantBlocks({
 	onRetry?: () => void;
 	onScheduleReset?: () => void;
 	retryDisabled?: boolean;
+	retryLoading?: boolean;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
+	continueLoading?: boolean;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -454,7 +460,7 @@ export function AssistantBlocks({
 					{!pending && !readOnly && (onRetry || (message.stopReason === "error" && isRateLimitErrorMessage(message.errorMessage) && onScheduleReset) || (message.stopReason === "aborted" && onContinue)) && (
 						<div className="flex items-center gap-1.5">
 							{message.stopReason === "aborted" && onContinue && (
-								<Button size="sm" variant="primary" disabled={continueDisabled} icon={<Play aria-hidden />} title={t("continue.hint")} onClick={onContinue}>
+								<Button size="sm" variant="primary" disabled={continueDisabled} loading={continueLoading} icon={<Play aria-hidden />} title={t("continue.stoppedHint")} onClick={onContinue}>
 									{t("continue.label")}
 								</Button>
 							)}
@@ -464,7 +470,15 @@ export function AssistantBlocks({
 								</Button>
 							)}
 							{onRetry && (
-								<Button size="sm" variant="secondary" disabled={retryDisabled} icon={<ArrowClockwise aria-hidden />} onClick={onRetry}>
+								<Button
+									size="sm"
+									variant="secondary"
+									disabled={retryDisabled}
+									loading={retryLoading}
+									icon={<ArrowClockwise aria-hidden />}
+									title={message.stopReason === "aborted" ? t("retryStoppedHint") : t("retryErrorHint")}
+									onClick={onRetry}
+								>
 									{t("retry")}
 								</Button>
 							)}

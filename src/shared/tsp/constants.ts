@@ -56,6 +56,7 @@ export const TSP_ROLES = {
 	overlayHints: "omp.overlay.hints", retryHint: "omp.hint.retry",
 	composerFact: "omp.composer.fact", composerCache: "omp.composer.cache", composerCacheCard: "omp.composer.cache.card",
 	report: "omp.overlay.report", reportBody: "omp.report.body", omfg: "omp.overlay.omfg", cleanse: "omp.overlay.cleanse", sheetHead: "omp.sheet.head",
+	pause: "omp.overlay.pause",
 } as const;
 const nativeHookRoles: ReadonlySet<string> = new Set([TSP_ROLES.hookSelect, TSP_ROLES.hookConfirm, TSP_ROLES.hookInput, TSP_ROLES.hookEditor]);
 export const TSP_ACTIONS = {

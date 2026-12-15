@@ -27,6 +27,7 @@ export function isClaimable(node: TspNode, surface?: TspSurfaceSnapshot): boolea
 	if (node.p?.role === TSP_ROLES.userShell || node.p?.role === TSP_ROLES.userPython) return isUserRunNode(node);
 	if (node.p?.role === TSP_ROLES.planReview) return projectPlanReview(node, "") !== null;
 	if (node.p?.role === TSP_ROLES.planSave) return projectPlanSave(node, "") !== null;
+	if (node.p?.role === TSP_ROLES.pause) return !node.p?.hidden;
 	if (node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden) return askFormPresentation(node) !== null;
 	if (isHookNode(node)) {
 		if (!isNativeHookNode(node)) return false;

@@ -38,6 +38,7 @@
 	"continue": {
 		"label": "Continue",
 		"hint": "Continue the turn, interrupting the current reply if omp is working.",
+		"stoppedHint": "Keep what ran so far and ask omp to continue from here.",
 		"unavailable": "Continue is unavailable. Wait for omp's editor to be ready and try again."
 	},
 	"hostNotices": {
@@ -78,6 +79,8 @@
 	"copyCommand": "Copy command",
 	"copyLink": "Copy link",
 	"retry": "Retry",
+	"retryStoppedHint": "Re-run this step from before it stopped.",
+	"retryErrorHint": "Re-run the failed turn.",
 	"retryWhenLimitResets": "Retry when limit resets",
 	"retryWhenLimitResetsHint": "Schedule a retry for when the provider rate limit resets.",
 	"retryWhenLimitResetsScheduled": "Scheduled a retry for when the rate limit resets.",

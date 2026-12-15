@@ -110,11 +110,13 @@ export interface TranscriptBodyProps {
 	made?: MadeFiles;
 	onHelper?: (helper: Helper) => void;
 	readOnly?: boolean;
-	onRetry?: () => void;
+	onRetry?: (entryId: string) => void;
 	onScheduleReset?: () => void;
+	retryingEntryId?: string | null;
 	lastInterruptedId?: string | null;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
+	continuePending?: boolean;
 	/** Enable Find in chat (`useTranscriptFind`) for the primary chat transcript only. */
 	findEnabled?: boolean;
 }
@@ -164,13 +166,50 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	const onSent = useCallback((listener: () => void) => session.onEvent(event => { if (event.kind === "sent") listener(); }), [session]);
 	useEffect(() => session.onEvent(event => { if (event.kind === "disposed") useTranscriptFind.getState().close(session.tabId); }), [session]);
 	const onCommand = useCallback((id: string, entryId: string) => { void getCommand(id)?.run({ session, projectPath: session.projectPath, entryId }); }, [session]);
-	const onRetry = useCallback(() => {
+	const [retrying, setRetrying] = useState<{ entryId: string; submitting: boolean } | null>(null);
+	const retryingRef = useRef<{ entryId: string; submitting: boolean } | null>(null);
+	const sawWorkingForRetryRef = useRef(false);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+	retryingRef.current = retrying;
+	useEffect(() => {
+		if (!retrying) {
+			sawWorkingForRetryRef.current = false;
+			return;
+		}
+		if (view.working) {
+			sawWorkingForRetryRef.current = true;
+			return;
+		}
+		if (retrying.submitting) return;
+		if (sawWorkingForRetryRef.current) {
+			setRetrying(null);
+			return;
+		}
+		const timer = setTimeout(() => { setRetrying(current => (current === retrying ? null : current)); }, 1500);
+		return () => clearTimeout(timer);
+	}, [view.working, retrying]);
+	const onRetry = useCallback((entryId: string) => {
 		const current = session.getSnapshot();
-		if (current.working || current.readOnly) return;
+		if (current.working || current.readOnly || retryingRef.current) return;
+		const next = { entryId, submitting: true };
+		retryingRef.current = next;
+		sawWorkingForRetryRef.current = false;
+		setRetrying(next);
 		session.noteSent();
-		void session.command("/retry").catch(error => {
-			void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
-		});
+		void session.command("/retry").then(
+			() => {
+				if (!mountedRef.current) return;
+				setRetrying(state => (state?.entryId === entryId ? { entryId, submitting: false } : state));
+			},
+			error => {
+				if (mountedRef.current) setRetrying(null);
+				void import("../../features/session-tools/drive").then(({ reportFailure }) => reportFailure(error));
+			},
+		);
 	}, [session]);
 	const onScheduleReset = useCallback(() => {
 		const current = session.getSnapshot();
@@ -229,9 +268,11 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 			tspNotices={tspNotices} made={outputs?.made} localRuns={runProjection.runs} pendingQuestion={pendingQuestion}
 			footer={footer} emptyState={emptyState} onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
 			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry} onScheduleReset={onScheduleReset}
+			retryingEntryId={retrying?.entryId ?? null}
 			lastInterruptedId={lastInterruptedId}
 			onContinue={continueAction.supported ? onContinue : undefined}
 			continueDisabled={!continueAction.eligible || continueAction.pending}
+			continuePending={continueAction.pending}
 			findEnabled
 		/>
 	);
@@ -248,7 +289,7 @@ export function TranscriptBody({
 	activeTools = EMPTY_TOOLS, phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED,
 	helpersMayRun = false, commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS,
 	made, pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper,
-	readOnly = false, onRetry, onScheduleReset, lastInterruptedId = null, onContinue, continueDisabled = false, findEnabled = false,
+	readOnly = false, onRetry, onScheduleReset, retryingEntryId = null, lastInterruptedId = null, onContinue, continueDisabled = false, continuePending = false, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
 	const { t } = useTranslation("chat");
 	const inPlaceQuestion = pendingQuestion?.inPlace === true;
@@ -378,7 +419,7 @@ export function TranscriptBody({
 		visible, initialSeenUser, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
 		placedAfterResults: placedResults.after, placedEndResults: end >= entries.length ? placedResults.end : NO_RESULTS, placedAfterNotices: placedNotices.after,
 		results, activeTools, mode, working, onCommand, layout, work, fallbacks, renderUser, replyFiles,
-		activeFindRowKey, activeFindReveal, readOnly, onRetry, onScheduleReset, lastInterruptedId, onContinue, continueDisabled, forming, projectPath: scope.projectPath, tabId: scope.tabId,
+		activeFindRowKey, activeFindReveal, readOnly, onRetry, onScheduleReset, retryingEntryId, lastInterruptedId, onContinue, continueDisabled, continuePending, forming, projectPath: scope.projectPath, tabId: scope.tabId,
 		openFile, onDismissResult,
 	});
 

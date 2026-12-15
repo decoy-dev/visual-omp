@@ -7,6 +7,7 @@ import { isAskCardAction, isAskFormAction, isHookNode, isJobsSourceAction, isKno
 import { hookAnswerEvents } from "../../../shared/tsp/dialogs";
 import { TspHookAnswer } from "../../../shared/tsp/dialogs.schema";
 import { planReview } from "../../../shared/tsp/plan-review";
+import { pauseOverlay } from "../../../shared/tsp/pause";
 import { advisorActionEvents, advisorOverlay } from "../../../shared/tsp/advisor";
 import { TspAdvisorAction } from "../../../shared/tsp/advisor.schema";
 import { commandNodeText } from "../../../shared/tsp/command-result";
@@ -670,6 +671,7 @@ export class TspSession {
 			if (projectBtw(surfaces)) return { available: false, reason: BTW_SEND_BLOCKED_REASON, reasonCode: "btw" };
 			if (hasHook) return { available: false, reason: "Answer omp's question before sending a message." };
 			if (planReview(surfaces)) return { available: false, reason: "Choose how to continue with the plan before sending a message." };
+			if (pauseOverlay(surfaces)) return { available: false, reason: "Agents are paused. Resume this chat before sending a message." };
 			return { available: false, reason: "Close the open omp menu before sending a message." };
 		}
 		if (!hasHook && (askEditorOwnsDock(scoped) || askCardWaits(scoped))) {

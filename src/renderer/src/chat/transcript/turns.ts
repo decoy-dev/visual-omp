@@ -26,6 +26,11 @@ export function replyText(block: ContentBlock): string | null {
 /** omp stamps this on turns it ends on purpose, such as a plan proposal, and never shows them as stopped. */
 const SILENT_ABORT_MARKER = "__omp.silent_abort__";
 
+/** Whether an active tool execution supersedes an older committed result (e.g. after `/retry`). */
+export function toolSupersedesResult(live: ActiveTool | undefined, result: ToolResultMessage | undefined): boolean {
+	return live !== undefined && (!result || live.restarted === true || live.startedAt > result.timestamp);
+}
+
 /** Whether a saved reply ended with an error or a stop the user should see. */
 export function stoppedVisibly(message: Pick<AssistantMessage, "stopReason" | "errorMessage">): boolean {
 	if (message.stopReason === "error") return true;
@@ -293,7 +298,7 @@ export function transcriptLayout(entries: readonly SessionEntry[], options: Layo
 		if (entry.type !== "message") continue;
 		const message = entry.message;
 		if (message.role === "toolResult") {
-			if (!results.has(message.toolCallId)) results.set(message.toolCallId, message);
+			results.set(message.toolCallId, message);
 			continue;
 		}
 		if (message.role !== "assistant") continue;
@@ -360,8 +365,8 @@ export function transcriptLayout(entries: readonly SessionEntry[], options: Layo
 					key: ids[0] ?? leader.entryId,
 					items: run,
 					calls: calls.length,
-					failed: ids.filter(id => results.get(id)?.isError === true).length,
-					running: !finished && ids.some(id => !results.has(id)),
+					failed: ids.filter(id => !toolSupersedesResult(options.active?.get(id), results.get(id)) && results.get(id)?.isError === true).length,
+					running: !finished && ids.some(id => !results.has(id) || toolSupersedesResult(options.active?.get(id), results.get(id))),
 					startedAt: start !== undefined && Number.isFinite(start) && start > 0 ? start : null,
 					latestAt: latestOf(ids, messageTime, results),
 					elapsedMs: elapsedOf(ids, messageTime, results),

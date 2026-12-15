@@ -35,19 +35,27 @@ export function dialogAnswer(sf: string, dialog: HookDialog, answer: { index: nu
  * An epoch/room replacement ends the addressed node's lifetime. Timeout is failure, never success.
  * Abort on unmount or a failed write so no timer or document listener outlives its consumer.
  */
-export function waitForNodeToLeave(store: Pick<TspHostSource, "getSnapshot" | "subscribe">, scope: Pick<TspHostSnapshot, "hostId" | "generation" | "epoch">, sf: string, id: string, signal?: AbortSignal, timeoutMs = 8000): Promise<void> {
+export function waitForNodeToLeave(
+	store: Pick<TspHostSource, "getSnapshot" | "subscribe">,
+	scope: Pick<TspHostSnapshot, "hostId" | "generation" | "epoch">,
+	sf: string,
+	id: string,
+	signal?: AbortSignal,
+	timeoutMs = 8000,
+	messages?: { timeout?: string; abort?: string },
+): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	let off = () => {};
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const finish = (error?: unknown) => { off(); clearTimeout(timer); signal?.removeEventListener("abort", abort); if (error) reject(error); else resolve(); };
-	const abort = () => finish(new Error("omp screen: The question answer was interrupted."));
+	const abort = () => finish(new Error(messages?.abort ?? "omp screen: The question answer was interrupted."));
 	const check = () => {
 		const snapshot = store.getSnapshot();
 		if (!snapshot) return;
 		if (snapshot.hostId !== scope.hostId || snapshot.generation !== scope.generation || snapshot.epoch !== scope.epoch || snapshot.lifecycle !== "live" || nodeHasLeft(snapshot.surfaces, sf, id)) finish();
 	};
 	off = store.subscribe(check);
-	timer = setTimeout(() => finish(new Error("omp screen: omp has not closed the question yet.")), timeoutMs);
+	timer = setTimeout(() => finish(new Error(messages?.timeout ?? "omp screen: omp has not closed the question yet.")), timeoutMs);
 	signal?.addEventListener("abort", abort, { once: true });
 	if (signal?.aborted) abort(); else check();
 	return promise;

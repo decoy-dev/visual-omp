@@ -587,5 +587,19 @@ describe("A-08 caching in liveLayoutEntries and turnFiles", () => {
 		expect(afterTurn3.get(40)).toBe("/repo/three.ts");
 		expect(afterTurn3.get(45)).toBe("/repo/three.ts");
 	});
+
+	it("marks a tool group as running and clears its stale error count when an aborted toolCallId is retried", () => {
+		const entries = [
+			user("fixture helper-work"),
+			assistant([tool("retry-bash", "bash", { command: "sleep 1" })], 1000, "a1"),
+			result("retry-bash", "bash", {}, true, 1200),
+		];
+		const idle = transcriptLayout(entries, { live: false, group: true, context });
+		expect(idle.entries.get("a1")?.groups.get(0)).toMatchObject({ calls: 1, failed: 1, running: false });
+
+		const active = new Map([["retry-bash", { ...running("retry-bash", "bash"), startedAt: 2000, restarted: true }]]);
+		const retrying = transcriptLayout(entries, { live: true, group: true, context, active });
+		expect(retrying.entries.get("a1")?.groups.get(0)).toMatchObject({ calls: 1, failed: 0, running: true });
+	});
 });
 

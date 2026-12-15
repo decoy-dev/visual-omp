@@ -50,6 +50,8 @@ export interface ActiveTool {
 	intent?: string;
 	partialResult?: unknown;
 	startedAt: number;
+	/** True when this toolCallId already ended earlier and restarted (for example after `/retry`). */
+	restarted?: boolean;
 }
 
 export interface Notice {
@@ -775,12 +777,19 @@ export class GuestClient {
 				break;
 			case "tool_execution_start": {
 				this.#markWorking();
+				const restarted = this.#endedTools.has(event.toolCallId)
+					|| this.#entries.some(entry => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolCallId === event.toolCallId);
+				this.#endedTools.delete(event.toolCallId);
+				if (this.#currentBackgroundTools().has(event.toolCallId)) {
+					this.#mutateBackgroundTools().delete(event.toolCallId);
+				}
 				const tool: ActiveTool = {
 					toolCallId: event.toolCallId,
 					toolName: event.toolName,
 					args: event.args,
 					intent: event.intent,
 					startedAt: Date.now(),
+					...(restarted ? { restarted: true } : {}),
 				};
 				const active = this.#mutateActiveTools();
 				active.set(event.toolCallId, tool);

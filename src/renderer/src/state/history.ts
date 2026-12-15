@@ -113,6 +113,30 @@ export function activeBranch<T extends TreeNode>(entries: readonly T[], leafId?:
 		const parent = entry.parentId;
 		if (parent && !indexById.has(parent) && !firstChild.has(parent)) firstChild.set(parent, index);
 	});
+	const toolResultCallId = (entry: T | undefined): string | null => {
+		if (!entry || typeof entry !== "object") return null;
+		const record = entry as { type?: unknown; message?: { role?: unknown; toolCallId?: unknown } };
+		return record.type === "message" && record.message?.role === "toolResult" && typeof record.message.toolCallId === "string"
+			? record.message.toolCallId
+			: null;
+	};
+	const isRetryBoundary = (entry: T | undefined, callId: string): boolean => {
+		if (!entry || typeof entry !== "object") return false;
+		const record = entry as {
+			type?: unknown;
+			customType?: unknown;
+			message?: { role?: unknown; content?: unknown };
+		};
+		if (record.type === "custom_message" && record.customType === "collab-prompt") return true;
+		if (record.type !== "message" || !record.message) return false;
+		if (record.message.role === "user") return true;
+		if (record.message.role === "assistant" && Array.isArray(record.message.content)) {
+			return record.message.content.some(
+				block => !!block && typeof block === "object" && (block as { type?: unknown; id?: unknown }).type === "toolCall" && (block as { id?: unknown }).id === callId,
+			);
+		}
+		return false;
+	};
 	/** Index of the nearest carried ancestor of the missing entry `id`, reached from `from`; -1 at the root. */
 	const bridge = (id: string, from: number): number => {
 		let cursor: string | null = id;
@@ -124,6 +148,24 @@ export function activeBranch<T extends TreeNode>(entries: readonly T[], leafId?:
 			if (carried !== undefined) return carried;
 		}
 		if (!cursor) return -1;
+		// A retried toolResult arrives with a missing custom `tool_execution_start` parentId.
+		// Only match an earlier toolResult for the same toolCallId after the latest turn/call boundary,
+		// so sequential call IDs reused across later turns (e.g. `call_0`) stay on their own turn.
+		const retriedCallId = toolResultCallId(entries[from]);
+		if (retriedCallId) {
+			let searchStart = 0;
+			for (let boundary = from - 1; boundary >= 0; boundary--) {
+				if (isRetryBoundary(entries[boundary], retriedCallId)) {
+					searchStart = boundary + 1;
+					break;
+				}
+			}
+			for (let earlier = searchStart; earlier < from; earlier++) {
+				if (toolResultCallId(entries[earlier]) !== retriedCallId) continue;
+				const prior = entries[earlier]!;
+				return prior.parentId ? (indexById.get(prior.parentId) ?? bridge(prior.parentId, earlier)) : -1;
+			}
+		}
 		return (firstChild.get(cursor) ?? from) - 1;
 	};
 	let index = indexById.get(selected);

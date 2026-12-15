@@ -567,7 +567,8 @@ export async function startFixture({ root, port = 47831, durationMs = 15000, onR
         response.end("data: [DONE]\n\n");
         return;
       }
-      send({ role: "assistant", content: afterTool ? "The fixture tool result was received." : fixture ? `I will prepare the ${fixture} fixture.` : "The correction was received." });
+      const continueNotice = !fixture && /<system-notice>\s*Continue\./i.test(textOf(messages.at(-1)));
+      send({ role: "assistant", content: afterTool ? "The fixture tool result was received." : fixture ? `I will prepare the ${fixture} fixture.` : continueNotice ? "Continued from the stopped reply. The local fixture resumed the turn." : "The correction was received." });
       if ((afterTool && !htmlNeedsPage && !["grep-patterns", "plan-review", "proof", "helper", "helpers", "steps", "process"].includes(fixture)) || !fixture) {
         send({}, "stop");
         response.end("data: [DONE]\n\n");

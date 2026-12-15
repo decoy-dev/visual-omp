@@ -143,7 +143,7 @@ describe("RuntimeOptions (A-54)", () => {
 	it("prefers native:setServiceTier when live before falling back to slash command", async () => {
 		const invoke = vi.fn(async () => ({ ok: true }));
 		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
-		const command = vi.fn(async () => {});
+		const command = vi.fn(async (_line: string, _beforeSubmit?: () => void) => {});
 		const session = {
 			tabId: "rt-native",
 			whenLive: vi.fn(async () => {}),
@@ -169,5 +169,38 @@ describe("RuntimeOptions (A-54)", () => {
 		await act(async () => { fastBtn.click(); });
 		expect(invoke).toHaveBeenCalledWith("native:setServiceTier", "h-rt", 2, { tier: "priority" });
 		expect(command).not.toHaveBeenCalled();
+	});
+
+	it("falls back to slash commands cleanly when native:setServiceTier reports unavailable", async () => {
+		const invoke = vi.fn(async () => ({ ok: false, reason: "unavailable" }));
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const command = vi.fn(async (_line: string, _beforeSubmit?: () => void) => {});
+		const session = {
+			tabId: "rt-fallback",
+			whenLive: vi.fn(async () => {}),
+			getSnapshot: () => ({
+				mode: "live",
+				readOnly: false,
+				host: { hostId: "h-rt", generation: 2 } as HostState,
+			} as unknown as SessionView),
+			command,
+		} as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(RuntimeOptionsContent, { session, readOnly: false }),
+					),
+				),
+			);
+		});
+
+		const btn = (name: string) =>
+			[...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === name)!;
+		await act(async () => { btn("Fast").click(); });
+		await act(async () => { btn("Slow").click(); });
+		await act(async () => { btn("Ultrafast").click(); });
+		expect(command.mock.calls.map(c => c[0])).toEqual(["/fast on", "/slow on", "/ultrafast on"]);
 	});
 });

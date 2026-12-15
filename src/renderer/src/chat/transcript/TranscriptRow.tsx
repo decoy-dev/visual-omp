@@ -47,11 +47,13 @@ export interface RowProps {
 	files?: string;
 	findTarget?: FindRevealTarget;
 	readOnly?: boolean;
-	onRetry?: () => void;
+	onRetry?: (entryId: string) => void;
 	onScheduleReset?: () => void;
 	retryDisabled?: boolean;
+	retryLoading?: boolean;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
+	continueLoading?: boolean;
 }
 
 function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): boolean {
@@ -72,7 +74,7 @@ function toolInputsEqual(block: ContentBlock, prev: RowProps, next: RowProps): b
 
 function rowEqual(prev: RowProps, next: RowProps): boolean {
 	if (prev.entry !== next.entry || prev.mode !== next.mode || prev.continuesTurn !== next.continuesTurn || prev.afterFirstPrompt !== next.afterFirstPrompt) return false;
-	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.onScheduleReset !== next.onScheduleReset || prev.retryDisabled !== next.retryDisabled || prev.onContinue !== next.onContinue || prev.continueDisabled !== next.continueDisabled || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
+	if (prev.onCommand !== next.onCommand || prev.onRetry !== next.onRetry || prev.onScheduleReset !== next.onScheduleReset || prev.retryDisabled !== next.retryDisabled || prev.retryLoading !== next.retryLoading || prev.onContinue !== next.onContinue || prev.continueDisabled !== next.continueDisabled || prev.continueLoading !== next.continueLoading || prev.readOnly !== next.readOnly || prev.renderUser !== next.renderUser) {
 		return false;
 	}
 	if (prev.files !== next.files || prev.findTarget !== next.findTarget) return false;
@@ -133,8 +135,10 @@ function RowContent({
 	onRetry,
 	onScheduleReset,
 	retryDisabled,
+	retryLoading,
 	onContinue,
 	continueDisabled,
+	continueLoading,
 }: RowProps): ReactNode {
 	const { t } = useTranslation("chat");
 	switch (entry.type) {
@@ -162,11 +166,13 @@ function RowContent({
 						files={files}
 						findTarget={findTarget}
 						readOnly={readOnly}
-						onRetry={onRetry}
+						onRetry={onRetry ? () => onRetry(entry.id) : undefined}
 						onScheduleReset={onScheduleReset}
 						retryDisabled={retryDisabled}
+						retryLoading={retryLoading}
 						onContinue={onContinue}
 						continueDisabled={continueDisabled}
+						continueLoading={continueLoading}
 					/>
 					{(!continuesTurn || hasVisibleBody) && <AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />}
 				</div>
@@ -334,9 +340,11 @@ export function buildTranscriptRows({
 	readOnly,
 	onRetry,
 	onScheduleReset,
+	retryingEntryId = null,
 	lastInterruptedId,
 	onContinue,
 	continueDisabled,
+	continuePending = false,
 	forming,
 	projectPath,
 	tabId,
@@ -364,11 +372,13 @@ export function buildTranscriptRows({
 	activeFindRowKey: string | null;
 	activeFindReveal: FindRevealTarget | undefined;
 	readOnly: boolean;
-	onRetry?: () => void;
+	onRetry?: (entryId: string) => void;
 	onScheduleReset?: () => void;
+	retryingEntryId?: string | null;
 	lastInterruptedId?: string | null;
 	onContinue?: () => void;
 	continueDisabled?: boolean;
+	continuePending?: boolean;
 	forming: ReadonlySet<string>;
 	projectPath: string;
 	tabId: string;
@@ -445,9 +455,11 @@ export function buildTranscriptRows({
 				readOnly={readOnly}
 				onRetry={onRetry}
 				onScheduleReset={onScheduleReset}
-				retryDisabled={working}
+				retryDisabled={working || retryingEntryId !== null}
+				retryLoading={retryingEntryId === entry.id}
 				onContinue={entry.id === lastInterruptedId ? onContinue : undefined}
 				continueDisabled={continueDisabled}
+				continueLoading={entry.id === lastInterruptedId && continuePending}
 			/>
 		);
 		if (entry.type === "custom_message" && entry.customType !== "collab-prompt" && noticeIsStep(parseNotice(entry))) {

@@ -91,6 +91,8 @@ function roleSet(): ReadonlySet<string> {
 		"omp.tool.eval.agents", "omp.tool.eval.status.error", "omp.tool.eval.status.icon", "omp.tool.eval.status.items",
 		"omp.tool.eval.status.progress", "omp.tool.eval.status.target", "omp.tool.eval.status.verb",
 		"omp.user.audio", "omp.user.audios", "omp.user.video", "omp.wait.notify",
+		"omp.pause.hero", "omp.pause.glyph", "omp.pause.clock", "omp.pause.session",
+		"omp.pause.settlement-status", "omp.pause.settlement", "omp.pause.facts", "omp.pause.fact",
 	]));
 }
 

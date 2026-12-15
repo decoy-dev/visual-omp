@@ -980,5 +980,28 @@ describe("tool tracking bounds and draft coalescing", () => {
 		});
 		expect(client.getSnapshot().backgroundTools.size).toBe(0);
 	});
+
+	it("clears ended/background state when a retried toolCallId receives tool_execution_start", async () => {
+		vi.useFakeTimers();
+		try {
+			client.setForeground(true);
+			feed({ t: "event", event: { type: "tool_execution_start", toolCallId: "retry-1", toolName: "bash", args: { command: "echo hi" } } });
+			feed({ t: "event", event: { type: "tool_execution_end", toolCallId: "retry-1", toolName: "bash", result: { cancelled: true } } });
+			feed({ t: "event", event: { type: "tool_execution_update", toolCallId: "retry-1", toolName: "bash", args: {}, partialResult: { step: "stale" } } });
+			await vi.advanceTimersByTimeAsync(250);
+			expect(client.getSnapshot().backgroundTools.has("retry-1")).toBe(true);
+			expect(client.getSnapshot().activeTools.has("retry-1")).toBe(false);
+
+			// /retry re-runs the same toolCallId: subsequent updates must populate activeTools and mark working.
+			feed({ t: "event", event: { type: "tool_execution_start", toolCallId: "retry-1", toolName: "bash", args: { command: "echo hi" } } });
+			feed({ t: "event", event: { type: "tool_execution_update", toolCallId: "retry-1", toolName: "bash", args: {}, partialResult: { step: "live" } } });
+			await vi.advanceTimersByTimeAsync(250);
+			expect(client.getSnapshot().working).toBe(true);
+			expect(client.getSnapshot().backgroundTools.has("retry-1")).toBe(false);
+			expect(client.getSnapshot().activeTools.get("retry-1")).toMatchObject({ partialResult: { step: "live" }, restarted: true });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 

@@ -552,4 +552,63 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry when limit resets")).toBe(false);
 		expect([...container.querySelectorAll<HTMLButtonElement>("button")].some(b => b.textContent?.trim() === "Retry")).toBe(false);
 	});
+
+	it("shows clear tooltips for Continue and Retry on stopped/error banners and shows loading on Retry click", async () => {
+		const entries = makeEntries();
+		const emptyNotices: readonly never[] = [];
+		const currentView = {
+			mode: "history",
+			host: null,
+			guest: null,
+			history: { header: null, entries: [...entries], title: null, all: [] },
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly: false,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		} satisfies SessionView;
+		let resolveCommand!: () => void;
+		const command = vi.fn(() => new Promise<void>(resolve => { resolveCommand = resolve; }));
+		const session = {
+			tabId: "transcript-retry-loading",
+			projectPath: "/fixture",
+			sessionFile: null,
+			subscribe: () => () => {},
+			getSnapshot: () => currentView,
+			guestClient: () => null,
+			onEvent: () => () => {},
+			noteSent: vi.fn(),
+			command,
+			tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+		} as unknown as SessionController;
+
+		await act(async () =>
+			root.render(
+				createElement(
+					MotionProvider,
+					null,
+					createElement(TooltipProvider, null, createElement(Transcript, { session, view: currentView, mode: "normal" })),
+				),
+			),
+		);
+
+		const retryButtons = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent?.trim() === "Retry");
+		expect(retryButtons).toHaveLength(2);
+		expect(retryButtons[0]?.title).toBe("Re-run the failed turn.");
+		expect(retryButtons[1]?.title).toBe("Re-run this step from before it stopped.");
+
+		await act(async () => { retryButtons[1]!.click(); });
+		expect(command).toHaveBeenCalledWith("/retry");
+		expect(retryButtons[1]!.disabled).toBe(true);
+		expect(retryButtons[1]!.getAttribute("aria-busy")).toBe("true");
+
+		await act(async () => { resolveCommand(); await Promise.resolve(); });
+	});
 });

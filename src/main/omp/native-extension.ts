@@ -197,7 +197,15 @@ export default function visualOmpNative(pi) {
 		if (!provider) return null;
 		if (provider.includes("anthropic")) return "anthropic";
 		if (provider.includes("openai") || provider.includes("codex")) return "openai";
-		return provider;
+		if (provider.includes("google") || provider.includes("gemini")) return "google";
+		return null;
+	}
+	function supportsServiceTier(family, tier) {
+		if (tier === undefined) return family === "openai" || family === "anthropic" || family === "google";
+		if (family === "openai") return tier === "priority" || tier === "flex" || tier === "ultrafast";
+		if (family === "anthropic") return tier === "priority";
+		if (family === "google") return tier === "priority" || tier === "flex";
+		return false;
 	}
 	const bgHex = (theme, key) => typeof theme?.getBgHex === "function" ? theme.getBgHex(key) : typeof theme?.hex === "function" ? theme.hex(key) : undefined;
 	const fgHex = (theme, key) => typeof theme?.getColorHex === "function" ? theme.getColorHex(key) : typeof theme?.hex === "function" ? theme.hex(key) : undefined;
@@ -492,8 +500,8 @@ export default function visualOmpNative(pi) {
 					const tierValue = item.tier === "default" || item.tier === null ? undefined : item.tier;
 					if (pi.setServiceTier.length >= 2) {
 						const family = resolveServiceTierFamily(item.family, context.model);
-						if (!family) {
-							result = { ok: false, reason: "rejected", message: "The current model has no service-tier family." };
+						if (!family || (!item.family && !supportsServiceTier(family, tierValue))) {
+							result = { ok: false, reason: "unavailable" };
 						} else {
 							const out = await pi.setServiceTier(family, tierValue);
 							result = out === false ? { ok: false, reason: "rejected" } : { ok: true };

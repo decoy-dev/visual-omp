@@ -907,4 +907,64 @@ describe("exact native prompt observation", () => {
 		})).not.toThrow();
 		expect(handlers.has("session_start")).toBe(true);
 	});
+
+	it("returns unavailable for unsupported service-tier families or tiers and maps google providers", async () => {
+		const runTier = async (provider: string, tier: string | null) => {
+			const sent: Array<{ url: string; body: unknown }> = [];
+			const setServiceTier = vi.fn(async (_family: string, _tier: string | undefined) => {});
+			let queued: unknown[] = [{ id: "c-tier", kind: "setServiceTier", tier }];
+			const fetch = vi.fn(async (url: string, request?: { body?: string }) => {
+				if (request?.body) sent.push({ url, body: JSON.parse(request.body) });
+				if (new URL(url).pathname.endsWith("/requests")) {
+					const out = queued;
+					queued = [];
+					return { ok: true, headers: { get: () => "epoch-1" }, json: async () => out };
+				}
+				return { ok: true, headers: { get: () => "epoch-1" }, json: async () => [] };
+			});
+			const handlers = new Map<string, (event: unknown, ctx?: unknown) => Promise<void>>();
+			const body = NATIVE_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace("export default function", "return function");
+			const factory = new Function("process", "fetch", "setTimeout", "clearTimeout", "loadThemeJson", "themeColor", "existsSync", "homedir", "join", "discoverSlashCommands", "ompSdk", body)(
+				{ env: { VOMP_NATIVE_BRIDGE: "http://127.0.0.1:9999/tok" }, platform: "darwin", pid: 7778 },
+				fetch, () => 1, () => {},
+				async () => ({}), { resolveVarRefs: (v: unknown) => v, ansi256ToHex: () => "#ffffff" },
+				() => false, () => "/home", posix.join, async () => [],
+				{ VERSION: "19.6.1" },
+			);
+			factory({
+				pi: { getAgentDir: () => "/agent" },
+				on: (name: string, fn: (event: unknown, ctx?: unknown) => Promise<void>) => handlers.set(name, fn),
+				getCommands: () => [],
+				setServiceTier,
+			});
+			const theme = { getAllThemeColorHexes: () => ["#ffffff"], getBgHex: () => "#000000", getColorHex: () => "#ffffff" };
+			await handlers.get("session_start")!({}, {
+				agent: { kind: "main" },
+				model: { provider, id: "test-model" },
+				ui: { theme, getTheme: async () => theme },
+				sessionModes: { getState: () => ({}) },
+				sessionManager: { getCwd: () => "/project", getSessionFile: () => "/session.jsonl", getSessionId: () => "sess" },
+				getAsyncJobSnapshot: () => ({ running: [], recent: [], delivery: { queued: 0, delivering: false } }),
+				isIdle: () => true,
+				hasPendingMessages: () => false,
+			});
+			for (let i = 0; i < 8; i++) await Promise.resolve();
+			return {
+				result: sent.find(item => item.url.endsWith("/control/c-tier"))?.body,
+				setServiceTier,
+			};
+		};
+
+		const fixtureRun = await runTier("fixture", "priority");
+		expect(fixtureRun.result).toEqual({ ok: false, reason: "unavailable" });
+		expect(fixtureRun.setServiceTier).not.toHaveBeenCalled();
+
+		const anthropicFlex = await runTier("anthropic", "flex");
+		expect(anthropicFlex.result).toEqual({ ok: false, reason: "unavailable" });
+		expect(anthropicFlex.setServiceTier).not.toHaveBeenCalled();
+
+		const googleFlex = await runTier("google-gemini-cli", "flex");
+		expect(googleFlex.result).toEqual({ ok: true });
+		expect(googleFlex.setServiceTier).toHaveBeenCalledExactlyOnceWith("google", "flex");
+	});
 });

@@ -446,3 +446,14 @@ test("steps requests one helper whose steps each get the fixed helper reply", as
   assert.equal(call.args.tasks[0].steps.length, 2);
   for (const step of call.args.tasks[0].steps) assert.match(step, /fixture helper-reply/);
 });
+
+test("collab continue notice receives a clear resumed reply", async () => {
+  const result = await replyFor("", [
+    { role: "user", content: "fixture helper-work" },
+    { role: "assistant", content: "I will prepare the helper-work fixture." },
+    { role: "user", content: "<system-notice> Continue. MUST resume most recent intent; complete unfinished work." },
+  ]);
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.finishReason, "stop");
+  assert.match(result.content, /Continued from the stopped reply/);
+});

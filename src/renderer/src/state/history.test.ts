@@ -757,4 +757,30 @@ describe("activeBranch", () => {
 		expect(activeBranch([{ id: "u1", parentId: "c1" }], "c1")).toEqual([]);
 		expect(activeBranch(live, "saved-root", new Map([["saved-root", null]]))).toEqual([]);
 	});
+
+	it("drops an aborted tool attempt and Stopped banner when a retried toolResult arrives with an omitted custom parent", () => {
+		const live = [
+			{ id: "u1", parentId: null, type: "message", message: { role: "user", content: "fixture helper-work" } },
+			{ id: "a1", parentId: "u1", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "fixture-1-0", name: "bash", arguments: {} }], stopReason: "toolUse" } },
+			{ id: "tr-aborted", parentId: "custom-start-1", type: "message", message: { role: "toolResult", toolCallId: "fixture-1-0", toolName: "bash", content: [], isError: true } },
+			{ id: "a-aborted", parentId: "tr-aborted", type: "message", message: { role: "assistant", content: [], stopReason: "aborted", errorMessage: "Interrupted by user" } },
+			{ id: "tr-retried", parentId: "custom-start-2", type: "message", message: { role: "toolResult", toolCallId: "fixture-1-0", toolName: "bash", content: [], isError: false } },
+			{ id: "a-done", parentId: "tr-retried", type: "message", message: { role: "assistant", content: [{ type: "text", text: "Done." }], stopReason: "stop" } },
+		];
+		expect(activeBranch(live).map(entry => entry.id)).toEqual(["u1", "a1", "tr-retried", "a-done"]);
+	});
+
+	it("keeps both turns intact when a later turn reuses a sequential toolCallId with an omitted custom parent", () => {
+		const live = [
+			{ id: "u1", parentId: null, type: "message", message: { role: "user", content: "first turn" } },
+			{ id: "a1", parentId: "u1", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call_0", name: "bash", arguments: {} }], stopReason: "toolUse" } },
+			{ id: "tr1", parentId: "custom-start-1", type: "message", message: { role: "toolResult", toolCallId: "call_0", toolName: "bash", content: [], isError: false } },
+			{ id: "a1-done", parentId: "tr1", type: "message", message: { role: "assistant", content: [{ type: "text", text: "First done." }], stopReason: "stop" } },
+			{ id: "u2", parentId: "a1-done", type: "message", message: { role: "user", content: "second turn" } },
+			{ id: "a2", parentId: "u2", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call_0", name: "bash", arguments: {} }], stopReason: "toolUse" } },
+			{ id: "tr2", parentId: "custom-start-2", type: "message", message: { role: "toolResult", toolCallId: "call_0", toolName: "bash", content: [], isError: false } },
+			{ id: "a2-done", parentId: "tr2", type: "message", message: { role: "assistant", content: [{ type: "text", text: "Second done." }], stopReason: "stop" } },
+		];
+		expect(activeBranch(live).map(entry => entry.id)).toEqual(["u1", "a1", "tr1", "a1-done", "u2", "a2", "tr2", "a2-done"]);
+	});
 });

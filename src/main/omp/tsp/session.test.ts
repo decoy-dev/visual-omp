@@ -839,3 +839,26 @@ it("guards omp 19.4.1 form action:<id> and attachment remove actions against hid
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "remove" })).rejects.toThrow("no longer be removed");
 	expect(h.bodies()).toEqual([]);
 });
+
+it("reports paused availability and accepts resume actions on omp.overlay.pause", async () => {
+	const h = harness(); h.hello(); h.open(); h.frame(1, regions);
+	h.frame(2, [
+		["set", "editor", { sendable: true }],
+		["add", "layer", "s:1", null, { id: "layer", k: "col" }],
+		["add", "layer/0", "layer", null, {
+			id: "layer/0",
+			k: "overlay",
+			p: { role: TSP_ROLES.pause, head: "Paused", modal: true },
+			c: [{
+				id: "layer/0/0/actions/resume",
+				k: "button",
+				p: { role: "omp.btn", text: "Resume", actions: { click: "resume" }, keys: ["escape"] },
+			}],
+		}],
+	]);
+	await h.flush();
+	expect(h.session.availability()).toEqual({ available: false, reason: "Agents are paused. Resume this chat before sending a message." });
+	h.messages.length = 0;
+	await h.session.send({ ev: "action", sf: "s:1", id: "layer/0/0/actions/resume", act: "resume" });
+	expect(h.bodies()).toEqual([{ ev: "action", sf: "s:1", id: "layer/0/0/actions/resume", act: "resume" }]);
+});
