@@ -1,6 +1,6 @@
 cask "visual-omp" do
-  version "0.8.16"
-  sha256 "24b9ae16a02379c9ecef2b05e7686eb1fbf5f4bcffe08506bd16dffc2970f1bd"
+  version "0.9.0"
+  sha256 "2b0cd82406eae836cca4b955893b610a6f5da0c10889e7e7ef1fd483e9e67c88"
 
   url "https://github.com/decoy-dev/visual-omp/releases/download/v#{version}/visual-omp-#{version}-mac-arm64.dmg"
   name "visual-omp"
@@ -11,14 +11,15 @@ cask "visual-omp" do
 
   app "visual-omp.app"
 
-  # visual-omp is ad-hoc signed without notarization, and macOS can reject a quarantined copy as
-  # damaged with no way to approve it. Clearing the quarantine attribute lets the installed app open.
+  # visual-omp is signed with the project's self-signed certificate without notarization, so macOS
+  # can reject a quarantined copy as damaged. Remove this postflight step once Apple Developer ID
+  # signing and notarization ship (see docs/RELEASING.md).
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/visual-omp.app"]
   end
 
   on_intel do
-    sha256 "950d13901cdbbbafc7b15885d96d5613c633018a84072859af9257d939cb695c"
+    sha256 "0ffa7be33ffedfdbf611b4fbeafbab7860c025144fad78c86c071766b1ecf5d3"
     url "https://github.com/decoy-dev/visual-omp/releases/download/v#{version}/visual-omp-#{version}-mac-x64.dmg"
   end
 end
