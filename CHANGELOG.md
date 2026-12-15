@@ -4,6 +4,21 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-15
+
+visual-omp 0.9.1 adds optional profile-configured empty-chat greetings for local installations.
+
+### Highlights
+
+- **New:** **Custom empty-chat greetings.** Profiles that include a `greeting.json` file can fetch a rotating list of headings and subtitles for new chats.
+
+### Detailed changes
+
+#### New
+
+- Main reads an optional `greeting.json` configuration file from the app profile folder, fetches bounded plain-text greetings over HTTPS with bearer authentication and a 30-second cache, and skips all network requests when the file is absent.
+- Empty chats rotate through the configured greeting list per new chat tab without repeating back-to-back while keeping each open empty tab's greeting stable across window focus changes.
+
 ## [0.9.0] - 2026-12-14
 
 visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries and speeds up streaming, navigation and long chats. It supports omp 19.4.0 through 19.6.1.
