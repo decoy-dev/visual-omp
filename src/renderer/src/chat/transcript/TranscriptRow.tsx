@@ -1,5 +1,6 @@
 import type { AssistantMessage, SessionEntry, ToolResultMessage } from "@oh-my-pi/pi-wire";
-import { memo, type ReactNode } from "react";
+import type { CustomGreeting } from "@shared/ipc";
+import { memo, type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActiveTool } from "../../collab/lib/client";
 import { continuesAssistantModel, modelSetupVisible, type ModelFallback } from "../../collab/lib/modelFallback";
@@ -18,6 +19,7 @@ import { AssistantActions, AssistantBlocks, AssistantHeader, type TranscriptMode
 import { CommandResultRow } from "./CommandResultRow";
 import { CompactionRow } from "./CompactionRow";
 import type { FindRevealTarget } from "./find";
+import { pickGreetingForTab } from "./greetingRotation";
 import { ModelFallbackNotice } from "./ModelFallbackNotice";
 import { NoticeRow } from "./NoticeRow";
 import { noticeIsStep, noticeVisible, parseNotice } from "./notices";
@@ -267,13 +269,31 @@ export function EmptyChat({ session }: { session: SessionController }): ReactNod
 	// `returnObjects` yields the JSON array as authored in i18n/en/chat.json.
 	const prompts = t("empty.prompts", { returnObjects: true }) as { title: string; text: string }[];
 	const returning = useApp(state => state.projects.some(project => project.sessionCount > 1));
+	const [greeting, setGreeting] = useState<CustomGreeting | null>(null);
+	useEffect(() => {
+		if (typeof window.vomp?.invoke !== "function") return;
+		let active = true;
+		const load = () => {
+			void window.vomp.invoke("app:greeting").then(list => {
+				if (active) setGreeting(pickGreetingForTab(session.tabId, Array.isArray(list) ? list : []));
+			}).catch(() => {});
+		};
+		load();
+		window.addEventListener("focus", load);
+		return () => {
+			active = false;
+			window.removeEventListener("focus", load);
+		};
+	}, [session.tabId]);
+	const heading = greeting?.headline ?? (returning ? t("empty.returning") : t("empty.first"));
+	const subtitle = greeting?.subtitle ?? (!greeting?.headline && !returning ? t("empty.tip") : null);
 	return (
 		<div className="m-auto flex w-full max-w-130 flex-col gap-6 py-16">
 			<div className="flex flex-col items-center gap-4 text-center">
 				<Mark size={40} />
 				<div>
-					<h2 className="text-2xl font-bold tracking-[-0.02em] text-fg">{returning ? t("empty.returning") : t("empty.first")}</h2>
-					{!returning && <p className="mt-1 text-md text-fg-muted">{t("empty.tip")}</p>}
+					<h2 className="text-2xl font-bold tracking-[-0.02em] text-fg">{heading}</h2>
+					{subtitle && <p className="mt-1 text-md text-fg-muted">{subtitle}</p>}
 				</div>
 			</div>
 			<ul aria-label={t("empty.promptsLabel")} className="flex flex-col">

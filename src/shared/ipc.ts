@@ -174,8 +174,16 @@ export interface RendererErrorReport {
 	scope?: "app" | "chat" | "pane";
 }
 
+export interface CustomGreeting {
+	id?: string;
+	headline?: string;
+	subtitle?: string;
+}
+
 export interface IpcInvokeMap {
 	"app:info": { args: []; result: { version: string; platform: Platform; arch: string; homeDir: string; defaultChatFolder: string; tourLayout?: unknown } };
+	/** Optional empty-chat greetings configured locally in the user profile. */
+	"app:greeting": { args: []; result: CustomGreeting[] };
 	"app:prefs:get": { args: []; result: AppPreferences };
 	"app:prefs:set": { args: [patch: Partial<AppPreferences>]; result: AppPreferences };
 	"app:openExternal": { args: [url: string]; result: void };

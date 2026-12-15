@@ -24,6 +24,7 @@ export const INVOKE_CHANNEL_MAP = {
 	"app:editors": true,
 	"app:emojiPanelSupported": true,
 	"app:fetchRemoteImage": true,
+	"app:greeting": true,
 	"app:info": true,
 	"app:metrics": true,
 	"app:notify": true,

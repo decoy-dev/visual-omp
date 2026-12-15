@@ -156,6 +156,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"app:editors": emptyArgs,
 	"app:emojiPanelSupported": emptyArgs,
 	"app:fetchRemoteImage": z.tuple([str]),
+	"app:greeting": emptyArgs,
 	"app:info": emptyArgs,
 	"app:metrics": z.tuple([z.boolean({ error: "Invalid app metrics request" })]),
 	"app:notify": z.tuple([str, str, str.optional()]),

@@ -160,6 +160,7 @@ vi.mock("./services/contextImages", () => ({ contextImageBytes: vi.fn() }));
 vi.mock("./services/editors", () => ({ detectEditors: vi.fn(async () => []), openInEditor: vi.fn(async () => undefined) }));
 vi.mock("./services/external-url", () => ({ parseSafeExternalUrl: (u: string) => new URL(u) }));
 vi.mock("./services/remote-image", () => ({ fetchRemoteImage: vi.fn(async () => "") }));
+vi.mock("./services/greeting", () => ({ readCustomGreeting: vi.fn(async () => []) }));
 vi.mock("./services/diagnostics/events", () => ({ writeDiagnostic: state.writeDiagnostic }));
 vi.mock("./services/diagnostics/log", () => ({ rendererExceptionFingerprint: () => "fp-1", openLogsFolder: vi.fn() }));
 vi.mock("./services/diagnostics/testing", () => ({ runDiagnosticTest: vi.fn() }));
@@ -194,6 +195,7 @@ describe("registerHandlers (A-35)", () => {
 	it("registers core eager channels and lazy feature module channel groups", () => {
 		for (const channel of [
 			"app:info",
+			"app:greeting",
 			"app:prefs:get",
 			"app:prefs:set",
 			"app:rendererError",

@@ -13,7 +13,7 @@ describe("IPC channel allowlist and Zod schemas", () => {
 		const schemaKeys = Object.keys(IPC_INVOKE_SCHEMAS).sort();
 		const eventKeys = Object.keys(EVENT_CHANNEL_MAP).sort();
 
-		expect(invokeKeys.length).toBe(318);
+		expect(invokeKeys.length).toBe(319);
 		expect(schemaKeys).toEqual(invokeKeys);
 		expect([...ALLOWED_INVOKE_CHANNELS].sort()).toEqual(invokeKeys);
 		expect(eventKeys.length).toBe(42);

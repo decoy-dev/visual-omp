@@ -26,6 +26,7 @@ import { openFile, showItem } from "./fileActions";
 import { detectEditors, openInEditor } from "./services/editors";
 import { parseSafeExternalUrl } from "./services/external-url";
 import { fetchRemoteImage } from "./services/remote-image";
+import { readCustomGreeting } from "./services/greeting";
 import { writeDiagnostic } from "./services/diagnostics/events";
 import { rendererExceptionFingerprint } from "./services/diagnostics/log";
 import { runDiagnosticTest } from "./services/diagnostics/testing";
@@ -104,6 +105,7 @@ export function registerHandlers(onQuitDecision: (allow: boolean) => void): void
 	handle("app:editors", () => detectEditors());
 	handle("app:openInEditor", (path, line, editorId) => openInEditor(path, line, editorId === undefined ? getPrefs().preferredEditor : editorId));
 	handle("app:fetchRemoteImage", url => fetchRemoteImage(url));
+	handle("app:greeting", () => readCustomGreeting(app.getPath("userData"), { allowLoopbackHttp: !app.isPackaged }));
 	handle("app:openLogs", async () => {
 		const folder = join(app.getPath("userData"), "logs");
 		await mkdir(folder, { recursive: true });
