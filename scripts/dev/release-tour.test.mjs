@@ -413,7 +413,7 @@ test("0.8.15 remains available and covers omp 19.4.9-19.4.11 ask result images, 
   assert.equal(layout.docks["tour-published-background-jobs"].pane, "tasks");
 });
 
-test("0.9.0 is the default and covers v0.9.0 UX, omp 19.4.11 controls, Bug-01, multi-root commits, and test notes", () => {
+test("0.9.0 is the default and covers v0.9.0 UX, omp 19.6.1 controls, Bug-01, multi-root commits, and test notes", () => {
   assert.equal(defaultRelease, "0.9.0");
   assert.equal(release090.version, "0.9.0");
   assert.deepEqual(release090.updateFixture, { ompUpdate: false });
@@ -432,7 +432,7 @@ test("0.9.0 is the default and covers v0.9.0 UX, omp 19.4.11 controls, Bug-01, m
   assert.deepEqual(byId["commit-roots-notes"].files, ["chat-edited.ts", "peer-edited.ts"]);
   assert.deepEqual(byId["commit-roots-notes"].recordedTools.map(tool => tool.name), ["edit"]);
   assert.match(byId["commit-roots-notes"].prompts[0], /Only this chat's changes.*\/add-dir.*Comment on line/s);
-  assert.match(byId["skills-models-commands"].prompts[0], /Learned.*Mental models.*\/session info.*\/secrets.*\/tan.*\/resume @agy.*19\.4\.0.*vomp-app:\/\//s);
+  assert.match(byId["skills-models-commands"].prompts[0], /Learned.*Mental models.*\/session info.*\/secrets.*\/tan.*\/precise.*\/resume @agy.*19\.6\.1.*19\.4\.0.*vomp-app:\/\//s);
   for (const chat of release090.chats) {
     assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
     assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);

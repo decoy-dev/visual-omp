@@ -6,7 +6,7 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [0.9.0] - 2026-12-14
 
-visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries and speeds up streaming, navigation and long chats. It supports omp 19.4.0 through 19.4.11.
+visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries and speeds up streaming, navigation and long chats. It supports omp 19.4.0 through 19.6.1.
 
 ### Highlights
 
@@ -14,9 +14,9 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 > visual-omp 0.9.0 requires omp 19.4.0 or later and removes the legacy Classic omp terminal mode.
 
 - **Security:** **Packaged origin isolation and schema checks.** visual-omp serves the packaged renderer over `vomp-app://`, enforces strict preload and IPC Zod validation, and disables extra `file://` protocol fuse privileges.
-- **New:** The composer ring shows context breakdowns and `/shake` trims beside inline `/fast`, `/ultrafast` and `/slow` controls, a **Schedule message…** popover, `/pause` controls, **Learned** skills, **Mental models**, `/session info`, `/secrets`, `/resume @agy`, `/tan`, inline margin notes in **Files** and **Plan review**, multi-root folders and **Only this chat's changes** in **Commit changes**.
+- **New:** The composer ring shows context breakdowns and `/shake` trims beside inline `/fast`, `/ultrafast` and `/slow` controls, `/precise` mode (`omp 19.6.0+`), `persistent` thinking effort, a **Schedule message…** popover, `/pause` controls, **Learned** skills, **Mental models**, `/session info`, `/secrets`, `/resume @agy`, `/tan`, inline margin notes in **Files** and **Plan review**, multi-root folders and **Only this chat's changes** in **Commit changes**.
 - **Improved:** **Faster streaming and long transcripts.** Windowed transcripts, virtualized code and diff line views, a collaboration Web Worker, idle host hibernation and background database and session offloading cut frame times and main-process stalls.
-- **Changed:** Minimum supported omp moves to `19.4.0` alongside synced `19.4.11` chart and formula adapters and `noUncheckedIndexedAccess` TypeScript checking.
+- **Changed:** Minimum supported omp moves to `19.4.0` and maximum in-app omp support rises to `19.6.1`, alongside updated TSP notice handling, synced `19.6.1` chart and formula adapters and `noUncheckedIndexedAccess` TypeScript checking.
 - **Fixed:** Steering prompts sent with **Send now** clear their **Sending next** banner and badge once delivery finishes, and strict error boundaries contain pane failures.
 - **Removed:** visual-omp removes Classic omp terminal presentation and its pre-`19.4.0` adapters.
 
@@ -35,6 +35,7 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 - Transcript action bars on assistant messages offer a **Copy** submenu (**Copy message**, **Copy code**, **Copy command** and **Copy link**), **Rewind to here**, **Fork from here** and inline **Retry** on aborted or failed replies.
 - Side panels expose the four core panels (**Changes**, **Files**, **Tasks** and **Terminal**) as one-click tabs while keeping secondary panes (**Preview**, **Outputs**, **Plan** and **Side questions**) in **More panels**. **Files** adds a quick filter box, multi-root folder display from `/add-dir`, and in-memory line-gutter margin notes (shared with **Plan review**) that insert formatted notes into the composer draft. **Commit changes** adds **Only this chat's changes** scoping.
 - Native dialogs and views expose `/pause` (**Agents paused.** banner with **Resume**), `/session info`, `/secrets` masked handles, `/resume @agy`, `/tan`, **Settings > Skills & plugins** (**Learned** filter), **Settings > Memory** (**Mental models** tab), React error boundaries and redacted renderer error diagnostics controlled by **Send crash reports** in **Settings > Advanced** (on by default).
+- Support for `omp 19.6.0` and `19.6.1` adds the `/precise` mode toggle (work modes menu, command palette and composer completions on `omp 19.6.0+`), the `persistent` thinking effort level in the composer and model settings, `/modelpreset clear` (`19.6.1+`), `Audio #N` prompt chips in transcripts and Find in chat, and **Command Code** and **Muse Code** labels with per-model usage breakdown types in Usage & limits.
 
 #### Improved
 
@@ -45,8 +46,9 @@ visual-omp 0.9.0 raises the omp floor to 19.4.0, hardens packaged app boundaries
 
 #### Changed
 
-- `MIN_OMP_VERSION` rises to `"19.4.0"`, and Setup gates older binaries behind the in-app updater.
-- Vendored chart kinds (`ChartKind`), `MathSpans` math delimiters and `forge.tsx` align with `omp 19.4.11` under CI checksum checks and strict `noUncheckedIndexedAccess` TypeScript checking, Biome linting enforces accessibility, correctness, security and suspicious-code checks, and a separate static check verifies zero runtime circular module cycles.
+- `MIN_OMP_VERSION` rises to `"19.4.0"` (Setup gates older binaries behind the in-app updater), and `MAX_SUPPORTED_OMP_VERSION` rises to `"19.6.1"`.
+- Vendored chart kinds (`ChartKind`), `table-data.ts`, `math-delimiters.ts` (`MathSpans`, `mathCloserEnd`, wordy dollar span filtering and `${a}-${b}` interpolation checks) and `forge.tsx` align with `omp 19.6.1` under CI checksum checks and strict `noUncheckedIndexedAccess` TypeScript checking. Biome linting enforces accessibility, correctness, security and suspicious-code checks, and a static check verifies zero runtime circular module cycles.
+- Tern Surface Protocol notice, shutdown and command-result watchers handle `omp 19.6.x` inline `omp.notice.info` and `omp.notice.success` rows, hidden `feedback.state` (`omp.toast.status`) confirmations, `"Still closing…"` shutdown text and `native:setSessionName` renames from Change chat icon, while `src/shared/tsp/known-roles.ts` loads known-role lookups (including 16 `omp 19.6.x` roles) lazily outside the eager renderer startup bundle.
 - Architecture documentation in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) splits into subsystem guides, reconciles [docs/SPEC.md](docs/SPEC.md) and specifies six upstream `oh-my-pi` pull request proposals in [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
 
 #### Fixed

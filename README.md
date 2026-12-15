@@ -209,7 +209,7 @@ The computer stays awake while sharing, though closing its lid can still put it 
 
 ## Installation
 
-visual-omp runs the omp you already have installed, so install omp first. If it is missing, visual-omp detects that on first launch and offers to run the installer for you. visual-omp supports macOS on Apple Silicon and Intel, Windows 10 and later, and omp 19.4.0 through 19.5.1. An older omp opens the setup screen, where **Update omp** runs omp's updater without a separate terminal.
+visual-omp runs the omp you already have installed, so install omp first. If it is missing, visual-omp detects that on first launch and offers to run the installer for you. visual-omp supports macOS on Apple Silicon and Intel, Windows 10 and later, and omp 19.4.0 through 19.6.1. An older omp opens the setup screen, where **Update omp** runs omp's updater without a separate terminal.
 
 **omp on macOS or Linux**
 

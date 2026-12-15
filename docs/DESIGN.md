@@ -1338,6 +1338,7 @@ The strings live in `src/renderer/src/i18n/en/`. Those files are authoritative, 
 | Set a goal | "Describe the outcome you want. omp plans the steps and works toward it." |
 | Guided goal | "omp asks a few questions, then sets up a goal." |
 | Vibe mode | "omp directs background helpers that do the editing and running, then checks their work." |
+| Precise mode | "omp checks for cut corners and continues automatically." |
 | Repeat a task | "Repeat a request a set number of times, for a set time, or until a check passes." |
 | Configure advisors | "Choose each advisor's model, tools, review cadence and catch-up policy." |
 | Write a handoff | "Summarize this chat into a handoff document and continue from it with less context." |

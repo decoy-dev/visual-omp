@@ -1,6 +1,6 @@
 # omp commands in visual-omp
 
-This page records how visual-omp handles each omp slash command and the menus those commands open. The catalog was reviewed against omp v19.5.1 and covers supported omp versions from v19.4.0 onward: it holds 95 builtin commands and 10 aliases, and the slash menu offers the 94 that omp 19.5.1 has, plus the skills, custom commands, extension commands, MCP prompts and file commands a project provides. Commands, aliases, subcommands, hints and descriptions newer or older than the installed omp are filtered to match the installed version: `/unpin` needs omp v18.17.0, `/commit` needs v18.20.1, the background `/handoff` description applies from v19.0.0, `/ultrafast` needs v19.3.0, `/schedule` and `/compact handoff` need v19.4.0, `/sampling`, `/secrets`, `/model [model]` and `/slow [on|off]` need v19.4.2, `/session unpin` needs v19.4.3, `/cd` (alias of `/move`) needs v19.4.7, `/debug` subcommands, `/secrets rm #<n>` and the updated `/branch` description apply from v19.4.9, `/perf` and the expanded `/compact` modes (`shake`, `smolscan`, plus `spotlight` when the live session offers it) need v19.4.10, `/resume` `@agy` applies from v19.4.11, `/handoff --local` and its description apply from v19.5.0, and `/seance` was removed in v18.20.3. When the app cannot read omp's version, the menu keeps all commands with the current aliases, hints and active subcommands.
+This page records how visual-omp handles each omp slash command and the menus those commands open. The catalog was reviewed against omp v19.6.1 and covers supported omp versions from v19.4.0 onward: it holds 96 builtin commands and 10 aliases, and the slash menu offers the 95 that omp 19.6.1 has, plus the skills, custom commands, extension commands, MCP prompts and file commands a project provides. Commands, aliases, subcommands, hints and descriptions newer or older than the installed omp are filtered to match the installed version: `/unpin` needs omp v18.17.0, `/commit` needs v18.20.1, the background `/handoff` description applies from v19.0.0, `/ultrafast` needs v19.3.0, `/schedule` and `/compact handoff` need v19.4.0, `/sampling`, `/secrets`, `/model [model]` and `/slow [on|off]` need v19.4.2, `/session unpin` needs v19.4.3, `/cd` (alias of `/move`) needs v19.4.7, `/debug` subcommands, `/secrets rm #<n>` and the updated `/branch` description apply from v19.4.9, `/perf` and the expanded `/compact` modes (`shake`, `smolscan`, plus `spotlight` when the live session offers it) need v19.4.10, `/resume` `@agy` applies from v19.4.11, `/handoff --local` and its description apply from v19.5.0, `/precise` and `/effort persistent` need v19.6.0, `/modelpreset clear` needs v19.6.1, and `/seance` was removed in v18.20.3. When the app cannot read omp's version, the menu keeps all commands with the current aliases, hints and active subcommands.
 
 Each app-hosted chat runs omp in a pseudo-terminal. macOS, Linux and Windows use Tern Surface Protocol (TSP) with semantic editor actions, native cards, an omp screen for unclaimed menus or output, and collab for the transcript and questions. Windows hosts use node-pty's bundled ConPTY. Legacy Classic omp terminal presentation and `VOMP_TSP` overrides have been retired.
 
@@ -81,9 +81,9 @@ The table describes the form without arguments unless it shows one.
 |---|---|
 | `/settings` | Native: Settings |
 | `/setup`, `/providers`, `/login`, `/logout` | Native: Settings → Providers. `/login <provider>` and `/logout <provider>`: Sheet (omp's sign-in dialog and account list). `/login <redirect URL>`: Result |
-| `/model`, `/models`, `/modelpreset` | Native: Settings → Models & roles. `/model <model>` (omp 19.4.2+) and `/modelpreset <args>`: Result |
+| `/model`, `/models`, `/modelpreset` | Native: Settings → Models & roles. `/model <model>` (omp 19.4.2+) and `/modelpreset <args>` (including `/modelpreset clear` on omp 19.6.1+): Result |
 | `/switch` | Native: the composer's model picker. `/switch <model>`: Result |
-| `/effort` | Native: the composer's thinking picker. `/effort <level>`: Result |
+| `/effort` | Native: the composer's thinking picker. `/effort <level>` (including `persistent` on omp 19.6.0+): Result |
 | `/usage`, `/usage show` | Native: Usage & limits. `/usage reset <target>`: Result; `/usage reset` alone: Sheet |
 | `/agents` | Native: Settings → Helpers |
 | `/mcp`, `/mcp add` | Native: Settings → Connected tools. Other subcommands: Result |
@@ -92,7 +92,7 @@ The table describes the form without arguments unless it shows one.
 | `/memory`, `/memory view`, `/memory mm`, `/memory mm list` | Native: Settings → Memory (`mm` and `mm list` open the **Mental models** tab). Other subcommands: Result |
 | `/tree`, `/branch`, `/rewind` | Native: the session tree |
 | `/goal`, `/loop` | Native: the goal and loop dialogs. `/goal pause`, `resume`, `drop`: native extension controls. Other arguments: Result, and Card for omp's goal prompts |
-| `/plan`, `/vibe` | Native: the plan and vibe toggles. With a prompt: Result (a turn) |
+| `/plan`, `/vibe`, `/precise` | Native: the plan, vibe and precise (`omp 19.6.0+`) toggles. With a prompt: Result (a turn) |
 | `/pause` | Native: toggles pause for the active chat (**Agents paused.** banner with **Resume**). With arguments: Result |
 | `/tan` | Native: opens the **Start a tangential task** dialog. With arguments: Result |
 | `/new`, `/share`, `/export`, `/restart` | Native: new chat, Share dialog, export, restart. `/export` and `/export --themes` prefer an absolute chat-folder path, then Downloads for whitespace paths; CLI export is the last fallback. `/export <path>`: Result |
