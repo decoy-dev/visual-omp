@@ -32,6 +32,7 @@ function meterColor(token: string | undefined): string {
 		case "warning": case "warn": return "var(--warn)";
 		case "error": case "err": case "bad": case "danger": return "var(--err)";
 		case "info": return "var(--info)";
+		case "neutral":
 		case "muted": case "dim": return "var(--fg-faint)";
 		case "user": return "var(--fg-muted)";
 		default: return token && /^--[a-z0-9-]+$/i.test(token) ? `var(${token})` : "var(--accent)";
@@ -60,15 +61,15 @@ function MeterNode({ node, p, context }: { node: TspNode; p?: TspProps<"meter">;
 					{total && <span className="shrink-0 font-mono tabular-nums text-fg-faint">{total}</span>}
 				</div>
 			)}
-			<div
-				role="meter"
-				aria-label={label || p?.aria || t("tsp.progress")}
-				aria-valuemin={0}
-				aria-valuemax={100}
-				aria-valuenow={value == null ? undefined : Math.round(value * 100)}
-				className="relative h-2 w-full rounded-full bg-border-strong"
-			>
-				<div className="flex h-full w-full overflow-hidden rounded-full">
+			<div className="relative h-2 w-full">
+				<div
+					role="meter"
+					aria-label={label || p?.aria || t("tsp.progress")}
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={value == null ? undefined : Math.round(value * 100)}
+					className="flex h-full w-full overflow-hidden rounded-full bg-border-strong"
+				>
 					{segments.map((part, index) => (
 						<div
 							key={index}

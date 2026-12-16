@@ -67,7 +67,7 @@ export default {
         "1. Type `/ref` in the composer to verify `/refresh` appears with omp 19.7.0's description (`Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once`), and open the context popover to confirm the **Refresh context** button runs `/refresh`.",
         "2. Trigger a button-only confirmation (`omp.overlay.hook-confirm` with `pick:0` and `pick:1` actions) inside `omp.dock.dialog` to verify `Yes` and `No` appear in option order without leaking an empty `omp.dock.dialog` container into **View omp screen**.",
         "3. Check an `omp.approval` dialog without `omp.approval.choices` keeps the main composer sendable, blocks `/advisor` apply until answered, and leaves `ask-editor` gating clear.",
-        "4. Review the recorded `wait` row below (`Wait timed out` with a struck icon and no extra empty detail body), inline commit chips like `4c9286c` beside plain hex spans, saved `/live` (`live-transcript`) voice turns with `live-delegation` cards, and unclaimed semantic views with closeable icon tabs, hidden menu items, expired tool headings, and stacked hatched meters.",
+        "4. Review the recorded `wait` row below (`Wait timed out` with a struck icon and no extra empty detail body) alongside the recorded `edit` card and inline commit chips like `4c9286c` beside plain hex spans; then test live or manual `/live` (`live-transcript`) voice turns with `live-delegation` notices and unclaimed semantic views (closeable icon tabs, hidden menu items, expired tool headings and stacked hatched meters).",
       ].join("\n")],
     },
     {

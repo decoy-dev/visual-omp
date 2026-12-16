@@ -49,6 +49,11 @@ const GOAL_ACTIONS: readonly string[] = ["pause", "resume", "drop"];
 const changedAt = new Map<string, number>();
 const CHANGE_WINDOW_MS = 60_000;
 
+/** Marks a project's slash command list as needing a fresh read from omp for a minute. */
+export function markSlashCommandsChanged(projectPath: string | undefined, commandName: string): void {
+	if (projectPath && CHANGES_COMMANDS.has(commandName)) changedAt.set(projectPath, Date.now());
+}
+
 /**
  * Every slash command omp accepts in `projectPath` (builtins first). `complete` is false when omp
  * couldn't be asked; main keeps no such answer, so the next call asks again.
@@ -290,6 +295,6 @@ export async function routeSlash(session: SessionController, line: string): Prom
 		return true;
 	}
 	const handled = Object.hasOwn(ROUTES, parsed.name) && (ROUTES[parsed.name]?.(parsed.args, session, `/${parsed.name}`) ?? false);
-	if (!handled && CHANGES_COMMANDS.has(parsed.name)) changedAt.set(session.projectPath, Date.now());
+	if (!handled) markSlashCommandsChanged(session.projectPath, parsed.name);
 	return handled;
 }

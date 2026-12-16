@@ -38,6 +38,7 @@ import { useTranscriptFind } from "./findStore";
 import { nativeRuns, type RunProjection, sameUserRunSlice, selectUserRunSlice } from "./localRuns";
 import { NativeRunRows } from "./NativeRunRows";
 import { type Playout, PlayoutPaused, PlayoutRegistry, synchronizedStream as streamNeedsSync } from "./pace";
+import { parseLiveTranscript } from "./notices";
 import { usePendingQuestion } from "./QuestionCard";
 import { ReplyAnnouncer } from "./ReplyAnnouncer";
 import { isExecutionMessage } from "./RunRow";
@@ -380,7 +381,10 @@ export function TranscriptBody({
 	);
 
 	const hasMessages = entries.some(
-		entry => (entry.type === "message" && (entry.message.role === "user" || entry.message.role === "assistant" || isExecutionMessage(entry.message))) || entry.type === "custom_message",
+		entry =>
+			(entry.type === "message" && (entry.message.role === "user" || entry.message.role === "assistant" || isExecutionMessage(entry.message)))
+			|| entry.type === "custom_message"
+			|| parseLiveTranscript(entry) !== null,
 	);
 	const empty =
 		!hasMessages && localRuns.length === 0 && fallbacks.size === 0 && stream === null && !working && !pendingQuestion &&

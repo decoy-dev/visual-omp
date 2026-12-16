@@ -683,8 +683,10 @@ it("renders omp 19.7.0 pick buttons, underline tab icons/badges/close actions, e
 		expect(container.textContent).toContain("72%");
 		expect(container.textContent).toContain("200K");
 		expect(meter.querySelectorAll('[data-meter-hatch="true"]')).toHaveLength(1);
+		expect(meter.querySelector("button")).toBeNull();
 		send.mockClear();
 		const cancelMark = container.querySelector<HTMLButtonElement>('button[data-meter-mark-act="compaction.cancel"]')!;
+		expect(meter.contains(cancelMark)).toBe(false);
 		expect(cancelMark.disabled).toBe(false);
 		await act(async () => cancelMark.click());
 		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "ctx-meter", act: "compaction.cancel" });

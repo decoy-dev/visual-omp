@@ -709,5 +709,39 @@ describe("structured user richText (omp 19.4.2+)", () => {
 		expect(html).toContain('data-entry-id="vt-assistant"');
 		expect(html).toContain('data-entry-id="ld-msg"');
 		expect(html).not.toContain('data-entry-id="vt-delegation-custom"');
+
+		const voiceOnlyEntries = parseSessionHistory([
+			JSON.stringify({ type: "session", version: 3, id: "voice-only", timestamp: "2026-10-01T00:00:00Z", cwd: "/repo" }),
+			JSON.stringify({
+				type: "custom",
+				id: "vt-only",
+				parentId: null,
+				timestamp: "2026-10-01T00:00:01Z",
+				customType: "live-transcript",
+				data: { role: "user", text: "Voice-only session start" },
+			}),
+		].join("\n")).entries;
+		const voiceOnlyHtml = renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "voice-only", projectPath: "/repo" },
+			entries: voiceOnlyEntries,
+			mode: "normal",
+			ready: true,
+			identity: "voice-only",
+			helpersMayRun: false,
+			emptyState: createElement("div", { "data-empty-marker": "" }, "Empty"),
+		}));
+		expect(voiceOnlyHtml).toContain("Voice-only session start");
+		expect(voiceOnlyHtml).not.toContain("data-empty-marker");
+
+		const emptyHtml = renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "voice-empty", projectPath: "/repo" },
+			entries: [],
+			mode: "normal",
+			ready: true,
+			identity: "voice-empty",
+			helpersMayRun: false,
+			emptyState: createElement("div", { "data-empty-marker": "" }, "Empty"),
+		}));
+		expect(emptyHtml).toContain("data-empty-marker");
 	});
 });

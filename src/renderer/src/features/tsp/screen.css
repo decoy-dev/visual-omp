@@ -20,7 +20,7 @@
 	background-image: repeating-linear-gradient(
 		-45deg,
 		transparent 0 4px,
-		color-mix(in srgb, var(--bg-panel) 55%, transparent) 4px 7px
+		color-mix(in srgb, var(--panel) 55%, transparent) 4px 7px
 	);
 }
 .tsp-meter-mark {

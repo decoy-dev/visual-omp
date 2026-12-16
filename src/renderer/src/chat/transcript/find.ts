@@ -7,7 +7,7 @@ import type { SessionEntry, ToolResultMessage, UserMessage } from "@oh-my-pi/pi-
 import { modelSetupVisible } from "../../collab/lib/modelFallback";
 import { isRecord } from "../../tool-render/util";
 import { isReplyWrite } from "../friendly";
-import { contentText, noticeVisible, parseNotice } from "./notices";
+import { contentText, noticeVisible, parseLiveTranscript, parseNotice } from "./notices";
 import { isExecutionMessage } from "./RunRow";
 import { thoughtKey } from "./thoughtChoices";
 import { replyText, stoppedVisibly, type TranscriptLayout } from "./turns";
@@ -371,9 +371,36 @@ export function findTranscriptMatches(
 					}
 					break;
 				}
+				const live = parseLiveTranscript(entry);
+				if (live) {
+					if (live.role === "user") {
+						seenUser = true;
+						if (filter === "tools") break;
+						if (!needle ? filter === "prompts" : containsQuery(live.text, needle)) {
+							matches.push({ id: `${entry.id}:prompt`, entryId: entry.id, entryIndex, kind: "prompt" });
+						}
+					} else if (filter === "all" && needle && containsQuery(live.text, needle)) {
+						matches.push({ id: `${entry.id}:reply`, entryId: entry.id, entryIndex, kind: "reply" });
+					}
+					break;
+				}
 				if (filter !== "all" || !needle || !entry.display || !noticeVisible(parseNotice(entry))) break;
 				if (containsQuery(contentText(entry.content), needle)) {
 					matches.push({ id: `${entry.id}:notice`, entryId: entry.id, entryIndex, kind: "notice" });
+				}
+				break;
+			}
+			case "custom": {
+				const live = parseLiveTranscript(entry);
+				if (!live) break;
+				if (live.role === "user") {
+					seenUser = true;
+					if (filter === "tools") break;
+					if (!needle ? filter === "prompts" : containsQuery(live.text, needle)) {
+						matches.push({ id: `${entry.id}:prompt`, entryId: entry.id, entryIndex, kind: "prompt" });
+					}
+				} else if (filter === "all" && needle && containsQuery(live.text, needle)) {
+					matches.push({ id: `${entry.id}:reply`, entryId: entry.id, entryIndex, kind: "reply" });
 				}
 				break;
 			}

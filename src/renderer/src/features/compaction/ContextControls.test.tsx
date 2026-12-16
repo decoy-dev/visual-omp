@@ -7,7 +7,17 @@ import { useApp } from "../../state/app";
 import type { SessionController, SessionView } from "../../state/session";
 import { clearToasts, MotionProvider, TooltipProvider, useToasts } from "../../ui";
 import { ContextControls, normalizeContextBreakdown, supportsOmp19410ContextTools } from "./ContextControls";
+import { slashCommands } from "../session-tools/slash";
 import "../../i18n";
+
+vi.hoisted(() => {
+	if (typeof window !== "undefined" && !("vomp" in window)) {
+		Object.defineProperty(window, "vomp", {
+			configurable: true,
+			value: { platform: "darwin", invoke: () => Promise.resolve(null), on: () => () => {} },
+		});
+	}
+});
 
 const originalCancel = window.Animation?.prototype.cancel;
 if (originalCancel) {
@@ -327,16 +337,17 @@ describe("ContextControls (A-52)", () => {
 		});
 	});
 
-	it("shows Refresh context only on omp 19.7.0+, runs /refresh, and disables while working", async () => {
-		const invoke = vi.fn((channel: string) =>
-			channel === "native:contextBreakdown"
-				? Promise.resolve({ ok: true, breakdown: { system: 10_000, messages: 30_000 } })
-				: Promise.resolve(null),
-		);
+	it("shows Refresh context only on omp 19.7.0+, runs /refresh, invalidates slash cache, and disables while working", async () => {
+		const invoke = vi.fn((channel: string) => {
+			if (channel === "native:contextBreakdown") return Promise.resolve({ ok: true, breakdown: { system: 10_000, messages: 30_000 } });
+			if (channel === "composer:slashCommands") return Promise.resolve({ commands: [], complete: true });
+			return Promise.resolve(null);
+		});
 		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
 		const command = vi.fn().mockResolvedValue(undefined);
 		const session = {
 			tabId: "t1",
+			projectPath: "/refresh-project",
 			getSnapshot: () => ({ host: { hostId: "h1", generation: 1 } as HostState } as unknown as SessionView),
 			command,
 		} as unknown as SessionController;
@@ -381,6 +392,9 @@ describe("ContextControls (A-52)", () => {
 			const breakdownCallsAfter = invoke.mock.calls.filter(([channel]) => channel === "native:contextBreakdown").length;
 			expect(breakdownCallsAfter).toBeGreaterThan(breakdownCallsBefore);
 		});
+
+		await slashCommands("/refresh-project");
+		expect(invoke).toHaveBeenCalledWith("composer:slashCommands", "/refresh-project", true);
 
 		await renderFor("19.7.0", true);
 		expect(container.querySelector("[data-context-refresh] button")?.hasAttribute("disabled")).toBe(true);

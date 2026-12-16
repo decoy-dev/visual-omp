@@ -5,6 +5,7 @@
  * when they are missing does the parser read omp's wrapper markup (prompts/tools/async-result.md, task-summary.md,
  * system/irc-incoming.md, advisor `<advisory>` blocks, skills/user-invocation.md).
  */
+import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { isRecord } from "../../tool-render/util";
 import type { HostNotice } from "@shared/ipc";
 
@@ -595,4 +596,31 @@ export function latestMessageAt(entries: readonly { type?: unknown; timestamp?: 
 		if (!Number.isNaN(at) && (latest === null || at > latest)) latest = at;
 	}
 	return latest;
+}
+
+export interface LiveTranscriptTurn {
+	role: "user" | "assistant";
+	text: string;
+}
+
+/** Saved or live voice turn metadata (`live-transcript`), distinct from coding-agent messages. */
+export function parseLiveTranscript(entry: SessionEntry): LiveTranscriptTurn | null {
+	if (entry.type === "custom" && entry.customType === "live-transcript") {
+		if (isRecord(entry.data) && (entry.data.role === "user" || entry.data.role === "assistant") && typeof entry.data.text === "string") {
+			const text = entry.data.text.trim();
+			return text ? { role: entry.data.role, text } : null;
+		}
+		return null;
+	}
+	if (entry.type === "custom_message" && entry.customType === "live-transcript" && entry.display) {
+		const role = entry.details === "user" || entry.details === "assistant"
+			? entry.details
+			: isRecord(entry.details) && (entry.details.role === "user" || entry.details.role === "assistant")
+				? entry.details.role
+				: null;
+		if (!role) return null;
+		const text = contentText(entry.content).trim();
+		return text ? { role, text } : null;
+	}
+	return null;
 }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button, toast } from "@/ui";
 import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
+import { markSlashCommandsChanged } from "../session-tools/slash";
 
 export type ContextBreakdownCategory = "system" | "tools" | "messages" | "thinking" | "media" | "other";
 
@@ -300,6 +301,7 @@ export function ContextControls({
 		setRefreshing(true);
 		try {
 			await session.command("/refresh", () => {});
+			markSlashCommandsChanged(session.projectPath, "refresh");
 			await loadBreakdown();
 			toast({ message: t("context.refresh.done") });
 		} catch (error) {

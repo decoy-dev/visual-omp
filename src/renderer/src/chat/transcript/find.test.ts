@@ -252,4 +252,62 @@ describe("findTranscriptMatches", () => {
 		expect(findTranscriptMatches(richEntries, "Paste #4", "all").map(m => m.entryId)).toEqual(["u-cyclic"]);
 		expect(findTranscriptMatches(richEntries, "legacy prompt", "prompts").map(m => m.entryId)).toEqual(["u-legacy"]);
 	});
+
+	it("matches omp 19.7.0 live-transcript voice turns and live-delegation notices across filters", () => {
+		const voiceEntries: SessionEntry[] = [
+			{
+				type: "custom",
+				id: "vt-custom-user",
+				parentId: null,
+				timestamp: new Date(1000).toISOString(),
+				customType: "live-transcript",
+				data: { role: "user", text: "Check voice latency" },
+			},
+			{
+				type: "custom",
+				id: "vt-custom-assistant",
+				parentId: "vt-custom-user",
+				timestamp: new Date(2000).toISOString(),
+				customType: "live-transcript",
+				data: { role: "assistant", text: "Voice latency is steady" },
+			},
+			{
+				type: "custom_message",
+				id: "vt-msg-user",
+				parentId: "vt-custom-assistant",
+				timestamp: new Date(3000).toISOString(),
+				customType: "live-transcript",
+				content: "Measure latency again",
+				display: true,
+				details: { role: "user" },
+			},
+			{
+				type: "custom_message",
+				id: "ld-1",
+				parentId: "vt-msg-user",
+				timestamp: new Date(4000).toISOString(),
+				customType: "live-delegation",
+				content: "Delegated voice check finished",
+				display: true,
+			},
+		];
+
+		expect(findTranscriptMatches(voiceEntries, "latency", "all").map(m => [m.entryId, m.kind])).toEqual([
+			["vt-custom-user", "prompt"],
+			["vt-custom-assistant", "reply"],
+			["vt-msg-user", "prompt"],
+		]);
+		expect(findTranscriptMatches(voiceEntries, "latency", "prompts").map(m => m.entryId)).toEqual([
+			"vt-custom-user",
+			"vt-msg-user",
+		]);
+		expect(findTranscriptMatches(voiceEntries, "", "prompts").map(m => m.entryId)).toEqual([
+			"vt-custom-user",
+			"vt-msg-user",
+		]);
+		expect(findTranscriptMatches(voiceEntries, "latency", "tools")).toEqual([]);
+		expect(findTranscriptMatches(voiceEntries, "delegated", "all").map(m => [m.entryId, m.kind])).toEqual([
+			["ld-1", "notice"],
+		]);
+	});
 });

@@ -159,7 +159,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 	const ToolIcon = ICONS[call.name] ?? Wrench;
 	const running = summary.status === "running";
 	const expired = summary.expired === true;
-	const compactExpired = call.name === "wait" && expired && !props.verbose;
+	const compactExpired = call.name === "wait" && expired && !props.verbose && !forceOpen;
 	const details = detailsRecord(call.result);
 	const progress = running && isMcpResult(details) ? mcpProgressOf(details?.progress) : null;
 	const tail = running && !progress ? stripAnsi(replaceTabs(partialText(props.partialResult))) : "";
@@ -167,7 +167,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 	const iconNode = expired ? (
 		<span data-tool-expired="" className="relative inline-flex size-4 shrink-0 items-center justify-center text-fg-faint opacity-75" aria-hidden>
 			<ToolIcon className="size-4" />
-			<svg viewBox="0 0 16 16" className="pointer-events-none absolute inset-0 size-4">
+			<svg viewBox="0 0 16 16" aria-hidden="true" className="pointer-events-none absolute inset-0 size-4">
 				<line x1="2" y1="14" x2="14" y2="2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
 			</svg>
 		</span>

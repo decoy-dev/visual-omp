@@ -23,8 +23,9 @@ import type { FindRevealTarget } from "./find";
 import { pickGreetingForTab } from "./greetingRotation";
 import { ModelFallbackNotice } from "./ModelFallbackNotice";
 import { NoticeRow } from "./NoticeRow";
-import { contentText, noticeIsStep, noticeVisible, parseNotice } from "./notices";
+import { type LiveTranscriptTurn, noticeIsStep, noticeVisible, parseLiveTranscript, parseNotice } from "./notices";
 import { isExecutionMessage, SavedRunRow } from "./RunRow";
+export { type LiveTranscriptTurn, parseLiveTranscript };
 import { TranscriptTime } from "./TranscriptTime";
 import { sameEditTotals, TurnSummary } from "./TurnSummary";
 import { type ContentBlock, type EntryLayout, replyText, type TranscriptLayout } from "./turns";
@@ -96,33 +97,6 @@ function rowEqual(prev: RowProps, next: RowProps): boolean {
 		}
 	}
 	return true;
-}
-
-export interface LiveTranscriptTurn {
-	role: "user" | "assistant";
-	text: string;
-}
-
-/** Saved or live voice turn metadata (`live-transcript`), distinct from coding-agent messages. */
-export function parseLiveTranscript(entry: SessionEntry): LiveTranscriptTurn | null {
-	if (entry.type === "custom" && entry.customType === "live-transcript") {
-		if (isRecord(entry.data) && (entry.data.role === "user" || entry.data.role === "assistant") && typeof entry.data.text === "string") {
-			const text = entry.data.text.trim();
-			return text ? { role: entry.data.role, text } : null;
-		}
-		return null;
-	}
-	if (entry.type === "custom_message" && entry.customType === "live-transcript" && entry.display) {
-		const role = entry.details === "user" || entry.details === "assistant"
-			? entry.details
-			: isRecord(entry.details) && (entry.details.role === "user" || entry.details.role === "assistant")
-				? entry.details.role
-				: null;
-		if (!role) return null;
-		const text = contentText(entry.content).trim();
-		return text ? { role, text } : null;
-	}
-	return null;
 }
 
 function LiveTranscriptRow({ turn, timestamp }: { turn: LiveTranscriptTurn; timestamp: string }): ReactNode {
