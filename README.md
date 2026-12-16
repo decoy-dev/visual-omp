@@ -35,7 +35,7 @@
 <p align="center"><sub>Four chats in three projects work at once. One stops to ask a question, and the others finish with a result mark that moves them to the top of Current chats.</sub></p>
 
 > [!NOTE]
-> The recordings on this page come from visual-omp 1.0.1, using demo projects. A scripted demo model writes omp's replies, and omp runs every tool call in those projects. Some recordings speed up typing, waits and reply text, so they do not show a model's speed.
+> The recordings on this page come from visual-omp 1.0.1, using demo projects and scripted replies. Because the replies and tool results are scripted, they do not show a model's response speed.
 
 ## Your own omp
 
