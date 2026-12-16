@@ -134,7 +134,7 @@ afterEach(async () => {
 	setHostsVisible(true);
 	spies.exit?.({ exitCode: 0 });
 	await stopAllHosts();
-	await rm(spies.root, { recursive: true, force: true });
+	await rm(spies.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function waitForReal(check: () => void, timeoutMs = 2_000): Promise<void> {

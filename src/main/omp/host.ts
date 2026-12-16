@@ -418,8 +418,13 @@ export class SessionHost {
 		this.#relay.stop();
 		await this.#nativeBridge?.close();
 		this.#nativeBridge = null;
-		if (this.#privateDir) await rm(this.#privateDir, { recursive: true, force: true });
+		const privateDir = this.#privateDir;
 		this.#privateDir = null;
+		if (privateDir) {
+			await rm(privateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(error => {
+				console.warn("[visual-omp] Could not remove temporary host directory:", error instanceof Error ? error.message : String(error));
+			});
+		}
 	}
 
 	#update(patch: Partial<HostState>): void {

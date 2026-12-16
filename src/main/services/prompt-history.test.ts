@@ -23,8 +23,10 @@ describe("read-only omp prompt history", () => {
 	it("filters strictly by session, caps to newest 100 and returns chronological milliseconds", () => {
 		const { file, db } = fixture();
 		const insert = db.prepare("INSERT INTO history (prompt, created_at, session_id) VALUES (?, ?, ?)");
+		db.exec("BEGIN");
 		for (let i = 0; i < 105; i++) insert.run(`prompt ${i}`, 1000 + i, SESSION);
 		insert.run("another chat", 9999, OTHER);
+		db.exec("COMMIT");
 		db.close();
 		const before = readFileSync(file);
 		const result = readPromptHistory(file, SESSION);

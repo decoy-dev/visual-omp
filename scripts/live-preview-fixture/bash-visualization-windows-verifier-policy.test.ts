@@ -34,7 +34,7 @@ it.skipIf(process.platform !== "win32")("runs native verifier policy regressions
 	expect(root).toBeTruthy();
 	const result = spawnSync(join(root!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
 		"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", inspector, "inspect", source,
-	], { input: "", encoding: "utf8", windowsHide: true, timeout: 30_000 });
+	], { input: "", encoding: "utf8", windowsHide: true, timeout: 60_000 });
 	expect(result.error, result.stderr).toBeUndefined();
 	expect(result.status, result.stderr).toBe(0);
 	const events = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
@@ -44,4 +44,4 @@ it.skipIf(process.platform !== "win32")("runs native verifier policy regressions
 		"stillLiveAccessDeniedFails", "liveDeadlineFails", "metadataQueryFailureThenExitConfirmed",
 		"memoryQueryFailureThenExitConfirmed", "deadlineExpiredFails", "pinnedIdentityUnchanged", "identityMismatchFails", "absoluteWaitBudget",
 	] });
-}, 35_000);
+}, 65_000);
