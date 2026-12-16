@@ -992,3 +992,62 @@ it("treats omp.approval without omp.approval.choices as approval for composerFac
 	await h.flush();
 	expect(h.session.availability().reasonCode).not.toBe("ask-editor");
 });
+
+it("guards omp 19.7.0 close-tab, compaction.cancel, and hidden menu entries against stale or spoofed targets", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [
+		["add", "tabs", "s:1", null, {
+			id: "tabs",
+			k: "tabs",
+			p: {
+				active: "job-1",
+				items: [
+					{ id: "job-1", label: "Build", close: "Cancel job: Build" },
+					{ id: "job-2", label: "Done" },
+				],
+			},
+		}],
+		["add", "meter", "s:1", null, {
+			id: "meter",
+			k: "meter",
+			p: {
+				value: 0.72,
+				marks: [{ at: 0.45, act: "compaction.cancel", title: "Cancel compaction" }],
+			},
+		}],
+		["add", "meter-plain", "s:1", null, { id: "meter-plain", k: "meter", p: { value: 0.5 } }],
+		["add", "src-menu", "s:1", null, {
+			id: "src-menu",
+			k: "menu",
+			p: {
+				items: [
+					{ id: "source:visible", label: "stdout" },
+					{ id: "source:secret", label: "Hidden stream", hidden: true },
+				],
+			},
+		}],
+		["add", "outside", "s:1", null, { id: "outside", k: "button", p: { text: "Nope" } }],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "tabs", act: "close-tab", value: "job-1" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "meter", act: "compaction.cancel" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "src-menu", act: "source:visible" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "tabs", act: "close-tab", value: "job-1" },
+		{ ev: "action", sf: "s:1", id: "meter", act: "compaction.cancel" },
+		{ ev: "action", sf: "s:1", id: "src-menu", act: "source:visible" },
+	]);
+	h.messages.length = 0;
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "tabs", act: "close-tab", value: "job-2" })).rejects.toThrow("no longer be closed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "tabs", act: "close-tab" })).rejects.toThrow("no longer be closed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "close-tab", value: "job-1" })).rejects.toThrow("no longer be closed");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "meter-plain", act: "compaction.cancel" })).rejects.toThrow("no longer be cancelled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside", act: "compaction.cancel" })).rejects.toThrow("no longer be cancelled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "src-menu", act: "source:secret" })).rejects.toThrow("no longer available");
+	expect(h.bodies()).toEqual([]);
+});

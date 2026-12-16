@@ -98,9 +98,10 @@ function askEditorOwnsDock(surfaces: readonly TspSurfaceSnapshot[]): boolean {
 function hasEnabledMenuItem(items: readonly unknown[] | undefined, act: string): boolean {
 	return !!items?.some(entry => {
 		if (typeof entry === "string") return entry !== "-" && entry !== "---" && entry === act;
-		if (!entry || typeof entry !== "object" || !("id" in entry)) return false;
-		const item = entry as { id?: unknown; disabled?: unknown; items?: readonly unknown[] };
-		if (item.id === act) return item.disabled !== true && typeof item.disabled !== "string";
+		if (!entry || typeof entry !== "object") return false;
+		const item = entry as { id?: unknown; disabled?: unknown; hidden?: unknown; items?: readonly unknown[] };
+		if (item.hidden === true || item.disabled === true || typeof item.disabled === "string") return false;
+		if ("id" in item && item.id === act) return true;
 		return hasEnabledMenuItem(item.items, act);
 	});
 }
@@ -398,6 +399,18 @@ export class TspSession {
 				if (event.ev === "action" && isJobsSourceAction(event.act)) {
 					if (node.k !== "menu" || node.p?.hidden || node.p?.disabled === true || typeof node.p?.disabled === "string" || !hasEnabledMenuItem(node.p?.items, event.act)) {
 						throw new TspInputStateError("omp screen: That job output source is no longer available.");
+					}
+				}
+				if (event.ev === "action" && event.act === TSP_ACTIONS.closeTab) {
+					if (node.k !== "tabs" || !visibleDescendant(surface.doc.snapshot(), node.id) || typeof event.value !== "string"
+						|| !node.p?.items.some(item => item.id === event.value && typeof item.close === "string" && item.close.length > 0)) {
+						throw new TspInputStateError("omp screen: That tab can no longer be closed.");
+					}
+				}
+				if (event.ev === "action" && event.act === TSP_ACTIONS.compactionCancel) {
+					if (node.k !== "meter" || !visibleDescendant(surface.doc.snapshot(), node.id)
+						|| !node.p?.marks?.some(mark => mark.act === event.act)) {
+						throw new TspInputStateError("omp screen: That queued compaction can no longer be cancelled.");
 					}
 				}
 				if (event.ev === "action" && (isPlanReviewChoiceAction(event.act) || isPlanTierAction(event.act))) {

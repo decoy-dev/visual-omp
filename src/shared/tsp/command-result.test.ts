@@ -105,8 +105,12 @@ describe("commandOutcome", () => {
 			const section: TspNode = { id, k: "section", p: { role: "omp.compaction", head: [{ t: head }, { t: " · 12k" }, { t: " → " }, { t: "3k tokens" }] }, c: [{ id: "summary", k: "md", p: { key: "summary", text: "The summary." } }] };
 			const value = snapshot(sequence, [section, ...extra]); value.surfaces[0]!.settled = [id]; return value;
 		};
-		it.each(["Soft-compacted", "Snap-compacted", "Soft compacted", "🪶 Soft compacted", "Snapcompacted", "📸 Snapcompacted", "☁ Server compacted", "Compacted", "📦 Compacted", "Smolscanned", "Handed off"])("completes /compact on a settled %s summary", head => {
+		it.each(["Soft-compacted", "Snap-compacted", "Soft compacted", "🪶 Soft compacted", "Snapcompacted", "📸 Snapcompacted", "☁ Server compacted", "Compacted", "📦 Compacted", "Smolscanned", "Spotlighted", "Spotlit", "🔦 Spotlit", "Handed off"])("completes /compact on a settled %s summary", head => {
 			expect(commandOutcome(snapshot(2, []), settledSection("compact", head), commandOutcomeSpec("/compact")!)).toMatchObject({ status: "success", lines: [], nodes: [{ id: "compact" }] });
+		});
+		it("completes /compact on omp 19.7.0 Spotlit heading and restates toast", () => {
+			const done = { ...toast("🔦 Spotlit"), id: "done" };
+			expect(commandOutcome(snapshot(2, []), settledSection("compact", "Spotlit · on model switch", 3, [done]), commandOutcomeSpec("/compact")!)?.nodes.map(node => node.id)).toEqual(["compact", "done"]);
 		});
 		it("completes /compact on the heading omp 19.5.1 sends, with its glyph in an icon span", () => {
 			const section: TspNode = { id: "main/2~1", k: "section", p: { role: "omp.compaction", head: [{ t: "\u{F0ABD}", s: "muted icon" }, { t: "Smolscanned", s: "muted" }, { t: " · 12", s: "muted mono" }, { t: " → ", s: "dim" }, { t: "3.9K tokens", s: "muted mono" }] }, c: [{ id: "summary", k: "md", p: { key: "summary", text: "The summary." } }] };

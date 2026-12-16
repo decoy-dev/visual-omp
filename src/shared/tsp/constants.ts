@@ -74,6 +74,8 @@ export const TSP_ACTIONS = {
 	undo: "undo", skip: "skip", remove: "remove",
 	shellViz: "shell-viz",
 	family: "family",
+	closeTab: "close-tab",
+	compactionCancel: "compaction.cancel",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */

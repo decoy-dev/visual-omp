@@ -1430,6 +1430,7 @@ export type TspMenuItem =
 			radio?: string;
 			disabled?: boolean | string;
 			danger?: boolean;
+			hidden?: boolean;
 			items?: readonly TspMenuItem[];
 	  };
 

@@ -126,7 +126,7 @@ function findPanel(node: TspNode, id: string): TspNode | null {
 // space after it, and summary headings send it as a separate icon span with no space.
 const GLYPH = String.raw`(?:[^\s\p{L}\p{N}]+\s*)?`;
 const COMPACTION_PENDING = String.raw`(?:Compaction|Server compaction|Snapcompact|Handoff|Soft compaction|Spotlight|Shake|Smolscan)`;
-const COMPACTION_DONE = String.raw`(?:(?:Remote|Soft|Snap|Server)-compacted|Handed-off|Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlighted|Shaken|Smolscanned|Compacted)`;
+const COMPACTION_DONE = String.raw`(?:(?:Remote|Soft|Snap|Server)-compacted|Handed-off|Server compacted|Snapcompacted|Handed off|Soft compacted|Spotlighted|Spotlit|Shaken|Smolscanned|Compacted)`;
 const label = (pattern: string): RegExp => new RegExp(`^${GLYPH}${pattern}`, "iu");
 const COMPACT_SPEC: CommandOutcomeSpec = {
 	errors: [label(String.raw`${COMPACTION_PENDING} failed:\s*\S`)],

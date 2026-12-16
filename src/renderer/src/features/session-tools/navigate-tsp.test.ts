@@ -88,9 +88,9 @@ class Replay {
 			lifecycle: "live", documentGeneration: this.generation, failure: null, composer: facts,
 			availability: { available: facts.sendable && !facts.blockedBy, reason: facts.blockedBy ? "Close omp's menu." : null },
 			surfaces: document.surfaces.map(surface => ({ ...surface, documentGeneration: this.generation })) };
+		this.mutate?.(snapshot);
 		const question = hookDialogTarget(snapshot.surfaces);
 		snapshot.questionMatches = question ? [{ surfaceId: question.surface.open.id, nodeId: question.node.id, status: this.match, ...(this.match === "matched" ? { reqId: 7 } : {}) }] : [];
-		this.mutate?.(snapshot);
 		return snapshot;
 	}
 	publish() {
@@ -152,9 +152,12 @@ beforeEach(() => {
 	localStorage.clear(); useComposerDrafts.setState({ drafts: {}, previews: {}, editorRestores: {}, pendingFocus: {} });
 });
 afterEach(async () => {
-	await Promise.resolve();
-	expect(screenActivity.has({ hostId: "host", generation: 1, epoch: 1 }, "drive")).toBe(false);
-	vi.useRealTimers();
+	try {
+		await Promise.resolve();
+		expect(screenActivity.has({ hostId: "host", generation: 1, epoch: 1 }, "drive")).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 describe("TSP tree navigation", () => {
@@ -356,5 +359,130 @@ describe("TSP tree navigation", () => {
 			expect(useComposerDrafts.getState().drafts.chat).toBeUndefined();
 			expect(bridge.listeners.size).toBe(0); expect(replay.listeners.size).toBe(0);
 		});
+	});
+	it("completes omp 19.7.0 silent tree rewind after the quiet settle window and restores the draft", async () => {
+		const replay = new Replay("tree-navigate");
+		const isNavigatedToast = (node: ReturnType<typeof walkNodes> extends Iterable<infer T> ? T : never): boolean =>
+			node.k === "toast" && (node.p?.text ?? "").includes("Navigated");
+		const stripNavigatedToast = (nodes: ReturnType<typeof walkNodes>): void => {
+			for (const node of nodes) {
+				if (node.c) node.c = node.c.filter(child => !isNavigatedToast(child));
+			}
+		};
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) stripNavigatedToast(walkNodes(surface.document));
+		};
+		useComposerDrafts.getState().setDraft("chat", "Newer app draft");
+		let settled = false;
+		const navigation = navigateTo(replay.session, "00000003").then(result => { settled = true; return result; });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(settled).toBe(false);
+		await vi.advanceTimersByTimeAsync(150);
+		await expect(navigation).resolves.toEqual({ draft });
+		expect(settled).toBe(true);
+		expect(replay.setLeaf).toHaveBeenCalledExactlyOnceWith("00000002");
+		expect(useComposerDrafts.getState().drafts.chat).toBe(`Newer app draft\n${draft}`);
+		expect(screenActivity.has(replay.snapshot(), "drive")).toBe(false);
+	});
+	it("resets the quiet timer if a button-only Summarize branch? dialog opens during the quiet window and answers via actionTarget", async () => {
+		const replay = new Replay("tree-navigate");
+		replay.holdActivation = true;
+		let activated = false;
+		let hookPhase: "gap" | "open" | "closed" = "gap";
+		const answers: TspHookAnswer[] = [];
+		const invoke = bridge.invoke.getMockImplementation()!;
+		bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+			if (channel === "host:tsp-tree-activate") {
+				activated = true;
+				const result = invoke(channel, ...args);
+				replay.advance();
+				return result;
+			}
+			if (channel === "host:tsp-answer") {
+				const answer = args[2] as TspHookAnswer;
+				answers.push(answer);
+				if (answer.kind === "action") {
+					expect(answer).toEqual({ kind: "action", sf: "s:1", id: "hook-sum", target: "btn-no", act: "pick:1" });
+					hookPhase = "closed";
+					replay.consume({ ev: "action", sf: answer.sf, id: answer.target, act: answer.act } as unknown as TspRendererEvent);
+					return Promise.resolve();
+				}
+			}
+			return invoke(channel, ...args);
+		});
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) {
+				for (const node of walkNodes(surface.document)) {
+					if (node.c) {
+						node.c = node.c.filter(child => !(child.k === "toast" && (child.p?.text ?? "").includes("Navigated")));
+					}
+				}
+				if (activated && hookPhase === "open") {
+					surface.document.c = [...(surface.document.c ?? []), {
+						id: "hook-sum",
+						k: "overlay",
+						p: { role: "omp.overlay.hook-confirm", head: "Summarize branch?" },
+						c: [
+							{ id: "btn-yes", k: "button", p: { text: "Summarize", actions: { click: "pick:0" } } },
+							{ id: "btn-no", k: "button", p: { text: "No summary", actions: { click: "pick:1" } } },
+						],
+					}];
+				}
+			}
+		};
+		// Replace recorded edit expectation with our injected button action before editor restore.
+		const editIdx = replay.recording.inputs.findIndex(input => "verb" in input && input.body.ev === "edit");
+		replay.recording.inputs.splice(editIdx, 0, { verb: "e", afterMessage: 6, body: {
+			ev: "action", sf: "s:1", id: "btn-no", act: "pick:1",
+		} as unknown as TspRendererEvent });
+		let finished = false;
+		const navigation = navigateTo(replay.session, "00000003").then(result => { finished = true; return result; });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(activated).toBe(true);
+		expect(finished).toBe(false);
+		hookPhase = "open";
+		replay.publish();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(answers).toHaveLength(1);
+		expect(finished).toBe(false);
+		await vi.advanceTimersByTimeAsync(150);
+		await expect(navigation).resolves.toEqual({ draft });
+		expect(replay.setLeaf).toHaveBeenCalledExactlyOnceWith("00000002");
+	});
+	it("handles Already at this point without changing the leaf or taking the editor", async () => {
+		const replay = new Replay("tree-navigate");
+		replay.mutate = snapshot => {
+			for (const surface of snapshot.surfaces) {
+				for (const node of walkNodes(surface.document)) {
+					if (node.k === "toast" && (node.p?.text ?? "").includes("Navigated")) {
+						node.p = { ...node.p, text: "Already at this point." };
+					}
+				}
+			}
+		};
+		await expect(navigateTo(replay.session, "00000003")).resolves.toEqual({ draft: null });
+		expect(replay.setLeaf).not.toHaveBeenCalled();
+		expect(bridge.invoke.mock.calls.some(([channel]) => channel === "host:take-editor-restore")).toBe(false);
+	});
+	it("rejects immediately when omp shows an error notice during tree navigation", async () => {
+		const replay = new Replay("tree-navigate");
+		let activated = false;
+		const invoke = bridge.invoke.getMockImplementation()!;
+		bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+			if (channel === "host:tsp-tree-activate") activated = true;
+			return invoke(channel, ...args);
+		});
+		replay.mutate = snapshot => {
+			if (!activated) return;
+			const first = snapshot.surfaces[0];
+			if (!first) return;
+			first.document.c = [
+				...(first.document.c ?? []).filter(child => !(child.k === "toast" && (child.p?.text ?? "").includes("Navigated"))),
+				{ id: "tree-err", k: "row", p: { role: "omp.notice.error" }, c: [{ id: "tree-err-text", k: "text", p: { text: "Entry is no longer reachable." } }] },
+			];
+		};
+		await expect(navigateTo(replay.session, "00000003")).rejects.toThrow("Entry is no longer reachable.");
+		expect(replay.setLeaf).not.toHaveBeenCalled();
+		expect(bridge.invoke.mock.calls.some(([channel]) => channel === "host:take-editor-restore")).toBe(false);
 	});
 });
