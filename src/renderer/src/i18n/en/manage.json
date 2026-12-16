@@ -32,7 +32,22 @@
 		"groups": {
 			"app": "App",
 			"agent": "Agent",
-			"context": "Context & tools"
+			"context": "Context & tools",
+			"advanced": "System"
+		},
+		"searchPlaceholder": "Search settings & cfg://",
+		"searchLabel": "Search settings",
+		"searchTitle": "Search results",
+		"searchCount_one": "{{count}} matching setting",
+		"searchCount_other": "{{count}} matching settings",
+		"searchEmpty": "No matching settings or omp config keys.",
+		"clearSearch": "Clear search",
+		"openSection": "Open {{section}}",
+		"openInAdvanced": "Edit in Advanced",
+		"sync": {
+			"synced": "Synced",
+			"syncing": "Saving…",
+			"error": "Sync failed"
 		},
 		"sections": {
 			"general": "General",

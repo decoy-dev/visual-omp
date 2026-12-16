@@ -51,7 +51,7 @@ export function SettingsSection({ title, description, busy = false, children }: 
 				</div>
 			)}
 			{description && <p className="mt-1 text-sm text-fg-muted">{description}</p>}
-			<div className="relative mt-2 divide-y divide-border">{children}</div>
+			<div className="relative mt-2 divide-y divide-border rounded-lg border border-border bg-panel px-4">{children}</div>
 		</section>
 	);
 }

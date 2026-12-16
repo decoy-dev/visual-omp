@@ -30,6 +30,16 @@ import {
 	Spinner,
 	toast,
 } from "@/ui";
+import { ProviderMark } from "@/ui/ProviderMark";
+import {
+	ACCOUNT_COLORS,
+	ACCOUNT_COLOR_HEX,
+	accountColorKey,
+	accountMonogram,
+	resolveAccountColors,
+	setAccountColor,
+	useAccountColors,
+} from "@/state/accountColors";
 import { listRowMotion } from "../listMotion";
 import { ipcErrorMessage, useResource } from "../shared";
 import { type OmpLoginTarget, OmpLoginDialog } from "./OmpLoginDialog";
@@ -282,6 +292,8 @@ function statusChip(provider: ConnectedProvider, t: TFunction<"manage">): { tone
 
 function ConnectedRow({ provider, onSignIn, onSignOut }: { provider: ConnectedProvider; onSignIn(): void; onSignOut(account: StoredProviderAccount): void }) {
 	const { t } = useDeferredTranslation("settings");
+	const savedColors = useAccountColors();
+	const accountColors = resolveAccountColors(provider.id, provider.storedAccounts, savedColors);
 	const chip = statusChip(provider, t);
 	const needsSignIn = provider.disabledAccounts.length > 0 && provider.login !== null;
 	const details = [
@@ -294,6 +306,7 @@ function ConnectedRow({ provider, onSignIn, onSignOut }: { provider: ConnectedPr
 		<div className="flex items-start justify-between gap-6 py-3">
 			<div className="min-w-0 flex-1">
 				<div className="flex flex-wrap items-center gap-2">
+					<ProviderMark provider={provider.id} size={18} />
 					<span className="min-w-0 break-words text-md font-medium text-fg">{provider.name}</span>
 					<Chip tone={chip.tone} dot>
 						{chip.label}
@@ -302,17 +315,53 @@ function ConnectedRow({ provider, onSignIn, onSignOut }: { provider: ConnectedPr
 				<p className="mt-1 break-words text-sm text-fg-muted">{details.join(" · ")}</p>
 				{provider.storedAccounts.length > 0 && (
 					<ul className="mt-2 divide-y divide-border" aria-label={t("providers.account.stored", { name: provider.name })}>
-						{provider.storedAccounts.map(account => (
-							<li key={account.credentialId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
-								<div className="min-w-0 flex-1">
-									<p className="break-words text-sm font-medium text-fg">{account.label}</p>
-									<p className="mt-1 break-words text-sm text-fg-muted">{account.detail}</p>
-								</div>
-								<Button size="sm" icon={<SignOut />} aria-label={t("providers.actions.signOut", { name: `${account.label} · ${account.detail}` })} onClick={() => onSignOut(account)}>
-									{t("providers.signOut.confirm")}
-								</Button>
-							</li>
-						))}
+						{provider.storedAccounts.map(account => {
+							const key = accountColorKey(provider.id, account.credentialId);
+							const activeColor = accountColors.get(account.credentialId) ?? "indigo";
+							const hex = ACCOUNT_COLOR_HEX[activeColor];
+							return (
+								<li key={account.credentialId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
+									<div className="flex min-w-0 flex-1 items-start gap-2.5">
+										<span
+											aria-hidden="true"
+											data-account-monogram
+											data-account-color={activeColor}
+											style={{ background: hex, color: "#ffffff" }}
+											className="mt-0.5 inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[10px] font-semibold leading-none tracking-tight"
+										>
+											{accountMonogram(account.label)}
+										</span>
+										<div className="min-w-0 flex-1">
+											<p className="break-words text-sm font-medium text-fg">{account.label}</p>
+											<p className="mt-1 break-words text-sm text-fg-muted">{account.detail}</p>
+											<div
+												role="group"
+												aria-label={t("providers.account.colorLabel", { name: account.label })}
+												className="mt-1.5 flex flex-wrap items-center gap-1.5"
+											>
+												{ACCOUNT_COLORS.map(swatch => {
+													const selected = activeColor === swatch;
+													return (
+														<button
+															key={swatch}
+															type="button"
+															aria-label={t("providers.account.colorSwatch", { name: account.label, color: swatch })}
+															aria-pressed={selected}
+															onClick={() => void setAccountColor(key, swatch)}
+															style={{ background: ACCOUNT_COLOR_HEX[swatch] }}
+															className={`size-4 rounded-full transition-transform duration-(--dur-fast) hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${selected ? "ring-2 ring-fg ring-offset-2 ring-offset-panel" : "opacity-80 hover:opacity-100"}`}
+														/>
+													);
+												})}
+											</div>
+										</div>
+									</div>
+									<Button size="sm" icon={<SignOut />} aria-label={t("providers.actions.signOut", { name: `${account.label} · ${account.detail}` })} onClick={() => onSignOut(account)}>
+										{t("providers.signOut.confirm")}
+									</Button>
+								</li>
+							);
+						})}
 					</ul>
 				)}
 				{provider.disabledAccounts.map((account, index) => {
@@ -364,7 +413,10 @@ function LoginList({ methods, onSignIn }: { methods: LoginMethod[]; onSignIn(tar
 			<AnimatePresence initial={false} mode="popLayout">
 				{methods.map(method => (
 					<motion.div key={method.id} {...listRowMotion} className="flex items-center justify-between gap-4 py-2">
-						<span className="min-w-0 flex-1 break-words text-md text-fg">{method.name}</span>
+						<span className="flex min-w-0 flex-1 items-center gap-2 break-words text-md text-fg">
+							<ProviderMark provider={method.id} size={16} />
+							<span className="min-w-0 break-words">{method.name}</span>
+						</span>
 						<Button size="sm" icon={<SignIn />} onClick={() => onSignIn({ methodId: method.id, name: method.name })}>
 							{t("providers.add.action")}
 						</Button>

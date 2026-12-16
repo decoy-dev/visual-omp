@@ -162,7 +162,7 @@ function settingInfo(
 
 // ─── Settings ──────────────────────────────────────────────────────────────
 
-const SETTINGS_TTL_MS = 15_000;
+const SETTINGS_TTL_MS = 120_000;
 const SETTINGS_CACHE_MAX = 32;
 const settingsCache = new Map<string, { at: number; snapshot: Promise<ConfigSnapshot> }>();
 

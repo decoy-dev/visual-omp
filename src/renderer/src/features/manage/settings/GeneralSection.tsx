@@ -7,13 +7,13 @@ import { lazyView, LoadFailed } from "@/registry/lazy";
 import type { SettingsSectionProps } from "@/registry/slots";
 import { useApp } from "@/state/app";
 import { Button, PageHeader, Segmented, Select, SelectItem, Skeleton, Switch } from "@/ui";
-import { useResource } from "../shared";
+import { beginOmpSync, endOmpSync, useCachedResource } from "../swrCache";
 import { approvalModes } from "../../session-tools/approval";
 import { ConfigNotices, OmpReading, SectionScope, SettingRow, SettingsSection, SourceChip } from "./parts";
 import { useOmpSettings } from "./useOmpSettings";
 import { CompactAtField } from "../../compaction/CompactAtField";
 import { pickNewChatFolder, saveNewChatFolder } from "../../projects/newChatFolder";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const TRANSCRIPT_MODES: readonly AppPreferences["transcriptMode"][] = ["normal", "thinking", "verbose"];
 /** The width of the permission mode's four options, so the row keeps its layout while they load. */
@@ -23,8 +23,9 @@ const ProofsSetting = lazyView(() => import("../../live-preview/ProofsSetting").
 export function GeneralSection({ projectPath, scope, setScope }: SettingsSectionProps) {
 	const { t } = useDeferredTranslation("settings");
 	const omp = useOmpSettings(projectPath, scope);
-	const approval = useResource(() => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
-	const editors = useResource(() => window.vomp.invoke("app:editors"), []);
+	const approval = useCachedResource(`omp:config:approval:${projectPath ?? ""}`, () => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
+	const editors = useCachedResource("omp:app:editors", () => window.vomp.invoke("app:editors"), []);
+	const modeSeq = useRef(0);
 	const prefs = useApp(state => state.prefs);
 	const setPrefs = useApp(state => state.setPrefs);
 	const systemFolder = useApp(state => state.defaultChatFolder);
@@ -43,10 +44,20 @@ export function GeneralSection({ projectPath, scope, setScope }: SettingsSection
 	const approvalPending = !approval.data && !approval.error;
 
 	const setMode = async (next: ApprovalMode) => {
+		const seq = ++modeSeq.current;
+		const previous = approval.data;
+		if (previous && (previous.modeSource === "default" || previous.modeSource === "global" || previous.modeSource === omp.scope)) {
+			approval.setData({ ...previous, mode: next, modeSource: omp.scope });
+		}
+		beginOmpSync();
 		try {
-			approval.setData(await window.vomp.invoke("config:approval:setMode", next, omp.scope, omp.cwd ?? undefined));
+			const updated = await window.vomp.invoke("config:approval:setMode", next, omp.scope, omp.cwd ?? undefined);
+			if (modeSeq.current === seq) approval.setData(updated);
+			endOmpSync(true);
 		} catch (error) {
+			if (previous && modeSeq.current === seq) approval.setData(previous);
 			omp.reportError(error);
+			endOmpSync(false);
 		}
 	};
 

@@ -166,7 +166,7 @@
 			"themesLabel": "Color theme",
 			"defaultHint": "Default",
 			"preset": {
-				"visual-omp": "Teal",
+				"visual-omp": "Aqua Prism",
 				"ocean": "Ocean",
 				"forest": "Forest",
 				"plum": "Plum",
@@ -770,6 +770,8 @@
 		"account": {
 			"unnamed": "Signed-in account",
 			"stored": "Stored accounts for {{name}}",
+			"colorLabel": "Profile color for {{name}}",
+			"colorSwatch": "Set {{name}} color to {{color}}",
 			"disabled": "omp stopped using {{account}}: {{cause}}",
 			"disabledUnnamed": "omp stopped using an account: {{cause}}"
 		},

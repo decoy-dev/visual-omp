@@ -1,12 +1,12 @@
 import type { ApprovalPolicy } from "@shared/contracts/config";
 import { CursorClick, Desktop, FilePlus, FileText, Folder, Globe, type Icon, ImageIcon, MagnifyingGlass, PencilSimpleLine, Plus, Robot, Terminal, TerminalWindow, Trash, Wrench } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 import { useDeferredTranslation } from "@/i18n";
 import type { SettingsSectionProps } from "@/registry/slots";
 import { Button, Dialog, DialogContent, IconButton, Input, Notice, PageHeader, SectionHeader, Segmented, Skeleton } from "@/ui";
 import { listRowMotion } from "../listMotion";
-import { useResource } from "../shared";
+import { beginOmpSync, endOmpSync, useCachedResource } from "../swrCache";
 import { ConfigNotices, OmpReading, OmpWaiting, SectionScope, SourceChip } from "./parts";
 import { useOmpSettings } from "./useOmpSettings";
 import type { OmpSettings } from "./useOmpSettings";
@@ -36,7 +36,8 @@ const FORGET_PLACEHOLDER_WIDTH = 195;
 export function PermissionsSection({ projectPath, scope, setScope }: SettingsSectionProps) {
 	const { t } = useDeferredTranslation("settings");
 	const omp = useOmpSettings(projectPath, scope);
-	const approval = useResource(() => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
+	const approval = useCachedResource(`omp:config:approval:${projectPath ?? ""}`, () => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
+	const policySeq = useRef(new Map<string, number>());
 	const [added, setAdded] = useState<string[]>([]);
 	const [newTool, setNewTool] = useState("");
 	const [confirmForget, setConfirmForget] = useState(false);
@@ -52,6 +53,20 @@ export function PermissionsSection({ projectPath, scope, setScope }: SettingsSec
 	}, [state, added]);
 
 	const setPolicy = async (tool: string, choice: PolicyChoice) => {
+		const nextSeq = (policySeq.current.get(tool) ?? 0) + 1;
+		policySeq.current.set(tool, nextSeq);
+		const previous = approval.data;
+		if (previous) {
+			const existing = previous.policies.find(entry => entry.tool === tool);
+			const nextPolicies =
+				choice === "default"
+					? (existing?.source === omp.scope ? previous.policies.filter(entry => entry.tool !== tool) : previous.policies)
+					: !existing || existing.source === "global" || existing.source === omp.scope
+						? [...previous.policies.filter(entry => entry.tool !== tool), { tool, policy: choice, source: omp.scope }]
+						: previous.policies;
+			approval.setData({ ...previous, policies: nextPolicies });
+		}
+		beginOmpSync();
 		try {
 			const next = await window.vomp.invoke(
 				"config:approval:setPolicy",
@@ -60,12 +75,15 @@ export function PermissionsSection({ projectPath, scope, setScope }: SettingsSec
 				omp.scope,
 				omp.cwd ?? undefined,
 			);
-			approval.setData(next);
+			if (policySeq.current.get(tool) === nextSeq) approval.setData(next);
 			const effective = next.policies.find(policy => policy.tool === tool);
 			// Clearing one layer leaves the other layer's entry in charge.
 			if ((effective?.policy ?? "default") !== choice && effective) omp.reportShadow(effective.source);
+			endOmpSync(true);
 		} catch (error) {
+			if (previous && policySeq.current.get(tool) === nextSeq) approval.setData(previous);
 			omp.reportError(error);
+			endOmpSync(false);
 		}
 	};
 

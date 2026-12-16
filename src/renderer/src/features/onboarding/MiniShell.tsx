@@ -95,28 +95,28 @@ function ShellArtwork({ ompLine, providers, model, permission, markFlash, celebr
 						))}
 					</div>
 				</motion.div>
-				<motion.div data-surface="sheet" className="z-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-l-lg border-l border-chrome-line bg-sheet text-fg" {...entrance("x", 0, 0.1)}>
+				<motion.div data-surface="sheet" className="z-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-l-frame border-l border-chrome-line bg-sheet text-fg" {...entrance("x", 0, 0.1)}>
 					<div className="flex h-10 shrink-0 items-center px-4 text-fg-faint"><House className="size-4" /></div>
 					<div className="flex min-h-0 flex-1 items-center justify-center px-page pb-section text-lg text-fg-faint">
 						{t("wizard.preview.emptyChats")}
 					</div>
 					<div className="mx-auto mb-page w-full max-w-(--chat-max) px-page">
-						<div className="rounded-xl border border-border-strong bg-panel p-2 shadow-(--shadow-card)">
+						<div className="rounded-lg border border-border-strong bg-panel p-2 shadow-(--shadow-card)">
 							<div className="min-h-16 px-1 pt-1 text-base text-fg-faint">{composer("placeholder.idle")}</div>
-							<div className="flex items-center gap-1">
-								<div className="flex size-8 items-center justify-center text-fg-muted"><Plus className="size-4" /></div>
-								<div className="ml-auto flex size-8 items-center justify-center rounded-sm bg-accent text-accent-fg opacity-45"><ArrowUp className="size-4" /></div>
+							<div className="flex items-center gap-1.5">
+								<div className="flex size-7 items-center justify-center rounded-md text-fg-muted"><Plus className="size-4" /></div>
+								<div className="relative flex min-w-0 flex-1 items-center px-1 font-mono text-xs text-fg-muted">
+									<PresenceSwap swapKey={model ?? "empty"} mode="popLayout" className="max-w-full truncate">
+										{model && <span>{model}</span>}
+									</PresenceSwap>
+								</div>
+								<div className="ml-auto flex size-7 items-center justify-center rounded-md bg-accent text-accent-fg opacity-45"><ArrowUp className="size-4" /></div>
 							</div>
-						</div>
-						<div className="relative flex h-8 items-center gap-2 px-1 font-mono text-xs text-fg-muted">
-							<PresenceSwap swapKey={model ?? "empty"} mode="popLayout" className="max-w-full truncate">
-								{model && <span>{model}</span>}
-							</PresenceSwap>
 						</div>
 					</div>
 				</motion.div>
 			</div>
-			<motion.div data-region="chrome" className="relative flex h-(--statusbar-h) shrink-0 items-center gap-4 overflow-hidden bg-chrome px-3 font-mono text-xs text-fg-muted" {...entrance("y", 12, 0.18)}>
+			<motion.div data-region="chrome" className="relative flex h-(--statusbar-h) shrink-0 items-center gap-4 overflow-hidden bg-chrome px-3 font-mono text-[10.5px] text-fg-muted" {...entrance("y", 12, 0.18)}>
 				<PresenceSwap swapKey={model ?? "empty"} mode="popLayout" className="min-w-0 max-w-[320px] truncate">{model && <span>{model}</span>}</PresenceSwap>
 				<div className="relative min-w-0">
 					<PresenceSwap swapKey={permission ?? "empty"} mode="popLayout">

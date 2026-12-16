@@ -31,7 +31,8 @@ import {
 	toast,
 } from "@/ui";
 import { listRowMotion } from "../listMotion";
-import { ipcErrorMessage, useResource } from "../shared";
+import { ipcErrorMessage } from "../shared";
+import { useCachedResource } from "../swrCache";
 import { AgentEditor, type EditorTarget } from "./AgentEditor";
 import { HelperTypeIcon } from "../../panes/HelperIdentity";
 import { copyName, createWithAiPrompt, duplicateAgentDraft } from "./agentsModel";
@@ -47,8 +48,8 @@ export interface HelpersSectionProps {
 
 export function HelpersSection({ projectPath: cwd, props }: SettingsSectionProps) {
 	const { t } = useDeferredTranslation("settings");
-	const list = useResource(() => window.vomp.invoke("agents:list", cwd, false), [cwd]);
-	const models = useResource(() => window.vomp.invoke("config:models", cwd ?? undefined), [cwd]);
+	const list = useCachedResource(`omp:agents:list:${cwd ?? ""}`, () => window.vomp.invoke("agents:list", cwd, false), [cwd]);
+	const models = useCachedResource(`omp:config:models:${cwd ?? ""}`, () => window.vomp.invoke("config:models", cwd ?? undefined), [cwd]);
 	useEffect(() => window.vomp.on("omp:status", () => void models.reload()), [models.reload]);
 	// Each deep link remounts the section (SettingsPage), so the linked filter applies once here.
 	const [filter, setFilter] = useState<HelpersFilter>((props as HelpersSectionProps | undefined)?.filter ?? "all");

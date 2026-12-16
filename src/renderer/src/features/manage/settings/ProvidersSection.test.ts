@@ -6,8 +6,12 @@ import type { ConnectedProvider, StoredProviderAccount } from "@shared/contracts
 import { ProvidersSection } from "./ProvidersSection";
 import { i18n } from "../../../i18n";
 
-const fake = vi.hoisted(() => ({ invoke: vi.fn(), on: vi.fn(), toast: vi.fn(), login: vi.fn((_props: unknown) => null) }));
-vi.mock("../../../state/app", () => ({ useApp: { getState: () => ({ tabs: [] }) }, controllerFor: () => null }));
+const fake = vi.hoisted(() => ({ invoke: vi.fn(), on: vi.fn(), toast: vi.fn(), setPrefs: vi.fn(async () => {}), login: vi.fn((_props: unknown) => null) }));
+vi.mock("../../../state/app", () => {
+	const store = { tabs: [], prefs: { accountColors: {} }, setPrefs: (...args: unknown[]) => fake.setPrefs(...(args as [])) };
+	const useApp = Object.assign((select: (state: typeof store) => unknown) => select(store), { getState: () => store });
+	return { useApp, controllerFor: () => null };
+});
 vi.mock("./OmpLoginDialog", () => ({ OmpLoginDialog: fake.login }));
 vi.mock("../listMotion", () => ({ listRowMotion: {} }));
 vi.mock("./parts", () => ({ SettingsSection: ({ title, children }: PropsWithChildren<{ title: string }>) => createElement("section", null, createElement("h2", null, title), children) }));
@@ -70,6 +74,14 @@ it("lists every stored identity and confirms only the selected organization befo
 	await act(async () => dialogButton("Sign out").click());
 	expect(fake.invoke).toHaveBeenCalledWith("providers:logout", team);
 	expect(element.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("persists chosen profile color swatches for stored accounts", async () => {
+	await render();
+	const emeraldSwatch = buttons().find(button => button.getAttribute("aria-label") === `Set ${personal.label} color to emerald`);
+	expect(emeraldSwatch).toBeDefined();
+	await act(async () => emeraldSwatch!.click());
+	expect(fake.setPrefs).toHaveBeenCalledWith({ accountColors: { "test:1": "emerald" } });
 });
 
 it("does not sign out after cancellation and preserves sign-in and transfer actions", async () => {

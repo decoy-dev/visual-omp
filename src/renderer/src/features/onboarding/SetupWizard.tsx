@@ -6,6 +6,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, use
 import { useTranslation } from "react-i18next";
 import { useApp } from "../../state/app";
 import { Button, cn, PeriscopeMark, Notice, PresenceSwap, SearchInput, Spinner, Stagger, StaggerItem, Switch, spring, useMotionReduced } from "../../ui";
+import { ProviderMark } from "../../ui/ProviderMark";
 import { focusRingInset } from "../../ui/styles";
 import { findModel } from "../manage/roles/rolesModel";
 import { OmpLoginDialog, type OmpLoginTarget } from "../manage/settings/OmpLoginDialog";
@@ -306,7 +307,7 @@ export function SetupWizard() {
 	);
 	const errorNotice = error && <Notice tone="err" className="mt-5" actions={step === "providers" || step === "model" || step === "permission" ? <Button size="sm" onClick={() => void (step === "providers" ? loadProviders() : step === "model" ? loadModels() : loadApproval())}>{t("wizard.retry")}</Button> : undefined}>{error}</Notice>;
 	const footer = (shown: SetupStep, label: string) => (
-		<footer className="mt-8 flex items-center justify-between gap-3 border-t border-border pt-5">
+		<footer className="mt-6 flex items-center justify-between gap-3 pt-2">
 			{index > 0 && !COVERS.has(shown) ? <Button variant="ghost" icon={<ArrowLeft />} disabled={saving || loading} onClick={() => setIndex(value => {
 				const previous = Math.max(0, value - 1);
 				return steps[previous] === "install" && omp && !ompNeedsSetup(omp) ? Math.max(0, previous - 1) : previous;
@@ -326,15 +327,16 @@ export function SetupWizard() {
 								{loading && shown === step && <p role="status" className="mb-4 flex items-center gap-2 text-sm text-fg-muted"><Spinner size={14} />{t(`wizard.${shown}.loading`)}</p>}
 								{shown === "providers" && providers && <>
 									<SearchInput value={query} onValueChange={setQuery} aria-label={t("wizard.providers.search")} placeholder={t("wizard.providers.search")} />
-									<ul className="mt-3 max-h-72 overflow-y-auto divide-y divide-border border-y border-border">
+									<ul className="mt-3 max-h-72 overflow-y-auto divide-y divide-border rounded-lg border border-border bg-panel">
 										{providerRows.map(provider => (
 											<li key={provider.id}>
 												<button
 													type="button"
 													disabled={!provider.target}
 													onClick={() => setLogin({ methodId: provider.target?.id ?? null, name: provider.name })}
-													className={cn("flex w-full items-center gap-3 rounded-sm px-3 py-4 text-left hover:bg-hover disabled:cursor-default", focusRingInset)}
+													className={cn("flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-(--dur-fast) hover:bg-hover disabled:cursor-default", focusRingInset)}
 												>
+													<ProviderMark provider={provider.id} size={18} />
 													<span className="min-w-0 flex-1 text-md font-medium">{provider.name}</span>
 													{provider.connected ? (
 														<span className="flex items-center gap-1.5 text-sm text-accent">
@@ -363,14 +365,14 @@ export function SetupWizard() {
 										</div>
 									) : <>
 										<SearchInput value={query} onValueChange={setQuery} aria-label={t("wizard.model.search")} placeholder={t("wizard.model.search")} />
-										<div role="radiogroup" aria-label={t("wizard.model.title")} className="mt-3 max-h-72 overflow-y-auto divide-y divide-border border-y border-border">
-											{filteredModels.map(model => <Choice key={model.selector} value={model.selector} name="setup-model" selected={selection === model.selector} onChange={() => setSelection(model.selector)} title={model.name} body={model.selector} />)}
+										<div role="radiogroup" aria-label={t("wizard.model.title")} className="mt-3 max-h-72 overflow-y-auto divide-y divide-border rounded-lg border border-border bg-panel">
+											{filteredModels.map(model => <Choice key={model.selector} value={model.selector} name="setup-model" selected={selection === model.selector} onChange={() => setSelection(model.selector)} title={model.name} body={model.selector} icon={<ProviderMark provider={model.provider} modelId={model.id} size={18} />} />)}
 										</div>
 										{filteredModels.length === 0 && <p className="py-4 text-md text-fg-muted">{t("wizard.model.noMatches")}</p>}
 									</>}
 								</>}
 								{shown === "permission" && (
-									<div role="radiogroup" aria-label={t("wizard.permission.title")} className="divide-y divide-border border-y border-border">
+									<div role="radiogroup" aria-label={t("wizard.permission.title")} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-panel">
 										{MODES.map(value => (
 											<Choice key={value} name="setup-permission" value={value} selected={mode === value} onChange={() => setMode(value)}
 												title={t(`wizard.permission.${value}.title`)} body={t(`wizard.permission.${value}.body`)} />
@@ -378,7 +380,7 @@ export function SetupWizard() {
 									</div>
 								)}
 								{shown === "appearance" && (
-									<div role="radiogroup" aria-label={t("wizard.appearance.title")} className="divide-y divide-border border-y border-border">
+									<div role="radiogroup" aria-label={t("wizard.appearance.title")} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-panel">
 										{THEMES.map(theme => {
 											const Icon = THEME_ICONS[theme];
 											return (
@@ -391,7 +393,7 @@ export function SetupWizard() {
 								)}
 								{shown === "appearance" && (
 									<Switch
-										className="py-3"
+										className="mt-4 py-2"
 										label={t("wizard.appearance.crashReports.label")}
 										description={t("wizard.appearance.crashReports.description")}
 										checked={prefs?.sendCrashReports !== false}
@@ -399,13 +401,13 @@ export function SetupWizard() {
 									/>
 								)}
 								{shown === "done" && (
-									<Stagger step={0.04}><dl className="divide-y divide-border border-y border-border">
+									<Stagger step={0.04}><dl className="divide-y divide-border rounded-lg border border-border bg-panel/60 px-4">
 										{[
 											["providers", connected.map(provider => provider.name).join(", ") || t("wizard.done.noProviders")],
 											["model", findModel(savedModel, models ?? [])?.name ?? savedModel ?? t("wizard.done.noModel")],
 											["permission", t(`wizard.permission.${mode}.title`)],
 										].map(([key, value]) => (
-											<StaggerItem key={key} className="flex flex-wrap items-baseline justify-between gap-2 py-4">
+											<StaggerItem key={key} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
 												<dt className="flex items-center gap-2 text-md text-fg-muted"><Check className="text-accent" aria-hidden />{t(`wizard.done.${key}`)}</dt>
 												<dd className="max-w-full break-words text-md font-medium">{value}</dd>
 											</StaggerItem>
@@ -490,7 +492,7 @@ function CoverLayer({ reduced, children }: { reduced: boolean; children: (landed
 
 function Choice({ name, value, selected, onChange, title, body, icon }: { name: string; value: string; selected: boolean; onChange(): void; title: string; body?: string; icon?: ReactNode }) {
 	return (
-		<label className={cn("flex cursor-pointer items-center gap-3 rounded-sm px-3 py-4 hover:bg-hover", selected && "bg-accent-muted")}>
+		<label className={cn("flex cursor-pointer items-center gap-3 px-3.5 py-3 transition-colors duration-(--dur-fast) hover:bg-hover", selected && "bg-accent-muted")}>
 			<input type="radio" name={name} value={value} checked={selected} onChange={onChange} className="size-4 shrink-0 accent-accent" />
 			{icon}
 			<span className="min-w-0 flex-1">

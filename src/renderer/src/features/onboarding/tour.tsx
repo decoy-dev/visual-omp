@@ -264,11 +264,11 @@ function TourOverlay({ step, id }: { step: number; id: StepId }) {
 					aria-hidden
 					layout
 					transition={{ layout: spring.gentle }}
-					className="pointer-events-none absolute outline-2 outline-ring shadow-[0_0_0_9999px_var(--backdrop)]"
+					className="pointer-events-none absolute outline-2 outline-accent shadow-[0_0_0_9999px_var(--backdrop-tour)]"
 					style={{ ...spot, borderRadius: 12 }}
 				/>
 			) : (
-				<div aria-hidden className="absolute inset-0 bg-backdrop" />
+				<div aria-hidden className="vo-frost-tour absolute inset-0 bg-backdrop-tour" />
 			)}
 			<motion.div
 				ref={card}
@@ -281,7 +281,7 @@ function TourOverlay({ step, id }: { step: number; id: StepId }) {
 				initial={{ opacity: 0, y: 8 }}
 				animate={{ opacity: 1, y: 0 }}
 				transition={{ layout: spring.gentle, y: spring.gentle }}
-				className="absolute w-80 overflow-hidden rounded-lg border border-border bg-overlay p-4 text-fg shadow-(--shadow-overlay)"
+				className="absolute w-80 overflow-hidden rounded-lg border border-border-strong bg-raised p-4 text-fg shadow-(--shadow-overlay)"
 				style={position}
 			>
 				<div className="relative">

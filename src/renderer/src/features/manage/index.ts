@@ -5,13 +5,61 @@
  * and its rail load with the app; each section loads from its own chunk (`lazySection`).
  */
 import { Bell, Gear, Info, Keyboard, Palette, Plug, Robot, ShieldCheck, SlidersHorizontal, Stack, Wrench } from "@phosphor-icons/react";
+import { createElement, type MouseEvent, useEffect } from "react";
 import { registerCommand } from "@/registry/commands";
-import { lazySection } from "@/registry/lazy";
-import { pages, settingsSections } from "@/registry/slots";
+import { lazySection, lazyView } from "@/registry/lazy";
+import { globals, pages, type PageProps, settingsSections } from "@/registry/slots";
+import { useApp } from "@/state/app";
 import { openSettings } from "@/state/navigation";
-import { SettingsPage } from "./settings/SettingsPage";
+
+function SettingsModalFallback({ close }: PageProps<unknown>) {
+	return createElement(
+		"div",
+		{
+			"data-close-settings-backdrop": "",
+			onClick: (event: MouseEvent<HTMLDivElement>) => {
+				if (event.target === event.currentTarget) close();
+			},
+			className: "vo-frost-modal flex h-full w-full items-center justify-center bg-backdrop p-4 sm:p-5",
+		},
+		createElement("div", {
+			"data-settings-modal": "",
+			"data-state": "open",
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-label": "Settings",
+			"aria-busy": "true",
+			tabIndex: -1,
+			className: "h-[min(86vh,720px)] w-full max-w-[960px] rounded-frame border border-border-strong bg-canvas shadow-(--shadow-overlay) outline-none",
+		}),
+	);
+}
+
+const SettingsPage = lazyView(() => import("./settings/SettingsPage").then(m => m.SettingsPage), SettingsModalFallback);
+
+function SettingsPreloader() {
+	const ompReady = useApp(state => Boolean(state.omp?.found && state.omp?.supported));
+	useEffect(() => {
+		const warm = () => {
+			void SettingsPage.preload().catch(() => {});
+			if (ompReady) {
+				void import("./settings/useOmpSettings")
+					.then(m => m.prefetchOmpSettings(useApp.getState().activeProject))
+					.catch(() => {});
+			}
+		};
+		if (typeof requestIdleCallback === "function") {
+			const idleId = requestIdleCallback(warm, { timeout: 500 });
+			return () => cancelIdleCallback(idleId);
+		}
+		const timer = window.setTimeout(warm, 250);
+		return () => window.clearTimeout(timer);
+	}, [ompReady]);
+	return null;
+}
 
 pages.register({ id: "settings", component: SettingsPage });
+globals.register({ id: "manage-settings-preload", component: SettingsPreloader });
 
 settingsSections.register({
 	id: "general",

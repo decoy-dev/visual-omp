@@ -11,7 +11,8 @@ import { useLeaveGuard, whenLeaving } from "@/state/leaveGuard";
 import { Button, Chip, EmptyState, Expand, Notice, PageHeader, SectionHeader, Select, SelectItem, Skeleton, toast } from "@/ui";
 import { ConfigNotices, SectionScope, SettingRow, SettingsSection, SourceChip } from "../settings/parts";
 import { useOmpSettings } from "../settings/useOmpSettings";
-import { ipcErrorMessage, useResource } from "../shared";
+import { ipcErrorMessage } from "../shared";
+import { useCachedResource } from "../swrCache";
 import { ModelCapabilities, ModelSelect } from "./ModelSelect";
 import { PresetList, SavePresetDialog } from "./Presets";
 import { CompactionLimits } from "./CompactionLimits";
@@ -23,21 +24,25 @@ export function ModelsSection({ projectPath, scope, setScope }: SettingsSectionP
 	const { t } = useDeferredTranslation("settings");
 	const arg = projectPath ?? undefined;
 	const omp = useOmpSettings(projectPath, scope);
-	const roles = useResource(() => window.vomp.invoke("config:roles", arg), [arg]);
+	const roles = useCachedResource(`omp:config:roles:${arg ?? ""}`, () => window.vomp.invoke("config:roles", arg), [arg]);
 	const refreshCatalog = useRef(false);
 	const catalogRequest = useRef(0);
-	const models = useResource(async () => {
-		const refresh = refreshCatalog.current;
-		refreshCatalog.current = false;
-		const request = ++catalogRequest.current;
-		try {
-			return await window.vomp.invoke(refresh ? "config:models:refresh" : "config:models", arg, true);
-		} catch (error) {
-			if (refresh && request === catalogRequest.current) toast({ tone: "err", message: ipcErrorMessage(error) });
-			throw error;
-		}
-	}, [arg]);
-	const presets = useResource(() => window.vomp.invoke("config:presets", arg), [arg]);
+	const models = useCachedResource(
+		`omp:config:models:windows:${arg ?? ""}`,
+		async () => {
+			const refresh = refreshCatalog.current;
+			refreshCatalog.current = false;
+			const request = ++catalogRequest.current;
+			try {
+				return await window.vomp.invoke(refresh ? "config:models:refresh" : "config:models", arg, true);
+			} catch (error) {
+				if (refresh && request === catalogRequest.current) toast({ tone: "err", message: ipcErrorMessage(error) });
+				throw error;
+			}
+		},
+		[arg],
+	);
+	const presets = useCachedResource(`omp:config:presets:${arg ?? ""}`, () => window.vomp.invoke("config:presets", arg), [arg]);
 	useEffect(() => window.vomp.on("omp:status", () => void models.reload()), [models.reload]);
 
 	const [drafts, setDrafts] = useState<Record<string, RoleDraft>>({});
