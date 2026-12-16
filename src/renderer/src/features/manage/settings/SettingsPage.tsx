@@ -250,7 +250,7 @@ export function SettingsPage({ props, seq, close }: PageProps<SettingsPageProps 
 				}}
 				className="flex h-[min(86vh,720px)] w-full max-w-[960px] overflow-hidden rounded-frame border border-border-strong bg-canvas text-fg shadow-(--shadow-overlay) outline-none"
 			>
-				<aside className="flex w-60 shrink-0 flex-col gap-3 border-r border-border bg-panel p-3.5">
+				<aside className="flex w-[min(15rem,256px)] shrink-0 flex-col gap-3 border-r border-border bg-panel p-3.5">
 					<SearchInput
 						ref={searchRef}
 						size="md"

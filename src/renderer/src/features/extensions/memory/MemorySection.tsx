@@ -275,7 +275,7 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 								key={entries.data?.key ?? ""}
 								aria-label={t("memory.listLabel")}
 								onKeyDown={onListKey}
-								className="relative w-70 shrink-0 overflow-y-auto border-r border-border"
+								className="relative w-[clamp(192px,38%,280px)] shrink-0 overflow-y-auto border-r border-border"
 							>
 								<AnimatePresence initial={false} mode="popLayout">
 									{list.map(entry => (
@@ -341,7 +341,7 @@ export function MemorySection({ projectPath, props }: SettingsSectionProps) {
 							<ul
 								aria-label={t("memory.mentalModels.listLabel")}
 								onKeyDown={onModelsKey}
-								className="relative w-70 shrink-0 overflow-y-auto border-r border-border"
+								className="relative w-[clamp(192px,38%,280px)] shrink-0 overflow-y-auto border-r border-border"
 							>
 								{modelsList.map(model => {
 									const key = modelKey(model);

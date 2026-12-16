@@ -155,6 +155,9 @@ describe("SettingsPage centered modal & global search", () => {
 		expect(modal.getAttribute("aria-modal")).toBe("true");
 		expect(modal.getAttribute("data-state")).toBe("open");
 		expect(modal.tabIndex).toBe(-1);
+		const rail = modal.querySelector<HTMLElement>("aside")!;
+		expect(rail.classList.contains("w-[min(15rem,256px)]")).toBe(true);
+		expect(rail.classList.contains("w-60")).toBe(false);
 		expect(container.textContent).toContain("Synced");
 
 		await act(async () => modal.click());
