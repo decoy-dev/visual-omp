@@ -19,7 +19,7 @@ const wordmarkSizes: Record<NonNullable<WordmarkProps["size"]>, { text: string; 
 	lg: { text: "text-2xl", mark: 31 },
 };
 
-/** "visual-omp" in Geist Mono 600, tracked slightly tight, optionally led by the mark. */
+/** "visual-omp" in Sono 600, tracked slightly tight, optionally led by the mark. */
 export function Wordmark({ withMark = false, size = "md", className }: WordmarkProps) {
 	const s = wordmarkSizes[size];
 	return (

@@ -5,9 +5,33 @@
  * `--ease-spring` curve, exits use a short ease-in.
  */
 
+@property --vo-sweep {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 0deg;
+}
+
 @keyframes vo-spin {
 	to {
 		transform: rotate(360deg);
+	}
+}
+
+@keyframes vo-sweep-rotate {
+	from {
+		--vo-sweep: 0deg;
+	}
+	to {
+		--vo-sweep: 360deg;
+	}
+}
+
+@keyframes vo-stop-stroke {
+	0% {
+		stroke-dashoffset: 0;
+	}
+	100% {
+		stroke-dashoffset: -96;
 	}
 }
 
@@ -154,6 +178,40 @@
 	}
 }
 
+@keyframes vo-status-arc {
+	0%,
+	100% {
+		stroke-dasharray: 22 44;
+		stroke-dashoffset: 0;
+	}
+	50% {
+		stroke-dasharray: 32 44;
+		stroke-dashoffset: -10;
+	}
+}
+
+@keyframes vo-status-breathe {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.52;
+	}
+}
+
+@keyframes vo-status-question {
+	0%,
+	100% {
+		opacity: 0.78;
+		filter: brightness(0.95) drop-shadow(0 0 1px color-mix(in srgb, var(--status-question) 28%, transparent));
+	}
+	50% {
+		opacity: 1;
+		filter: brightness(1.16) drop-shadow(0 0 5px color-mix(in srgb, var(--status-question) 55%, transparent));
+	}
+}
+
 /* ---- floating surfaces (menus, popovers, select, tooltip) ---- */
 .vo-pop {
 	transform-origin: var(--radix-popper-transform-origin, center);
@@ -187,6 +245,27 @@
 }
 .vo-scrim[data-state="closed"] {
 	animation: vo-fade-out var(--dur) var(--ease-out) forwards;
+}
+
+.vo-frost-modal {
+	backdrop-filter: blur(5px) brightness(1.06) saturate(1.04);
+	-webkit-backdrop-filter: blur(5px) brightness(1.06) saturate(1.04);
+}
+[data-theme="dark"] .vo-frost-modal {
+	backdrop-filter: blur(5px) brightness(1.08);
+	-webkit-backdrop-filter: blur(5px) brightness(1.08);
+}
+.vo-frost-soft {
+	backdrop-filter: blur(3px) brightness(1.04);
+	-webkit-backdrop-filter: blur(3px) brightness(1.04);
+}
+[data-theme="dark"] .vo-frost-soft {
+	backdrop-filter: blur(3px);
+	-webkit-backdrop-filter: blur(3px);
+}
+.vo-frost-tour {
+	backdrop-filter: blur(4px);
+	-webkit-backdrop-filter: blur(4px);
 }
 
 .vo-dialog {
@@ -255,6 +334,22 @@
 .vo-pulse-dot {
 	background-color: var(--accent);
 	animation: vo-dot-pulse 1.6s var(--ease-in-out) infinite;
+}
+
+.vo-status-spin {
+	animation: vo-spin 0.9s linear infinite;
+}
+
+.vo-status-arc {
+	animation: vo-status-arc 1.4s var(--ease-in-out) infinite;
+}
+
+.vo-status-breathe {
+	animation: vo-status-breathe 2.2s var(--ease-in-out) infinite;
+}
+
+.vo-status-question {
+	animation: vo-status-question 1.6s var(--ease-in-out) infinite;
 }
 
 .vo-skeleton {
@@ -367,6 +462,53 @@
 	animation: vo-work-breathe 2s var(--ease-in-out) infinite;
 }
 
+/* ---- Composer active perimeter rings ---- */
+.vo-composer-ring {
+	border-radius: var(--radius-lg);
+	padding: 1.5px;
+	background: var(--border-strong);
+	box-shadow: var(--shadow-card);
+	transition:
+		box-shadow 220ms ease,
+		background 220ms ease;
+}
+.vo-composer-ring[data-state="focused"] {
+	background: color-mix(in srgb, var(--accent) 48%, var(--border-strong));
+	box-shadow:
+		0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent),
+		var(--shadow-card);
+}
+@media (forced-colors: active) {
+	.vo-composer-ring:has(textarea:focus-visible) {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}
+.vo-composer-ring[data-state="thinking"],
+.vo-composer-ring[data-state="voice"] {
+	background: conic-gradient(
+		from var(--vo-sweep),
+		var(--spectrum-1) 0deg,
+		var(--spectrum-2) 95deg,
+		var(--spectrum-3) 190deg,
+		var(--spectrum-4) 285deg,
+		var(--spectrum-1) 360deg
+	);
+	animation: vo-sweep-rotate 4.2s linear infinite;
+	box-shadow:
+		0 0 0 2.5px color-mix(in srgb, var(--spectrum-2) 12%, transparent),
+		0 4px 16px -4px color-mix(in srgb, var(--spectrum-2) 22%, transparent);
+}
+.vo-composer-inner {
+	border-radius: calc(var(--radius-lg) - 1.5px);
+	background: var(--panel);
+}
+.vo-stop-stroke {
+	stroke-dasharray: 28 68;
+	stroke-linecap: round;
+	animation: vo-stop-stroke 2.2s linear infinite;
+}
+
 /* ---- Reduced motion: app setting or OS preference (unless the app forces full motion) ----
  * base.css clamps every animation to one 0.01ms run; these rules pick the static fallbacks, and surfaces
  * (menus, dialogs, sheets, scrims) switch to a plain opacity crossfade of --dur-fade. */
@@ -375,6 +517,13 @@
 	.vo-ping,
 	.vo-skeleton,
 	.vo-pulse-dot,
+	.vo-status-spin,
+	.vo-status-arc,
+	.vo-status-breathe,
+	.vo-status-question,
+	.vo-composer-ring[data-state="thinking"],
+	.vo-composer-ring[data-state="voice"],
+	.vo-stop-stroke,
 	.vo-working,
 	.vo-working::after,
 	.signal-working,
@@ -424,6 +573,13 @@
 		.vo-ping,
 		.vo-skeleton,
 		.vo-pulse-dot,
+		.vo-status-spin,
+		.vo-status-arc,
+		.vo-status-breathe,
+		.vo-status-question,
+		.vo-composer-ring[data-state="thinking"],
+		.vo-composer-ring[data-state="voice"],
+		.vo-stop-stroke,
 		.vo-working,
 		.vo-working::after,
 		.signal-working,

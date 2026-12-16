@@ -119,6 +119,7 @@ export function sheetTokens(colors: ThemeColors, mode: ThemeMode): Record<string
 	const canvas = hexToOklch(colors.canvas);
 	const text = hexToOklch(colors.text);
 	const ring = dark ? accent : lighten(accent, 0.06);
+	const sc = (c: number) => (accent.c < 0.02 ? accent.c : c);
 	return {
 		"--chrome-bg": colors.sidebar,
 		"--sheet": colors.surface,
@@ -138,6 +139,10 @@ export function sheetTokens(colors: ThemeColors, mode: ThemeMode): Record<string
 		"--accent-active": css(lighten(accent, dark ? 0.11 : -0.095)),
 		"--accent-fg": accentText(accent),
 		"--accent-muted": css({ l: clamp(surface.l + (dark ? 0.08 : -0.048), 0, 1), c: accent.c * (dark ? 0.4 : 0.27), h: accent.h }),
+		"--spectrum-1": css({ l: dark ? 0.777 : 0.704, c: sc(dark ? 0.152 : 0.14), h: (accent.h + 336) % 360 }),
+		"--spectrum-2": css({ l: 0.746, c: sc(0.16), h: accent.h }),
+		"--spectrum-3": css({ l: dark ? 0.785 : 0.673, c: sc(dark ? 0.115 : 0.182), h: (accent.h + 36) % 360 }),
+		"--spectrum-4": css({ l: dark ? 0.865 : 0.855, c: sc(dark ? 0.127 : 0.138), h: (accent.h + 350) % 360 }),
 		"--accent-2": css(mix(text, surface, 0.77)),
 		"--accent-2-muted": css(mix(text, surface, 0.07)),
 		"--border": css(text, dark ? 0.12 : 0.14),

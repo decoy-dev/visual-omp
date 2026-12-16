@@ -1,22 +1,20 @@
-.periscope-mark-head {
+.prism-aperture-orb {
 	transform-box: view-box;
-	/* Pivot at (540, 748), relative to the cropped viewBox's (186, 186) origin. */
-	transform-origin: 354px 562px;
-	animation: periscope-mark-look 3.8s var(--ease-in-out) 1.1s 1;
+	transform-origin: 39.25px 32px;
+	animation: prism-aperture-breathe 2.6s var(--ease-in-out) 0.8s 1;
 }
 
-@keyframes periscope-mark-look {
-	0%, 100% { transform: rotate(0deg); }
-	25% { transform: rotate(2deg); }
-	75% { transform: rotate(-2deg); }
+@keyframes prism-aperture-breathe {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0.78; }
 }
 
-html[data-motion="reduced"] .periscope-mark-head {
+html[data-motion="reduced"] .prism-aperture-orb {
 	animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	html:not([data-motion="full"]) .periscope-mark-head {
+	html:not([data-motion="full"]) .prism-aperture-orb {
 		animation: none;
 	}
 }

@@ -380,9 +380,9 @@ const swapVariants: Record<SwapVariant, Variants> = {
 		exit: { opacity: 0, y: -4, transition: fadeOut },
 	},
 	slide: {
-		enter: (direction: number) => ({ opacity: 0, x: 24 * direction }),
-		center: { opacity: 1, x: 0, transition: { x: spring.snappy, opacity: fade } },
-		exit: (direction: number) => ({ opacity: 0, x: -16 * direction, transition: fadeOut }),
+		enter: (direction: number) => ({ opacity: 0, x: 14 * direction }),
+		center: { opacity: 1, x: 0, transition: { x: { duration: 0.22, ease: ease.outExpo }, opacity: fade } },
+		exit: (direction: number) => ({ opacity: 0, x: -10 * direction, transition: { duration: 0.13, ease: "easeIn" } }),
 	},
 };
 
@@ -413,7 +413,7 @@ function SwapContent({ swapKey, variant, direction, className, children, ref }: 
 }) {
 	const destination = useContext(SwapExitLayer);
 	return <motion.div ref={ref} custom={direction} variants={swapVariants[variant]} initial="enter" animate="center" exit="exit"
-		className={className} style={destination !== null && destination !== swapKey ? { position: "absolute", inset: 0 } : undefined}>
+		className={className} style={destination !== null && destination !== swapKey ? { position: "absolute", inset: 0, pointerEvents: "none" } : undefined}>
 		{children}
 	</motion.div>;
 }

@@ -22,6 +22,7 @@ export * from "./Page";
 export * from "./Popover";
 export * from "./PeriscopeMark";
 export * from "./Progress";
+export * from "./ProviderMark";
 export * from "./ScopeSwitch";
 export * from "./SectionHeader";
 export * from "./Segmented";

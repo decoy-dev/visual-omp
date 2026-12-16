@@ -141,29 +141,33 @@ export interface StatusDotProps {
 	label?: string;
 	/** 2px `--panel` ring for dots overlapping avatars/icons. */
 	ringed?: boolean;
-	/** Draw a 14px status glyph (check, triangle, cross…) instead of the plain dot. */
+	/** Draw a compact status glyph (check, triangle, cross…) instead of the plain dot. */
 	glyph?: boolean;
+	/** Size of the dot (`md` = 8px, `sm` = 6px) or glyph (`md` = 14px, `sm` = 12px). */
+	size?: "sm" | "md";
 	/** Show the label as visible text after the dot or glyph. */
 	showLabel?: boolean;
 	className?: string;
 }
 
 /**
- * 8px status dot; `live` pulses (static under reduced motion). Always carries sr-only text. Where color carries the
- * meaning, pass `glyph` or `showLabel` so the status is also readable without color.
+ * 8px (or 6px `sm`) status dot; `live` pulses (static under reduced motion). Always carries sr-only text. Where
+ * color carries the meaning, pass `glyph` or `showLabel` so the status is also readable without color.
  */
-export function StatusDot({ status, label, ringed, glyph, showLabel, className }: StatusDotProps) {
+export function StatusDot({ status, label, ringed, glyph, size = "md", showLabel, className }: StatusDotProps) {
 	const text = label ?? statusLabels[status];
+	const dotSize = size === "sm" ? "size-1.5" : "size-2";
+	const glyphSize = size === "sm" ? "size-3 [&>svg]:size-3" : "size-3.5 [&>svg]:size-3.5";
 	const mark = glyph ? (
-		<span aria-hidden className={cn("inline-flex size-3.5 shrink-0 [&>svg]:size-3.5", statusText[status])}>
+		<span aria-hidden className={cn("inline-flex shrink-0", glyphSize, statusText[status])}>
 			{statusGlyphs[status]}
 		</span>
 	) : (
-		<span className="relative inline-flex size-2 shrink-0">
+		<span className={cn("relative inline-flex shrink-0", dotSize)}>
 			{status === "live" && <span aria-hidden className={cn("vo-ping absolute inset-0 rounded-full", statusColors[status])} />}
 			<span
 				aria-hidden
-				className={cn("relative size-2 rounded-full", statusColors[status], ringed && "ring-2 ring-panel")}
+				className={cn("relative rounded-full", dotSize, statusColors[status], ringed && "ring-2 ring-panel")}
 			/>
 		</span>
 	);

@@ -1,11 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- visual-omp app icon (Windows / PNG: 960 tile at 32, rx 220), periscope C1 "Heavy". docs/DESIGN.md §6.
-       The mark is the macOS drawing scaled by 960/824 about the centre so it fills the larger tile the same way. -->
-  <rect x="32" y="32" width="960" height="960" rx="220" fill="#f5f7f7"/>
-  <g transform="translate(512 512) scale(1.165) translate(-512 -512)">
-    <path fill="none" stroke="#141c1c" stroke-width="88" stroke-linecap="round" stroke-linejoin="round" d="M230 600L342 682L230 764"/>
-    <rect fill="#141c1c" x="420" y="712" width="382" height="72"/>
-    <path fill="#141c1c" d="M474 392L650 216H762V392H606V748H474Z"/>
-    <rect fill="#10726f" x="790" y="234" width="48" height="140" rx="10"/>
+  <!-- visual-omp app icon (Windows / PNG: 960 tile at 32, rx 220), Prism Aperture. -->
+  <defs>
+    <linearGradient id="prism-aperture-grad" x1="28" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="#f4f8fa"/>
+  <g transform="translate(512 512) scale(11.07) translate(-32 -32)">
+    <rect x="8" y="10" width="48" height="44" rx="14" fill="none" stroke="#111516" stroke-width="5"/>
+    <path d="M19.5 25.5L27 32L19.5 38.5" fill="none" stroke="#111516" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="33" y="21" width="12.5" height="22" rx="6.25" fill="url(#prism-aperture-grad)"/>
+    <circle cx="39.25" cy="27" r="5.5" fill="#5eead4" fill-opacity="0.72"/>
   </g>
 </svg>

@@ -1,24 +1,25 @@
 /**
- * The brand mark: the only place its geometry lives in the app. The mark is periscope variation C1 "Heavy"
- * (docs/logo-concepts/2-periscope/variants/c-prompt/variations/c1-heavy): a heavy prompt chevron, and a periscope
- * rising from the prompt's underscore with a teal lens plate. The packaged app icons (assets/icon.svg,
- * assets/icon-macos.svg) and the README lockup (assets/readme/lockup-*.svg) carry copies of the same shapes.
+ * The brand mark: the only place its geometry lives in the app. The mark is Prism Aperture:
+ * an outer rounded frame enclosing a command chevron and an elongated vertical aperture pill
+ * that stays flat accent at rest and illuminates with spectral stops when active.
+ * The packaged app icons (assets/icon.svg, assets/icon-macos.svg) and the README lockup
+ * (assets/readme/lockup-*.svg) carry copies of the same shapes.
  */
+import { useId } from "react";
 import { cn } from "./cn";
 
-/** Square crop around the shapes (x 186–838, y 216–808), matching the title-bar lockup in the concept files. */
-export const MARK_VIEWBOX = { x: 186, y: 186, width: 652, height: 652 };
+/** Square 64x64 grid matching assets/icon*.svg and the title-bar lockup. */
+export const MARK_VIEWBOX = { x: 0, y: 0, width: 64, height: 64 };
 
-export type MarkPart = "chevron" | "base" | "periscope" | "lens";
+export type MarkPart = "frame" | "chevron" | "lens";
 
-/** C1 "Heavy" on its 1024 grid. Setup animates these same shapes without copying their geometry. */
+/** Prism Aperture on its 64x64 grid. Setup animates these same shapes without copying their geometry. */
 export function MarkShapes({ ink, lens, part }: { ink: string; lens: string; part?: MarkPart }) {
 	return (
 		<>
-			{(!part || part === "chevron") && <path d="M230 600L342 682L230 764" fill="none" stroke={ink} strokeWidth="88" strokeLinecap="round" strokeLinejoin="round" />}
-			{(!part || part === "base") && <rect x="420" y="712" width="382" height="72" fill={ink} />}
-			{(!part || part === "periscope") && <path d="M474 392L650 216H762V392H606V748H474Z" fill={ink} />}
-			{(!part || part === "lens") && <rect x="790" y="234" width="48" height="140" rx="10" fill={lens} />}
+			{(!part || part === "frame") && <rect x="8" y="10" width="48" height="44" rx="14" fill="none" stroke={ink} strokeWidth="5" />}
+			{(!part || part === "chevron") && <path d="M19.5 25.5L27 32L19.5 38.5" fill="none" stroke={ink} strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" />}
+			{(!part || part === "lens") && <rect x="33" y="21" width="12.5" height="22" rx="6.25" fill={lens} />}
 		</>
 	);
 }
@@ -29,17 +30,22 @@ export interface BrandMarkProps {
 	/** Accessible name; omit when decorative (next to visible text). */
 	title?: string;
 	/**
-	 * `accent` (default): ink in `--fg` and the lens in `--accent`, so it follows the theme.
+	 * `accent` (default): ink in `--fg` and the aperture pill in `--accent` (or spectral stops when `active`).
 	 * `current`: every shape in the surrounding text color (the one-color mark).
 	 */
 	tone?: "accent" | "current";
+	/** Illuminates the aperture pill with the four-stop live spectral stops during active streaming. */
+	active?: boolean;
 	className?: string;
 }
 
 /** The brand mark. Exported from ui/ as both `BrandMark` and `Mark`. */
-export function BrandMark({ size = 20, title, tone = "accent", className }: BrandMarkProps) {
+export function BrandMark({ size = 20, title, tone = "accent", active = false, className }: BrandMarkProps) {
 	const { x, y, width, height } = MARK_VIEWBOX;
+	const uid = useId();
 	const mono = tone === "current";
+	const useSpectrum = active && !mono;
+	const gradId = `${uid}-prism`;
 	return (
 		<svg
 			width={(size * width) / height}
@@ -51,7 +57,20 @@ export function BrandMark({ size = 20, title, tone = "accent", className }: Bran
 			aria-hidden={title ? undefined : true}
 			className={cn("shrink-0", className)}
 		>
-			<MarkShapes ink={mono ? "currentColor" : "var(--fg)"} lens={mono ? "currentColor" : "var(--accent)"} />
+			{useSpectrum && (
+				<defs>
+					<linearGradient id={gradId} x1="28" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+						<stop offset="0%" stopColor="var(--spectrum-1)" />
+						<stop offset="55%" stopColor="var(--spectrum-2)" />
+						<stop offset="100%" stopColor="var(--spectrum-3)" />
+					</linearGradient>
+				</defs>
+			)}
+			<MarkShapes
+				ink={mono ? "currentColor" : "var(--fg)"}
+				lens={mono ? "currentColor" : useSpectrum ? `url(#${gradId})` : "var(--accent)"}
+			/>
+			{useSpectrum && <circle cx="39.25" cy="27" r="5.5" fill="var(--spectrum-4)" fillOpacity="0.72" />}
 		</svg>
 	);
 }

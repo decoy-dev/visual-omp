@@ -158,7 +158,7 @@ export function sanitizeSvg(source: string, palette: Readonly<Record<string, str
 	clean(root);
 	root.setAttribute("xmlns", SVG_NS);
 	root.setAttribute("color", fg);
-	root.setAttribute("font-family", "Geist, sans-serif");
+	root.setAttribute("font-family", "Schibsted Grotesk, sans-serif");
 	if (!root.hasAttribute("viewBox")) {
 		const width = Number.parseFloat(root.getAttribute("width") || "");
 		const height = Number.parseFloat(root.getAttribute("height") || "");

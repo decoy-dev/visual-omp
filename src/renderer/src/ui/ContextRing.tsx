@@ -30,10 +30,11 @@ export interface ContextRingProps {
 	/** Show "62%" next to the ring. Screen readers always get "62% of context used". */
 	showLabel?: boolean;
 	className?: string;
+	labelClassName?: string;
 }
 
 /** Context-usage ring: 2.5px arc from 12 o'clock, round cap; warn/err zones recolor and >80% slowly pulses. */
-export function ContextRing({ value, size = 20, showLabel = false, className }: ContextRingProps) {
+export function ContextRing({ value, size = 20, showLabel = false, className, labelClassName }: ContextRingProps) {
 	const { t } = useTranslation("shell");
 	const pct = Math.min(100, Math.max(0, value));
 	const rounded = Math.round(pct);
@@ -77,7 +78,7 @@ export function ContextRing({ value, size = 20, showLabel = false, className }: 
 				)}
 			</svg>
 			{showLabel && (
-				<span aria-hidden className={cn("font-mono text-xs tabular-nums", zoneText[zone])}>
+				<span aria-hidden className={cn("font-mono text-xs tabular-nums", zoneText[zone], labelClassName)}>
 					{rounded}%
 				</span>
 			)}

@@ -1,7 +1,7 @@
 """Writes the README's outlined lockup and download buttons, light and dark, into assets/readme/.
 
-Text is shaped with HarfBuzz so Geist's kerning applies, then outlined, so the SVGs need no fonts.
-The periscope copies the C1 shapes from src/renderer/src/ui/BrandMark.tsx, and the button icons are
+Text is shaped with HarfBuzz so Schibsted Grotesk and Sono kerning applies, then outlined, so the SVGs need no fonts.
+The Prism Aperture mark copies the shapes from src/renderer/src/ui/BrandMark.tsx, and the button icons are
 Phosphor's fill paths read from node_modules. Run from the repository root after `npm install`:
 
     python3 -m venv /tmp/lockup-venv
@@ -80,23 +80,22 @@ class Face:
         return pen.bounds[3] * size / self.upm
 
 
-SANS = FONTS / "geist/files/geist-latin-wght-normal.woff2"
-MONO = FONTS / "geist-mono/files/geist-mono-latin-wght-normal.woff2"
+SANS = FONTS / "schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2"
+MONO = FONTS / "sono/files/sono-latin-wght-normal.woff2"
 HEAD, LABEL, WORD = Face(SANS, 700), Face(SANS, 600), Face(MONO, 600)
 
 THEMES = {
-    "light": dict(ink="#141C1C", lens="#10726F", primary="#10726F", on_primary="#FFFFFF", secondary="#FEFFFF",
-                  border="rgba(20,28,28,0.22)", label="#141C1C", icon="#10726F"),
-    "dark": dict(ink="#E9EEEE", lens="#5FCCC8", primary="#5FCCC8", on_primary="#031A19", secondary="#151919",
-                 border="rgba(233,238,238,0.20)", label="#E9EEEE", icon="#5FCCC8"),
+    "light": dict(ink="#111516", lens="#087E9B", primary="#087E9B", on_primary="#FFFFFF", secondary="#FFFFFF",
+                  border="rgba(17,21,22,0.21)", label="#131B1C", icon="#087E9B"),
+    "dark": dict(ink="#EBF0F0", lens="#22D3EE", primary="#22D3EE", on_primary="#061B22", secondary="#141819",
+                 border="rgba(235,240,240,0.22)", label="#EBF0F0", icon="#22D3EE"),
 }
 
-# Periscope C1 "Heavy" on its 1024 grid; MARK_BOX is BrandMark.tsx's MARK_VIEWBOX (x, y, size).
-MARK = ('<path d="M230 600L342 682L230 764" fill="none" stroke="{ink}" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<rect x="420" y="712" width="382" height="72" fill="{ink}"/>'
-        '<path d="M474 392L650 216H762V392H606V748H474Z" fill="{ink}"/>'
-        '<rect x="790" y="234" width="48" height="140" rx="10" fill="{lens}"/>')
-MARK_BOX = (186, 186, 652)
+# Prism Aperture on its 64x64 grid; MARK_BOX is BrandMark.tsx's MARK_VIEWBOX (x, y, size).
+MARK = ('<rect x="8" y="10" width="48" height="44" rx="14" fill="none" stroke="{ink}" stroke-width="5"/>'
+        '<path d="M19.5 25.5L27 32L19.5 38.5" fill="none" stroke="{ink}" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<rect x="33" y="21" width="12.5" height="22" rx="6.25" fill="{lens}"/>')
+MARK_BOX = (0, 0, 64)
 
 HEADLINE = ["The omp coding agent", "in a desktop window"]
 ALT = "visual-omp: " + " ".join(HEADLINE)

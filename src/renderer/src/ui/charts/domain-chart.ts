@@ -91,5 +91,5 @@ export function renderDomainChart(spec: ChartSpec, domain?: ChartDomain): string
 			if (at % step === 0 || at === spec.categories.length - 1) parts.push(text(x(at), bottom + 20, category, "middle", "muted", 11));
 		});
 	}
-	return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="${escapeHtml(`${title} · ${spec.axis}`)}" font-family="Geist, sans-serif">${parts.join("")}</svg>`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="${escapeHtml(`${title} · ${spec.axis}`)}" font-family="Schibsted Grotesk, sans-serif">${parts.join("")}</svg>`;
 }

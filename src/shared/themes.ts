@@ -39,8 +39,8 @@ export const CUSTOM_THEMES_MAX = 50;
 export const PRESET_THEMES: readonly PresetTheme[] = [
 	{
 		id: DEFAULT_COLOR_THEME,
-		light: { accent: "#10726f", sidebar: "#141919", canvas: "#f1f5f4", surface: "#feffff", text: "#141c1c" },
-		dark: { accent: "#5fccc8", sidebar: "#080b0b", canvas: "#101414", surface: "#151919", text: "#e9eeee" },
+		light: { accent: "#087e9b", sidebar: "#111516", canvas: "#f4f8fa", surface: "#ffffff", text: "#131b1c" },
+		dark: { accent: "#22d3ee", sidebar: "#0a0d0e", canvas: "#0e1213", surface: "#141819", text: "#ebf0f0" },
 	},
 	{
 		id: "ocean",

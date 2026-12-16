@@ -10,18 +10,18 @@
 <head>
 <meta charset="utf-8">
 <style>
-  @font-face { font-family: "Geist"; src: url("../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
-  @font-face { font-family: "Geist Mono"; src: url("../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "Schibsted Grotesk"; src: url("../../node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 400 900; }
+  @font-face { font-family: "Sono"; src: url("../../node_modules/@fontsource-variable/sono/files/sono-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; }
   html, body { margin: 0; }
-  .banner { position: relative; width: 1280px; height: 640px; overflow: hidden; background: #F1F5F4; font-family: "Geist", sans-serif; color: #141C1C; }
+  .banner { position: relative; width: 1280px; height: 640px; overflow: hidden; background: #F4F8FA; font-family: "Schibsted Grotesk", sans-serif; color: #131B1C; }
   .copy { position: absolute; left: 72px; top: 0; bottom: 0; width: 580px; display: flex; flex-direction: column; justify-content: center; }
   .lockup { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
   .lockup svg { width: 34px; height: 34px; }
-  .lockup span { font-family: "Geist Mono", monospace; font-weight: 600; font-size: 26px; letter-spacing: -0.02em; }
+  .lockup span { font-family: "Sono", monospace; font-weight: 600; font-size: 26px; letter-spacing: -0.02em; }
   h1 { margin: 0; font-weight: 700; font-size: 46px; line-height: 1.1; letter-spacing: -0.025em; white-space: nowrap; }
-  p { margin: 24px 0 0; font-size: 20px; line-height: 1.45; color: #4D5857; max-width: 440px; }
+  p { margin: 24px 0 0; font-size: 20px; line-height: 1.45; color: #4B5759; max-width: 440px; }
   .meta { margin-top: 30px; display: flex; gap: 10px; }
-  .meta span { font-size: 15px; font-weight: 500; color: #10726F; border: 1.5px solid rgba(16, 114, 111, 0.35); border-radius: 999px; padding: 5px 13px; }
+  .meta span { font-size: 15px; font-weight: 500; color: #087E9B; border: 1.5px solid rgba(8, 126, 155, 0.35); border-radius: 999px; padding: 5px 13px; }
   .window { position: absolute; left: 676px; top: 76px; width: 1040px; }
 </style>
 </head>
@@ -29,11 +29,18 @@
 <div class="banner">
   <div class="copy">
     <div class="lockup">
-      <svg viewBox="186 186 652 652" aria-hidden="true">
-        <path d="M230 600L342 682L230 764" fill="none" stroke="#141C1C" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
-        <rect x="420" y="712" width="382" height="72" fill="#141C1C"/>
-        <path d="M474 392L650 216H762V392H606V748H474Z" fill="#141C1C"/>
-        <rect x="790" y="234" width="48" height="140" rx="10" fill="#10726F"/>
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="banner-aperture" x1="28" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#14b8a6"/>
+            <stop offset="55%" stop-color="#0ea5e9"/>
+            <stop offset="100%" stop-color="#6366f1"/>
+          </linearGradient>
+        </defs>
+        <rect x="8" y="10" width="48" height="44" rx="14" stroke="#111516" stroke-width="5"/>
+        <path d="M19.5 25.5L27 32L19.5 38.5" stroke="#111516" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="33" y="21" width="12.5" height="22" rx="6.25" fill="url(#banner-aperture)"/>
+        <circle cx="39.25" cy="27" r="5.5" fill="#5eead4" fill-opacity="0.72"/>
       </svg>
       <span>visual-omp</span>
     </div>

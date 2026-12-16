@@ -49,7 +49,7 @@ export function SheetContent({
 	const right = side === "right";
 	return (
 		<RD.Portal>
-			{!noScrim && <RD.Overlay className="vo-scrim fixed inset-0 z-(--z-scrim) bg-backdrop" />}
+			{!noScrim && <RD.Overlay className="vo-scrim fixed inset-0 z-(--z-scrim) bg-backdrop vo-frost-modal" />}
 			<RD.Content
 				{...(description ? null : { "aria-describedby": undefined })}
 				data-side={side}

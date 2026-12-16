@@ -13,8 +13,8 @@
  * re-declare it, so sticky headers and row masks painted `bg-bg` always match what is behind them.
  */
 @import "tailwindcss";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/sono";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -23,38 +23,43 @@
 	color-scheme: light;
 
 	/* 1.1 surfaces: ink chrome, main sheet, gray canvas with white cards, inset wells, floating layers */
-	--chrome-bg: oklch(0.21 0.008 195);
-	--chrome-line: oklch(0.95 0.01 195 / 0.14);
-	--sheet: oklch(0.998 0.001 195);
-	--canvas: oklch(0.966 0.004 195);
+	--chrome-bg: oklch(0.192 0.007 214.5);
+	--chrome-line: oklch(1 0 0 / 0.1);
+	--sheet: oklch(1 0 0);
+	--canvas: oklch(0.977 0.005 228.8);
 	--bg: var(--canvas);
-	--panel: oklch(0.997 0.001 195);
-	--bg-inset: oklch(0.953 0.005 195);
-	--bg-raised: oklch(0.998 0.001 195);
-	--bg-overlay: oklch(0.998 0.001 195);
-	--hover: oklch(0.3 0.02 195 / 0.05);
-	--selected: oklch(0.3 0.02 195 / 0.09);
+	--panel: oklch(1 0 0);
+	--bg-inset: oklch(0.958 0.009 225);
+	--bg-raised: oklch(1 0 0);
+	--bg-overlay: oklch(1 0 0);
+	--hover: oklch(0.2 0.01 214 / 0.045);
+	--selected: oklch(0.2 0.01 214 / 0.085);
 	/* Raised selected item (nav rail on the canvas, chat row on the ink): a fill plus --shadow-pill. */
 	--pill: var(--panel);
-	/* Scrim under dialogs and the palette: a mid-tone veil, so it dims the white sheet and visibly lifts the ink chrome
-	 * (a darken-only scrim vanishes on ink). */
-	--backdrop: oklch(0.36 0.012 195 / 0.42);
+	/* Lighter frosted scrims under Settings, Command/btw overlays, and Guided Tour. */
+	--backdrop: oklch(1 0 0 / 0.58);
+	--backdrop-soft: oklch(1 0 0 / 0.48);
+	--backdrop-tour: oklch(1 0 0 / 0.52);
 
 	/* 1.3 text */
-	--fg: oklch(0.22 0.012 195);
-	--fg-muted: oklch(0.45 0.013 195);
-	--fg-faint: oklch(0.535 0.012 195);
-	--fg-inverse: oklch(0.995 0.002 195);
+	--fg: oklch(0.215 0.012 205.7);
+	--fg-muted: oklch(0.442 0.011 206);
+	--fg-faint: oklch(0.537 0.01 206);
+	--fg-inverse: oklch(1 0 0);
 	/* Camera-readable QR codes retain their light background in either app theme. */
 	--qr-bg: oklch(1 0 0);
 	--qr-fg: oklch(0 0 0);
 
-	/* 1.4 accent: one teal. The old spectrum tokens resolve to the accent so legacy callers stay single-color. */
-	--accent: oklch(0.5 0.082 192);
-	--accent-hover: oklch(0.45 0.076 192);
-	--accent-active: oklch(0.405 0.07 192);
+	/* 1.4 accent: Aqua Prism flat accent paired with four-stop spectral live contours. */
+	--accent: oklch(0.55 0.1 221.8);
+	--accent-hover: oklch(0.5 0.094 222.5);
+	--accent-active: oklch(0.455 0.088 222.8);
 	--accent-fg: #ffffff;
-	--accent-muted: oklch(0.95 0.022 192);
+	--accent-muted: oklch(0.955 0.024 218);
+	--spectrum-1: oklch(0.704 0.14 182.5);
+	--spectrum-2: oklch(0.746 0.16 232.7);
+	--spectrum-3: oklch(0.673 0.182 276.9);
+	--spectrum-4: oklch(0.855 0.138 181.1);
 	--mark-a: var(--accent);
 	--mark-b: var(--accent);
 	--mark-c: var(--accent);
@@ -62,8 +67,8 @@
 	--work-gradient: linear-gradient(var(--accent), var(--accent));
 	--plug: var(--warn);
 	/* Secondary emphasis is neutral ink; agent content uses the accent. */
-	--accent-2: oklch(0.4 0.014 195);
-	--accent-2-muted: oklch(0.945 0.005 195);
+	--accent-2: oklch(0.4 0.014 210);
+	--accent-2-muted: oklch(0.945 0.005 210);
 	--agent: var(--accent);
 	--agent-muted: var(--accent-muted);
 	--ambient-a: transparent;
@@ -80,6 +85,11 @@
 	--info: oklch(0.52 0.12 255);
 	--info-bg: oklch(0.955 0.018 255);
 	--live: var(--ok);
+	--status-question: #f59e0b;
+	--status-done: #16a34a;
+	--brand-claude: #d97757;
+	--brand-deepseek: #4d6bfe;
+	--brand-qwen: #082dff;
 
 	/* Project folder colors (DESIGN §3.2), chosen by the user, one set for every theme. The folders sit on the ink
 	 * sidebar (5.6:1 or more on either chrome); menu and wizard swatches carry a hairline and a name. */
@@ -115,49 +125,49 @@
 
 	/* 1.7 syntax (code keeps a few muted hues so tokens stay distinguishable) */
 	--syn-text: var(--fg);
-	--syn-keyword: oklch(0.48 0.085 192);
+	--syn-keyword: oklch(0.52 0.094 223.1);
 	--syn-string: oklch(0.48 0.1 150);
 	--syn-number: oklch(0.52 0.11 60);
 	--syn-function: oklch(0.5 0.11 255);
 	--syn-type: oklch(0.5 0.11 300);
 	--syn-operator: oklch(0.52 0.13 25);
-	--syn-comment: oklch(0.54 0.01 195);
+	--syn-comment: oklch(0.54 0.01 210);
 	--syn-punct: var(--fg-muted);
 
 	/* 1.8 borders & focus: hairlines separate cards and controls from the surface under them */
-	--border: oklch(0.3 0.02 195 / 0.14);
-	--border-strong: oklch(0.3 0.02 195 / 0.22);
+	--border: oklch(0.2 0.01 214 / 0.11);
+	--border-strong: oklch(0.2 0.01 214 / 0.21);
 	/* Interactive control boundaries and off-state graphics (checkbox/radio outlines, off switch track, input borders).
 	 * At least 3:1 against bg, panel, inset, raised and overlay (WCAG 1.4.11); DESIGN.md §1.8 lists the ratios. */
-	--control-border: oklch(0.62 0.012 195);
-	--ring: oklch(0.56 0.09 192);
-	--ring-soft: oklch(0.56 0.09 192 / 0.18);
+	--control-border: oklch(0.615 0.012 210);
+	--ring: oklch(0.59 0.106 221.8);
+	--ring-soft: oklch(0.59 0.106 221.8 / 0.16);
 
 	/* 1.9 elevation: tinted and tight. No blur above 16px, so any 1px border may pair with any of these. Shadows are for
 	 * floating layers (menus, dialogs, the side-panel sheet); the one exception is the raised selected pill. */
-	--shadow-tint: 0.28 0.03 195;
+	--shadow-tint: 0.28 0.03 214;
 	--shadow-card: 0 1px 1px oklch(var(--shadow-tint) / 0.05);
 	--shadow-pop: 0 1px 2px oklch(var(--shadow-tint) / 0.06), 0 8px 16px -6px oklch(var(--shadow-tint) / 0.18);
-	--shadow-pill: 0 0 0 1px oklch(0.3 0.02 195 / 0.1), 0 1px 2px oklch(var(--shadow-tint) / 0.08);
+	--shadow-pill: 0 0 0 1px oklch(0.2 0.01 214 / 0.1), 0 1px 2px oklch(var(--shadow-tint) / 0.08);
 	--shadow-overlay: 0 2px 4px oklch(var(--shadow-tint) / 0.06), 0 12px 12px -8px oklch(var(--shadow-tint) / 0.2);
 	--shadow-primary: inset 0 1px 0 oklch(1 0 0 / 0.14), 0 1px 1px oklch(var(--shadow-tint) / 0.18);
 	/* Working state: a 3px accent halo (spread, no blur). */
-	--work-glow: 0 0 0 3px oklch(0.5 0.082 192 / 0.14);
+	--work-glow: 0 0 0 3px oklch(0.55 0.1 221.8 / 0.14);
 
-	/* 1.10 radii (root variables for vendored omp CSS; utilities in @theme). The scale is sm 6 · md 8 · lg 12 · xl 14 ·
-	 * full; nothing else. Concentric rule: an element inset inside a rounded container takes the outer radius minus the
-	 * inset (12px menu, 6px inset, 6px rows). Pills, badges and dots are full. Cards and sheets stay at 12px. */
+	/* 1.10 radii (root variables for vendored omp CSS; utilities in @theme). Concentric scale:
+	 * chip 6 · ctrl 8 · surface 12 · frame 16 · full. */
 	--radius-sm: 6px;
 	--radius: 8px;
 	--radius-lg: 12px;
-	--radius-xl: 14px;
+	--radius-xl: 16px;
+	--radius-frame: 16px;
 	--radius-full: 999px;
 
 	/* terminal (xterm). ANSI blue/magenta get their own tokens now that --accent-2/--agent are not hues. */
 	--term-bg: var(--bg-inset);
 	--term-fg: var(--fg);
 	--term-cursor: var(--accent);
-	--term-selection: oklch(0.5 0.082 192 / 0.2);
+	--term-selection: oklch(0.55 0.1 221.8 / 0.2);
 	--term-blue: oklch(0.5 0.11 255);
 	--term-magenta: oklch(0.5 0.11 320);
 
@@ -187,6 +197,7 @@
 	--z-sidebar: 30;
 	--z-titlebar: 40;
 	--z-dropdown: 50;
+	--z-settings: 55;
 	--z-scrim: 60;
 	--z-sheet: 70;
 	--z-dialog-scrim: 75;
@@ -198,12 +209,12 @@
 	/* layout (DESIGN §3) */
 	--titlebar-h: 40px;
 	--header-h: 48px;
-	--statusbar-h: 28px;
+	--statusbar-h: 24px;
 	--chat-max: 760px;
 
 	/* 2.1 families (root variables for vendored CSS; utilities in @theme) */
-	--font-ui: "Geist Variable", "Geist", -apple-system, "Segoe UI Variable Text", Roboto, sans-serif;
-	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--font-ui: "Schibsted Grotesk Variable", "Schibsted Grotesk", -apple-system, "Segoe UI Variable Text", Roboto, sans-serif;
+	--font-mono: "Sono Variable", "Sono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 [data-theme="dark"] {
@@ -211,31 +222,37 @@
 
 	/* Tinted off-black, not navy. Same order as light: ink chrome darkest, the page canvas (and the side panel's gap)
 	 * a step up, the sheet above that, then cards and floating layers. Text keeps 4.5:1 on every surface up to the overlay. */
-	--chrome-bg: oklch(0.145 0.005 195);
-	--chrome-line: oklch(0.95 0.01 195 / 0.1);
-	--sheet: oklch(0.21 0.007 195);
-	--canvas: oklch(0.188 0.006 195);
-	--panel: oklch(0.235 0.007 195);
-	--bg-inset: oklch(0.163 0.005 195);
-	--bg-raised: oklch(0.255 0.008 195);
-	--bg-overlay: oklch(0.265 0.008 195);
-	--hover: oklch(0.95 0.01 195 / 0.05);
-	--selected: oklch(0.95 0.01 195 / 0.09);
-	/* A flat veil that dims the sheet and lifts the ink alike, so both read as behind a dialog. */
-	--backdrop: oklch(0.2 0.006 195 / 0.62);
+	--chrome-bg: oklch(0.156 0.005 219.8);
+	--chrome-line: oklch(1 0 0 / 0.09);
+	--sheet: oklch(0.205 0.006 214.4);
+	--canvas: oklch(0.178 0.007 214.5);
+	--panel: oklch(0.238 0.008 214.4);
+	--bg-inset: oklch(0.188 0.007 214.5);
+	--bg-raised: oklch(0.266 0.009 214.4);
+	--bg-overlay: oklch(0.278 0.009 214.4);
+	--hover: oklch(0.95 0.01 214 / 0.05);
+	--selected: oklch(0.95 0.01 214 / 0.1);
+	/* Lighter frosted scrims under Settings, Command/btw overlays, and Guided Tour. */
+	--backdrop: oklch(0.2 0.008 214 / 0.42);
+	--backdrop-soft: oklch(0.18 0.007 214 / 0.34);
+	--backdrop-tour: oklch(0.19 0.007 214 / 0.4);
 
-	--fg: oklch(0.945 0.005 195);
-	--fg-muted: oklch(0.745 0.01 195);
-	--fg-faint: oklch(0.645 0.011 195);
-	--fg-inverse: oklch(0.18 0.006 195);
+	--fg: oklch(0.951 0.005 197.1);
+	--fg-muted: oklch(0.735 0.01 205);
+	--fg-faint: oklch(0.645 0.01 205);
+	--fg-inverse: oklch(0.18 0.006 214);
 
-	--accent: oklch(0.78 0.1 192);
-	--accent-hover: oklch(0.84 0.09 192);
-	--accent-active: oklch(0.89 0.07 192);
-	--accent-fg: oklch(0.2 0.03 192);
-	--accent-muted: oklch(0.29 0.04 192);
-	--accent-2: oklch(0.83 0.01 195);
-	--accent-2-muted: oklch(0.27 0.008 195);
+	--accent: oklch(0.797 0.134 211.5);
+	--accent-hover: oklch(0.845 0.115 211.5);
+	--accent-active: oklch(0.89 0.095 211.5);
+	--accent-fg: oklch(0.2 0.03 211.5);
+	--accent-muted: oklch(0.29 0.045 211.5);
+	--spectrum-1: oklch(0.777 0.152 181.9);
+	--spectrum-2: oklch(0.746 0.16 232.7);
+	--spectrum-3: oklch(0.785 0.115 274.7);
+	--spectrum-4: oklch(0.865 0.127 207.1);
+	--accent-2: oklch(0.83 0.01 210);
+	--accent-2-muted: oklch(0.27 0.008 210);
 
 	--ok: oklch(0.77 0.12 160);
 	--ok-bg: oklch(0.26 0.035 160);
@@ -246,6 +263,11 @@
 	--err-hover: oklch(0.78 0.13 25);
 	--info: oklch(0.75 0.1 255);
 	--info-bg: oklch(0.26 0.035 255);
+	--status-question: #fbbf24;
+	--status-done: #4ade80;
+	--brand-claude: #e38a6b;
+	--brand-deepseek: #6b85ff;
+	--brand-qwen: #6c83ff;
 
 	--diff-add-bg: oklch(0.24 0.035 160);
 	--diff-add-line: oklch(0.29 0.045 160);
@@ -253,67 +275,69 @@
 	--diff-del-bg: oklch(0.245 0.04 22);
 	--diff-del-line: oklch(0.29 0.055 22);
 	--diff-del-text: oklch(0.79 0.12 20);
-	--diff-hunk-bg: oklch(0.232 0.007 195);
+	--diff-hunk-bg: oklch(0.232 0.007 214);
 
-	--syn-keyword: oklch(0.78 0.1 192);
+	--syn-keyword: oklch(0.797 0.134 211.5);
 	--syn-string: oklch(0.8 0.12 155);
 	--syn-number: oklch(0.82 0.11 75);
 	--syn-function: oklch(0.77 0.1 255);
 	--syn-type: oklch(0.76 0.1 305);
 	--syn-operator: oklch(0.73 0.13 25);
-	--syn-comment: oklch(0.645 0.011 195);
+	--syn-comment: oklch(0.645 0.01 205);
 
-	--border: oklch(0.95 0.01 195 / 0.12);
-	--border-strong: oklch(0.95 0.01 195 / 0.2);
-	--control-border: oklch(0.56 0.012 195);
-	--ring: oklch(0.78 0.1 192);
-	--ring-soft: oklch(0.78 0.1 192 / 0.24);
+	--border: oklch(0.95 0.01 214 / 0.11);
+	--border-strong: oklch(0.95 0.01 214 / 0.22);
+	--control-border: oklch(0.571 0.012 205);
+	--ring: oklch(0.797 0.134 211.5);
+	--ring-soft: oklch(0.797 0.134 211.5 / 0.24);
 
-	--shadow-tint: 0.06 0.01 195;
+	--shadow-tint: 0.06 0.01 214;
 	--shadow-card: 0 1px 1px oklch(var(--shadow-tint) / 0.4);
 	--shadow-pop: 0 1px 2px oklch(var(--shadow-tint) / 0.4), 0 8px 16px -6px oklch(var(--shadow-tint) / 0.55);
-	--shadow-pill: 0 0 0 1px oklch(0.95 0.01 195 / 0.08), 0 1px 2px oklch(var(--shadow-tint) / 0.4);
+	--shadow-pill: 0 0 0 1px oklch(0.95 0.01 214 / 0.08), 0 1px 2px oklch(var(--shadow-tint) / 0.4);
 	--shadow-overlay: 0 2px 4px oklch(var(--shadow-tint) / 0.4), 0 12px 12px -8px oklch(var(--shadow-tint) / 0.6);
 	--shadow-primary: inset 0 1px 0 oklch(1 0 0 / 0.2), 0 1px 1px oklch(var(--shadow-tint) / 0.4);
-	--work-glow: 0 0 0 3px oklch(0.78 0.1 192 / 0.16);
+	--work-glow: 0 0 0 3px oklch(0.797 0.134 211.5 / 0.16);
 
-	--term-selection: oklch(0.78 0.1 192 / 0.24);
+	--term-selection: oklch(0.797 0.134 211.5 / 0.24);
 	--term-blue: oklch(0.75 0.1 255);
 	--term-magenta: oklch(0.74 0.11 320);
 
-	--plot-dot: oklch(0.78 0.009 195);
+	--plot-dot: oklch(0.78 0.009 205);
 }
 
 /*
  * Ink chrome (DESIGN §3): the sidebar band and the status bar, in both themes. Re-declares the semantic tokens, so
  * everything inside keeps its usual classes (text-fg-muted, bg-hover, border-border, text-ok…) and reads on ink.
  * Menus, popovers, tooltips and selects portal to <body>, outside this scope, so they keep the sheet palette.
- * Text on ink (light theme, chrome 0.21): fg 14.4:1, fg-muted 7.6:1, fg-faint 5.1:1; status and diff hues use the
- * dark-theme values (7.2:1 or more on ink, 5.7:1 or more on their -bg fills), the focus ring the dark-theme teal (9:1).
  */
 [data-region="chrome"] {
 	color-scheme: dark;
 
 	--bg: var(--chrome-bg);
 	--panel: var(--chrome-bg);
-	--bg-inset: oklch(0.95 0.01 195 / 0.07);
-	--hover: oklch(0.95 0.01 195 / 0.07);
-	--selected: oklch(0.95 0.01 195 / 0.11);
-	--pill: oklch(0.95 0.01 195 / 0.11);
-	--shadow-pill: inset 0 0 0 1px oklch(0.95 0.01 195 / 0.06), 0 1px 2px oklch(0 0 0 / 0.25);
+	--bg-inset: oklch(0.95 0.01 214 / 0.07);
+	--hover: oklch(0.95 0.01 214 / 0.065);
+	--selected: oklch(0.95 0.01 214 / 0.11);
+	--pill: oklch(0.95 0.01 214 / 0.115);
+	--shadow-pill: inset 0 0 0 1px oklch(0.95 0.01 214 / 0.06), 0 1px 2px oklch(0 0 0 / 0.25);
 
-	--fg: oklch(0.93 0.005 195);
-	--fg-muted: oklch(0.735 0.01 195);
-	--fg-faint: oklch(0.63 0.01 195);
-	--fg-inverse: oklch(0.18 0.006 195);
+	--fg: oklch(0.935 0.005 210);
+	--fg-muted: oklch(0.74 0.01 210);
+	--fg-faint: oklch(0.635 0.01 210);
+	--fg-inverse: oklch(0.18 0.006 214);
 
-	--accent: oklch(0.78 0.1 192);
-	--accent-hover: oklch(0.84 0.09 192);
-	--accent-active: oklch(0.89 0.07 192);
-	--accent-fg: oklch(0.2 0.03 192);
-	--accent-muted: oklch(0.32 0.05 192);
-	--accent-2: oklch(0.83 0.01 195);
-	--accent-2-muted: oklch(0.3 0.008 195);
+	--accent: oklch(0.797 0.134 211.5);
+	--accent-hover: oklch(0.845 0.115 211.5);
+	--accent-active: oklch(0.89 0.095 211.5);
+	--accent-fg: oklch(0.2 0.03 211.5);
+	--accent-muted: oklch(0.32 0.05 211.5);
+	--spectrum-1: oklch(0.777 0.152 181.9);
+	--spectrum-2: oklch(0.746 0.16 232.7);
+	--spectrum-3: oklch(0.785 0.115 274.7);
+	--spectrum-4: oklch(0.865 0.127 207.1);
+	--accent-2: oklch(0.83 0.01 210);
+	--accent-2-muted: oklch(0.3 0.008 210);
 	--agent: var(--accent);
 	--agent-muted: var(--accent-muted);
 
@@ -327,28 +351,32 @@
 	--info: oklch(0.76 0.1 255);
 	--info-bg: oklch(0.3 0.04 255);
 	--live: var(--ok);
+	--status-question: #fbbf24;
+	--status-done: #4ade80;
+	--brand-claude: #e38a6b;
+	--brand-deepseek: #6b85ff;
+	--brand-qwen: #6c83ff;
 	--diff-add-text: oklch(0.8 0.12 160);
 	--diff-del-text: oklch(0.79 0.12 20);
 
-	--border: oklch(0.95 0.01 195 / 0.1);
-	--border-strong: oklch(0.95 0.01 195 / 0.16);
-	--control-border: oklch(0.56 0.012 195);
-	--ring: oklch(0.78 0.1 192);
-	--ring-soft: oklch(0.78 0.1 192 / 0.24);
+	--border: oklch(0.95 0.01 214 / 0.1);
+	--border-strong: oklch(0.95 0.01 214 / 0.16);
+	--control-border: oklch(0.56 0.012 210);
+	--ring: oklch(0.797 0.134 211.5);
+	--ring-soft: oklch(0.797 0.134 211.5 / 0.24);
 
-	/* The sidebar's header card while a page is open (DESIGN §3.2). The owner chose this teal (#3FA19D) with white text,
-	 * accepting that white reads only 3.1:1 on it. */
-	--page-card: oklch(0.65 0.09 192);
+	/* The sidebar's header card while a page is open (DESIGN §3.2). */
+	--page-card: oklch(0.62 0.105 220);
 }
 
 /* Dark chrome only deepens the wells and tones down the fills. Stop at a nested light preview;
  * a dark preview inside that light scope starts its own scope, so the nearest theme always wins. */
 @scope ([data-theme="dark"]) to ([data-theme="light"]) {
 	[data-region="chrome"] {
-		--bg-inset: oklch(0.12 0.004 195);
-		--hover: oklch(0.95 0.01 195 / 0.06);
-		--selected: oklch(0.95 0.01 195 / 0.1);
-		--pill: oklch(0.95 0.01 195 / 0.1);
+		--bg-inset: oklch(0.12 0.004 214);
+		--hover: oklch(0.95 0.01 214 / 0.06);
+		--selected: oklch(0.95 0.01 214 / 0.1);
+		--pill: oklch(0.95 0.01 214 / 0.1);
 		--ok-bg: oklch(0.26 0.035 160);
 		--warn-bg: oklch(0.27 0.035 80);
 		--err-bg: oklch(0.26 0.04 22);
@@ -414,6 +442,8 @@
 	--color-hover: var(--hover);
 	--color-selected: var(--selected);
 	--color-backdrop: var(--backdrop);
+	--color-backdrop-soft: var(--backdrop-soft);
+	--color-backdrop-tour: var(--backdrop-tour);
 	--color-fg: var(--fg);
 	--color-fg-muted: var(--fg-muted);
 	--color-fg-faint: var(--fg-faint);
@@ -423,6 +453,10 @@
 	--color-accent-active: var(--accent-active);
 	--color-accent-fg: var(--accent-fg);
 	--color-accent-muted: var(--accent-muted);
+	--color-spectrum-1: var(--spectrum-1);
+	--color-spectrum-2: var(--spectrum-2);
+	--color-spectrum-3: var(--spectrum-3);
+	--color-spectrum-4: var(--spectrum-4);
 	--color-accent-2: var(--accent-2);
 	--color-accent-2-muted: var(--accent-2-muted);
 	--color-agent: var(--agent);
@@ -438,6 +472,8 @@
 	--color-info: var(--info);
 	--color-info-bg: var(--info-bg);
 	--color-live: var(--live);
+	--color-status-question: var(--status-question);
+	--color-status-done: var(--status-done);
 	--color-diff-add-bg: var(--diff-add-bg);
 	--color-diff-add-line: var(--diff-add-line);
 	--color-diff-add-text: var(--diff-add-text);
@@ -458,8 +494,8 @@
 	--color-heat-4: var(--heat-4);
 	--color-win-close: var(--win-close);
 
-	--font-ui: "Geist Variable", "Geist", -apple-system, "Segoe UI Variable Text", Roboto, sans-serif;
-	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--font-ui: "Schibsted Grotesk Variable", "Schibsted Grotesk", -apple-system, "Segoe UI Variable Text", Roboto, sans-serif;
+	--font-mono: "Sono Variable", "Sono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
 	/* 2.2 type scale in rem so the text-size setting (root font-size) scales it */
 	--text-xs: 0.6875rem;
@@ -499,5 +535,6 @@
 	--radius-sm: 6px;
 	--radius-md: 8px;
 	--radius-lg: 12px;
-	--radius-xl: 14px;
+	--radius-xl: 16px;
+	--radius-frame: 16px;
 }

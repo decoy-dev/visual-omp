@@ -20,7 +20,7 @@ export function renderMermaid(source: string, palette: Readonly<Record<string, s
 				maxTextSize: 100_000,
 				maxEdges: 500,
 				theme: "base",
-				fontFamily: "Geist, sans-serif",
+				fontFamily: "Schibsted Grotesk, sans-serif",
 				htmlLabels: false,
 				flowchart: { htmlLabels: false },
 				themeVariables: {

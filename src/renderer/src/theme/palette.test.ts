@@ -19,14 +19,18 @@ describe("theme tokens", () => {
 	});
 
 	it("derives the default palette's steps from its own five colors", () => {
-		const teal = presetTheme(DEFAULT_COLOR_THEME)!;
-		// tokens.css: fg-muted 0.45, fg-faint 0.535, control-border 0.62 (light); 0.745, 0.645, 0.56 (dark).
-		const light = sheetTokens(teal.light, "light");
-		const dark = sheetTokens(teal.dark, "dark");
-		expect(([light["--fg-muted"] ?? "", light["--fg-faint"] ?? "", light["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.45, 1), expect.closeTo(0.535, 1), expect.closeTo(0.62, 1)]);
-		expect(([dark["--fg-muted"] ?? "", dark["--fg-faint"] ?? "", dark["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.745, 1), expect.closeTo(0.645, 1), expect.closeTo(0.56, 1)]);
+		const aqua = presetTheme(DEFAULT_COLOR_THEME)!;
+		// tokens.css: fg-muted 0.442, fg-faint 0.537, control-border 0.615 (light); 0.735, 0.645, 0.571 (dark).
+		const light = sheetTokens(aqua.light, "light");
+		const dark = sheetTokens(aqua.dark, "dark");
+		expect(([light["--fg-muted"] ?? "", light["--fg-faint"] ?? "", light["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.442, 1), expect.closeTo(0.537, 1), expect.closeTo(0.615, 1)]);
+		expect(([dark["--fg-muted"] ?? "", dark["--fg-faint"] ?? "", dark["--control-border"] ?? ""]).map(lightness)).toEqual([expect.closeTo(0.735, 1), expect.closeTo(0.645, 1), expect.closeTo(0.571, 1)]);
 		expect(light["--accent-fg"]).toBe("#ffffff");
-		expect(contrastRatio(dark["--accent-fg"]!, teal.dark.accent)).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(dark["--accent-fg"]!, aqua.dark.accent)).toBeGreaterThanOrEqual(4.5);
+		for (const key of ["--spectrum-1", "--spectrum-2", "--spectrum-3", "--spectrum-4"] as const) {
+			expect(light[key]).toMatch(/^oklch\(/);
+			expect(dark[key]).toMatch(/^oklch\(/);
+		}
 	});
 
 	it("keeps every preset readable in both modes, in the sidebar too", () => {
