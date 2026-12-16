@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.6.1 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.7.0 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -12,7 +12,7 @@
  * 19.4.7, `/debug` subcommands, `/secrets rm #<n>` and updated `/branch` wording in omp 19.4.9,
  * `/perf` and expanded `/compact` modes in omp 19.4.10, `/resume @agy` in omp 19.4.11, `/handoff --local`
  * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0), `/precise` and `/effort persistent` in omp
- * 19.6.0, and `/modelpreset clear` in omp 19.6.1. omp
+ * 19.6.0, `/modelpreset clear` in omp 19.6.1, and `/refresh` in omp 19.7.0. omp
  * 18.20.3 removed `/seance`, and omp 19.4.2 removed `/slow` `status`, added `[model]` to `/model`,
  * and added `:speed` to `/switch`. `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and
  * `usageSince` keep commands, aliases, subcommands, hints and descriptions matched to the omp
@@ -470,6 +470,11 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "shake", description: "Progressively compact and elide heavy tool results, arguments, and blocks in place (no LLM call)", addedIn: "19.4.10" },
 			{ name: "smolscan", description: "Use @smol to extract and mark key turns verbatim tailored to a followup query", usage: "[focus]", addedIn: "19.4.10" },
 		],
+	},
+	{
+		name: "refresh",
+		description: "Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once",
+		addedIn: "19.7.0",
 	},
 	{
 		name: "shake",

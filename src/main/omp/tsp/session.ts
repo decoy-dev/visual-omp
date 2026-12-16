@@ -3,7 +3,7 @@ import { TSP_DEFAULT_APC_LIMIT, TSP_DEFAULT_CREDITS, TSP_KINDS, TSP_VERSION, typ
 import type { TspAvailability, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import { TspRendererEvent } from "../../../shared/tsp-host.schema";
 import { liveSurfaces, openOverlay, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
-import { isAskCardAction, isAskFormAction, isHookNode, isJobsSourceAction, isKnownAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_NOTICE_ROLES, TSP_ROLES } from "../../../shared/tsp/roles";
+import { isAskCardAction, isAskFormAction, isHookNode, isHookPickAction, isJobsSourceAction, isKnownAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_NOTICE_ROLES, TSP_ROLES } from "../../../shared/tsp/roles";
 import { hookAnswerEvents } from "../../../shared/tsp/dialogs";
 import { TspHookAnswer } from "../../../shared/tsp/dialogs.schema";
 import { planReview } from "../../../shared/tsp/plan-review";
@@ -87,7 +87,7 @@ function askEditorOwnsDock(surfaces: readonly TspSurfaceSnapshot[]): boolean {
 	if (live.some(candidate => candidate.focus !== null && (candidate !== surface || !askNodes.has(candidate.focus)))) return false;
 	if (live.some(candidate => [...walkNodes(candidate.document)].some(node => node.p?.role === TSP_ROLES.composerFocus))) return false;
 	return !dockNodes.some(node => !askNodes.has(node.id) && (
-		node.p?.role?.startsWith(TSP_ROLES.editor) || node.k === "editor" || node.k === "input" || node.k === "picker" || node.k === "list" || node.k === "tree"
+		node.p?.role?.startsWith(TSP_ROLES.editor) || node.p?.role === TSP_ROLES.approval || node.p?.role === TSP_ROLES.dockDialog || node.k === "editor" || node.k === "input" || node.k === "picker" || node.k === "list" || node.k === "tree"
 	));
 }
 
@@ -364,7 +364,9 @@ export class TspSession {
 			if (event.ev === "action" && !isKnownAction(event.act)) throw new TspInputStateError(`omp screen: The omp action ${event.act} is not supported by visual-omp.`);
 			assertBtwEvent(this.snapshot().surfaces, event);
 			if (["send", "edit", "undo"].includes(event.ev) && !this.#programFeatures.has(event.ev)) throw new Error(`omp screen: omp does not accept ${event.ev} events.`);
-			if (event.ev !== "visible" && this.hasHookDialog()) throw new TspInputStateError("omp screen: This question requires the guarded question answer controls.");
+			if (event.ev !== "visible" && this.hasHookDialog() || event.ev === "action" && isHookPickAction(event.act)) {
+				throw new TspInputStateError("omp screen: This question requires the guarded question answer controls.");
+			}
 			const surface = this.#surfaces.get(event.sf);
 			if (!surface || surface.closed || surface.doc.suspended) throw new TspInputStateError("omp screen: The target surface is no longer available.");
 			if ("id" in event) {
@@ -441,7 +443,7 @@ export class TspSession {
 			if (!this.#negotiated || epoch !== this.#epoch) throw new TspInputStateError("omp screen: The semantic screen restarted.");
 			if (this.hasHookDialog()) throw new TspInputStateError("omp screen: Answer the question before applying advisor configuration.");
 			const surfaces = this.snapshot().surfaces;
-			if (liveSurfaces(surfaces).some(surface => [...walkNodes(surface.document)].some(node => node.p?.role === TSP_ROLES.approvalChoices))) throw new TspInputStateError("Answer the approval before applying advisor configuration.");
+			if (liveSurfaces(surfaces).some(surface => [...walkNodes(surface.document)].some(node => node.p?.role === TSP_ROLES.approval || node.p?.role === TSP_ROLES.approvalChoices))) throw new TspInputStateError("Answer the approval before applying advisor configuration.");
 			const target = advisorOverlay(surfaces);
 			if (!target || target.surface.open.id !== action.sf || target.node.id !== action.id) throw new TspInputStateError("The advisor configuration is no longer available.");
 			const events = advisorActionEvents(target, action);

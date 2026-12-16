@@ -161,8 +161,14 @@ export class ShutdownCoordinator {
 			});
 			if (!current()) return;
 			const event = result.response === 1 ? confirmation.remove : confirmation.keep;
-			if (event.ev !== "activate") return;
-			await session.answerHook({ kind: "choose", sf: confirmation.sf, id: confirmation.id, target: event.id, item: event.item }, () => {
+			const answer =
+				event.ev === "activate"
+					? ({ kind: "choose", sf: confirmation.sf, id: confirmation.id, target: event.id, item: event.item } as const)
+					: event.ev === "action"
+						? ({ kind: "action", sf: confirmation.sf, id: confirmation.id, target: event.id, act: event.act } as const)
+						: null;
+			if (!answer) return;
+			await session.answerHook(answer, () => {
 				if (!current()) throw new TspInputStateError(hostLabels.worktreeQuestionUnresolved);
 				this.#ctx.questions.answer(scope, hookQuestions(session.snapshot().surfaces, generation), confirmation.sf, confirmation.id, "shutdown");
 			});

@@ -62,4 +62,60 @@ describe("recorded omp hook answers", () => {
 		expect(hookQuestions(h.session.snapshot().surfaces, 1)).toEqual([]);
 		expect(openOverlay(h.session.snapshot().surfaces)).toBeNull();
 	});
+
+	it("builds action answers for omp 19.7.0 button-only Remove worktree? confirmations", async () => {
+		const { worktreeExitConfirmation } = await import("./worktree");
+		const h = replay([]);
+		h.session.receive({ verb: "q", params: {}, body: JSON.stringify({ q: "hello", v: [1], features: [] }) });
+		h.session.receive({ verb: "o", params: {}, body: JSON.stringify({ id: "s:1", mode: "inline", role: "omp.session" }) });
+		h.session.receive({
+			verb: "f",
+			params: {},
+			body: JSON.stringify({
+				sf: "s:1",
+				s: 1,
+				ops: [[
+					"add",
+					"dock",
+					"s:1",
+					null,
+					{
+						id: "dock",
+						k: "col",
+						c: [{
+							id: "hook",
+							k: "col",
+							p: { role: "omp.overlay.hook-confirm" },
+							c: [
+								{ id: "title", k: "text", p: { role: "omp.hook-select.title", spans: [{ t: "Remove worktree?" }] } },
+								{ id: "detail", k: "text", p: { role: "omp.hook-select.detail", spans: [{ t: "/tmp/wt (fixture): has uncommitted changes" }] } },
+								{
+									id: "actions",
+									k: "row",
+									p: { role: "omp.actions" },
+									c: [
+										{ id: "btn-no", k: "button", p: { role: "omp.btn", text: "No", actions: { click: "pick:1" } } },
+										{ id: "btn-yes", k: "button", p: { role: "omp.btn", text: "Yes", tone: "accent", actions: { click: "pick:0" } } },
+									],
+								},
+							],
+						}],
+					},
+				]],
+			}),
+		});
+		const confirmation = worktreeExitConfirmation(h.session.snapshot().surfaces);
+		expect(confirmation).toEqual({
+			sf: "s:1",
+			id: "hook",
+			title: "Remove worktree?",
+			detail: "/tmp/wt (fixture): has uncommitted changes",
+			keep: { ev: "action", sf: "s:1", id: "btn-no", act: "pick:1" },
+			remove: { ev: "action", sf: "s:1", id: "btn-yes", act: "pick:0" },
+		});
+		await h.session.drain();
+		h.output.length = 0;
+		await h.session.answerHook({ kind: "action", sf: "s:1", id: "hook", target: "btn-no", act: "pick:1" }, () => {});
+		expect(h.output).toEqual([{ ev: "action", sf: "s:1", id: "btn-no", act: "pick:1" }]);
+	});
 });

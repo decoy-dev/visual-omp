@@ -250,4 +250,117 @@ describe("hook-collab question arbitration", () => {
 		expect(arb.matches(scope, [dialog])[0]).toMatchObject({ status: "unmatched", nodeFirstSeenMs: 60 });
 		expect(arb.matches(scope, [dialog])[0]?.requestFirstSeenMs).toBeUndefined();
 	});
+	it("matches omp 19.7.0 col-based hook-select and button-only hook-confirm dialogs against collab requests", () => {
+		const colSelectSurface: TspSurfaceSnapshot & { documentGeneration: number } = {
+			open: { id: "s", mode: "inline" },
+			documentGeneration: 1,
+			sequence: 1,
+			closed: false,
+			suspended: false,
+			focus: null,
+			settled: [],
+			document: {
+				id: "s",
+				k: "col",
+				c: [
+					{
+						id: "dock",
+						k: "col",
+						c: [
+							{
+								id: "dialog",
+								k: "col",
+								p: { role: "omp.dock.dialog" },
+								c: [
+									{
+										id: "hook",
+										k: "col",
+										p: { role: "omp.overlay.hook-select" },
+										c: [
+											{
+												id: "hook.head",
+												k: "col",
+												p: { role: "omp.hook-select.head" },
+												c: [
+													{ id: "hook.title", k: "text", p: { role: "omp.hook-select.title", spans: [{ t: "Remove worktree?" }] } },
+													{ id: "hook.detail", k: "text", p: { role: "omp.hook-select.detail", spans: [{ t: "/repo/wt: has uncommitted changes" }] } },
+												],
+											},
+											{
+												id: "hook.list",
+												k: "list",
+												p: { role: "omp.hook-select.options", selected: "0" },
+												c: [
+													{ id: "o0", k: "item", p: { label: [{ t: "Yes" }] } },
+													{ id: "o1", k: "item", p: { label: [{ t: "No" }] } },
+												],
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+		};
+		const confirmSurface: TspSurfaceSnapshot & { documentGeneration: number } = {
+			open: { id: "s", mode: "inline" },
+			documentGeneration: 1,
+			sequence: 2,
+			closed: false,
+			suspended: false,
+			focus: null,
+			settled: [],
+			document: {
+				id: "s",
+				k: "col",
+				c: [
+					{
+						id: "dock",
+						k: "col",
+						c: [
+							{
+								id: "dialog",
+								k: "col",
+								p: { role: "omp.dock.dialog" },
+								c: [
+									{
+										id: "hook",
+										k: "col",
+										p: { role: "omp.overlay.hook-confirm" },
+										c: [
+											{
+												id: "hook.head",
+												k: "col",
+												p: { role: "omp.hook-select.head" },
+												c: [
+													{ id: "hook.title", k: "text", p: { role: "omp.hook-select.title", spans: [{ t: "Remove worktree?" }] } },
+													{ id: "hook.detail", k: "text", p: { role: "omp.hook-select.detail", spans: [{ t: "/repo/wt: has uncommitted changes" }] } },
+												],
+											},
+											{
+												id: "hook.actions",
+												k: "row",
+												p: { role: "omp.actions" },
+												c: [
+													{ id: "btn-no", k: "button", p: { role: "omp.btn", text: "No", actions: { click: "pick:1" } } },
+													{ id: "btn-yes", k: "button", p: { role: "omp.btn", text: "Yes", tone: "accent", actions: { click: "pick:0" } } },
+												],
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+		};
+		const request = { reqId: 21, kind: "select" as const, title: "Remove worktree?\n/repo/wt: has uncommitted changes", options: ["Yes", "No"] };
+		expect(matchQuestions(scope, { ...state, requests: [request] }, hookQuestions([colSelectSurface], 1))).toMatchObject([{ status: "matched", reqId: 21 }]);
+		expect(matchQuestions(scope, { ...state, requests: [request] }, hookQuestions([confirmSurface], 1))).toMatchObject([{ status: "matched", reqId: 21 }]);
+		const swapped = { ...request, options: ["No", "Yes"] };
+		expect(matchQuestions(scope, { ...state, requests: [swapped] }, hookQuestions([confirmSurface], 1))).toMatchObject([{ status: "ambiguous" }]);
+	});
 });

@@ -5,6 +5,7 @@ import { settledCommandPanel } from "./command-panels";
 import {
 	askFormPresentation,
 	isHookNode,
+	isHookPickAction,
 	isNativeHookNode,
 	isTreeSelectorNode,
 	isUserRunNode,
@@ -31,6 +32,14 @@ export function isClaimable(node: TspNode, surface?: TspSurfaceSnapshot): boolea
 	if (node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden) return askFormPresentation(node) !== null;
 	if (isHookNode(node)) {
 		if (!isNativeHookNode(node)) return false;
+		if (node.p?.role === TSP_ROLES.hookConfirm) {
+			const hasConfirmButton = (child: TspNode): boolean =>
+				!child.p?.hidden && (
+					child.k === "button" && !Array.isArray(child.p?.actions) && !!child.p?.actions?.click && isHookPickAction(child.p.actions.click)
+					|| !!child.c?.some(hasConfirmButton)
+				);
+			if (hasConfirmButton(node)) return true;
+		}
 		const supported = (child: TspNode): boolean => !child.p?.hidden && (child.k === "picker" && !!child.p?.items?.length || child.k === "list" && !!child.c?.some(item => item.k === "item" && !item.p?.hidden) || child.k === "input" || child.k === "editor" || !!child.c?.some(supported));
 		return supported(node);
 	}

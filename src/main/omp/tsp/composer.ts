@@ -15,13 +15,14 @@ export function editorSuggestions(surface: TspSurfaceSnapshot): TspNode | undefi
 export function composerFacts(surfaces: readonly TspSurfaceSnapshot[]): TspComposerFacts {
 	const live = liveSurfaces(surfaces);
 	const nodes = live.flatMap(surface => [...walkNodes(surface.document)]);
-	const approval = nodes.some(node => node.p?.role === TSP_ROLES.approvalChoices);
+	const isApprovalRole = (node: TspNode) => node.p?.role === TSP_ROLES.approval || node.p?.role === TSP_ROLES.approvalChoices;
+	const approval = nodes.some(isApprovalRole);
 	const ask = nodes.some(node => node.p?.role === TSP_ROLES.editorAsk || node.p?.role === TSP_ROLES.editorAskHidden);
 	const helperFocused = nodes.some(node => node.p?.role === TSP_ROLES.composerFocus);
 	const panel = !!screenSurface(live) || helperFocused
 		|| live.some(surface => region(surface, "layer").some(node => !node.p?.hidden && node.k !== "toast" && !isEditorSuggestion(node)
-			&& ![...walkNodes(node)].some(child => child.p?.role === TSP_ROLES.approvalChoices)))
-		|| (!approval && nodes.some(isHookNode));
+			&& ![...walkNodes(node)].some(isApprovalRole)))
+		|| (!approval && nodes.some(node => isHookNode(node) || node.p?.role === TSP_ROLES.dockDialog));
 	let target: { surface: TspSurfaceSnapshot; node: TspNode } | undefined;
 	for (const surface of live) {
 		if (surface.open.mode !== "inline" || surface.open.role !== TSP_ROLES.session) continue;

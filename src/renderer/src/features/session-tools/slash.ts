@@ -32,7 +32,7 @@ import { AGY_IMPORT_MIN_OMP_VERSION, SECRETS_MIN_OMP_VERSION, supportsOmpFeature
 const inFlight = new Map<string, Promise<SlashCommandListing>>();
 
 /** Typed lines that can change omp's command list (MCP prompts, skills, plugin commands). */
-const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins", "plugin", "marketplace", "reload-plugins"]);
+const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins", "plugin", "marketplace", "reload-plugins", "refresh"]);
 
 /**
  * Bare app commands that run in omp, plus the `/goal` actions handled below. In a chat whose omp is not running,

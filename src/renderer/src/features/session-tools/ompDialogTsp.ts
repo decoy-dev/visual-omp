@@ -24,6 +24,7 @@ export function dialogAnswer(sf: string, dialog: HookDialog, answer: { index: nu
 	if ("index" in answer && dialog.body.kind === "select") {
 		const item = dialog.body.options[answer.index];
 		if (!item || item.disabled) throw new Error("omp screen: The question option is no longer available.");
+		if (item.actionTarget) return { ...base, kind: "action", target: item.actionTarget, act: item.id };
 		return { ...base, kind: "choose", target: dialog.body.target, item: item.id };
 	}
 	if ("text" in answer && dialog.body.kind !== "select") return { ...base, kind: "text", target: dialog.body.target, text: answer.text, len: dialog.body.value.length };

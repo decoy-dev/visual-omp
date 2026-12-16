@@ -67,3 +67,17 @@ it("recognizes omp 19.5 TSP roles and keeps roles older omp still sends", () => 
 		expect(isKnownRole(role), role).toBe(true);
 	}
 });
+it("recognizes omp 19.7.0 TSP roles and hook confirm pick actions", () => {
+	for (const role of [
+		"omp.approval", "omp.approval.bar", "omp.approval.cmd", "omp.approval.code", "omp.approval.hint", "omp.approval.icon",
+		"omp.approval.notes", "omp.approval.ps1", "omp.approval.segment", "omp.approval.shell", "omp.approval.term", "omp.approval.timer",
+		"omp.ask.note.editor", "omp.assistant.label", "omp.assistant.spoken", "omp.custom", "omp.custom.delegation", "omp.custom.voice",
+		"omp.dock.dialog", "omp.hook", "omp.hook-select.head", "omp.hook-select.title", "omp.hook-select.detail", "omp.hook-select.options",
+		"omp.hook-select.timer", "omp.hud.job.icon", "omp.jobs.bar", "omp.jobs.prefix", "omp.jobs.run", "omp.jobs.tabs",
+		"omp.overlay", "omp.user.spoken",
+	]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+	expect(isKnownAction("pick:0")).toBe(true);
+	expect(isKnownAction("pick:12")).toBe(true);
+});

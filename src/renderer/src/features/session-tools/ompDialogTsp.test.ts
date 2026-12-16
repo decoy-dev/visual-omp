@@ -2,10 +2,11 @@
 import { act, createElement, Fragment, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { hookAnswerEvents, hookDialogTarget } from "@shared/tsp/dialogs";
+import { hookAnswerEvents, hookDialog, hookDialogTarget } from "@shared/tsp/dialogs";
 import { hookQuestions } from "@shared/tsp/hook-questions";
 import { QuestionArbitrator } from "@shared/tsp/question-arbitrator";
 import { openOverlay, unclaimed } from "@shared/tsp/view-state";
+import type { TspNode } from "@shared/tsp";
 import type { TspHookAnswer } from "@shared/tsp/dialogs";
 import type { TspHostSnapshot, TspRendererEvent } from "@shared/tsp-host";
 import { tspHostPatch, type TspHostPatch } from "@shared/tsp/patch";
@@ -296,4 +297,92 @@ it("preserves disabled native options for pointer, double-click and keyboard nav
 	expect(radios[2]!.getAttribute("aria-checked")).toBe("true"); expect(document.activeElement).toBe(radios[2]);
 	await act(async () => radios[2]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
 	expect(radios[0]!.getAttribute("aria-checked")).toBe("true"); expect(emitted).toEqual([]);
+});
+
+it("claims and answers omp 19.7.0 button-only hook-confirm dialogs in option order and rejects disabled buttons", async () => {
+	const makeButtonConfirm = (yesDisabled?: string): TspNode => ({
+		id: "hook",
+		k: "col",
+		p: { role: "omp.overlay.hook-confirm" },
+		c: [
+			{
+				id: "head",
+				k: "col",
+				p: { role: "omp.hook-select.head" },
+				c: [
+					{ id: "title", k: "text", p: { role: "omp.hook-select.title", spans: [{ t: "Overwrite secret?" }] } },
+					{ id: "detail", k: "text", p: { role: "omp.hook-select.detail", spans: [{ t: "Replace @s:api_key?" }] } },
+				],
+			},
+			{
+				id: "actions",
+				k: "row",
+				p: { role: "omp.actions" },
+				c: [
+					// Upstream renders buttons right-to-left (No first in DOM, Yes rightmost).
+					{ id: "btn-no", k: "button", p: { role: "omp.btn", text: "No", actions: { click: "pick:1" } } },
+					{ id: "btn-yes", k: "button", p: { role: "omp.btn", text: "Yes", tone: "accent", ...(yesDisabled ? { disabled: yesDisabled } : {}), actions: { click: "pick:0" } } },
+				],
+			},
+		],
+	});
+	const confirmNode = makeButtonConfirm();
+	const arb = new QuestionArbitrator();
+	arb.update(scope, { ...scope, connection: 1, revision: 1, connected: true, requests: [] });
+	const makeSnap = (node: TspNode): TspHostSnapshot => {
+		const surfaces = [{
+			open: { id: "s:1", mode: "inline" as const, role: "omp.session" },
+			sequence: 1,
+			closed: false,
+			suspended: false,
+			focus: null,
+			settled: [],
+			documentGeneration: 1,
+			document: { id: "s:1", k: "col" as const, c: [{ id: "dock", k: "col" as const, c: [{ id: "dialog", k: "col" as const, p: { role: "omp.dock.dialog" }, c: [node] }] }] },
+		}];
+		return {
+			...scope,
+			revision: (snapshot?.revision ?? 0) + 1,
+			negotiated: true,
+			lifecycle: "live",
+			documentGeneration: 1,
+			failure: null,
+			availability: { available: false, reason: "Question open" },
+			questionMatches: arb.matches(scope, hookQuestions(surfaces, 1)),
+			surfaces,
+		};
+	};
+	snapshot = makeSnap(confirmNode);
+	const target = hookDialogTarget(snapshot.surfaces)!;
+	expect(target.dialog.title).toBe("Overwrite secret?");
+	expect(target.dialog.detail).toEqual(["Replace @s:api_key?"]);
+	expect(target.dialog.body).toEqual({
+		kind: "select",
+		target: "hook",
+		confirm: true,
+		selected: 0,
+		options: [
+			{ id: "pick:0", label: "Yes", description: null, disabled: false, actionTarget: "btn-yes" },
+			{ id: "pick:1", label: "No", description: null, disabled: false, actionTarget: "btn-no" },
+		],
+	});
+	await render();
+	expect(element.textContent).toContain("Overwrite secret?");
+	expect(element.textContent).toContain("Replace @s:api_key?");
+	const owned = new Set(presentationClaims.getSnapshot().filter(claim => claim.hostId === snapshot.hostId && claim.epoch === snapshot.epoch && claim.surfaceId === "s:1").map(claim => claim.nodeId));
+	expect(owned.has("hook")).toBe(true);
+	expect(unclaimed(snapshot.surfaces[0]!, "dock", owned)).toEqual([]);
+
+	await button("No");
+	expect(emitted).toEqual([{ ev: "action", sf: "s:1", id: "btn-no", act: "pick:1" }]);
+	expect(() => hookAnswerEvents(confirmNode, { kind: "action", sf: "s:1", id: "hook", target: "btn-yes", act: "pick:0" })).not.toThrow();
+
+	const disabledNode = makeButtonConfirm("Unavailable");
+	expect(hookDialog(disabledNode)?.body).toMatchObject({
+		options: [
+			{ id: "pick:0", label: "Yes", disabled: true, actionTarget: "btn-yes" },
+			{ id: "pick:1", label: "No", disabled: false, actionTarget: "btn-no" },
+		],
+	});
+	expect(() => hookAnswerEvents(disabledNode, { kind: "action", sf: "s:1", id: "hook", target: "btn-yes", act: "pick:0" })).toThrow("has not declared that question action");
 });

@@ -22,10 +22,16 @@ export function worktreeExitConfirmation(surfaces: readonly TspSurfaceSnapshot[]
 	const options = dialog.body.options;
 	if (options.length !== 2 || options[0]?.label !== "Yes" || options[1]?.label !== "No" || options.some(option => option.disabled)) return null;
 	const list = [...walkNodes(node)].find(child => child.id === dialog.body.target);
-	if (!list) return null;
+	const toEvent = (option: (typeof options)[number]): TspRendererEvent | null => {
+		if (option.actionTarget) return { ev: "action", sf: surface.open.id, id: option.actionTarget, act: option.id };
+		return list ? activateItem(surface.open.id, list, option.id) : null;
+	};
+	const remove = toEvent(options[0]!);
+	const keep = toEvent(options[1]!);
+	if (!remove || !keep) return null;
 	return {
 		sf: surface.open.id, id: node.id, title: dialog.title, detail: dialog.detail.join("\n"),
-		keep: activateItem(surface.open.id, list, options[1]!.id),
-		remove: activateItem(surface.open.id, list, options[0]!.id),
+		keep,
+		remove,
 	};
 }

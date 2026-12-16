@@ -84,7 +84,7 @@ export function unclaimed(surface: TspSurfaceSnapshot, area: "main" | "dock" | "
 		// User-run bodies reuse omp.tool.* roles without being replicated assistant tool messages.
 		const userRun = inUserRun || node.p?.role === TSP_ROLES.userShell || node.p?.role === TSP_ROLES.userPython;
 		const children = node.c?.flatMap(child => project(child, userRun));
-		if ((node.k === "col" || node.k === "row") && !node.p?.role && !node.p?.actions && !children?.length) return [];
+		if ((node.k === "col" || node.k === "row") && (!node.p?.role || node.p.role === TSP_ROLES.dockDialog) && !node.p?.actions && !children?.length) return [];
 		return [{ ...node, ...(children ? { c: children } : {}) } as TspNode];
 	};
 	return region(surface, area).flatMap(node => project(node, false));

@@ -33,12 +33,14 @@ export const TSP_ROLES = {
 	askHead: "omp.ask.head", askQuestions: "omp.ask.questions", askAnswers: "omp.ask.answers", askNotice: "omp.ask.notice", askNote: "omp.ask.note",
 	composerModel: "omp.composer.model", composerEffort: "omp.composer.effort", composerModelEffort: "omp.composer.model.effort",
 	compaction: "omp.compaction", working: "omp.working", workingLabel: "omp.working.label", loader: "omp.loader",
-	queue: "omp.queue", queueItem: "omp.queue.item", approvalChoices: "omp.approval.choices", composerChips: "omp.composer.chips",
+	queue: "omp.queue", queueItem: "omp.queue.item", approval: "omp.approval", approvalChoices: "omp.approval.choices", composerChips: "omp.composer.chips",
+	dockDialog: "omp.dock.dialog",
 	user: "omp.user", assistant: "omp.assistant", thinking: "omp.thinking", tool: "omp.tool", agent: "omp.agent",
 	userShell: "omp.bash", userPython: "omp.eval",
 	toastStatus: "omp.toast.status", noticeInfo: "omp.notice.info", noticeSuccess: "omp.notice.success", noticeError: "omp.notice.error", noticeWarning: "omp.notice.warning", activity: "omp.activity",
 	tree: "omp.overlay.tree", treeSelector: "omp.overlay.tree-selector", btwHistory: "omp.overlay.btwHistory",
 	hookSelect: "omp.overlay.hook-select", hookConfirm: "omp.overlay.hook-confirm", hookInput: "omp.overlay.hook-input", hookEditor: "omp.overlay.hook-editor",
+	hookSelectTitle: "omp.hook-select.title", hookSelectDetail: "omp.hook-select.detail",
 	hookInputTitle: "omp.hook-input.title", hookInputDescription: "omp.hook-input.detail",
 	hookEditorTitle: "omp.hook-editor.title", hookEditorDescription: "omp.hook-editor.detail",
 	planReview: "omp.overlay.planReview", planBody: "omp.plan.body", planDoc: "omp.plan.doc", planDock: "omp.plan.dock",
@@ -95,19 +97,22 @@ export function isPlanReviewChoiceAction(action: string): boolean {
 export function isPlanTierAction(action: string): boolean {
 	return /^tier:(?:0|[1-9]\d{0,3})$/.test(action);
 }
-/** Extract declared action ids from `actions.menu` / `actions.hold`, ignoring separators and section headers. */
+export function isHookPickAction(action: string): boolean {
+	return /^pick:(?:0|[1-9]\d{0,5})$/.test(action);
+}
+/** Extract declared action ids from `actions.menu` / `actions.hold`, ignoring separators, section headers and hidden entries. */
 export function menuEntryActions(entries: readonly TspMenuEntry[] | undefined): string[] {
 	if (!entries) return [];
 	const actions: string[] = [];
 	for (const entry of entries) {
 		if (typeof entry === "string") {
 			if (entry !== "-" && entry !== "---") actions.push(entry);
-		} else if ("id" in entry) actions.push(entry.id);
+		} else if ("id" in entry && !entry.hidden) actions.push(entry.id);
 	}
 	return actions;
 }
 export function isKnownAction(action: string): boolean {
-	return knownActions.has(action) || isAskFormAction(action) || isAskCardAction(action) || isJobsSourceAction(action) || isPlanReviewChoiceAction(action) || isPlanTierAction(action);
+	return knownActions.has(action) || isAskFormAction(action) || isAskCardAction(action) || isJobsSourceAction(action) || isPlanReviewChoiceAction(action) || isPlanTierAction(action) || isHookPickAction(action);
 }
 /** Recorded actions without an app interaction path stay display-only. */
 // The BTW note controls (omp 18.21.0) stay omp's own: the app opens the side-question history with `/btw` instead.

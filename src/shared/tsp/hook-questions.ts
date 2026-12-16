@@ -4,7 +4,7 @@
  */
 import type { TspNode, TspText } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
-import { askFormPresentation, isHookNode, TSP_ROLES, type AskFormPresentation } from "./constants";
+import { askFormPresentation, isHookNode, isHookPickAction, TSP_ROLES, type AskFormPresentation } from "./constants";
 import { walkNodes } from "./tree";
 
 export interface HookQuestion {
@@ -73,13 +73,26 @@ export function hookQuestions(surfaces: readonly (TspSurfaceSnapshot & { documen
 			const field = children.find(child => child.k === "editor" || child.k === "input");
 			const kind = node.k === "picker" || node.p?.role === TSP_ROLES.hookSelect || node.p?.role === TSP_ROLES.hookConfirm ? "select" : node.p?.role === TSP_ROLES.hookEditor ? "editor" : "local";
 			const items = picker?.k === "picker" ? picker.p?.items : children.filter(child => child.k === "item").map(child => child.p!);
+			let options = items?.map(item => ({ label: questionText(item.label), ...(item.detail ? { description: questionText(item.detail) } : {}) }));
+			if (!picker && (!options || options.length === 0) && node.p?.role === TSP_ROLES.hookConfirm) {
+				const buttons = children.flatMap(child => {
+					if (child.p?.hidden || child.k !== "button" || Array.isArray(child.p?.actions)) return [];
+					const act = child.p?.actions?.click;
+					if (!act || !isHookPickAction(act)) return [];
+					return [{ index: Number(act.slice(5)), label: child.p?.text ?? "" }];
+				}).sort((a, b) => a.index - b.index);
+				if (buttons.length > 0) options = buttons.map(button => ({ label: button.label }));
+			}
 			const titleNode = children.find(child => child.p?.role?.endsWith(".title") || child.p?.role?.endsWith(".eyebrow"));
 			const title = node.k === "overlay" || node.k === "card" ? questionText(node.p?.head) : node.k === "picker" ? node.p?.title ?? "" : "";
 			// Selectors split the original question between their heading and detail.
-			const detailNode = kind === "select" ? node.c?.find(child => child.k === "text" && child.id === `${node.id}.detail`) : undefined;
+			const detailNode = kind === "select"
+				? (node.c?.find(child => child.k === "text" && child.id === `${node.id}.detail`)
+					?? children.find(child => child.k === "text" && child.p?.role === TSP_ROLES.hookSelectDetail))
+				: undefined;
 			const detail = node.k === "picker" ? questionText(node.p?.subtitle) : detailNode?.k === "text" ? questionText(detailNode.p?.spans) || detailNode.p?.text || "" : "";
 			const fullTitle = [title || (titleNode?.k === "text" ? questionText(titleNode.p?.spans) : ""), detail].filter(Boolean).join("\n");
-			result.push({ surfaceId: surface.open.id, nodeId: node.id, kind, title: fullTitle, options: items?.map(item => ({ label: questionText(item.label), ...(item.detail ? { description: questionText(item.detail) } : {}) })), field: field?.p?.text });
+			result.push({ surfaceId: surface.open.id, nodeId: node.id, kind, title: fullTitle, options, field: field?.p?.text });
 		}
 	}
 	return result;

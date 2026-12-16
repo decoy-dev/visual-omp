@@ -862,3 +862,133 @@ it("reports paused availability and accepts resume actions on omp.overlay.pause"
 	await h.session.send({ ev: "action", sf: "s:1", id: "layer/0/0/actions/resume", act: "resume" });
 	expect(h.bodies()).toEqual([{ ev: "action", sf: "s:1", id: "layer/0/0/actions/resume", act: "resume" }]);
 });
+
+it("treats omp.dock.dialog as a blocking panel and rejects raw send of pick:<n> actions", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, regions);
+	h.frame(2, [
+		["set", "editor", { sendable: true }],
+		["add", "dock-dialog", "dock", null, {
+			id: "dock-dialog",
+			k: "col",
+			p: { role: TSP_ROLES.dockDialog },
+			c: [{ id: "pick-yes", k: "button", p: { text: "Yes", actions: { click: "pick:0" } } }],
+		}],
+		["add", "hook", "main", null, {
+			id: "hook",
+			k: "overlay",
+			p: { role: TSP_ROLES.hookConfirm },
+			c: [{ id: "hook-pick", k: "button", p: { text: "Yes", actions: { click: "pick:0" } } }],
+		}],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	expect(composerFacts(h.session.snapshot().surfaces)).toMatchObject({
+		blockedBy: "panel",
+		sendable: false,
+	});
+	expect(h.session.availability()).toEqual({
+		available: false,
+		reason: "Answer omp's question before sending a message.",
+	});
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "hook-pick", act: "pick:0" })).rejects.toThrow("guarded question");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "pick-yes", act: "pick:0" })).rejects.toThrow(/pick:0|guarded question|answerHook|hook/i);
+	expect(h.bodies()).toEqual([]);
+
+	h.frame(3, [["del", "hook"]]);
+	await h.flush();
+	h.messages.length = 0;
+	expect(composerFacts(h.session.snapshot().surfaces)).toMatchObject({
+		blockedBy: "panel",
+		sendable: false,
+	});
+	expect(h.session.availability()).toEqual({
+		available: false,
+		reason: "Close the open omp menu before sending a message.",
+	});
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "pick-yes", act: "pick:0" })).rejects.toThrow();
+	expect(h.bodies()).toEqual([]);
+});
+
+it("treats omp.approval without omp.approval.choices as approval for composerFacts, availability, advisorAction, and askEditorOwnsDock", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [
+		["add", "main", "s:1", null, { id: "main", k: "col" }],
+		["add", "dock", "s:1", null, {
+			id: "dock",
+			k: "col",
+			c: [
+				{ id: "approval", k: "col", p: { role: TSP_ROLES.approval } },
+				{ id: "editor-wrap", k: "col", p: { role: TSP_ROLES.editor }, c: [{ id: "editor", k: "editor", p: { text: "", sendable: false } }] },
+			],
+		}],
+		["add", "layer", "s:1", null, { id: "layer", k: "col" }],
+		["focus", null],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	expect(composerFacts(h.session.snapshot().surfaces)).toMatchObject({
+		blockedBy: "approval",
+		sendable: false,
+	});
+	expect(h.session.availability()).toEqual({
+		available: false,
+		reason: "Wait for omp to enable its main editor.",
+	});
+
+	h.frame(2, [["set", "editor", { sendable: true }]]);
+	await h.flush();
+	expect(composerFacts(h.session.snapshot().surfaces)).toMatchObject({
+		blockedBy: "approval",
+		sendable: true,
+	});
+	expect(h.session.availability()).toEqual({ available: true, reason: null });
+
+	h.frame(3, [[
+		"add",
+		"advisor",
+		"layer",
+		null,
+		{
+			id: "advisor",
+			k: "overlay",
+			p: { role: TSP_ROLES.advisor },
+			c: [{
+				id: "adv-list",
+				k: "list",
+				c: [
+					{ id: "adv-scope", k: "item", p: { key: "scope", label: "Project (.omp)" } },
+					{ id: "adv-save", k: "item", p: { key: "save", label: "Save" } },
+					{ id: "adv-close", k: "item", p: { key: "close", label: "Close" } },
+				],
+			}],
+		},
+	]]);
+	await h.flush();
+	h.messages.length = 0;
+
+	await expect(
+		h.session.advisorAction({ sf: "s:1", id: "advisor", scope: "project", act: "apply" }, () => {}),
+	).rejects.toThrow("Answer the approval before applying advisor configuration.");
+	expect(h.bodies()).toEqual([]);
+
+	h.frame(4, [
+		["del", "advisor"],
+		["del", "editor-wrap"],
+		["add", "ask", "dock", null, {
+			id: "ask",
+			k: "col",
+			p: { role: TSP_ROLES.editorAsk },
+			c: [{ id: "ask-q", k: "md", p: { role: "omp.ask.question", text: "Question?" } }],
+		}],
+	]);
+	await h.flush();
+	expect(h.session.availability().reasonCode).not.toBe("ask-editor");
+});

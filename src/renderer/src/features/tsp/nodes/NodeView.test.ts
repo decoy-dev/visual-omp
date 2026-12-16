@@ -593,3 +593,64 @@ it("sends select on row click and enables the family action for unfolded /resume
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.7.0 pick buttons, underline tab badges/titles, expired tools, and filters hidden menu entries", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const { menuEntryActions } = await import("@shared/tsp/roles");
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const send = vi.fn();
+	const context: NodeContext = { sf: "surface", readOnly: false, send, keys: vi.fn(), render: () => null };
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		expect(menuEntryActions([{ id: "copy", hidden: true }, { id: "open" }, "-"])).toEqual(["open"]);
+		const doc: TspNode = {
+			id: "jobs",
+			k: "col",
+			p: { role: "omp.jobs.bar" },
+			c: [
+				{
+					id: "tabs",
+					k: "tabs",
+					p: {
+						role: "omp.jobs.tabs",
+						active: "bg_1",
+						items: [
+							{ id: "bg_1", label: "Build", badge: "2s", title: "Background build", aria: "Build job" },
+							{ id: "bg_2", label: "Tests", badge: "done" },
+						],
+					},
+				},
+				{
+					id: "wait-tool",
+					k: "tool",
+					p: { name: "wait", title: "Wait", status: "done", expired: true },
+				},
+				{
+					id: "pick-btn",
+					k: "button",
+					p: { role: "omp.btn", text: "Continue", actions: { click: "pick:0" } },
+				},
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: doc, context })));
+		const firstTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Build job"]')!;
+		expect(firstTab.title).toBe("Background build");
+		expect(firstTab.textContent).toContain("Build");
+		expect(firstTab.textContent).toContain("2s");
+		const heading = container.querySelector("h4")!;
+		expect(heading.className).toContain("line-through");
+		const pickBtn = [...container.querySelectorAll("button")].find(btn => btn.textContent?.trim() === "Continue")!;
+		expect(pickBtn.disabled).toBe(false);
+		await act(async () => pickBtn.click());
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "pick-btn", act: "pick:0" });
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

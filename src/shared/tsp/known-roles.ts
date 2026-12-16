@@ -1,6 +1,6 @@
 import { isHookDialog, isReplicatedRole, TSP_ROLES } from "./constants";
 
-const hookPartPrefixes = ["omp.hook-input", "omp.hook-editor"] as const;
+const hookPartPrefixes = ["omp.hook-input", "omp.hook-editor", "omp.hook-select"] as const;
 
 let knownRoles: ReadonlySet<string> | null = null;
 
@@ -93,6 +93,12 @@ function roleSet(): ReadonlySet<string> {
 		"omp.user.audio", "omp.user.audios", "omp.user.video", "omp.wait.notify",
 		"omp.pause.hero", "omp.pause.glyph", "omp.pause.clock", "omp.pause.session",
 		"omp.pause.settlement-status", "omp.pause.settlement", "omp.pause.facts", "omp.pause.fact",
+		// omp 19.7.0 additions: raised dock dialogs, native approval/hook/custom wrappers, tabbed jobs header, spoken turns, editable ask notes.
+		"omp.approval", "omp.approval.bar", "omp.approval.cmd", "omp.approval.code", "omp.approval.hint", "omp.approval.icon",
+		"omp.approval.notes", "omp.approval.ps1", "omp.approval.segment", "omp.approval.shell", "omp.approval.term", "omp.approval.timer",
+		"omp.ask.note.editor", "omp.assistant.label", "omp.assistant.spoken", "omp.custom", "omp.custom.delegation", "omp.custom.voice",
+		"omp.dock.dialog", "omp.hook", "omp.hud.job.icon", "omp.jobs.bar", "omp.jobs.prefix", "omp.jobs.run", "omp.jobs.tabs",
+		"omp.overlay", "omp.user.spoken",
 	]));
 }
 
