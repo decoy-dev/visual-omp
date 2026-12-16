@@ -2,11 +2,11 @@
 import { act, createElement, Profiler, type PropsWithChildren } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type * as MotionModule from "motion/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Participant } from "@oh-my-pi/pi-wire";
 import type { SessionController, SessionView } from "@/state/session";
 import { TooltipProvider } from "@/ui/Tooltip";
-import "../../i18n";
+import { i18n } from "../../i18n";
 
 const fake = vi.hoisted(() => {
 	Object.assign(window, {
@@ -38,6 +38,10 @@ import { ShareDialog } from "./ShareDialog";
 
 let container: HTMLDivElement;
 let root: Root;
+
+beforeAll(async () => {
+	await i18n.loadNamespaces("projectDetails");
+});
 
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -107,9 +111,8 @@ describe("ShareDialog narrow selector", () => {
 				),
 			);
 		});
-		// Wait for deferred projectDetails i18n namespace if needed.
-		await act(async () => { await Promise.resolve(); });
 		const commitsBeforeFrames = commits;
+		expect(commitsBeforeFrames).toBeGreaterThan(0);
 		const textBeforeFile = document.body.textContent ?? "";
 
 		// 1. Repeated GuestClient state frames with freshly allocated participants arrays holding identical values -> 0 re-renders.
