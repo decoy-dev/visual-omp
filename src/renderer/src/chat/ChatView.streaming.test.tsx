@@ -2,7 +2,7 @@
 import type { AssistantMessage, SessionEntry } from "@oh-my-pi/pi-wire";
 import { act, createElement, Profiler, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
 	Object.assign(window, {
@@ -24,7 +24,7 @@ vi.mock("./SessionHeader", () => ({ SessionHeader: () => null }));
 vi.mock("./composer/Composer", () => ({ Composer: () => null }));
 vi.mock("./transcript/Transcript", () => ({ Transcript: () => null }));
 
-import "../i18n";
+import { i18n } from "../i18n";
 import { MotionProvider, TooltipProvider } from "../ui";
 import type { SessionController, SessionView } from "../state/session";
 import { ChatView } from "./ChatView";
@@ -120,6 +120,10 @@ function createFakeSession(initial: SessionView) {
 describe("A-07 narrowed SessionView subscriptions during plain-text streaming", () => {
 	let container: HTMLDivElement;
 	let root: Root;
+
+	beforeAll(async () => {
+		await i18n.loadNamespaces("settings");
+	});
 
 	beforeEach(() => {
 		document.documentElement.dataset.motion = "reduced";

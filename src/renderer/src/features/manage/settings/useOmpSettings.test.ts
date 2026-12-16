@@ -2,9 +2,9 @@
 import type { ConfigSnapshot, SettingInfo, SettingWriteResult } from "@shared/contracts/config";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as UiModule from "@/ui";
-import "../../../i18n";
+import { i18n } from "../../../i18n";
 import { clearSwrCache } from "../swrCache";
 import { type OmpSettings, useOmpSettings } from "./useOmpSettings";
 
@@ -57,6 +57,10 @@ function Probe({ cwd = "/proj", scope = "global" as const }: { cwd?: string | nu
 		"data-source": latest.byKey.get("compaction.enabled")?.source ?? "",
 	});
 }
+
+beforeAll(async () => {
+	await i18n.loadNamespaces("settings");
+});
 
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
