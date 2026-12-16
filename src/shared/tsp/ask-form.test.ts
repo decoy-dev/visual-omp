@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hookQuestions } from "./hook-questions";
 import { matchQuestions, type CollabQuestion } from "./question-match";
 import { QuestionArbitrator } from "./question-arbitrator";
-import { askFormPresentation, isAskFormAction, isClaimable, isKnownAction, isKnownRole, isReadOnlyAction, TSP_READ_ONLY_ACTIONS } from "./roles";
+import { askFormPresentation, isAskCardAction, isAskFormAction, isClaimable, isKnownAction, isKnownRole, isReadOnlyAction, TSP_READ_ONLY_ACTIONS } from "./roles";
 import { unclaimed, walkNodes } from "./view-state";
 import type { TspSurfaceSnapshot } from "../tsp-host";
 import evidence from "../../main/omp/tsp/fixtures/18.18.3/ask-html-form.ask.json";
@@ -106,10 +106,16 @@ describe("omp 19.0.0 ask card", () => {
 	it("recognizes the card's roles and its fold and pill actions", () => {
 		expect(roles.filter(role => !isKnownRole(role))).toEqual([]);
 		for (const action of ["open:0", "open:1", "pick:1:0", "pick:12:3"]) {
+			expect(isAskCardAction(action)).toBe(true);
 			expect(isKnownAction(action)).toBe(true);
 			expect(isReadOnlyAction(action)).toBe(false);
 		}
-		for (const action of ["open:", "open:x", "open:01", "pick:1", "pick:1:0:2", "pick:-1:0", "open:1\n", "open:9999999"]) expect(isKnownAction(action)).toBe(false);
+		for (const action of ["open:", "open:x", "open:01", "pick:1", "pick:1:0:2", "pick:-1:0", "open:1\n", "open:9999999"]) {
+			expect(isAskCardAction(action)).toBe(false);
+		}
+		for (const action of ["open:", "open:x", "open:01", "pick:", "pick:x", "pick:01", "pick:1:0:2", "pick:-1:0", "open:1\n", "open:9999999"]) {
+			expect(isKnownAction(action)).toBe(false);
+		}
 	});
 });
 
