@@ -611,4 +611,206 @@ describe("assistant turn actions and inline retry (A-32)", () => {
 
 		await act(async () => { resolveCommand(); await Promise.resolve(); });
 	});
+
+	it("renders actions inline on consecutive tool rows (verbose and folded normal), thinking rows, skips empty read-only tools, and keeps prose actions below", async () => {
+		const emptyNotices: readonly never[] = [];
+		const makeToolResult = (id: string, parentId: string, toolCallId: string, toolName: string, ts: number): SessionEntry => ({
+			type: "message",
+			id,
+			parentId,
+			timestamp: new Date(ts).toISOString(),
+			message: {
+				role: "toolResult",
+				toolCallId,
+				toolName,
+				content: [{ type: "text", text: "ok" }],
+				isError: false,
+				timestamp: ts,
+			},
+		});
+		const makeController = (getView: () => SessionView): SessionController =>
+			({
+				tabId: "transcript-inline-actions",
+				projectPath: "/fixture",
+				sessionFile: null,
+				subscribe: () => () => {},
+				getSnapshot: getView,
+				guestClient: () => null,
+				onEvent: () => () => {},
+				noteSent: vi.fn(),
+				command: vi.fn(async () => {}),
+				tspNotices: { subscribe: () => () => {}, getSnapshot: () => emptyNotices },
+			}) as unknown as SessionController;
+		const makeView = (entries: SessionEntry[], readOnly = false): SessionView => ({
+			mode: "history",
+			host: null,
+			guest: null,
+			history: { header: null, entries, title: null, all: [] },
+			queue: [],
+			sendingNow: [],
+			inputHistory: [],
+			working: false,
+			workingSince: null,
+			readOnly,
+			follow: null,
+			ownerUnverified: false,
+			displayLeaf: null,
+			carryover: null,
+			strandedImages: false,
+			error: null,
+		});
+		const renderTranscript = async (view: SessionView, mode: "normal" | "verbose") => {
+			const session = makeController(() => view);
+			await act(async () =>
+				root.render(
+					createElement(
+						MotionProvider,
+						null,
+						createElement(TooltipProvider, null, createElement(Transcript, { session, view, mode })),
+					),
+				),
+			);
+		};
+
+		// 1. Consecutive tool-only rows: verbose shows each card; normal folds consecutive explore tools into a ToolGroup.
+		const toolEntries: SessionEntry[] = [
+			{ type: "message", id: "u-tools", parentId: null, timestamp: new Date(1000).toISOString(), message: { role: "user", content: "Inspect codebase", timestamp: 1000 } },
+			{
+				type: "message",
+				id: "a-bash-read",
+				parentId: "u-tools",
+				timestamp: new Date(2000).toISOString(),
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "toolCall", id: "tc-bash", name: "bash", arguments: { command: "ls -la" } },
+						{ type: "toolCall", id: "tc-read-1", name: "read", arguments: { path: "src/a.ts" } },
+						{ type: "text", text: "   " },
+					],
+					model: "claude-sonnet-4-6",
+					usage,
+					stopReason: "toolUse",
+					timestamp: 2000,
+				},
+			},
+			makeToolResult("tr-bash", "a-bash-read", "tc-bash", "bash", 2100),
+			makeToolResult("tr-read-1", "tr-bash", "tc-read-1", "read", 2200),
+			{
+				type: "message",
+				id: "a-explore-pair",
+				parentId: "tr-read-1",
+				timestamp: new Date(3000).toISOString(),
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "toolCall", id: "tc-read-2", name: "read", arguments: { path: "src/b.ts" } },
+						{ type: "toolCall", id: "tc-grep-1", name: "grep", arguments: { pattern: "foo" } },
+					],
+					model: "claude-sonnet-4-6",
+					usage,
+					stopReason: "toolUse",
+					timestamp: 3000,
+				},
+			},
+			makeToolResult("tr-read-2", "a-explore-pair", "tc-read-2", "read", 3100),
+			makeToolResult("tr-grep-1", "tr-read-2", "tc-grep-1", "grep", 3200),
+		];
+
+		await renderTranscript(makeView(toolEntries), "verbose");
+		expect(container.querySelectorAll('[data-assistant-actions="bottom"]')).toHaveLength(0);
+		const verboseInline = [...container.querySelectorAll<HTMLElement>('[data-assistant-actions="inline"]')];
+		expect(verboseInline).toHaveLength(2);
+		for (const bar of verboseInline) {
+			const actionRow = bar.closest(".group\\/action-row");
+			expect(actionRow).not.toBeNull();
+			const toggle = actionRow!.querySelector<HTMLButtonElement>("button[aria-expanded]");
+			expect(toggle).not.toBeNull();
+			expect(toggle!.contains(bar)).toBe(false);
+		}
+
+		await renderTranscript(makeView(toolEntries), "normal");
+		expect(container.querySelectorAll('[data-assistant-actions="bottom"]')).toHaveLength(0);
+		const normalInline = [...container.querySelectorAll<HTMLElement>('[data-assistant-actions="inline"]')];
+		expect(normalInline).toHaveLength(1);
+		const normalRow = normalInline[0]!.closest(".group\\/action-row");
+		expect(normalRow).not.toBeNull();
+		const normalToggle = normalRow!.querySelector<HTMLButtonElement>("button[aria-expanded]");
+		expect(normalToggle).not.toBeNull();
+		expect(normalToggle!.textContent).toContain("4");
+		expect(normalToggle!.contains(normalInline[0]!)).toBe(false);
+
+		// 2. Thinking-only row puts actions inline beside the thinking toggle button.
+		const thinkingEntries: SessionEntry[] = [
+			{ type: "message", id: "u-think", parentId: null, timestamp: new Date(1000).toISOString(), message: { role: "user", content: "Plan first", timestamp: 1000 } },
+			{
+				type: "message",
+				id: "a-think",
+				parentId: "u-think",
+				timestamp: new Date(2000).toISOString(),
+				message: {
+					role: "assistant",
+					content: [{ type: "thinking", thinking: "Inspect router setup first." }],
+					model: "claude-sonnet-4-6",
+					usage,
+					stopReason: "stop",
+					timestamp: 2000,
+				},
+			},
+		];
+		await renderTranscript(makeView(thinkingEntries), "normal");
+		expect(container.querySelectorAll('[data-assistant-actions="bottom"]')).toHaveLength(0);
+		const thinkInline = container.querySelectorAll<HTMLElement>('[data-assistant-actions="inline"]');
+		expect(thinkInline).toHaveLength(1);
+		const thinkToggle = thinkInline[0]!.closest(".group\\/action-row")?.querySelector("button[aria-expanded]");
+		expect(thinkToggle).not.toBeNull();
+		expect(thinkToggle!.contains(thinkInline[0]!)).toBe(false);
+
+		// 3. Read-only tool-only row without copy targets renders no action bars and keeps its time visible.
+		const readOnlyEntries: SessionEntry[] = [
+			{ type: "message", id: "u-ro", parentId: null, timestamp: new Date(1000).toISOString(), message: { role: "user", content: "Read README", timestamp: 1000 } },
+			{
+				type: "message",
+				id: "a-ro",
+				parentId: "u-ro",
+				timestamp: new Date(2000).toISOString(),
+				message: {
+					role: "assistant",
+					content: [{ type: "toolCall", id: "tc-ro", name: "read", arguments: { path: "README.md" } }],
+					model: "claude-sonnet-4-6",
+					usage,
+					stopReason: "toolUse",
+					timestamp: 2000,
+				},
+			},
+			makeToolResult("tr-ro", "a-ro", "tc-ro", "read", 2100),
+		];
+		await renderTranscript(makeView(readOnlyEntries, true), "normal");
+		expect(container.querySelectorAll("[data-assistant-actions]")).toHaveLength(0);
+
+		// 4. Prose-ending turn keeps actions in the bottom action row rather than inline on an earlier tool card.
+		const proseEntries: SessionEntry[] = [
+			{ type: "message", id: "u-prose", parentId: null, timestamp: new Date(1000).toISOString(), message: { role: "user", content: "Summarize", timestamp: 1000 } },
+			{
+				type: "message",
+				id: "a-prose",
+				parentId: "u-prose",
+				timestamp: new Date(2000).toISOString(),
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "toolCall", id: "tc-pre", name: "read", arguments: { path: "README.md" } },
+						{ type: "text", text: "Everything is verified." },
+					],
+					model: "claude-sonnet-4-6",
+					usage,
+					stopReason: "stop",
+					timestamp: 2000,
+				},
+			},
+			makeToolResult("tr-pre", "a-prose", "tc-pre", "read", 2100),
+		];
+		await renderTranscript(makeView(proseEntries), "normal");
+		expect(container.querySelectorAll('[data-assistant-actions="inline"]')).toHaveLength(0);
+		expect(container.querySelectorAll('[data-assistant-actions="bottom"]')).toHaveLength(1);
+	});
 });

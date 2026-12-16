@@ -16,7 +16,15 @@ import { taskRowContextEqual } from "../../tool-render/tools/task";
 import { detailsRecord, isRecord } from "../../tool-render/util";
 import { cn, Mark, Rise } from "../../ui";
 import { useComposerDrafts } from "../composer/drafts";
-import { AssistantActions, AssistantBlocks, AssistantHeader, type TranscriptMode, type WorkView } from "./AssistantBlocks";
+import {
+	AssistantActions,
+	AssistantBlocks,
+	AssistantHeader,
+	hasAssistantActions,
+	inlineActionsBlockIndex,
+	type TranscriptMode,
+	type WorkView,
+} from "./AssistantBlocks";
 import { CommandResultRow } from "./CommandResultRow";
 import { CompactionRow } from "./CompactionRow";
 import type { FindRevealTarget } from "./find";
@@ -182,12 +190,19 @@ function RowContent({
 			if (isExecutionMessage(message)) return <SavedRunRow message={message} timestamp={entry.timestamp} />;
 			if (message.role !== "assistant") return null;
 			const hasVisibleBody = message.content.some((_, index) => !layout?.hidden.has(index)) || message.stopReason === "error" || message.stopReason === "aborted";
+			const actionCommand = readOnly ? undefined : onCommand;
+			const showActions = (!continuesTurn || hasVisibleBody) && hasAssistantActions(message, actionCommand !== undefined);
+			const inlineTarget = showActions ? inlineActionsBlockIndex(message, layout, work, results, active, false) : null;
+			const inlineActions =
+				showActions && inlineTarget !== null ? <AssistantActions entryId={entry.id} message={message} onCommand={actionCommand} inline /> : undefined;
 			return (
 				<div className="group flex flex-col gap-2">
 					{!continuesTurn ? (
 						<AssistantHeader model={message.model} timestamp={message.timestamp} />
 					) : (
-						message.content.some((block, index) => replyText(block) !== null && !layout?.hidden.has(index)) && <TranscriptTime timestamp={message.timestamp} className="self-start" />
+						message.content.some((block, index) => replyText(block) !== null && !layout?.hidden.has(index)) && (
+							<TranscriptTime timestamp={message.timestamp} className="mt-2 self-start" />
+						)
 					)}
 					<AssistantBlocks
 						message={message}
@@ -207,8 +222,10 @@ function RowContent({
 						onContinue={onContinue}
 						continueDisabled={continueDisabled}
 						continueLoading={continueLoading}
+						inlineActions={inlineActions}
+						inlineActionsIndex={inlineTarget}
 					/>
-					{(!continuesTurn || hasVisibleBody) && <AssistantActions entryId={entry.id} message={message} onCommand={readOnly ? undefined : onCommand} />}
+					{showActions && inlineTarget === null && <AssistantActions entryId={entry.id} message={message} onCommand={actionCommand} />}
 				</div>
 			);
 		}

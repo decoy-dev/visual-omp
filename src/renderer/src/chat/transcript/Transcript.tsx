@@ -467,7 +467,7 @@ export function TranscriptBody({
 														<AssistantHeader model={stream.model} timestamp={stream.timestamp} />
 													) : (
 														stream.content.some((block, index) => replyText(block) !== null && !layout.entries.get(STREAM_ENTRY)?.hidden.has(index)) && (
-															<TranscriptTime timestamp={stream.timestamp} className="self-start" />
+															<TranscriptTime timestamp={stream.timestamp} className="mt-2 self-start" />
 														)
 													)}
 													<AssistantBlocks

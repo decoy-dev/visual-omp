@@ -32,6 +32,7 @@ export function ThinkingBlock({
 	thoughtId,
 	onToggle,
 	timestamp,
+	inlineActions,
 }: {
 	text: string;
 	/** The reply's reveal; the thought's shown prefix follows it without re-rendering the rest of the reply. */
@@ -47,6 +48,7 @@ export function ThinkingBlock({
 	thoughtId?: string;
 	onToggle?: () => void;
 	timestamp?: TranscriptTimestamp;
+	inlineActions?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const [localState, setLocalState] = useState<{ active: boolean; nonce: number; closed: boolean }>({
@@ -96,18 +98,21 @@ export function ThinkingBlock({
 			data-find-match={findActive ? "active" : undefined}
 			className={cn(findActive && "rounded-md bg-accent-muted/45 px-2 -mx-2 ring-1 ring-accent")}
 		>
-			<button
-				type="button"
-				aria-expanded={shownOpen}
-				onClick={handleToggle}
-				className="-mx-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-faint outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-ring"
-			>
-				<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", shownOpen && "rotate-90")} aria-hidden />
-				<span className={timed ? "tabular-nums" : undefined}>
-					{redacted ? t("redactedThinking") : timed ? t("thoughtsFor", { elapsed: fmtDuration(durationMs) }) : t("thoughts")}
-				</span>
-				<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
-			</button>
+			<div className="group/action-row flex items-center gap-3">
+				<button
+					type="button"
+					aria-expanded={shownOpen}
+					onClick={handleToggle}
+					className="-mx-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-faint outline-none transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg-muted group-hover/action-row:bg-hover group-hover/action-row:text-fg-muted group-has-[[data-actions-open]]/action-row:bg-hover group-has-[[data-actions-open]]/action-row:text-fg-muted focus-visible:outline-2 focus-visible:outline-ring"
+				>
+					<CaretRight className={cn("size-3.5 transition-[rotate] duration-(--dur) ease-(--ease-out)", shownOpen && "rotate-90")} aria-hidden />
+					<span className={timed ? "tabular-nums" : undefined}>
+						{redacted ? t("redactedThinking") : timed ? t("thoughtsFor", { elapsed: fmtDuration(durationMs) }) : t("thoughts")}
+					</span>
+					<TranscriptTime timestamp={timestamp} className="ml-1" inControl />
+				</button>
+				{inlineActions}
+			</div>
 			<Expand open={shownOpen && !redacted} instant={instant} className="selectable pt-1 pb-2 pl-5 text-sm whitespace-pre-wrap text-fg-muted">
 				<ColorText text={revealedPrefix(text, shown)} />
 			</Expand>

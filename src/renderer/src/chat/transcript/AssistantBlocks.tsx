@@ -120,6 +120,7 @@ function ToolStep({
 	timestamp,
 	previousTime,
 	findTarget,
+	inlineActions,
 }: {
 	block: ToolCallBlock;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -133,6 +134,7 @@ function ToolStep({
 	timestamp: TranscriptTimestamp;
 	previousTime?: TranscriptTimestamp;
 	findTarget?: FindRevealTarget;
+	inlineActions?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation("tools");
 	const live = active.get(block.id);
@@ -163,12 +165,28 @@ function ToolStep({
 			<div
 				data-find-tool={block.id}
 				data-find-match={targeted ? "active" : undefined}
-				className={cn("flex items-center gap-2", targeted && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent")}
+				className={cn(
+					"group/action-row relative flex items-start gap-2",
+					targeted && "rounded-md bg-accent-muted/45 px-1.5 -mx-1.5 ring-1 ring-accent",
+				)}
 			>
 				<div className="min-w-0 flex-1">
 					<TodoChangeRow update={todo.update} />
 				</div>
-				{time}
+				<span
+					className={cn(
+						"ml-auto flex h-8 shrink-0 items-center justify-end transition-opacity duration-(--dur-fast)",
+						Boolean(inlineActions) &&
+							"group-hover/action-row:min-w-36 group-hover/action-row:opacity-0 group-focus-within/action-row:min-w-36 group-focus-within/action-row:opacity-0 group-has-[[data-actions-open]]/action-row:min-w-36 group-has-[[data-actions-open]]/action-row:opacity-0",
+					)}
+				>
+					{time}
+				</span>
+				{inlineActions && (
+					<div className="pointer-events-none absolute top-0 right-0 z-1 flex h-8 items-center group-hover/action-row:pointer-events-auto group-focus-within/action-row:pointer-events-auto group-has-[[data-actions-open]]/action-row:pointer-events-auto">
+						{inlineActions}
+					</div>
+				)}
 			</div>
 		);
 	}
@@ -205,6 +223,7 @@ function ToolStep({
 			forceOpen={findTarget?.toolCallId === block.id}
 			forceOpenNonce={findTarget?.revealNonce}
 			findActive={findTarget?.toolCallId === block.id}
+			inlineActions={inlineActions}
 		/>
 	);
 	// A helper pinned at the bottom of the chat while it runs has no card here; the row still counts it.
@@ -230,6 +249,52 @@ function ToolStep({
 	);
 }
 
+export function hasAssistantActions(message: AssistantMessage, hasCommand: boolean): boolean {
+	if (hasCommand) return true;
+	const targets = assistantCopyTargets(message);
+	return targets.message !== null || targets.code !== null || targets.command !== null || targets.link !== null;
+}
+
+/**
+ * When an assistant turn ends with a tool row or thinking block instead of prose or an error banner,
+ * render its action buttons inline on that row so back-to-back tool entries do not reserve blank action rows.
+ */
+export function inlineActionsBlockIndex(
+	message: AssistantMessage,
+	layout: EntryLayout | undefined,
+	work: WorkView | undefined,
+	results: ReadonlyMap<string, ToolResultMessage>,
+	active: ReadonlyMap<string, ActiveTool>,
+	pending: boolean,
+): number | null {
+	if (stoppedVisibly(message)) return null;
+	for (let index = message.content.length - 1; index >= 0; index--) {
+		if (layout?.hidden.has(index)) continue;
+		const block = message.content[index];
+		if (!block) continue;
+		const text = replyText(block);
+		if (text !== null) {
+			if (text.trim().length > 0) return null;
+			continue;
+		}
+		if (block.type === "thinking" || block.type === "redactedThinking") return index;
+		if (block.type === "fallback") {
+			if (providerFallback(block)) return null;
+			continue;
+		}
+		if (block.type === "toolCall") {
+			const live = active.get(block.id);
+			const args = live?.args ?? block.arguments;
+			if ((pending && replyWriteUndecided(block.name, args)) || isReplyWrite(block.name, args)) return null;
+			if (work?.layout.todos.get(block.id)?.role === "board") return null;
+			const replies = toolResultReplies(results.get(block.id)?.details ?? (isRecord(live?.partialResult) ? live.partialResult.details : undefined));
+			if (replies.length > 0) return null;
+			return index;
+		}
+	}
+	return null;
+}
+
 export function AssistantBlocks({
 	message,
 	results,
@@ -252,6 +317,8 @@ export function AssistantBlocks({
 	onContinue,
 	continueDisabled = false,
 	continueLoading = false,
+	inlineActions,
+	inlineActionsIndex,
 }: {
 	message: AssistantMessage;
 	results: ReadonlyMap<string, ToolResultMessage>;
@@ -282,6 +349,8 @@ export function AssistantBlocks({
 	onContinue?: () => void;
 	continueDisabled?: boolean;
 	continueLoading?: boolean;
+	inlineActions?: ReactNode;
+	inlineActionsIndex?: number | null;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const choices = useThoughtChoices(work?.thoughts);
@@ -359,11 +428,21 @@ export function AssistantBlocks({
 								forceOpenNonce={findTarget?.revealNonce}
 								findActive={targeted}
 								onToggle={() => toggleThought(index)}
+								inlineActions={index === inlineActionsIndex ? inlineActions : undefined}
 							/>
 						);
 					}
 					case "redactedThinking":
-						return shownLength(playout, index, 0) < 0 ? null : <ThinkingBlock key={index} text="" redacted open={false} timestamp={message.timestamp} />;
+						return shownLength(playout, index, 0) < 0 ? null : (
+							<ThinkingBlock
+								key={index}
+								text=""
+								redacted
+								open={false}
+								timestamp={message.timestamp}
+								inlineActions={index === inlineActionsIndex ? inlineActions : undefined}
+							/>
+						);
 					case "fallback": {
 						const fallback = providerFallback(block);
 						return fallback ? <ModelFallbackNotice key={index} fallback={fallback} timestamp={message.timestamp} /> : null;
@@ -381,6 +460,7 @@ export function AssistantBlocks({
 									forceOpen={findTarget?.groupKey === group.key}
 									forceOpenNonce={findTarget?.revealNonce}
 									onEngage={mode === "normal" ? work?.holdGroup : undefined}
+									inlineActions={index === inlineActionsIndex ? inlineActions : undefined}
 								>
 									{group.items.map((item, position) => {
 										const previous = group.items[position - 1];
@@ -432,6 +512,7 @@ export function AssistantBlocks({
 								arriving={revealing}
 								work={work}
 								findTarget={findTarget}
+								inlineActions={index === inlineActionsIndex ? inlineActions : undefined}
 							/>
 						);
 					}
@@ -505,10 +586,12 @@ export function AssistantActions({
 	entryId,
 	message,
 	onCommand,
+	inline = false,
 }: {
 	entryId: string;
 	message: AssistantMessage;
 	onCommand?: (command: string, entryId: string) => void;
+	inline?: boolean;
 }): ReactNode {
 	const { t } = useTranslation("chat");
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -521,9 +604,21 @@ export function AssistantActions({
 	};
 	return (
 		<div
+			data-assistant-actions={inline ? "inline" : "bottom"}
+			data-actions-open={menuOpen ? "" : undefined}
 			className={cn(
-				"-mt-0.5 flex items-center gap-1 transition-opacity duration-(--dur-fast)",
-				menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+				"flex items-center transition-opacity duration-(--dur-fast)",
+				inline
+					? cn(
+							"pointer-events-none gap-0.5",
+							menuOpen
+								? "pointer-events-auto opacity-100"
+								: "opacity-0 group-hover/action-row:pointer-events-auto group-hover/action-row:opacity-100 group-focus-within/action-row:pointer-events-auto group-focus-within/action-row:opacity-100",
+						)
+					: cn(
+							"-mt-0.5 gap-1",
+							menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+						),
 			)}
 		>
 			{hasCopy && (
@@ -539,7 +634,7 @@ export function AssistantActions({
 							{t("copyMenu")}
 						</Button>
 					</MenuTrigger>
-					<MenuContent align="start">
+					<MenuContent align={inline ? "end" : "start"}>
 						<MenuItem icon={<Copy aria-hidden />} disabled={!targets.message} onSelect={() => copyTarget(targets.message)}>
 							{t("copyMessage")}
 						</MenuItem>

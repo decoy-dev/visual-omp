@@ -94,6 +94,8 @@ export interface ToolCardProps {
 	forceOpenNonce?: number;
 	/** Highlight as the active Find in chat match. */
 	findActive?: boolean;
+	/** Turn action buttons shown inline on hover/focus without adding extra row height. */
+	inlineActions?: ReactNode;
 }
 
 function partialText(partial: unknown): string {
@@ -181,12 +183,20 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 			<span className={cn("min-w-0 flex-1 truncate text-md transition-colors duration-(--dur)", running ? "text-fg" : expired ? "text-fg-faint" : "text-fg-muted group-hover/tool:text-fg")}>
 				{t(summary.key, summary.values)}
 			</span>
-			<TranscriptTime timestamp={props.timestamp} previous={props.previousTime} className="ml-auto" inControl={!compactExpired} />
-			{summary.added !== undefined && (
-				<span className="shrink-0 font-mono text-sm">
-					<span className="text-diff-add-text">+{summary.added}</span> <span className="text-diff-del-text">−{summary.removed}</span>
-				</span>
-			)}
+			<span
+				className={cn(
+					"ml-auto flex shrink-0 items-center justify-end gap-2.5 transition-opacity duration-(--dur-fast)",
+					Boolean(props.inlineActions) &&
+						"group-hover/action-row:min-w-36 group-hover/action-row:opacity-0 group-focus-within/action-row:min-w-36 group-focus-within/action-row:opacity-0 group-has-[[data-actions-open]]/action-row:min-w-36 group-has-[[data-actions-open]]/action-row:opacity-0",
+				)}
+			>
+				<TranscriptTime timestamp={props.timestamp} previous={props.previousTime} inControl={!compactExpired} />
+				{summary.added !== undefined && (
+					<span className="shrink-0 font-mono text-sm">
+						<span className="text-diff-add-text">+{summary.added}</span> <span className="text-diff-del-text">−{summary.removed}</span>
+					</span>
+				)}
+			</span>
 			<span data-tool-status={summary.status} className="inline-flex size-4 shrink-0 items-center justify-center">
 				{running ? (
 					<PulseDot label={t("generic.running", { tool: call.name })} />
@@ -227,13 +237,13 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 			}}
 		>
 			{shell.availability}
-			<div className="group/watch relative">
+			<div className="group/watch group/action-row relative">
 				{compactExpired ? (
 					<div
 						data-context-tool-path={reference.path}
 						data-context-url={reference.url}
 						title={call.intent}
-						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left"
+						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-(--dur-fast) group-hover/action-row:bg-hover"
 					>
 						{rowBody}
 					</div>
@@ -246,10 +256,20 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 						aria-expanded={shown}
 						onClick={toggleOpen}
 						title={call.intent}
-						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-has-[[data-live-watch]]/watch:pr-8.5"
+						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover group-hover/action-row:bg-hover group-has-[[data-actions-open]]/action-row:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-has-[[data-live-watch]]/watch:pr-8.5"
 					>
 						{rowBody}
 					</button>
+				)}
+				{props.inlineActions && (
+					<div
+						className={cn(
+							"pointer-events-none absolute inset-y-0 z-1 flex items-center group-hover/action-row:pointer-events-auto group-focus-within/action-row:pointer-events-auto group-has-[[data-actions-open]]/action-row:pointer-events-auto",
+							compactExpired ? "right-6" : "right-12 group-has-[[data-live-watch]]/watch:right-19",
+						)}
+					>
+						{props.inlineActions}
+					</div>
 				)}
 				{/* Watch follows the caret visually and the row toggle in tab order, with the same icon-center spacing. */}
 				<div className="absolute inset-y-0 -right-1.5 z-1 flex items-center">
