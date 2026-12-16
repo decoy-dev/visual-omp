@@ -458,8 +458,9 @@ test("1.0.1 is the default and covers omp 19.7.0 compatibility, Memory clamp lis
   const byId = Object.fromEntries(release101.chats.map(chat => [chat.id, chat]));
   assert.equal(byId["omp-19-7-0-compat"].pane, "diff");
   assert.deepEqual(byId["omp-19-7-0-compat"].files, ["README.md", "src/compat.ts"]);
-  assert.deepEqual(byId["omp-19-7-0-compat"].recordedTools.map(tool => tool.name), ["edit"]);
-  assert.match(byId["omp-19-7-0-compat"].prompts[0], /\/refresh.*omp\.overlay\.hook-confirm.*pick:0.*omp\.dock\.dialog.*omp\.approval.*expired/s);
+  assert.deepEqual(byId["omp-19-7-0-compat"].recordedTools.map(tool => tool.name), ["edit", "wait"]);
+  assert.equal(byId["omp-19-7-0-compat"].recordedTools[1].result.details.expired, true);
+  assert.match(byId["omp-19-7-0-compat"].prompts[0], /\/refresh.*Refresh context.*omp\.overlay\.hook-confirm.*pick:0.*omp\.dock\.dialog.*omp\.approval.*4c9286c.*live-transcript.*live-delegation.*expired/s);
   assert.equal(byId["memory-clamp-about-fixes"].pane, "files");
   assert.deepEqual(byId["memory-clamp-about-fixes"].files, ["docs/notes.md"]);
   assert.match(byId["memory-clamp-about-fixes"].prompts[0], /clamp\(192px, 38%, 280px\).*MemorySection\.test\.tsx.*1\.0\.1.*19\.7\.0.*docs\/images\/\*\.webp.*macOS.*files\.test\.ts.*mnemopi\.test\.ts.*windows-probe\.test\.ts/s);

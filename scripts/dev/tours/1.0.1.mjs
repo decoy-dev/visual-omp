@@ -1,5 +1,5 @@
-// Release tour for visual-omp 1.0.1 (omp 19.7.0 compatibility, responsive Memory lists, and cross-platform CI fixes):
-// 1. omp 19.7.0 compatibility: /refresh builtin command, button-only hook confirmations, raised omp.dock.dialog, omp.approval without choices, tab badges and expired tool headings
+// Release tour for visual-omp 1.0.1 (omp 19.7.0 compatibility, visual parity, responsive Memory lists, and cross-platform CI fixes):
+// 1. omp 19.7.0 compatibility and visual parity: /refresh command + Refresh context button, silent /tree rewind, button-only hook confirmations, raised omp.dock.dialog, omp.approval without choices, expired wait rows, commit hash chips, saved /live voice turns, live-delegation notices, stacked hatched meters, and closeable icon tabs
 // 2. Settings > Memory responsive clamp(192px, 38%, 280px) list width, Settings > About (1.0.1 / omp 19.7.0), cross-platform test notes, and macOS README capture scope
 
 const text = value => value ? [{ type: "text", text: value }] : [];
@@ -36,6 +36,14 @@ const recordedCompatTools = [
       },
     },
   },
+  {
+    name: "wait",
+    args: { timeoutMs: 5000 },
+    result: {
+      content: text("Wait expired."),
+      details: { expired: true, jobs: [], agents: [] },
+    },
+  },
 ];
 
 export default {
@@ -47,19 +55,19 @@ export default {
   chats: [
     {
       id: "omp-19-7-0-compat",
-      title: "01 omp 19.7.0 commands and dialogs",
+      title: "01 omp 19.7.0 commands, dialogs and parity",
       pane: "diff",
       setup: compatSetup,
       files: ["README.md", "src/compat.ts"],
       recordedTools: recordedCompatTools,
       prompts: [[
         "fixture notes",
-        "Check omp 19.7.0 compatibility, `/refresh` command routing and completion, button-only hook confirmations, `omp.dock.dialog`, `omp.approval`, tab badges and expired tool headings.",
+        "Check omp 19.7.0 compatibility and visual parity: `/refresh` command routing, **Refresh context** in the context popover, button-only hook confirmations, `omp.dock.dialog`, `omp.approval`, expired `wait` rows, commit hash chips, saved `/live` voice turns, `live-delegation` notices, stacked hatched meters, and closeable icon tabs.",
         "",
-        "1. Type `/ref` in the composer to verify `/refresh` appears with omp 19.7.0's description (`Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once`), and confirm running `/refresh` refreshes the slash command cache for a minute.",
+        "1. Type `/ref` in the composer to verify `/refresh` appears with omp 19.7.0's description (`Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once`), and open the context popover to confirm the **Refresh context** button runs `/refresh`.",
         "2. Trigger a button-only confirmation (`omp.overlay.hook-confirm` with `pick:0` and `pick:1` actions) inside `omp.dock.dialog` to verify `Yes` and `No` appear in option order without leaking an empty `omp.dock.dialog` container into **View omp screen**.",
         "3. Check an `omp.approval` dialog without `omp.approval.choices` keeps the main composer sendable, blocks `/advisor` apply until answered, and leaves `ask-editor` gating clear.",
-        "4. In unclaimed semantic panels, verify underline tabs show optional `badge`, `title` and `aria` values and expired tool rows strike through their heading.",
+        "4. Review the recorded `wait` row below (`Wait timed out` with a struck icon and no extra empty detail body), inline commit chips like `4c9286c` beside plain hex spans, saved `/live` (`live-transcript`) voice turns with `live-delegation` cards, and unclaimed semantic views with closeable icon tabs, hidden menu items, expired tool headings, and stacked hatched meters.",
       ].join("\n")],
     },
     {
