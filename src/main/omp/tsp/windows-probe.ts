@@ -34,12 +34,12 @@ export interface WindowsProbeResult {
 	activeResourcesAtExit?: string[];
 }
 
-// Per probe: 45s work + 2s PTY kill wait + 5s retrying profile cleanup. Coordinator: two 60s subprocesses.
+// Per probe: 45s work + 2s PTY kill wait + 10s retrying profile cleanup. Coordinator: two 60s subprocesses.
 // Live and packaged parents allow 140s; Vitest allows 150s.
 const PROBE_TIMEOUT_MS = 45_000;
 const CHILD_TIMEOUT_MS = 60_000;
 const CLEANUP_TIMEOUT_MS = 2_000;
-const PROFILE_CLEANUP_TIMEOUT_MS = 5_000;
+const PROFILE_CLEANUP_TIMEOUT_MS = 10_000;
 const PROFILE_CLEANUP_RETRY_DELAY_MS = 100;
 const RETRYABLE_RM_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
@@ -165,8 +165,9 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 			LOCALAPPDATA: join(home, "AppData", "Local"),
 			// PI_CONFIG_DIR is a name relative to home, not an absolute config path.
 			// Let omp derive its normal ~/.omp/agent and ~/.omp/run paths from this scratch home.
+			// Shorten the scratch daemon's idle exit grace so Windows releases home/.omp/run/daemon before cleanup.
 			TERM_PROGRAM: "tern", TERM: "xterm-256color",
-			COLORTERM: "truecolor", OMP_SKIP_SETUP: "1" });
+			COLORTERM: "truecolor", OMP_SKIP_SETUP: "1", OMP_DAEMON_IDLE_EXIT_GRACE_MS: "50" });
 		let nativeSpawn = deps.spawn;
 		if (!nativeSpawn) {
 			// node-pty exposes this runtime API from the selected native installation.

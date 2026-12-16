@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { access, constants, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { fuzzyFiles, rankPaletteFiles } from "@shared/fuzzyFiles";
 import type { DirEntry, FileSearchOptions } from "@shared/ipc";
 import { userEnv } from "./env";
@@ -82,6 +82,45 @@ export async function readBoundedContainedFile(options: BoundedContainedReadOpti
 	if (rel === null) {
 		matchedRoot = realRoot;
 		rel = relativeWithin(realRoot, resolved);
+	}
+	if (rel === null) {
+		let resolvedReal: string;
+		try {
+			resolvedReal = await realpath(resolved);
+		} catch {
+			throw new Error(`The ${label} is outside the sessions folder.`);
+		}
+		const realRel = relativeWithin(realRoot, resolvedReal);
+		if (realRel !== null) {
+			const realParts = realRel.split(sep).filter(Boolean);
+			const candidateParts: string[] = [];
+			let cursor = resolved;
+			for (let i = 0; i < realParts.length; i++) {
+				const parent = dirname(cursor);
+				if (parent === cursor) break;
+				candidateParts.unshift(basename(cursor));
+				cursor = parent;
+			}
+			const segmentsMatch =
+				candidateParts.length === realParts.length &&
+				candidateParts.every((part, i) =>
+					process.platform === "win32"
+						? part.toLowerCase() === realParts[i]?.toLowerCase()
+						: part === realParts[i],
+				);
+			if (segmentsMatch) {
+				let candidateReal: string;
+				try {
+					candidateReal = await realpath(cursor);
+				} catch {
+					throw new Error(`The ${label} is outside the sessions folder.`);
+				}
+				if (normalizeForCompare(candidateReal) === normalizeForCompare(realRoot)) {
+					matchedRoot = cursor;
+					rel = candidateParts.join(sep);
+				}
+			}
+		}
 	}
 	if (rel === null) {
 		throw new Error(`The ${label} is outside the sessions folder.`);

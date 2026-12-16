@@ -97,6 +97,52 @@ describe("readBoundedContainedFile", () => {
 		expect(readViaReal).toBe("ok\n");
 	});
 
+	it("succeeds across sibling symlinked parent aliases while still rejecting symlinks beneath root", async () => {
+		const aliasParentA = join(dir, "alias-parent-a");
+		const aliasParentB = join(dir, "alias-parent-b");
+		await symlink(dir, aliasParentA, "junction");
+		await symlink(dir, aliasParentB, "junction");
+		const aliasedRootA = join(aliasParentA, "sessions");
+		const aliasedRootB = join(aliasParentB, "sessions");
+		const targetViaReal = join(root, "bucket", "sibling.jsonl");
+		await writeFile(targetViaReal, "sibling\n", "utf8");
+
+		const readCrossAlias = await readBoundedContainedFile({
+			root: aliasedRootA,
+			file: join(aliasedRootB, "bucket", "sibling.jsonl"),
+			maxBytes: 1024,
+			validateRelative: parts => parts.length === 2,
+			label: "session file",
+		});
+		expect(readCrossAlias).toBe("sibling\n");
+
+		const outsideDir = join(dir, "outside-sibling");
+		await mkdir(outsideDir, { recursive: true });
+		await writeFile(join(outsideDir, "secret.jsonl"), "secret\n", "utf8");
+		await symlink(outsideDir, join(root, "linked-sibling-bucket"), "junction");
+		await expect(
+			readBoundedContainedFile({
+				root: aliasedRootA,
+				file: join(aliasedRootB, "linked-sibling-bucket", "secret.jsonl"),
+				maxBytes: 1024,
+				validateRelative: () => true,
+				label: "session file",
+			}),
+		).rejects.toThrow();
+
+		const linkedInsideBucket = join(root, "linked-internal-bucket");
+		await symlink(join(root, "bucket"), linkedInsideBucket, "junction");
+		await expect(
+			readBoundedContainedFile({
+				root: aliasedRootA,
+				file: join(aliasedRootB, "linked-internal-bucket", "sibling.jsonl"),
+				maxBytes: 1024,
+				validateRelative: () => true,
+				label: "session file",
+			}),
+		).rejects.toThrow();
+	});
+
 	it("rejects non-strings, empty strings, control characters, relative paths, traversal segments, and outside paths", async () => {
 		const validFile = join(root, "bucket", "chat.jsonl");
 		const siblingDir = join(dir, "sessions-evil");

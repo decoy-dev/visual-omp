@@ -36,6 +36,7 @@ describe("Windows probe failure evidence", () => {
 			expect(env.PI_CONFIG_DIR).toBeUndefined();
 			expect(env.PI_CODING_AGENT_DIR).toBeUndefined();
 			expect(env.XDG_STATE_HOME).toBeUndefined();
+			expect(env.OMP_DAEMON_IDLE_EXIT_GRACE_MS).toBe("50");
 			const configRoot = join(env.USERPROFILE!, env.PI_CONFIG_DIR || ".omp");
 			const agent = env.PI_CODING_AGENT_DIR || join(configRoot, "agent");
 			const config = JSON.parse(readFileSync(join(agent, "config.yml"), "utf8"));

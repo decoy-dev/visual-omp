@@ -53,6 +53,7 @@ export function setOmpCacheDir(dir: string | null): void {
 
 async function cacheFilePath(): Promise<string | null> {
 	if (cacheDirOverride !== undefined) return cacheDirOverride ? join(cacheDirOverride, "omp-binary-cache.json") : null;
+	if (!process.versions.electron) return null;
 	try {
 		const mod: unknown = await import("electron");
 		const electronApp = mod && typeof mod === "object" && "app" in mod

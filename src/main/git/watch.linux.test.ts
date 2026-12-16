@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type * as Fs from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { execFile } from "node:child_process";
@@ -11,6 +11,7 @@ const execFileAsync = promisify(execFile);
 
 const watchState = vi.hoisted(() => ({
 	calls: [] as Array<{ path: string; recursive: boolean }>,
+	hostPlatform: process.platform,
 }));
 
 vi.mock("node:fs", async importOriginal => {
@@ -25,6 +26,13 @@ vi.mock("node:fs", async importOriginal => {
 });
 vi.mock("electron", () => ({ app: { getPath: () => tmpdir() } }));
 vi.mock("../env", () => ({ userEnv: async () => process.env }));
+vi.mock("../services/executable", async importOriginal => {
+	const actual = await importOriginal<typeof import("../services/executable")>();
+	return {
+		...actual,
+		resolveExecutable: (command: string, env?: NodeJS.ProcessEnv) => actual.resolveExecutable(command, env, watchState.hostPlatform),
+	};
+});
 
 import { unwatchRepo, watchRepo } from "./watch";
 
@@ -43,7 +51,7 @@ afterEach(async () => {
 describe("git:watch Linux bounds (A-26)", () => {
 	it("uses bounded non-recursive watchers on Linux excluding node_modules and .git/objects", async () => {
 		Object.defineProperty(process, "platform", { value: "linux", configurable: true });
-		const repo = await mkdtemp(join(tmpdir(), "vomp-git-watch-linux-"));
+		const repo = await realpath(await mkdtemp(join(tmpdir(), "vomp-git-watch-linux-")));
 		scratch.push(repo);
 		await mkdir(join(repo, "src"), { recursive: true });
 		await mkdir(join(repo, "node_modules", "pkg"), { recursive: true });

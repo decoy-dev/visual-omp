@@ -28,8 +28,11 @@ vi.mock("node:fs/promises", async importOriginal => {
 	return {
 		...actual,
 		stat: (async (target: Parameters<typeof actual.stat>[0], ...rest: unknown[]) => {
-			spies.statPaths.push(String(target));
-			return (actual.stat as (...args: unknown[]) => Promise<unknown>)(target, ...rest);
+			try {
+				return await (actual.stat as (...args: unknown[]) => Promise<unknown>)(target, ...rest);
+			} finally {
+				spies.statPaths.push(String(target));
+			}
 		}) as typeof actual.stat,
 	};
 });
@@ -139,6 +142,7 @@ async function waitForReal(check: () => void, timeoutMs = 2_000): Promise<void> 
 	for (;;) {
 		try {
 			check();
+			await new Promise<void>(resolve => setTimeout(resolve, 0));
 			return;
 		} catch (error) {
 			if (Date.now() >= deadline) throw error;

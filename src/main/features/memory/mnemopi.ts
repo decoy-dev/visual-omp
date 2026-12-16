@@ -31,8 +31,8 @@ const MEMORIA_SOURCE_TABLES = [
 	"memoria_preferences",
 	"memoria_timelines",
 ];
-/** Short per-attempt busy wait so a concurrent omp write lock never stalls Electron's main loop for seconds. */
-const BUSY_TIMEOUT_MS = 10;
+/** Fail fast on SQLITE_BUSY so SQLite never sleeps synchronously on Electron's main loop; withBusyRetry handles contention asynchronously. */
+const BUSY_TIMEOUT_MS = 0;
 /** Total async retry budget matching omp's 5-second lock patience while yielding between attempts. */
 export const MAX_BUSY_WAIT_MS = 5000;
 const BUSY_RETRY_DELAYS_MS = [15, 20, 30, 40, 50] as const;
