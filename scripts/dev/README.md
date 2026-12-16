@@ -37,7 +37,7 @@ Each chat runs in its own folder under the tour root. Run the tour with omp 19.7
 
 | Chat | Checks |
 | --- | --- |
-| 01 omp 19.7.0 commands and dialogs | Check `/` slash completion for `/refresh` (and cache refresh after running `/refresh`), confirm button-only hook confirmations show `Yes` and `No` in order without leaking empty `omp.dock.dialog` wrappers to **View omp screen**, check dock approval prompts without `omp.approval.choices`, and verify semantic tab badges/titles and expired tool icon styling. |
+| 01 omp 19.7.0 commands and dialogs | Check `/` slash completion for `/refresh` (and cache refresh after running `/refresh`), confirm button-only hook confirmations show `Yes` and `No` in order without leaking empty `omp.dock.dialog` wrappers to **View omp screen**, check dock approval prompts without `omp.approval.choices`, and verify semantic tab badges/titles and expired tool title strikethrough. |
 | 02 Settings Memory list width and About | Open **Settings > Memory** across **Memories** and **Mental models** to verify both lists track the `clamp(192px, 38%, 280px)` width cleanly alongside their reader panes, then check **Settings > About** (`1.0.1`, `omp 19.7.0`, `19.4.0` floor). Regenerating `docs/images/` WebP recordings and `assets/readme/banner.png` requires running a live Electron build on macOS. |
 | Covered by tests | `session.test.ts`, `hook-answers.test.ts`, `question-match.test.ts`, `view-state.test.ts`, `ompDialogTsp.test.ts`, `NodeView.test.ts`, `omp-builtin-commands.test.ts`, `ompUpdates.test.ts`, `MemorySection.test.tsx`, `files.test.ts`, `mnemopi.test.ts`, `main-loop.test.ts`, `watch.linux.test.ts`, `locate.test.ts`, `windows-probe.test.ts` and `host-polling.test.ts`. |
 

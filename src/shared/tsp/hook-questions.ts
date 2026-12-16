@@ -91,7 +91,7 @@ export function hookQuestions(surfaces: readonly (TspSurfaceSnapshot & { documen
 					?? children.find(child => child.k === "text" && child.p?.role === TSP_ROLES.hookSelectDetail))
 				: undefined;
 			const detail = node.k === "picker" ? questionText(node.p?.subtitle) : detailNode?.k === "text" ? questionText(detailNode.p?.spans) || detailNode.p?.text || "" : "";
-			const fullTitle = [title || (titleNode?.k === "text" ? questionText(titleNode.p?.spans) : ""), detail].filter(Boolean).join("\n");
+			const fullTitle = [title || (titleNode?.k === "text" ? questionText(titleNode.p?.spans) || titleNode.p?.text || "" : ""), detail].filter(Boolean).join("\n");
 			result.push({ surfaceId: surface.open.id, nodeId: node.id, kind, title: fullTitle, options, field: field?.p?.text });
 		}
 	}

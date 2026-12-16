@@ -362,5 +362,26 @@ describe("hook-collab question arbitration", () => {
 		expect(matchQuestions(scope, { ...state, requests: [request] }, hookQuestions([confirmSurface], 1))).toMatchObject([{ status: "matched", reqId: 21 }]);
 		const swapped = { ...request, options: ["No", "Yes"] };
 		expect(matchQuestions(scope, { ...state, requests: [swapped] }, hookQuestions([confirmSurface], 1))).toMatchObject([{ status: "ambiguous" }]);
+		const textTitleSurface: TspSurfaceSnapshot = {
+			...confirmSurface,
+			document: {
+				id: "s",
+				k: "col",
+				c: [
+					{
+						id: "hook",
+						k: "col",
+						p: { role: "omp.overlay.hook-confirm" },
+						c: [
+							{ id: "hook.title", k: "text", p: { role: "omp.hook-select.title", text: "Remove worktree?" } },
+							{ id: "hook.detail", k: "text", p: { role: "omp.hook-select.detail", text: "/repo/wt: has uncommitted changes" } },
+							{ id: "btn-yes", k: "button", p: { role: "omp.btn", text: "Yes", actions: { click: "pick:0" } } },
+							{ id: "btn-no", k: "button", p: { role: "omp.btn", text: "No", actions: { click: "pick:1" } } },
+						],
+					},
+				],
+			},
+		};
+		expect(matchQuestions(scope, { ...state, requests: [request] }, hookQuestions([textTitleSurface], 1))).toMatchObject([{ status: "matched", reqId: 21 }]);
 	});
 });

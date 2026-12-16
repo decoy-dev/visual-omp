@@ -1,5 +1,5 @@
 // Release tour for visual-omp 1.0.1 (omp 19.7.0 compatibility, responsive Memory lists, and cross-platform CI fixes):
-// 1. omp 19.7.0 compatibility: /refresh builtin command, button-only hook confirmations, raised omp.dock.dialog, omp.approval without choices, tab badges and expired tool icons
+// 1. omp 19.7.0 compatibility: /refresh builtin command, button-only hook confirmations, raised omp.dock.dialog, omp.approval without choices, tab badges and expired tool headings
 // 2. Settings > Memory responsive clamp(192px, 38%, 280px) list width, Settings > About (1.0.1 / omp 19.7.0), cross-platform test notes, and macOS README capture scope
 
 const text = value => value ? [{ type: "text", text: value }] : [];
@@ -54,12 +54,12 @@ export default {
       recordedTools: recordedCompatTools,
       prompts: [[
         "fixture notes",
-        "Check omp 19.7.0 compatibility, `/refresh` command routing and completion, button-only hook confirmations, `omp.dock.dialog`, `omp.approval`, tab badges and expired tool icons.",
+        "Check omp 19.7.0 compatibility, `/refresh` command routing and completion, button-only hook confirmations, `omp.dock.dialog`, `omp.approval`, tab badges and expired tool headings.",
         "",
         "1. Type `/ref` in the composer to verify `/refresh` appears with omp 19.7.0's description (`Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once`), and confirm running `/refresh` refreshes the slash command cache for a minute.",
         "2. Trigger a button-only confirmation (`omp.overlay.hook-confirm` with `pick:0` and `pick:1` actions) inside `omp.dock.dialog` to verify `Yes` and `No` appear in option order without leaking an empty `omp.dock.dialog` container into **View omp screen**.",
         "3. Check an `omp.approval` dialog without `omp.approval.choices` keeps the main composer sendable, blocks `/advisor` apply until answered, and leaves `ask-editor` gating clear.",
-        "4. In unclaimed semantic panels, verify underline tabs show optional `badge`, `title` and `aria` values and expired tool rows strike through their icon.",
+        "4. In unclaimed semantic panels, verify underline tabs show optional `badge`, `title` and `aria` values and expired tool rows strike through their heading.",
       ].join("\n")],
     },
     {
