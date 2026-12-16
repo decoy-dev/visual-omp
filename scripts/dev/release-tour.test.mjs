@@ -27,13 +27,14 @@ import release0813 from "./tours/0.8.13.mjs";
 import release0814 from "./tours/0.8.14.mjs";
 import release0815 from "./tours/0.8.15.mjs";
 import release090 from "./tours/0.9.0.mjs";
+import release100 from "./tours/1.0.0.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "0.9.0");
+  assert.equal(parseArguments([]).release, "1.0.0");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -413,8 +414,8 @@ test("0.8.15 remains available and covers omp 19.4.9-19.4.11 ask result images, 
   assert.equal(layout.docks["tour-published-background-jobs"].pane, "tasks");
 });
 
-test("0.9.0 is the default and covers v0.9.0 UX, omp 19.6.1 controls, Bug-01, multi-root commits, and test notes", () => {
-  assert.equal(defaultRelease, "0.9.0");
+test("0.9.0 remains available and covers v0.9.0 UX, omp 19.6.1 controls, Bug-01, multi-root commits, and test notes", () => {
+  assert.notEqual(defaultRelease, "0.9.0");
   assert.equal(release090.version, "0.9.0");
   assert.deepEqual(release090.updateFixture, { ompUpdate: false });
   assert.deepEqual(release090.chats.map(chat => chat.id), [
@@ -443,6 +444,40 @@ test("0.9.0 is the default and covers v0.9.0 UX, omp 19.6.1 controls, Bug-01, mu
   assert.equal(layout.tabs.length, 4);
   assert.equal(layout.docks["tour-context-options-schedule"].pane, "tasks");
   assert.equal(layout.docks["tour-commit-roots-notes"].pane, "diff");
+});
+
+test("1.0.0 is the default and covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
+  assert.equal(defaultRelease, "1.0.0");
+  assert.equal(release100.version, "1.0.0");
+  assert.deepEqual(release100.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release100.chats.map(chat => chat.id), [
+    "brand-shell-composer",
+    "dock-panels-btw",
+    "settings-modal-themes",
+    "home-setup-about",
+  ]);
+  const byId = Object.fromEntries(release100.chats.map(chat => [chat.id, chat]));
+  assert.equal(byId["brand-shell-composer"].pane, "diff");
+  assert.deepEqual(byId["brand-shell-composer"].files, ["README.md", "src/theme.ts"]);
+  assert.deepEqual(byId["brand-shell-composer"].recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(byId["brand-shell-composer"].prompts[0], /Prism Aperture.*Aqua Prism.*Schibsted Grotesk.*1040x660.*vo-composer-ring.*AccountButton/s);
+  assert.equal(byId["dock-panels-btw"].pane, "files");
+  assert.match(byId["dock-panels-btw"].prompts[0], /400px.*PresenceSwap.*mode="replace".*420px.*\/btw/s);
+  assert.equal(byId["settings-modal-themes"].pane, "tasks");
+  assert.match(byId["settings-modal-themes"].prompts[0], /vo-frost-modal.*cfg:\/\/.*Aqua Prism.*Rose/s);
+  assert.equal(byId["home-setup-about"].pane, "files");
+  assert.match(byId["home-setup-about"].prompts[0], /PingField.*SetupWizard.*19\.6\.1.*19\.4\.0.*SettingsPage\.test\.tsx.*Sidebar\.test\.ts/s);
+  for (const chat of release100.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+  }
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release100.chats.flatMap(chat => chat.recordedTools ?? []))));
+  const layout = tourLayout(release100.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 4);
+  assert.equal(layout.docks["tour-brand-shell-composer"].pane, "diff");
+  assert.equal(layout.docks["tour-dock-panels-btw"].pane, "files");
+  assert.equal(layout.docks["tour-settings-modal-themes"].pane, "tasks");
 });
 
 test("the small 0.7.10 tour covers XDG discovery and states the room-replacement evidence limit", () => {
