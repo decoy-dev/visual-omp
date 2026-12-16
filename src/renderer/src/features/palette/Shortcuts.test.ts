@@ -129,3 +129,34 @@ describe("openPaletteFile", () => {
 		expect(useFiles.getState().byView[filesView(null, "/proj-c")]).toBeUndefined();
 	});
 });
+
+describe("Shortcuts Settings modal guard", () => {
+	it("suppresses workspace modifier shortcuts while the Settings modal is open", async () => {
+		useApp.setState({
+			view: "page",
+			page: { id: "settings", props: undefined, seq: 1 },
+			tabs: [
+				{ id: "t1", title: "One", projectPath: "/p", sessionFile: null },
+				{ id: "t2", title: "Two", projectPath: "/p", sessionFile: null },
+			],
+			activeTabId: "t1",
+		});
+		await act(async () => { root.render(createElement(Shortcuts)); });
+
+		const fire = (init: KeyboardEventInit) => {
+			const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+			Object.defineProperty(event, "getModifierState", { value: () => false });
+			window.dispatchEvent(event);
+		};
+
+		fire({ key: "2", code: "Digit2", ctrlKey: true });
+		fire({ key: "f", code: "KeyF", ctrlKey: true });
+		fire({ key: "\\", code: "Backslash", ctrlKey: true });
+		fire({ key: "1", code: "Digit1", ctrlKey: true, altKey: true });
+		fire({ key: "\\", code: "Backslash", ctrlKey: true, altKey: true });
+		fire({ key: "]", code: "BracketRight", ctrlKey: true, shiftKey: true });
+
+		expect(env.runCommand).not.toHaveBeenCalled();
+		expect(useApp.getState().activeTabId).toBe("t1");
+	});
+});

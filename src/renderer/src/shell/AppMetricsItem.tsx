@@ -48,8 +48,8 @@ export function AppMetricsItem({ metric }: { metric: "cpu" | "memory" }) {
 	return <Popover open={open} onOpenChange={setOpen}>
 		<Tooltip content={t("status.resources.hint")} open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
 			<PopoverTrigger asChild>
-				<button type="button" aria-label={label} className={`flex h-6 shrink-0 items-center gap-toolbar rounded-sm px-1.5 tabular-nums hover:bg-hover hover:text-fg ${focusRing}`}>
-					<Icon aria-hidden className="size-3.5 @min-[40rem]/status:hidden" />
+				<button type="button" aria-label={label} className={`flex h-5 shrink-0 items-center gap-toolbar rounded-sm px-1.5 tabular-nums hover:bg-hover hover:text-fg ${focusRing}`}>
+					<Icon aria-hidden className="size-3 @min-[40rem]/status:hidden" />
 					<span aria-hidden className="hidden items-center gap-toolbar @min-[40rem]/status:flex">
 						{metric === "cpu" && <CpuTrend samples={history} />}
 						<span className={`inline-block text-right ${metric === "cpu" ? "w-[9ch]" : "w-[13ch]"}`}>{t(metric === "cpu" ? "status.resources.cpu" : "status.resources.ram", { value: metric === "cpu" ? cpu : memory })}</span>

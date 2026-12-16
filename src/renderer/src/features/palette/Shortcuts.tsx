@@ -47,6 +47,8 @@ function onKeyDown(event: KeyboardEvent): void {
 	}
 	const mod = window.vomp.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 	if (!mod || event.repeat) return;
+	const appState = useApp.getState();
+	if (appState.view === "page" && appState.page?.id === "settings") return;
 	if (event.altKey) {
 		const altGraph = window.vomp.platform !== "darwin" && typeof event.getModifierState === "function" && event.getModifierState("AltGraph");
 		if (!event.shiftKey && !altGraph) {

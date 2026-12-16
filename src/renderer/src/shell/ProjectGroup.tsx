@@ -12,44 +12,29 @@ import {
 	PushPinSlash,
 	X,
 } from "@phosphor-icons/react";
-import { motion } from "motion/react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PROJECT_COLOR_CHOICES, ProjectColorDot } from "../features/projects/ProjectColor";
 import { useApp } from "../state/app";
 import { openProjectSettings } from "../state/navigation";
 import { type ProjectColor, projectColorValue, setProjectColor, useProjectColor } from "../state/projectColors";
-import { cn, ContextMenu, ContextMenuContent, ContextMenuTrigger, Expand, IconButton, Menu, MenuContent, MenuTrigger, spring, useMotionReduced } from "../ui";
+import { cn, ContextMenu, ContextMenuContent, ContextMenuTrigger, Expand, IconButton, Menu, MenuContent, MenuTrigger } from "../ui";
 import { RowList } from "./SidebarChatRow";
 import type { SidebarGroup } from "./sidebarRows";
 import { contextKit, dropdownKit, type MenuKit, rowMenuOpen, showWhileMenuOpen } from "./sidebarShared";
-
-/*
- * A colored project's row: a wash of its folder color (`--row-tint`, set on the row) in place of the neutral fills,
- * 16% at rest, 24% on hover or with a menu open, 30% when its overview is showing. Text stays 7:1 or more on ink.
- */
-const tintedRow = [
-	"bg-[color-mix(in_oklch,var(--row-tint)_16%,transparent)]",
-	"hover:bg-[color-mix(in_oklch,var(--row-tint)_24%,transparent)]",
-	"data-[state=open]:bg-[color-mix(in_oklch,var(--row-tint)_24%,transparent)]",
-	"has-[[data-state=open]]:bg-[color-mix(in_oklch,var(--row-tint)_24%,transparent)]",
-].join(" ");
-const tintedRowActive = "bg-[color-mix(in_oklch,var(--row-tint)_30%,transparent)]";
 
 export interface ProjectGroupProps {
 	group: SidebarGroup;
 	/** Search is on: every matching row shows and empty text stays hidden. */
 	filtering: boolean;
-	layoutKey: string;
 }
 
-export function ProjectGroup({ group, filtering, layoutKey }: ProjectGroupProps): ReactNode {
+export function ProjectGroup({ group, filtering }: ProjectGroupProps): ReactNode {
 	const { t } = useTranslation("shell");
 	const { project } = group;
 	const active = useApp(state => state.activeProject === project.path && state.view === "project");
 	const pinned = useApp(state => state.prefs?.pinnedProjects.includes(project.path) ?? false);
 	const color = useProjectColor(project.path);
-	const reduced = useMotionReduced();
 
 	const togglePin = () => {
 		const prefs = useApp.getState().prefs;
@@ -101,15 +86,16 @@ export function ProjectGroup({ group, filtering, layoutKey }: ProjectGroupProps)
 		</>
 	);
 
+	const FolderGlyph = group.open ? FolderOpen : Folder;
+
 	return (
-		<motion.div role="group" aria-label={project.name} layout={reduced ? false : "position"} layoutDependency={layoutKey} transition={spring.gentle}>
+		<div role="group" aria-label={project.name}>
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					<div
-						style={color ? ({ "--row-tint": projectColorValue(color) } as CSSProperties) : undefined}
 						className={cn(
 							"group flex h-9 items-center gap-1 rounded-md pr-1 pl-1 text-md",
-							color ? (active ? tintedRowActive : tintedRow) : active ? "bg-selected" : cn("hover:bg-hover", rowMenuOpen),
+							active ? "bg-selected" : cn("hover:bg-hover", rowMenuOpen),
 						)}
 					>
 						<IconButton
@@ -128,7 +114,7 @@ export function ProjectGroup({ group, filtering, layoutKey }: ProjectGroupProps)
 							title={group.removed ? t("sidebar.removedProject", { path: project.path }) : project.exists ? project.path : t("sidebar.missingFolder")}
 						>
 							{project.exists ? (
-								<Folder
+								<FolderGlyph
 									weight={color ? "fill" : "regular"}
 									className="size-4 shrink-0 text-fg-muted"
 									style={color ? { color: projectColorValue(color) } : undefined}
@@ -167,6 +153,6 @@ export function ProjectGroup({ group, filtering, layoutKey }: ProjectGroupProps)
 					</button>
 				)}
 			</Expand>
-		</motion.div>
+		</div>
 	);
 }

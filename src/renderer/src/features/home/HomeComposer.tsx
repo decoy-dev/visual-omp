@@ -6,7 +6,7 @@
  * they survive leaving Home and restarting the app.
  */
 import type { ModelInfo } from "@shared/contracts/config";
-import { ArrowUp, Brain, CaretDown, Folder, FolderOpen, FolderPlus, Paperclip, Plus, PushPin } from "@phosphor-icons/react";
+import { ArrowUp, CaretDown, Folder, FolderOpen, FolderPlus, Paperclip, Plus, PushPin } from "@phosphor-icons/react";
 import { AnimatePresence } from "motion/react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,12 +33,14 @@ import {
 	toast,
 	Tooltip,
 } from "@/ui";
+import { ProviderMark } from "@/ui/ProviderMark";
 import { ProjectColorDot } from "../projects/ProjectColor";
 import { chooseFolder, startChat } from "../projects/actions";
 import { saveNewChatFolder, sendHomeDraft } from "../projects/newChatFolder";
 import { folderName } from "../projects/format";
 import { thinkingChoices, useChatModels } from "../session-tools/model";
 import { ModelList, PermissionMenu } from "../session-tools/pickers";
+import { ThinkingGlyph } from "../session-tools/ThinkingLabel";
 import { rowPicker } from "@/ui/styles";
 import { THINKING_LEVELS, type ThinkingLevel } from "../session-tools/screen";
 
@@ -94,6 +96,7 @@ export function HomeComposer(): ReactNode {
 	const [choice, setChoice] = useState<Choice | null>(null);
 	const picked = choice?.path === projectPath ? choice : null;
 	const [sending, setSending] = useState(false);
+	const [focused, setFocused] = useState(false);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 
 	// A quick return can reuse Home while its exit animation still has it mounted.
@@ -168,15 +171,17 @@ export function HomeComposer(): ReactNode {
 	};
 
 	return (
-		<div data-tour="composer" className="mx-auto w-full max-w-(--chat-max)">
-			<div
-				onDragOver={event => {
-					if (projectPath && event.dataTransfer.types.includes("Files")) event.preventDefault();
-				}}
-				onDrop={onDrop}
-				// The text box draws no outline of its own, so the card shows the focus ring while it has keyboard focus.
-				className="relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
-			>
+		<div
+			data-tour="composer"
+			onDragOver={event => {
+				if (projectPath && event.dataTransfer.types.includes("Files")) event.preventDefault();
+			}}
+			onDrop={onDrop}
+			data-state={focused ? "focused" : "resting"}
+			// The text box draws no outline of its own; .vo-composer-ring paints one perimeter ring on focus.
+			className="@container/composer vo-composer-ring mx-auto w-full max-w-(--chat-max)"
+		>
+			<div className="vo-composer-inner relative">
 				<Expand open={attachments.length > 0}>
 					<ul aria-label={tc("attach.label")} className="relative flex flex-wrap gap-1.5 px-3 pt-3">
 						<AnimatePresence initial={false} mode="popLayout">
@@ -186,7 +191,7 @@ export function HomeComposer(): ReactNode {
 						</AnimatePresence>
 					</ul>
 				</Expand>
-				{/* Two rows, as in the chat composer: the text box at full width, then ＋ and Send in a quiet toolbar. */}
+				{/* Two interior layers: full-width editor on top, single-row controls and Send underneath. */}
 				<div className="flex flex-col gap-2 p-2">
 					<div className="flex px-1 pt-1">
 						<textarea
@@ -197,79 +202,83 @@ export function HomeComposer(): ReactNode {
 							rows={1}
 							placeholder={projectPath ? tc("placeholder.idle") : t("composer.placeholderNoProject")}
 							aria-label={tc("label")}
+							onFocus={() => setFocused(true)}
+							onBlur={() => setFocused(false)}
 							onChange={event => useComposerDrafts.getState().setDraft(HOME, event.target.value)}
 							onKeyDown={onKeyDown}
 							onPaste={onPaste}
 							className="field-sizing-content max-h-50 w-full min-w-0 resize-none overflow-y-auto bg-transparent px-0 py-0.5 text-base leading-(--text-base--line-height) text-fg outline-none [scrollbar-gutter:stable] placeholder:text-fg-faint selection:bg-accent/25"
 						/>
 					</div>
-					<div className="flex items-center gap-1">
-						<Menu>
-							<Tooltip content={t("composer.plusTip")}>
-								<MenuTrigger asChild disabled={!projectPath}>
-									<button
-										type="button"
-										aria-label={tc("plus.label")}
-										className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45 data-[state=open]:bg-selected"
-									>
-										<Plus className="size-4" aria-hidden />
-									</button>
-								</MenuTrigger>
-							</Tooltip>
-							<MenuContent side="bottom" align="start">
-								<MenuItem icon={<Paperclip />} onSelect={() => void pickFiles()}>
-									{tc("plus.attach")}
-								</MenuItem>
-							</MenuContent>
-						</Menu>
+					<div className="flex min-w-0 flex-nowrap items-center justify-between gap-1 pt-0.5">
+						<div
+							className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 overflow-x-auto py-0.5 scroll-px-1 [scrollbar-width:none]"
+							onFocusCapture={event => {
+								if (event.currentTarget.contains(event.target)) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+							}}
+						>
+							<Menu>
+								<Tooltip content={t("composer.plusTip")}>
+									<MenuTrigger asChild disabled={!projectPath}>
+										<button
+											type="button"
+											aria-label={tc("plus.label")}
+											className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45 data-[state=open]:bg-selected"
+										>
+											<Plus className="size-4" aria-hidden />
+										</button>
+									</MenuTrigger>
+								</Tooltip>
+								<MenuContent side="bottom" align="start">
+									<MenuItem icon={<Paperclip />} onSelect={() => void pickFiles()}>
+										{tc("plus.attach")}
+									</MenuItem>
+								</MenuContent>
+							</Menu>
+							<ProjectPicker
+								projectPath={projectPath}
+								defaultFolder={defaultFolder}
+								systemFolder={systemFolder}
+								onPick={path => {
+									useComposerDrafts.getState().setHomeFolder(path);
+									setChoice(null);
+								}}
+							/>
+							{projectPath && (
+								<>
+									<ModelPicker
+										projectPath={projectPath}
+										current={modelInfo ?? null}
+										fallbackName={defaults?.model ?? null}
+										onPick={model => {
+											// A level the new model can't take is dropped, so the button never shows a choice omp won't get.
+											const keep = picked?.thinking && thinkingChoices(model).includes(picked.thinking) ? picked.thinking : null;
+											setChoice({ path: projectPath, model, thinking: keep });
+										}}
+									/>
+									<ThinkingPicker
+										level={thinking}
+										choices={choices}
+										known={modelInfo !== undefined}
+										onPick={level => setChoice({ path: projectPath, model: picked?.model ?? null, thinking: level })}
+									/>
+									<PermissionMenu projectPath={projectPath} />
+								</>
+							)}
+						</div>
 						<Tooltip content={tc("send.tip")} shortcut="↵">
 							<button
 								type="button"
 								aria-label={tc("send.label")}
 								disabled={!canSend}
 								onClick={() => void send()}
-								className="ml-auto inline-flex size-8 shrink-0 items-center justify-center rounded-sm bg-accent text-accent-fg shadow-(--shadow-primary) outline-none transition-[background-color,scale,opacity] duration-(--dur-fast) enabled:hover:bg-accent-hover enabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
+								className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-fg shadow-(--shadow-primary) outline-none transition-[background-color,scale,opacity] duration-(--dur-fast) enabled:hover:bg-accent-hover enabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
 							>
 								<ArrowUp className="size-4" aria-hidden />
 							</button>
 						</Tooltip>
 					</div>
 				</div>
-			</div>
-			{/* The chat's settings before it exists: a quiet row under the card that wraps rather than crowd. */}
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
-				<div className="flex min-w-0 flex-wrap items-center gap-1">
-					<ProjectPicker
-						projectPath={projectPath}
-						defaultFolder={defaultFolder}
-						systemFolder={systemFolder}
-						onPick={path => {
-							useComposerDrafts.getState().setHomeFolder(path);
-							setChoice(null);
-						}}
-					/>
-					{projectPath && <PermissionMenu projectPath={projectPath} />}
-				</div>
-				{projectPath && (
-					<div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-						<ModelPicker
-							projectPath={projectPath}
-							current={modelInfo ?? null}
-							fallbackName={defaults?.model ?? null}
-							onPick={model => {
-								// A level the new model can't take is dropped, so the button never shows a choice omp won't get.
-								const keep = picked?.thinking && thinkingChoices(model).includes(picked.thinking) ? picked.thinking : null;
-								setChoice({ path: projectPath, model, thinking: keep });
-							}}
-						/>
-						<ThinkingPicker
-							level={thinking}
-							choices={choices}
-							known={modelInfo !== undefined}
-							onPick={level => setChoice({ path: projectPath, model: picked?.model ?? null, thinking: level })}
-						/>
-					</div>
-				)}
 			</div>
 		</div>
 	);
@@ -295,7 +304,7 @@ function ProjectPicker({ projectPath, defaultFolder, systemFolder, onPick }: { p
 					<button
 						type="button"
 						aria-label={name ? t("composer.project.aria", { name }) : t("composer.project.choose")}
-						className={cn(rowPicker, "h-7 min-w-0 max-w-56", !name && "text-fg-faint")}
+						className={cn(rowPicker, "h-7 min-w-0 max-w-36 shrink-0 px-1.5 @max-[28rem]/composer:max-w-24", !name && "text-fg-faint")}
 					>
 						{color ? (
 							<Folder weight="fill" className="size-3.5 shrink-0" style={{ color: projectColorValue(color) }} aria-hidden />
@@ -370,7 +379,12 @@ function ModelPicker({ projectPath, current, fallbackName, onPick }: ModelPicker
 		<Popover open={open} onOpenChange={setOpen}>
 			<Tooltip content={t("model.aria", { name })}>
 				<PopoverTrigger asChild>
-					<button type="button" aria-label={t("model.aria", { name })} className={cn(rowPicker, "h-7 min-w-0 max-w-44 shrink-0")}>
+					<button
+						type="button"
+						aria-label={t("model.aria", { name })}
+						className={cn(rowPicker, "h-7 min-w-0 max-w-44 shrink px-1.5 @max-[29rem]/composer:max-w-28 @max-[23rem]/composer:max-w-20")}
+					>
+						<ProviderMark provider={current?.provider} modelId={current?.id} size={14} />
 						<span className="truncate">{name}</span>
 						<CaretDown className="size-3 shrink-0" aria-hidden />
 					</button>
@@ -408,9 +422,11 @@ function ThinkingPicker({ level, choices, known, onPick }: ThinkingPickerProps):
 		<Menu>
 			<Tooltip content={unsupported ? t("thinking.unsupported") : label}>
 				<MenuTrigger asChild disabled={unsupported || choices.length === 0}>
-					<button type="button" aria-label={label} className={cn(rowPicker, "h-7 shrink-0")}>
-						<Brain className="size-3.5 shrink-0" aria-hidden />
-						<span>{level && !unsupported ? t(`thinking.levels.${level}.label`) : t("thinking.title")}</span>
+					<button type="button" aria-label={label} className={cn(rowPicker, "h-7 shrink-0 px-1.5")}>
+						<ThinkingGlyph level={level} size={13} />
+						<span className="@max-[24rem]/composer:hidden">
+							{level && !unsupported ? t(`thinking.levels.${level}.label`) : t("thinking.title")}
+						</span>
 						<CaretDown className="size-3 shrink-0" aria-hidden />
 					</button>
 				</MenuTrigger>
@@ -420,7 +436,10 @@ function ThinkingPicker({ level, choices, known, onPick }: ThinkingPickerProps):
 				<MenuRadioGroup value={level ?? ""} onValueChange={value => onPick(value as ThinkingLevel)}>
 					{choices.map(choice => (
 						<MenuRadioItem key={choice} value={choice} description={t(`thinking.levels.${choice}.description`)}>
-							{t(`thinking.levels.${choice}.label`)}
+							<span className="inline-flex items-center gap-2">
+								<ThinkingGlyph level={choice} size={13} className="text-fg-muted" />
+								<span>{t(`thinking.levels.${choice}.label`)}</span>
+							</span>
 						</MenuRadioItem>
 					))}
 				</MenuRadioGroup>

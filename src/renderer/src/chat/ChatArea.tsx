@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ResizeHandle } from "../shell/ResizeHandle";
 import { type ChatTab, controllerFor, useApp } from "../state/app";
@@ -9,7 +9,7 @@ import { ChatView } from "./ChatView";
 import { PresentationVisibility } from "../state/tsp/presentation-claims";
 
 /** Narrowest a chat may get in split view; below twice this the chat area shows only the focused chat. */
-const PANE_MIN = 360;
+const PANE_MIN = 420;
 
 interface PaneProps {
 	tab: ChatTab;
@@ -17,15 +17,13 @@ interface PaneProps {
 	/** Both halves of a split are showing. */
 	split: boolean;
 	focused: boolean;
-	/** layoutId prefix, so the focus line slides between the two halves. */
-	scope: string;
 }
 
 /**
- * One half of the chat area. In split view the focused half (the one keyboard commands act on) carries a 2px
- * accent line along its top edge that slides across when focus moves; clicking anywhere in a half focuses it.
+ * One half of the chat area. Clicking or focusing inside either split pane moves keyboard focus to it
+ * without drawing an accent edge stripe across the top seam.
  */
-function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
+function Pane({ tab, which, split, focused }: PaneProps): ReactNode {
 	const { t } = useTranslation("shell");
 	const controller = controllerFor(tab.id);
 	if (!controller) return null;
@@ -34,7 +32,11 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
 			role={split ? "group" : undefined}
 			aria-label={split ? t(which === "primary" ? "split.left" : "split.right") : undefined}
 			aria-current={split && focused ? "true" : undefined}
-			className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+			data-split-focused={split && focused ? "" : undefined}
+			className={cn(
+				"relative flex min-h-0 min-w-0 flex-1 flex-col transition-opacity duration-(--dur)",
+				split && !focused && "opacity-[0.94]",
+			)}
 			onPointerDownCapture={() => {
 				if (split && !focused) useApp.getState().focusSplit(which);
 			}}
@@ -45,9 +47,6 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
 			<ErrorBoundary scope="chat" resetKey={tab.id}>
 				<ChatView key={tab.id} session={controller} title={tab.title} focused={!split || focused} />
 			</ErrorBoundary>
-			{split && focused && (
-				<motion.span aria-hidden layoutId={`${scope}-focus`} transition={spring.snappy} className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-accent" />
-			)}
 		</div>
 	);
 }
@@ -60,7 +59,6 @@ function Pane({ tab, which, split, focused, scope }: PaneProps): ReactNode {
  */
 export function ChatArea(): ReactNode {
 	const { t } = useTranslation("shell");
-	const scope = useId();
 	const tabs = useApp(state => state.tabs);
 	const activeTabId = useApp(state => state.activeTabId);
 	const splitTabId = useApp(state => state.splitTabId);
@@ -103,7 +101,7 @@ export function ChatArea(): ReactNode {
 				className={cn("flex min-w-0 flex-col", hidden === "primary" && "invisible absolute inset-0")}
 				style={both ? { width: left ?? "50%" } : { flex: 1 }}
 			>
-				<PresentationVisibility tabId={primary.id} visible={hidden !== "primary"}><Pane tab={primary} which="primary" split={both} focused={focusedSplit === "primary"} scope={scope} /></PresentationVisibility>
+				<PresentationVisibility tabId={primary.id} visible={hidden !== "primary"}><Pane tab={primary} which="primary" split={both} focused={focusedSplit === "primary"} /></PresentationVisibility>
 			</div>
 			{/* popLayout takes a leaving pane out of flow at once, so the first chat widens while the second fades. */}
 			<AnimatePresence initial={false} mode="popLayout">
@@ -120,7 +118,7 @@ export function ChatArea(): ReactNode {
 							<ResizeHandle label={t("resizeSplit")} value={left} min={PANE_MIN} max={maxLeft} direction={1} onChange={setLeftWidth} />
 						)}
 						<div data-split-pane="secondary" className={cn("flex min-w-0 flex-1 flex-col", both && "border-l border-border")}>
-							<PresentationVisibility tabId={secondary.id} visible={hidden !== "secondary"}><Pane tab={secondary} which="secondary" split={both} focused={focusedSplit === "secondary"} scope={scope} /></PresentationVisibility>
+							<PresentationVisibility tabId={secondary.id} visible={hidden !== "secondary"}><Pane tab={secondary} which="secondary" split={both} focused={focusedSplit === "secondary"} /></PresentationVisibility>
 						</div>
 					</motion.div>
 				)}

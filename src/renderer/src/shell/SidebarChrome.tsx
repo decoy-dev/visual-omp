@@ -218,10 +218,10 @@ export function HeaderCard({ filled, open, onEmptied }: HeaderCardProps): ReactN
 				onAnimationComplete={() => {
 					if (usePageNavSlot.getState().mode === null) onEmptied();
 				}}
-				className="pointer-events-none absolute bottom-2 left-0 right-[calc(-1*var(--radius-lg))] top-0 -z-1"
+				className="pointer-events-none absolute bottom-2 left-0 right-[calc(-1*var(--radius-frame))] top-0 -z-1"
 			>
-				<div className="absolute inset-y-0 left-0 right-(--radius-lg) rounded-b-lg bg-page-card" />
-				<div className="absolute right-0 top-0 size-(--radius-lg) bg-page-card" />
+				<div className="absolute inset-y-0 left-0 right-(--radius-frame) rounded-b-xl bg-page-card" />
+				<div className="absolute right-0 top-0 size-(--radius-frame) bg-page-card" />
 			</motion.div>
 			<SidebarHeader />
 			{/* Always mounted so a page can portal its Back row into it; no height while the card is closed. */}

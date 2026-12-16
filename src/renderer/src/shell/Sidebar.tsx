@@ -161,11 +161,9 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 						 * mounted so Back finds them where they were scrolled. Under a page's Back row they slide down as the card grows.
 						 */}
 						<motion.div
-							layout={reduced ? false : "position"}
-							layoutDependency={`${cardOpen}\0${takeover}`}
 							initial={false}
 							animate={takeover ? { opacity: 0, transitionEnd: { visibility: "hidden" } } : { opacity: 1, visibility: "visible" }}
-							transition={{ ...fade, layout: fade }}
+							transition={fade}
 							inert={takeover}
 							className={cn("flex min-h-0 flex-col", takeover ? "pointer-events-none absolute inset-0" : "flex-1")}
 						>
@@ -210,9 +208,11 @@ export function Sidebar({ width }: { width: number }): ReactNode {
 								) : (sort.groupByProject ? groups.length === 0 : flat.length === 0) ? (
 									<p className="px-row text-sm text-fg-faint">{filtering ? t("sidebar.noResults", { q: search.trim() }) : t("sidebar.noFlatChats")}</p>
 								) : !sort.groupByProject ? (
-									<RowList chats={flat} />
+									<div className="flex flex-col gap-px">
+										<RowList chats={flat} />
+									</div>
 								) : (
-									groups.map(group => <ProjectGroup key={group.project.path} group={group} filtering={filtering} layoutKey={projectLayoutKey} />)
+									groups.map(group => <ProjectGroup key={group.project.path} group={group} filtering={filtering} />)
 								)}
 								{archived.length > 0 && (
 									<div className="mt-2">

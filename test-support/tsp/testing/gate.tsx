@@ -40,8 +40,8 @@ import "../../../src/renderer/src/ui/rich-content.css";
 import "../../../src/renderer/src/chat/transcript/transcript.css";
 import "../../../src/renderer/src/tool-render/tool-render.css";
 import "../../../src/renderer/src/tool-render/structured.css";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/schibsted-grotesk";
+import "@fontsource-variable/sono";
 
 // Only the preload and session source are replaced. Sheet, focus handling, renderers and CSS are production code.
 interface CapturedCall { channel: string; args: unknown[] }

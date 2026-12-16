@@ -65,7 +65,7 @@ describe("migrateSavedLayout", () => {
 			tabs: [],
 			docks: { [OVERVIEW_DOCK]: { open: true, pane: "files", width: 500 } },
 		});
-		expect(migrateSavedLayout({ dockOpen: false, dockPane: "diff", dockWidth: 420 })).toEqual({ docks: {} });
+		expect(migrateSavedLayout({ dockOpen: false, dockPane: "diff", dockWidth: 400 })).toEqual({ docks: {} });
 	});
 
 	it("reads anything else as an empty layout", () => {

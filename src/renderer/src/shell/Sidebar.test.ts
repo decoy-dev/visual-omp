@@ -327,3 +327,39 @@ it("returns palette-invoked cancellation to the surviving main area", async () =
 	await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(document.getElementById("vo-main"))); });
 	expect(useApp.getState().tabs).toHaveLength(4);
 });
+
+it("keeps expanded project groups and row lists in normal flow without layout projection wrappers", async () => {
+	await act(async () => {
+		useApp.setState({
+			projects: [{ path: "/workspace", name: "workspace", sessionCount: 1, lastActivity: 10, exists: true }],
+			expandedProjects: ["/workspace"],
+			sessionsByProject: {
+				"/workspace": [
+					{
+						id: "s1",
+						file: "/workspace/s1.jsonl",
+						cwd: "/workspace",
+						title: "Project row in normal flow",
+						createdAt: 1,
+						updatedAt: 10,
+						lastPromptAt: 10,
+						parentSession: null,
+						preview: "Hi",
+						archived: false,
+					},
+				],
+			},
+		});
+	});
+	const group = container.querySelector<HTMLElement>('[role="group"][aria-label="workspace"]')!;
+	expect(group).toBeDefined();
+	expect(group.getAttribute("data-layout-mode")).toBeNull();
+	expect(group.getAttribute("data-layout-key")).toBeNull();
+
+	const projectRow = [...group.querySelectorAll<HTMLButtonElement>("button[data-row-title]")].find(button => button.textContent === "Project row in normal flow")!;
+	expect(projectRow).toBeDefined();
+	expect(projectRow.closest("[data-layout-mode]")).toBeNull();
+	expect(projectRow.closest("[data-layout-key]")).toBeNull();
+	expect(section().className).toContain("relative");
+	expect(title("Seen B").closest("[data-layout-key]")).not.toBeNull();
+});

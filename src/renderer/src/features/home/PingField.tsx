@@ -11,9 +11,9 @@ import { cn, useMotionReduced } from "@/ui";
 import { type ReactNode, useEffect, useRef } from "react";
 
 const PITCH = 28;
-const DOT_RADIUS = 1.1;
-/** How much a dot grows at the ping's leading edge, in CSS px, so the sweep reads as a ring and not only a tint. */
-const DOT_GROW = 0.9;
+const DOT_RADIUS = 1.0;
+/** How much a dot grows at the wave's leading edge, in CSS px. */
+const DOT_GROW = 1.35;
 const MAX_DPR = 1.5;
 const TAU = Math.PI * 2;
 
@@ -34,11 +34,11 @@ const NEUTRAL_PEAK = 0.28;
 const BLUR_PAUSE_MS = 10_000;
 /** Milliseconds between drawn frames, about 30fps. */
 const FRAME_MS = 1000 / 30;
-/** Steps between the dot color and the accent, precomputed so the per-dot loop never builds a string. */
+/** Steps along the spectral LUT from base dot color through spectrum-1/2/3. */
 const MIX_STEPS = 16;
 
-const LIGHT = { base: 0.05, amp: 0.07, accentPeak: 0.7 };
-const DARK = { base: 0.06, amp: 0.08, accentPeak: 0.75 };
+const LIGHT = { base: 0.06, amp: 0.06, accentPeak: 0.36 };
+const DARK = { base: 0.08, amp: 0.08, accentPeak: 0.46 };
 
 type Ping = { active: boolean; x: number; y: number; start: number; speed: number; cap: number };
 
@@ -50,6 +50,14 @@ function toRgb(probe: CanvasRenderingContext2D, color: string): [number, number,
 	probe.fillRect(0, 0, 1, 1);
 	const [r = 0, g = 0, b = 0] = probe.getImageData(0, 0, 1, 1).data;
 	return [r, g, b];
+}
+
+function lerpRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+	return [
+		Math.round(a[0] + (b[0] - a[0]) * t),
+		Math.round(a[1] + (b[1] - a[1]) * t),
+		Math.round(a[2] + (b[2] - a[2]) * t),
+	];
 }
 
 export function PingField({ className }: { className?: string }): ReactNode {
@@ -71,6 +79,7 @@ export function PingField({ className }: { className?: string }): ReactNode {
 		let height = 0;
 		let dots = new Float32Array(0); // x, y pairs in CSS px
 		let falloff = new Float32Array(0);
+		let edge = new Float32Array(0);
 		let dotCount = 0;
 
 		const colors: string[] = new Array(MIX_STEPS + 1).fill("#000");
@@ -100,12 +109,16 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			if (!canvas || !probe) return;
 			const style = getComputedStyle(canvas);
 			const dot = toRgb(probe, style.getPropertyValue("--plot-dot"));
-			const accent = toRgb(probe, style.getPropertyValue("--plot-accent"));
+			const fallbackRaw = style.getPropertyValue("--plot-accent");
+			const s1 = toRgb(probe, style.getPropertyValue("--spectrum-1").trim() || fallbackRaw);
+			const s2 = toRgb(probe, style.getPropertyValue("--spectrum-2").trim() || fallbackRaw);
+			const s3 = toRgb(probe, style.getPropertyValue("--spectrum-3").trim() || fallbackRaw);
+			const stops = [dot, s1, s2, s3] as const;
 			for (let k = 0; k <= MIX_STEPS; k++) {
-				const m = k / MIX_STEPS;
-				const r = Math.round(dot[0] + (accent[0] - dot[0]) * m);
-				const g = Math.round(dot[1] + (accent[1] - dot[1]) * m);
-				const b = Math.round(dot[2] + (accent[2] - dot[2]) * m);
+				const scaled = (k / MIX_STEPS) * (stops.length - 1);
+				const idx = Math.min(stops.length - 2, Math.floor(scaled));
+				const local = scaled - idx;
+				const [r, g, b] = lerpRgb(stops[idx]!, stops[idx + 1]!, local);
 				colors[k] = `rgb(${r} ${g} ${b})`;
 			}
 		}
@@ -126,16 +139,23 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			dotCount = cols * rows;
 			dots = new Float32Array(dotCount * 2);
 			falloff = new Float32Array(dotCount);
+			edge = new Float32Array(dotCount);
 			const fadeCenter = height * 0.28;
+			const safeW = Math.max(1, width);
+			const safeH = Math.max(1, height);
 			let i = 0;
 			for (let row = 0; row < rows; row++) {
 				const y = y0 + row * PITCH;
-				const c = Math.cos((Math.PI * (y - fadeCenter)) / (2 * height));
+				const c = Math.cos((Math.PI * (y - fadeCenter)) / (2 * safeH));
 				const f = Math.min(1, Math.max(0.25, 0.25 + 0.75 * c * c));
+				const vy = Math.abs(y / safeH - 0.44) * 2;
 				for (let col = 0; col < cols; col++) {
-					dots[i * 2] = x0 + col * PITCH;
+					const x = x0 + col * PITCH;
+					const vx = Math.abs(x / safeW - 0.5) * 2;
+					dots[i * 2] = x;
 					dots[i * 2 + 1] = y;
 					falloff[i] = f;
+					edge[i] = 0.72 + Math.min(1, Math.hypot(vx, vy) * 0.65) * 0.28;
 					i++;
 				}
 			}
@@ -193,8 +213,9 @@ export function PingField({ className }: { className?: string }): ReactNode {
 			for (let i = 0; i < dotCount; i++) {
 				const x = dots[i * 2] ?? 0;
 				const y = dots[i * 2 + 1] ?? 0;
+				const edgeWeight = edge[i] ?? 1;
 				const v = 0.5 + 0.25 * Math.sin(x * 0.011 + time * 0.13) + 0.25 * Math.sin(y * 0.017 - time * 0.09 + x * 0.004);
-				const a = (falloff[i] ?? 0) * (base + amp * v);
+				const a = (falloff[i] ?? 0) * edgeWeight * (base + amp * v);
 				let alpha = a;
 				let mix = 0;
 				let grow = 0;
@@ -207,18 +228,19 @@ export function PingField({ className }: { className?: string }): ReactNode {
 					const fade = pingState[o + 3] ?? 0;
 					const cap = pingState[o + 4] ?? 0;
 					const u = behind / PING_BAND;
-					const w = (1 - u * u * u * u) * fade; // ease-out-quart, peak at the leading edge
-					let pa = a + (NEUTRAL_PEAK * cap - a) * w;
-					let pm = 0;
+					const w = (1 - u * u * u * u) * fade;
+					const waveGrow = Math.pow(w, 1.65);
+					let pa = a + (NEUTRAL_PEAK * cap - a) * w * edgeWeight;
+					let pm = w * 0.42;
 					if (behind <= PING_INNER) {
-						pm = (1 - behind / PING_INNER) * fade;
-						pa += (accentPeak * cap - pa) * pm;
+						pm = Math.max(pm, (0.35 + 0.65 * (1 - behind / PING_INNER)) * fade);
+						pa += (accentPeak * cap * edgeWeight - pa) * (1 - behind / PING_INNER) * fade;
 					}
 					if (pa > alpha) alpha = pa;
 					if (pm > mix) mix = pm;
-					if (w > grow) grow = w;
+					if (waveGrow > grow) grow = waveGrow;
 				}
-				const step = Math.round(mix * MIX_STEPS);
+				const step = Math.round(Math.min(1, mix) * MIX_STEPS);
 				if (step > 0) {
 					ctx.fillStyle = colors[step] ?? baseColor;
 					styled = true;

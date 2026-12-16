@@ -1,4 +1,5 @@
 import { CaretDown, CaretLeft, X } from "@phosphor-icons/react";
+import { motion } from "motion/react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LoadBoundary, LoadFailed } from "../registry/lazy";
@@ -6,7 +7,7 @@ import { type PaneSpec, panes } from "../registry/slots";
 import { controllerFor, useApp } from "../state/app";
 import { layoutFor } from "../state/dockLayout";
 import { useSessionSelection } from "./hooks";
-import { cn, formatShortcut, IconButton, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger, PresenceSwap, useMotionReduced } from "../ui";
+import { cn, formatShortcut, IconButton, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger, PresenceSwap, spring, Tooltip, useMotionReduced } from "../ui";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { focusRingInset } from "../ui/styles";
 
@@ -49,6 +50,7 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 	const index = pane ? list.indexOf(pane) : -1;
 	const [nav, setNav] = useState<{ index: number; direction: 1 | -1 }>({ index, direction: 1 });
 	if (nav.index !== index) setNav({ index, direction: index > nav.index ? 1 : -1 });
+	const [hoveredTab, setHoveredTab] = useState<string | null>(null);
 	const overflowActive = Boolean(pane && overflowPanes.includes(pane));
 	const hiddenBadgePanes = overflowPanes.filter(entry => entry !== pane && entry.badge);
 	const title = pane ? paneTitle(t, pane) : null;
@@ -83,10 +85,10 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 			style={expanded ? undefined : { width }}
 			className={cn(
 				"flex flex-col bg-panel",
-				expanded ? "min-w-0 flex-1" : "shrink-0 overflow-hidden rounded-lg border border-border shadow-(--shadow-pop)",
+				expanded ? "min-w-0 flex-1" : "shrink-0 overflow-hidden border-l border-border",
 			)}
 		>
-			<div role="toolbar" aria-label={t("dock.label")} className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+			<div role="toolbar" aria-label={t("dock.label")} className="relative z-20 flex h-9 shrink-0 items-center gap-1 overflow-visible border-b border-border px-2">
 				{expanded && (
 					<button
 						ref={back}
@@ -103,32 +105,56 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 						role="tablist"
 						aria-label={t("dock.choose")}
 						onKeyDown={onTabListKeyDown}
-						className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+						className="flex min-w-0 flex-1 items-center gap-0.5 overflow-visible"
 					>
 						{corePanes.map(entry => {
 							const selected = entry === pane;
 							return (
-								<button
+								<Tooltip
 									key={entry.id}
-									type="button"
-									role="tab"
-									aria-selected={selected}
-									tabIndex={selected || (!corePanes.includes(pane!) && entry === corePanes[0]) ? 0 : -1}
-									onClick={() => useApp.getState().showPane(entry.id, chatKey)}
-									className={cn(
-										"inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium transition-colors duration-(--dur-fast)",
-										selected ? "bg-selected text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
-										focusRingInset,
-									)}
+									side="bottom"
+									content={paneTitle(t, entry)}
+									open={!selected && hoveredTab === entry.id}
+									onOpenChange={open => setHoveredTab(current => (open ? entry.id : current === entry.id ? null : current))}
 								>
-									<entry.icon aria-hidden className="size-3.5 shrink-0" />
-									<span className="truncate">{paneTitle(t, entry)}</span>
-									{entry.badge && (
-										<span className="inline-flex shrink-0 items-center">
-											<entry.badge session={session} projectPath={projectPath} />
+									<button
+										type="button"
+										role="tab"
+										aria-selected={selected}
+										tabIndex={selected || (!corePanes.includes(pane!) && entry === corePanes[0]) ? 0 : -1}
+										onClick={() => useApp.getState().showPane(entry.id, chatKey)}
+										className={cn(
+											"relative inline-flex h-7 shrink-0 items-center rounded-md px-2 text-sm font-medium transition-colors duration-(--dur-fast)",
+											selected ? "text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
+											focusRingInset,
+										)}
+									>
+										{selected && (
+											<motion.span
+												aria-hidden
+												layoutId={reduced ? undefined : `${scope}-dock-pill`}
+												transition={spring.snappy}
+												className="pointer-events-none absolute inset-0 rounded-md bg-selected"
+											/>
+										)}
+										<span className="relative z-1 inline-flex items-center">
+											<entry.icon aria-hidden className="size-3.5 shrink-0" />
+											<span
+												className={cn(
+													"overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-(--dur-slow) ease-(--ease-out-expo)",
+													selected ? "ml-1 max-w-28 opacity-100" : "ml-0 max-w-0 opacity-0",
+												)}
+											>
+												{paneTitle(t, entry)}
+											</span>
+											{entry.badge && (
+												<span className="ml-1 inline-flex shrink-0 items-center">
+													<entry.badge session={session} projectPath={projectPath} />
+												</span>
+											)}
 										</span>
-									)}
-								</button>
+									</button>
+								</Tooltip>
 							);
 						})}
 					</div>
@@ -208,7 +234,7 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 						<p className="p-6 text-md text-fg-faint">{t("dock.empty")}</p>
 					);
 					const inner = (
-						<PresenceSwap swapKey={pane?.id ?? "none"} variant="slide" direction={nav.direction} className="flex min-h-0 flex-1 flex-col">
+						<PresenceSwap swapKey={pane?.id ?? "none"} mode="replace" variant="slide" direction={nav.direction} className="flex min-h-0 flex-1 flex-col">
 							{content}
 						</PresenceSwap>
 					);
@@ -220,7 +246,7 @@ export function Dock({ chatKey, width, expanded = false, onEnter }: { chatKey: s
 						);
 					}
 					return (
-						<PresenceSwap swapKey={chatKey} className="relative flex min-h-0 flex-1 flex-col">
+						<PresenceSwap swapKey={chatKey} mode="replace" className="relative flex min-h-0 flex-1 flex-col">
 							{inner}
 						</PresenceSwap>
 					);

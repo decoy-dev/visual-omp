@@ -86,7 +86,7 @@ describe("side panel per chat", () => {
 		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "tasks", width: 560 });
 
 		useApp.setState({ activeTabId: "b" });
-		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 400 });
 		useApp.getState().toggleDock();
 		useApp.getState().setDockWidth(380);
 
@@ -99,7 +99,7 @@ describe("side panel per chat", () => {
 		useApp.setState({ tabs, activeTabId: "a", view: "chat" });
 		useApp.getState().showPane("files", "b");
 		expect(currentDock(useApp.getState()).open).toBe(false);
-		expect(useApp.getState().docks.b).toEqual({ open: true, pane: "files", width: 420 });
+		expect(useApp.getState().docks.b).toEqual({ open: true, pane: "files", width: 400 });
 	});
 
 	it("focuses the other half of a split when its chat asks, so its panel shows", async () => {
@@ -107,7 +107,7 @@ describe("side panel per chat", () => {
 		useApp.setState({ tabs, activeTabId: "a", splitTabId: "b", focusedSplit: "primary", view: "chat" });
 		useApp.getState().showPane("files", "b");
 		expect(useApp.getState().focusedSplit).toBe("secondary");
-		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "files", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "files", width: 400 });
 	});
 
 	it("brings an unseen panel into view on its chat's toggle, and closes only the one on screen", async () => {
@@ -118,10 +118,10 @@ describe("side panel per chat", () => {
 		// Keyboard activation of B's toggle while A is focused: no pointer event focused B first.
 		useApp.getState().toggleDock(undefined, "b");
 		expect(useApp.getState().focusedSplit).toBe("secondary");
-		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "tasks", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "tasks", width: 400 });
 		// Now on screen, the same toggle closes it, and closing moves no focus.
 		useApp.getState().toggleDock(undefined, "b");
-		expect(useApp.getState().docks.b).toEqual({ open: false, pane: "tasks", width: 420 });
+		expect(useApp.getState().docks.b).toEqual({ open: false, pane: "tasks", width: 400 });
 		useApp.getState().showPane("files", "b");
 		useApp.getState().focusSplit("primary");
 		useApp.getState().toggleDock(false, "b");
@@ -150,8 +150,8 @@ describe("side panel per chat", () => {
 		useApp.setState({ activeTabId: "b" });
 		env.termStarts.shift()?.("term-1");
 		await started;
-		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 420 });
-		expect(useApp.getState().docks.a).toEqual({ open: true, pane: "terminal", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 400 });
+		expect(useApp.getState().docks.a).toEqual({ open: true, pane: "terminal", width: 400 });
 		expect(useApp.getState().docks.b).toBeUndefined();
 	});
 
@@ -164,8 +164,8 @@ describe("side panel per chat", () => {
 		env.termStarts.shift()?.("term-3");
 		await started;
 		expect(useApp.getState().focusedSplit).toBe("secondary");
-		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 420 });
-		expect(useApp.getState().docks.a).toEqual({ open: true, pane: "terminal", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: false, pane: "diff", width: 400 });
+		expect(useApp.getState().docks.a).toEqual({ open: true, pane: "terminal", width: 400 });
 	});
 
 	it("drops a terminal request from a chat that closed while the shell started", async () => {
@@ -188,7 +188,7 @@ describe("side panel per chat", () => {
 		useApp.setState({ activeTabId: "b" });
 		close();
 		expect(useApp.getState().docks.a).toBeUndefined();
-		expect(useApp.getState().docks.b).toEqual({ open: true, pane: "files", width: 420 });
+		expect(useApp.getState().docks.b).toEqual({ open: true, pane: "files", width: 400 });
 
 		// A panel that was already open stays open after the step.
 		useApp.getState().showPane("tasks", "a");
@@ -223,7 +223,7 @@ describe("side panel per chat", () => {
 		const { useApp } = await loadApp();
 		expect(useApp.getState().docks).toEqual({
 			a: { open: true, pane: "tasks", width: 560 },
-			b: { open: true, pane: "files", width: 420 },
+			b: { open: true, pane: "files", width: 400 },
 		});
 	});
 
@@ -238,7 +238,7 @@ describe("side panel per chat", () => {
 		expect(await useApp.getState().reopenClosedChat()).toBe(true);
 		const reopened = useApp.getState().activeTabId;
 		expect(reopened).not.toBe("a");
-		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "tasks", width: 420 });
+		expect(currentDock(useApp.getState())).toEqual({ open: true, pane: "tasks", width: 400 });
 	});
 
 	it("keeps a viewed chat open after the user leaves it once its panel is set up", async () => {

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { closeAllChats, closeChats, closeIdleChats, controllerFor, useApp } from "../state/app";
-import { Button, Checkbox, cn, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, SectionLabel, spring, useMotionReduced } from "../ui";
+import { Button, Checkbox, cn, duration, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, SectionLabel, spring, useMotionReduced } from "../ui";
 import { useChatHover, useHoverSuppression } from "./ChatHoverCard";
 import { chatTitle } from "./hooks";
 import { ChatRow, SelectChatRow } from "./SidebarChatRow";
@@ -102,7 +102,7 @@ export function CurrentChats({ chats }: { chats: CurrentChat[] }): ReactNode {
 			ref={sectionRef}
 			aria-label={t("sidebar.current")}
 			data-chat-selection={selecting || undefined}
-			className="mb-stack flex flex-col gap-px"
+			className="relative mb-stack flex flex-col gap-px"
 			onKeyDown={event => {
 				if (!selecting || event.key !== "Escape") return;
 				event.preventDefault();
@@ -167,7 +167,7 @@ export function CurrentChats({ chats }: { chats: CurrentChat[] }): ReactNode {
 			<div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
 				<span key={announcement.sequence}>{announcement.text}</span>
 			</div>
-			<AnimatePresence initial={false} mode="popLayout">
+			<AnimatePresence initial={false}>
 				{ordered.map((chat, position) => {
 					const index = tabs.findIndex(tab => tab.id === chat.tabId);
 					return (
@@ -177,7 +177,7 @@ export function CurrentChats({ chats }: { chats: CurrentChat[] }): ReactNode {
 							layoutDependency={layoutKey}
 							initial={{ opacity: 0, y: reduced ? 0 : -4 }}
 							animate={{ opacity: 1, y: 0 }}
-							exit={{ opacity: 0 }}
+							exit={reduced ? { opacity: 0, transition: { duration: duration.fast } } : { opacity: 0, height: 0, overflow: "hidden", transition: { duration: duration.fast } }}
 							transition={spring.snappy}
 						>
 							{unseenCount > 0 && position === unseenCount && <div aria-hidden className="mx-row my-1 h-px bg-border" />}

@@ -65,7 +65,7 @@ export function BtwDrawer({ session }: { session: SessionController }) {
 }
 
 function BtwDrawerLoading() {
-	return <div data-btw-drawer className="absolute inset-x-3 bottom-3 z-20 flex h-[min(75%,42rem)] flex-col overflow-hidden rounded-lg border border-border bg-panel"><BtwPaneLoading /></div>;
+	return <div data-btw-drawer data-state="thinking" className="vo-composer-ring absolute inset-x-3 bottom-3 z-20 flex h-[min(75%,42rem)] flex-col shadow-(--shadow-overlay)"><div className="vo-composer-inner flex min-h-0 flex-1 flex-col overflow-hidden"><BtwPaneLoading /></div></div>;
 }
 
 /**
@@ -82,13 +82,13 @@ function BtwDrawerFailed({ retry }: LoadFailureProps) {
 		useApp.setState(state => ({ btwDrawers: { ...state.btwDrawers, [content.tabId]: false } }));
 		useApp.getState().openTerminal(content.tabId);
 	};
-	return <div data-btw-drawer className="absolute inset-x-3 bottom-3 z-20 flex h-[min(75%,42rem)] flex-col overflow-hidden rounded-lg border border-border bg-panel">
+	return <div data-btw-drawer data-state="thinking" className="vo-composer-ring absolute inset-x-3 bottom-3 z-20 flex h-[min(75%,42rem)] flex-col shadow-(--shadow-overlay)"><div className="vo-composer-inner flex min-h-0 flex-1 flex-col overflow-hidden">
 		<BtwPaneLoading failed />
 		<div className="flex shrink-0 flex-col items-start gap-2 border-t border-border p-3">
 			<LoadFailedNotice retry={retry} className="w-full" />
 			<Button size="sm" variant="secondary" onClick={handOff}>{t("status.openTerminal")}</Button>
 		</div>
-	</div>;
+	</div></div>;
 }
 
 /**

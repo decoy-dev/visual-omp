@@ -52,13 +52,13 @@ function createWindow(): void {
 	mainWindow = new BrowserWindow({
 		width: 1440,
 		height: 920,
-		minWidth: 960,
-		minHeight: 620,
+		minWidth: 1040,
+		minHeight: 660,
 		show: false,
 		title: "visual-omp",
-		// The ink chrome (--chrome-bg in theme/tokens.css, as Chromium renders the OKLCH values), which frames the window
+		// The ink chrome (--chrome-bg in theme/tokens.css), which frames the window
 		// in both themes, so the first frame matches the frame instead of flashing.
-		backgroundColor: nativeTheme.shouldUseDarkColors ? "#080b0b" : "#141919",
+		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0d0e" : "#111516",
 		titleBarStyle: isMac ? "hiddenInset" : "hidden",
 		trafficLightPosition: isMac ? { x: 16, y: 16 } : undefined,
 		titleBarOverlay: isMac ? undefined : { height: 44, color: "#00000000", symbolColor: "#6c6c74" },

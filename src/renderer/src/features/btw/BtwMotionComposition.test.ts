@@ -157,19 +157,19 @@ it.each(["full", "reduced"])("keeps the narrow Shell chat slot mounted when the 
 	expect(useApp.getState().terminalTabId).toBeNull();
 });
 
-it.each(["full", "reduced"])("keeps the existing wait transition for another pane with %s motion", async preference => {
+it.each(["full", "reduced"])("keeps the overlapping replace transition for another pane with %s motion", async preference => {
 	document.documentElement.dataset.motion = preference;
 	useApp.getState().showPane("motion-first", tabId);
 	await act(async () => root.render(createElement(Harness)));
 	const outgoing = element.querySelector<HTMLElement>('[data-test-pane="motion-first"]')!.parentElement!;
 	await act(async () => useApp.getState().showPane("motion-next", tabId));
 	expect(outgoing.isConnected).toBe(true);
-	expect(getComputedStyle(outgoing).position).not.toBe("absolute");
-	expect(element.querySelector('[data-test-pane="motion-next"]')).toBeNull();
+	expect(getComputedStyle(outgoing).position).toBe("absolute");
+	expect(element.querySelector('[data-test-pane="motion-next"]')).not.toBeNull();
 	expect(opened).toEqual([]);
 	await vi.waitFor(async () => {
 		await act(async () => {});
-		expect(element.querySelector('[data-test-pane="motion-next"]')).not.toBeNull();
+		expect(outgoing.isConnected).toBe(false);
 	}, { timeout: 2000, interval: 20 });
-	expect(outgoing.isConnected).toBe(false);
+	expect(element.querySelector('[data-test-pane="motion-next"]')).not.toBeNull();
 });

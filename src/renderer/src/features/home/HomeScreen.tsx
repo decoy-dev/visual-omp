@@ -37,12 +37,20 @@ export function HomeScreen(_props: ScreenProps): ReactNode {
 	const root = useRef<HTMLDivElement>(null);
 	const wide = useWiderThan(root, WIDE_PX);
 	return (
-		<div ref={root} data-surface="canvas" className="@container/home relative flex min-h-0 min-w-0 flex-1 bg-bg">
+		<div ref={root} className="@container/home relative flex min-h-0 min-w-0 flex-1 bg-bg">
 			<PingField />
+			<div
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-0"
+				style={{
+					background:
+						"radial-gradient(ellipse 68% 72% at 50% 48%, var(--bg) 0%, color-mix(in srgb, var(--bg) 98%, transparent) 48%, color-mix(in srgb, var(--bg) 82%, transparent) 66%, color-mix(in srgb, var(--bg) 28%, transparent) 84%, transparent 100%)",
+				}}
+			/>
 			<div className="relative min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-300 px-page pb-page pt-[clamp(2rem,7vh,5rem)]">
 					<header className="flex flex-col items-center text-center">
-						<Mark size={40} />
+						<Mark size={44} active />
 						<h1 className="mt-card text-2xl font-bold text-fg">{t(returning ? "empty.returning" : "empty.first")}</h1>
 					</header>
 					<div className="mt-page">

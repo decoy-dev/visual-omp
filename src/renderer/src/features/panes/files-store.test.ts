@@ -96,7 +96,7 @@ describe("Files pane state per chat", () => {
 		openInFiles(P, `${P}/src/app.ts/`, { focus: true, tabId: "b" });
 		expect(useFiles.getState().byView.b).toMatchObject({ tabs: [`${P}/src/app.ts`], treeHidden: true });
 		expect(useFiles.getState().byView.a).toBeUndefined();
-		expect(useApp.getState().docks).toEqual({ b: { open: true, pane: "files", width: 420 } });
+		expect(useApp.getState().docks).toEqual({ b: { open: true, pane: "files", width: 400 } });
 	});
 	it.each(["page.html", "PAGE.HTM"])("routes an HTML chat link to its originating Files viewer: %s", async name => {
 		const { useApp, useFiles, openInFiles } = await load();
@@ -124,7 +124,7 @@ describe("Files pane state per chat", () => {
 		useApp.setState({ view: "project" });
 		openInFiles(P, `${P}/README.md`);
 		expect(Object.keys(useFiles.getState().byView)).toEqual([`project:${P}`]);
-		expect(useApp.getState().docks).toEqual({ overview: { open: true, pane: "files", width: 420 } });
+		expect(useApp.getState().docks).toEqual({ overview: { open: true, pane: "files", width: 400 } });
 	});
 
 	it("drops a chat's Files state when the chat closes, and ignores a request that arrives after", async () => {

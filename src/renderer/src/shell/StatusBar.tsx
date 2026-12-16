@@ -34,12 +34,12 @@ function AppUpdateItem(): ReactNode {
 	return (
 		<button
 			type="button"
-			className="flex h-6 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-accent hover:bg-hover"
+			className="flex h-5 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-accent hover:bg-hover"
 			aria-label={t("update.statusBar.appLabel", { version })}
 			title={t("update.statusBar.appLabel", { version })}
 			onClick={() => openSettings("about")}
 		>
-			<DownloadSimple aria-hidden weight="bold" className="size-3.5" />
+			<DownloadSimple aria-hidden weight="bold" className="size-3" />
 			<span aria-hidden className="hidden @min-[52rem]/status:inline">
 				{t("update.statusBar.app", { version })}
 			</span>
@@ -90,11 +90,11 @@ function OmpItem(): ReactNode {
 			<MenuTrigger asChild>
 				<button
 					type="button"
-					className="relative flex h-6 shrink-0 items-center gap-1.5 rounded-sm px-1.5 hover:bg-hover hover:text-fg"
+					className="relative flex h-5 shrink-0 items-center gap-1.5 rounded-sm px-1.5 hover:bg-hover hover:text-fg"
 					aria-label={t("status.ompMenu", { status: description })}
 					title={description}
 				>
-					<StatusDot status={status} label={description} glyph />
+					<StatusDot status={status} label={description} glyph={status !== "ok" && status !== "idle"} size="sm" />
 					<PresenceSwap swapKey={label} mode="popLayout" className="hidden @min-[52rem]/status:block">
 						<span aria-hidden>{label}</span>
 					</PresenceSwap>
@@ -158,10 +158,10 @@ export function StatusBar(): ReactNode {
 				const box = event.currentTarget.getBoundingClientRect();
 				setMenuPoint({ x: box.left + 16, y: box.top, origin: event.currentTarget });
 			}}>
-					<div className="flex h-(--statusbar-h) items-center gap-4 overflow-hidden whitespace-nowrap px-3 font-mono text-xs text-fg-muted">
-						<div className="flex min-w-0 items-center gap-4">{left}</div>
+					<div className="flex h-(--statusbar-h) items-center gap-3 overflow-hidden whitespace-nowrap px-2.5 font-mono text-[10.5px] leading-none text-fg-muted">
+						<div className="flex min-w-0 items-center gap-3">{left}</div>
 						<div className="flex-1" />
-						<div className="flex min-w-0 items-center gap-4">{right}</div>
+						<div className="flex min-w-0 items-center gap-3">{right}</div>
 					</div>
 			</footer>
 			{menuPoint && <StatusBarMenu point={menuPoint} close={() => setMenuPoint(null)} />}

@@ -164,8 +164,8 @@ try {
       '@oh-my-pi/pi-utils/marked':'marked',
       '@oh-my-pi/pi-utils/math-delimiters':join(sourceRoot,'src/renderer/src/collab/math-delimiters.ts'),
       'tailwindcss':join(checkout,'node_modules/tailwindcss/index.css'),
-      '@fontsource-variable/geist':join(checkout,'node_modules/@fontsource-variable/geist/index.css'),
-      '@fontsource-variable/geist-mono':join(checkout,'node_modules/@fontsource-variable/geist-mono/index.css'),
+      '@fontsource-variable/schibsted-grotesk':join(checkout,'node_modules/@fontsource-variable/schibsted-grotesk/index.css'),
+      '@fontsource-variable/sono':join(checkout,'node_modules/@fontsource-variable/sono/index.css'),
     }},
     server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[sourceRoot,checkout,await realpath(join(checkout,'node_modules'))]}},
   });

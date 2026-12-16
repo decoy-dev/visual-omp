@@ -14,7 +14,7 @@ import {
 	Trash,
 	X,
 } from "@phosphor-icons/react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { memo, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
@@ -36,7 +36,6 @@ import {
 	SessionTitle,
 	spring,
 	toast,
-	useMotionReduced,
 	useRowCue,
 } from "../ui";
 import { type ChatHoverTarget, useChatHover, useHoverSuppression } from "./ChatHoverCard";
@@ -61,27 +60,16 @@ import {
 } from "./sidebarShared";
 import { TrashChatDialog } from "./trash";
 
-/** Chat rows slide into their new place on reorder; new rows fade and rise, removed rows fade out. */
+/** Chat rows in project groups, flat lists and archives stay in normal CSS flow so scroll and expand updates never misalign rows. */
 export function RowList({ chats, projectName }: { chats: (SidebarChat | ProjectChat)[]; projectName?: string }): ReactNode {
-	const reduced = useMotionReduced();
-	let layoutKey = "";
-	for (const chat of chats) layoutKey += `${chat.key}\0`;
 	return (
-		<AnimatePresence initial={false} mode="popLayout">
+		<>
 			{chats.map(chat => (
-				<motion.div
-					key={chat.key}
-					layout={reduced ? false : "position"}
-					layoutDependency={layoutKey}
-					initial={{ opacity: 0, y: reduced ? 0 : -4 }}
-					animate={{ opacity: 1, y: 0 }}
-					exit={{ opacity: 0 }}
-					transition={spring.snappy}
-				>
+				<div key={chat.key}>
 					{"projectName" in chat ? <ChatRow variant="flat" chat={chat} /> : <ChatRow chat={chat} projectName={projectName} />}
-				</motion.div>
+				</div>
 			))}
-		</AnimatePresence>
+		</>
 	);
 }
 
@@ -259,15 +247,6 @@ export const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 						)}
 					>
 						<span ref={cueRef} aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-accent-muted opacity-0" />
-						{/* A short rounded bar, not a full-height stripe: DESIGN §3.2 "Project accent". */}
-						{projectColor && (
-							<span
-								aria-hidden
-								data-project-accent
-								className="pointer-events-none absolute top-1/2 left-0.5 h-3.5 w-[3px] -translate-y-1/2 rounded-full"
-								style={{ background: projectColorValue(projectColor) }}
-							/>
-						)}
 						{current && active && (
 							<motion.span
 								aria-hidden
@@ -342,6 +321,7 @@ export const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 										hideWhileMenuOpen,
 									)}
 								>
+									{projectColor && <span aria-hidden data-project-accent className="size-1.5 shrink-0 rounded-full" style={{ background: projectColorValue(projectColor) }} />}
 									<span className="truncate">{props.chat.projectName}</span>
 								</span>
 							</>
@@ -352,6 +332,7 @@ export const ChatRow = memo(function ChatRow(props: ChatRowProps): ReactNode {
 									hideWhileMenuOpen,
 								)}
 							>
+								{projectColor && <span aria-hidden data-project-accent className="size-1.5 shrink-0 rounded-full" style={{ background: projectColorValue(projectColor) }} />}
 								<span className="truncate">{props.chat.projectName}</span>
 							</span>
 						) : (

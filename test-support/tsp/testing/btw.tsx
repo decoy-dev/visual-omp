@@ -15,8 +15,8 @@ import "../../../src/renderer/src/theme/base.css";
 import "../../../src/renderer/src/ui/ui.css";
 import "../../../src/renderer/src/ui/rich-content.css";
 import "../../../src/renderer/src/chat/transcript/transcript.css";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/schibsted-grotesk";
+import "@fontsource-variable/sono";
 
 interface Harness { render(state: BtwState): void; state: BtwState; calls: { channel: string; args: unknown[] }[]; invoke(channel: string, args: unknown[]): unknown }
 const target = window as unknown as { btwHarness: Harness };

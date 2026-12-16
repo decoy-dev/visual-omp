@@ -18,7 +18,7 @@ import { useTsp } from "../../state/tsp/useTsp";
 import { PromptCacheStatus } from "./PromptCacheStatus";
 
 function StatusText({ label, children }: { label: string; children: ReactNode }) {
-	return <Tooltip content={label}><span tabIndex={0} aria-label={label} className="flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-1.5 tabular-nums">{children}</span></Tooltip>;
+	return <Tooltip content={label}><span tabIndex={0} aria-label={label} className="flex h-5 min-w-0 items-center gap-1.5 rounded-sm px-1.5 tabular-nums">{children}</span></Tooltip>;
 }
 
 function selectContextPercent(view: SessionView | null): number | null {
@@ -56,7 +56,7 @@ function ThinkingStatus({ session }: { session: SessionController }) {
 	const thinking = useThinking(session);
 	if (!thinking.configured) return null;
 	const label = thinkingLabel(thinking, t);
-	return <StatusText label={t("status.thinking", { level: label })}><Brain aria-hidden className="size-3.5 shrink-0" /><ThinkingLabel thinking={thinking} /></StatusText>;
+	return <StatusText label={t("status.thinking", { level: label })}><Brain aria-hidden className="size-3 shrink-0" /><ThinkingLabel thinking={thinking} /></StatusText>;
 }
 export function ThinkingStatusItem({ session }: PaneProps) { return session ? <ThinkingStatus session={session} /> : null; }
 
@@ -67,14 +67,14 @@ export function QueueStatusItem({ session }: PaneProps) {
 	const count = useSessionSelection(session, selectQueueCount);
 	if (count === null) return null;
 	const label = t("status.queue", { count });
-	return <StatusText label={label}><Hourglass aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
+	return <StatusText label={label}><Hourglass aria-hidden className="size-3 shrink-0" />{label}</StatusText>;
 }
 
 function WorkingTime({ since }: { since: number | null }) {
 	const { t } = useDeferredTranslation("settings");
 	const now = useNow(1000);
 	const label = since === null ? t("status.workingUntimed") : t("status.working", { elapsed: elapsed(now - since) });
-	return <StatusText label={label}><Clock aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
+	return <StatusText label={label}><Clock aria-hidden className="size-3 shrink-0" />{label}</StatusText>;
 }
 
 const selectWorkingStatus = (view: SessionView | null) => ({ working: view?.working ?? false, since: view?.workingSince ?? null });
@@ -91,7 +91,7 @@ export function HelpersStatusItem({ session }: PaneProps) {
 	const count = useSessionSelection(session, selectHelpersCount);
 	if (count === null) return null;
 	const label = t("status.helpers", { count });
-	return <StatusText label={label}><UsersThree aria-hidden className="size-3.5 shrink-0" />{label}</StatusText>;
+	return <StatusText label={label}><UsersThree aria-hidden className="size-3 shrink-0" />{label}</StatusText>;
 }
 
 function selectCacheHost(view: SessionView | null) {

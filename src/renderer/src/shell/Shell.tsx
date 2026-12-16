@@ -6,7 +6,7 @@ import { ChatArea } from "../chat/ChatArea";
 import { useComposerDrafts } from "../chat/composer/drafts";
 import { getCommand } from "../registry/commands";
 import { pages, screens } from "../registry/slots";
-import { currentDock, DOCK_INSET, dockKey, dockTooNarrow, focusedTabId, MAIN_ID, type OpenPage, useApp, useWindowWidth, viewHidesDock } from "../state/app";
+import { currentDock, dockKey, dockTooNarrow, focusedTabId, MAIN_ID, type OpenPage, useApp, useWindowWidth, viewHidesDock } from "../state/app";
 import { DOCK_MAX_WIDTH, DOCK_MIN_WIDTH } from "../state/dockLayout";
 import { Button, cn, duration, EmptyState, Mark, PresenceSwap, spring } from "../ui";
 import { LeaveConfirm } from "./LeaveConfirm";
@@ -144,81 +144,98 @@ export function Shell(): ReactNode {
 	const hasTabs = useApp(state => state.tabs.length > 0);
 	const page = useApp(state => (state.view === "page" ? state.page : null));
 	const pageReturn = useApp(state => state.pageReturn);
+	const settingsPage = page?.id === "settings" ? page : null;
+	const fullPage = page && page.id !== "settings" ? page : null;
+	const underlyingView = settingsPage ? pageReturn : view;
 	const windowWidth = useWindowWidth();
-	const tooNarrow = useApp(state => dockTooNarrow(state, windowWidth));
+	const tooNarrow = useApp(state => dockTooNarrow({ ...state, view: underlyingView }, windowWidth));
 	const chatOverDock = useApp(state => state.chatOverDock);
-	const showDock = dockOpen && !viewHidesDock(view) && !tooNarrow;
+	const showDock = dockOpen && !viewHidesDock(underlyingView) && !tooNarrow;
 	// Too narrow for the chat and the panel side by side: the panel takes the main area, with "Back to chat",
 	// until the user goes back to the chat (the panel then waits for a wider window).
 	const dockExpanded = tooNarrow && !chatOverDock;
 	const onDockEnter = useExpandedDockFocus(dockExpanded);
-	const showChat = view === "chat" && hasTabs && !dockExpanded;
+	const showChat = underlyingView === "chat" && hasTabs && !dockExpanded;
 	// The chat stays mounted (hidden and inert) under a page it opened, so Back finds it as it was:
 	// scroll position, expanded history and split width are component state.
 	const chatMounted = hasTabs && (view === "chat" || (view === "page" && pageReturn === "chat"));
 
 	return (
 		<div className="flex h-full flex-col bg-chrome text-fg">
-			<div className="flex min-h-0 flex-1">
-				<AnimatePresence initial={false}>
-					{sidebarOpen && (
-						<motion.div key="sidebar" data-region="chrome" className="flex shrink-0 bg-chrome text-fg" {...sideEnter(-1)}>
-							<Sidebar width={sidebarWidth} />
-							<ResizeHandle label={t("resizeSidebar")} value={sidebarWidth} min={200} max={320} direction={1} onChange={width => useApp.getState().setSidebarWidth(width)} />
-						</motion.div>
-					)}
-				</AnimatePresence>
-				{/* `z-0` paints the sheet over the sidebar's header card, which reaches under its rounded top-left corner. */}
-				<div
-					data-surface="sheet"
-					className={cn(
-						"z-0 flex min-w-0 flex-1 flex-col overflow-clip border-l bg-sheet",
-						"transition-[border-radius,border-color] duration-(--dur-slow) ease-(--ease-out-quart)",
-						sidebarOpen ? "rounded-l-lg border-chrome-line" : "rounded-l-none border-transparent",
-					)}
-				>
-					<TitleBar />
-					<div className="flex min-h-0 flex-1">
-						<main id={MAIN_ID} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
-							<div className="relative flex min-h-0 flex-1">
-								{chatMounted && (
-									<div
-										inert={!showChat}
-										className={cn("absolute inset-0 flex transition-opacity duration-(--dur)", showChat ? "opacity-100" : "invisible opacity-0")}
-									>
-										<PresentationVisibility visible={showChat}><ChatArea /></PresentationVisibility>
-									</div>
-								)}
-								<PresenceSwap
-									swapKey={page ? `page:${page.id}` : dockExpanded ? "dock" : showChat ? "chat" : view === "project" ? "project" : "home"}
-									variant="rise"
-									className={cn("relative flex min-h-0 min-w-0 flex-1", showChat && "pointer-events-none")}
-								>
-									{page ? (
-										<PageView page={page} />
-									) : dockExpanded ? (
-										<Dock chatKey={dockChat} width={dockWidth} expanded onEnter={onDockEnter} />
-									) : showChat ? null : (
-										<MainScreen view={view === "project" ? "project" : "home"} />
+			<div inert={Boolean(settingsPage)} className="flex min-h-0 flex-1 flex-col">
+				<div className="flex min-h-0 flex-1">
+					<AnimatePresence initial={false}>
+						{sidebarOpen && (
+							<motion.div key="sidebar" data-region="chrome" className="flex shrink-0 bg-chrome text-fg" {...sideEnter(-1)}>
+								<Sidebar width={sidebarWidth} />
+								<ResizeHandle label={t("resizeSidebar")} value={sidebarWidth} min={200} max={320} direction={1} onChange={width => useApp.getState().setSidebarWidth(width)} />
+							</motion.div>
+						)}
+					</AnimatePresence>
+					{/* `z-0` paints the sheet over the sidebar's header card, which reaches under its rounded top-left corner. */}
+					<div
+						data-surface="sheet"
+						className={cn(
+							"z-0 flex min-w-0 flex-1 flex-col overflow-clip border-l bg-sheet",
+							"transition-[border-radius,border-color] duration-(--dur-slow) ease-(--ease-out-quart)",
+							sidebarOpen ? "rounded-l-frame border-chrome-line" : "rounded-l-none border-transparent",
+						)}
+					>
+						<TitleBar />
+						<div className="flex min-h-0 flex-1">
+							<main id={MAIN_ID} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
+								<div className="relative flex min-h-0 flex-1">
+									{chatMounted && (
+										<div
+											inert={!showChat || Boolean(settingsPage)}
+											className={cn("absolute inset-0 flex transition-opacity duration-(--dur)", showChat ? "opacity-100" : "invisible opacity-0")}
+										>
+											<PresentationVisibility visible={showChat && !settingsPage}><ChatArea /></PresentationVisibility>
+										</div>
 									)}
-								</PresenceSwap>
-							</div>
-						</main>
-						<AnimatePresence initial={false}>
-							{/* The side panel belongs to the chat and project views; Home and full pages take the whole main area. */}
-							{showDock && (
-								<motion.div key="dock" data-surface="canvas" className="flex shrink-0 bg-bg" {...sideEnter(1)}>
-									<ResizeHandle label={t("dock.resize")} value={dockWidth} min={DOCK_MIN_WIDTH} max={DOCK_MAX_WIDTH} direction={-1} onChange={width => useApp.getState().setDockWidth(width)} />
-									<div className="flex" style={{ padding: DOCK_INSET }}>
+									<PresenceSwap
+										swapKey={fullPage ? `page:${fullPage.id}` : dockExpanded ? "dock" : showChat ? "chat" : underlyingView === "project" ? "project" : "home"}
+										variant="rise"
+										className={cn("relative flex min-h-0 min-w-0 flex-1", showChat && "pointer-events-none")}
+									>
+										{fullPage ? (
+											<PageView page={fullPage} />
+										) : dockExpanded ? (
+											<Dock chatKey={dockChat} width={dockWidth} expanded onEnter={onDockEnter} />
+										) : showChat ? null : (
+											<MainScreen view={underlyingView === "project" ? "project" : "home"} />
+										)}
+									</PresenceSwap>
+								</div>
+							</main>
+							<AnimatePresence initial={false}>
+								{/* The side panel belongs to the chat and project views; Home and full pages take the whole main area. */}
+								{showDock && (
+									<motion.div key="dock" className="flex shrink-0 bg-panel" {...sideEnter(1)}>
+										<ResizeHandle label={t("dock.resize")} value={dockWidth} min={DOCK_MIN_WIDTH} max={DOCK_MAX_WIDTH} direction={-1} onChange={width => useApp.getState().setDockWidth(width)} />
 										<Dock chatKey={dockChat} width={dockWidth} />
-									</div>
-								</motion.div>
-							)}
-						</AnimatePresence>
+									</motion.div>
+								)}
+							</AnimatePresence>
+						</div>
 					</div>
 				</div>
+				<StatusBar />
 			</div>
-			<StatusBar />
+			<AnimatePresence>
+				{settingsPage && (
+					<motion.div
+						key="settings-modal"
+						initial={{ opacity: 0 }}
+						animate={{ opacity: 1 }}
+						exit={{ opacity: 0 }}
+						transition={{ duration: duration.base }}
+						className="fixed inset-0 z-(--z-settings)"
+					>
+						<PageView page={settingsPage} />
+					</motion.div>
+				)}
+			</AnimatePresence>
 			<SheetHost />
 			<LeaveConfirm />
 		</div>

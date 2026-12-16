@@ -2,18 +2,18 @@
 .tsp-screen > section + section { margin-block-start: var(--spacing-section); }
 .tsp-screen :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .tsp-list { max-height: 42vh; overflow: auto; border-block: 1px solid var(--border); }
-.tsp-option { display: flex; align-items: center; gap: var(--spacing-stack); padding: var(--spacing-stack); border-radius: var(--radius-sm); cursor: pointer; }
+.tsp-option { display: flex; align-items: center; gap: var(--spacing-stack); padding: var(--spacing-toolbar) var(--spacing-stack); border-radius: var(--radius); cursor: pointer; }
 .tsp-option:hover { background: var(--bg-inset); }
-.tsp-option[aria-selected="true"] { background: var(--accent-muted); box-shadow: inset 0 0 0 1px var(--accent); }
+.tsp-option[aria-selected="true"] { background: var(--accent-muted); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .tsp-option[aria-disabled="true"] { color: var(--fg-muted); cursor: default; }
-.tsp-control { min-width: 0; max-width: 100%; padding: var(--spacing-toolbar) var(--spacing-stack); border: 1px solid var(--control-border); border-radius: var(--radius-md); color: var(--fg); background: var(--panel); }
+.tsp-control { min-width: 0; max-width: 100%; padding: var(--spacing-toolbar) var(--spacing-stack); border: 1px solid var(--control-border); border-radius: var(--radius); color: var(--fg); background: var(--panel); }
 .tsp-control:disabled { opacity: 0.5; cursor: not-allowed; }
-.tsp-tab { padding: var(--spacing-toolbar) var(--spacing-stack); border-bottom: 2px solid transparent; color: var(--fg-muted); }
+.tsp-tab { padding: var(--spacing-toolbar) var(--spacing-stack); border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--fg-muted); }
 .tsp-tab:hover { background: var(--bg-inset); }
 .tsp-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 .tsp-screen input[type="checkbox"] { accent-color: var(--accent); }
 /* omp 19's question card: a framed card, its tag and progress on one muted line, and each folded question under a rule. */
-.tsp-ask-card { display: grid; gap: var(--spacing-stack); max-width: 48rem; padding: var(--spacing-card); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel); }
+.tsp-ask-card { display: grid; gap: var(--spacing-stack); max-width: 48rem; padding: var(--spacing-card); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }
 .tsp-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-stack); color: var(--fg-muted); font-size: var(--text-sm); }
 .tsp-ask-fold, .tsp-ask-open { display: grid; gap: var(--spacing-toolbar); padding-block-start: var(--spacing-stack); border-block-start: 1px solid var(--border); }
 .tsp-ask-fold > .tsp-ask-fold-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-toolbar) var(--spacing-stack); }
@@ -34,7 +34,7 @@
 .tsp-swipe-done-title { font-size: var(--text-base); font-weight: 600; color: var(--fg); }
 .tsp-swipe-done-tally { font-size: var(--text-md); font-weight: 500; }
 .tsp-swipe-done-keys { display: grid; justify-items: center; gap: 2px; font-size: var(--text-sm); color: var(--fg-muted); }
-.tsp-option-mark { display: inline-flex; flex-shrink: 0; width: 1rem; color: var(--accent); }
+.tsp-option-mark { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 1rem; color: var(--accent); }
 
 /* Transcript table anatomy, with a compact density and one shared two-column measure. */
 .tsp-table { width: 100%; max-width: 60rem; }

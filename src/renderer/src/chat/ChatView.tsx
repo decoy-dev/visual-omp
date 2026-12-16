@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, use
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { chatSlots } from "../registry/slots";
-import { BtwDrawer } from "../features/btw/BtwPane";
+import { BtwDrawer, useBtwPresentation } from "../features/btw/BtwPane";
 import { chatActivityKey, chatTitle, elapsed, useNow } from "../shell/hooks";
 import { useApp } from "../state/app";
 import { questionPresentation, type SessionController, type SessionView } from "../state/session";
@@ -281,12 +281,13 @@ function selectChatView(view: SessionView): ChatViewSlice {
 	};
 }
 
-export function ChatView({ session, title, focused }: { session: SessionController; title: string | null; focused: boolean }): ReactNode {
+export function ChatView({ session, title }: { session: SessionController; title: string | null; focused?: boolean }): ReactNode {
 	const { t } = useTranslation("shell");
 	const state = useVisualSelection(session.subscribe, session.getSnapshot, selectChatView, shallow);
 	const mode = useApp(state => state.prefs?.transcriptMode ?? "normal");
 	const slots = chatSlots.use();
 	const requested = useApp(state => !!state.btwDrawers[session.tabId]);
+	const { projection: btwProjection } = useBtwPresentation(session);
 	const helper = useHelperFocus(session.tabId);
 	const activity = useOmpActivity(session);
 	// Stop leaves with the run it stops; a keyboard user who had it focused returns to this chat's composer,
@@ -301,10 +302,10 @@ export function ChatView({ session, title, focused }: { session: SessionControll
 		if (current === null || current === document.body || current instanceof HTMLElement && current.dataset.ompStop !== undefined) useComposerDrafts.getState().focus(session.tabId);
 	}, [active, session]);
 	const parentTitle = state.title || title || t("chat.newTitle");
-	const paused = !state.readOnly && state.hasHost && (requested || state.btwPaused);
+	const paused = !state.readOnly && state.hasHost && (requested || state.btwPaused || Boolean(btwProjection?.supported));
 	return (
 		<section
-			className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg", !focused && "opacity-[0.97]")}
+			className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg"
 			aria-label={title ?? undefined}
 			onFocusCapture={() => {
 				const appState = useApp.getState();

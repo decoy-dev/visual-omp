@@ -223,16 +223,18 @@ export function finishBtwDrawer(session: SessionController, host: HostState, pro
 export function BottomDrawer({ open, children, onDismiss, label }: { open: boolean; children: ReactNode; onDismiss(): void; label: string }) {
 	const reduced = useMotionReduced();
 	return <AnimatePresence>{open && <div key="drawer" className="absolute inset-0 z-20 flex flex-col justify-end">
-		<FadeIn animateOnMount data-btw-scrim aria-hidden="true" className="absolute inset-0 bg-backdrop/50" onClick={onDismiss}
+		<FadeIn animateOnMount data-btw-scrim aria-hidden="true" className="vo-frost-soft absolute inset-0 bg-backdrop-soft" onClick={onDismiss}
 			exit={{ opacity: 0, transition: { duration: duration.slow, ease: "easeIn" } }} />
-		<Rise as="section" animateOnMount distance={reduced ? 0 : "100%"} data-btw-drawer role="dialog" aria-label={label}
+		<Rise as="section" animateOnMount distance={reduced ? 0 : "100%"} data-btw-drawer data-state="thinking" role="dialog" aria-label={label}
 			exit={{ opacity: 0, ...(reduced ? {} : { y: "100%" }), transition: { duration: duration.slow, ease: "easeIn" } }}
-			className="relative mx-3 mb-3 flex h-[min(75%,42rem)] min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel text-fg shadow-(--shadow-overlay)"
+			className="vo-composer-ring relative mx-3 mb-3 flex h-[min(75%,42rem)] min-h-0 flex-col text-fg shadow-(--shadow-overlay)"
 			onKeyDown={event => {
 				if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
 					event.preventDefault(); event.stopPropagation(); onDismiss();
 				}
-			}}>{children}</Rise>
+			}}>
+			<div className="vo-composer-inner flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
+		</Rise>
 	</div>}</AnimatePresence>;
 }
 
@@ -275,7 +277,10 @@ export function BtwDrawerHost() {
 	};
 	return <BottomDrawer open={open && !dismissed} onDismiss={dismiss} label={t("btw.question")}>
 		<div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
-			<h2 className="text-md font-medium">{t("btw.question")}</h2>
+			<h2 className="flex items-center gap-2 text-md font-medium">
+				<ChatCircle className="size-4 text-accent" aria-hidden />
+				{t("btw.question")}
+			</h2>
 			<Button ref={button} size="sm" variant="primary" onClick={dismiss}>{t("btw.done")}</Button>
 		</div>
 		{openingError && <p role="alert" className="shrink-0 px-4 py-3 text-sm text-err">{openingError}</p>}

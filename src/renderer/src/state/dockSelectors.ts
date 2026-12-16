@@ -9,14 +9,14 @@ export const MAIN_ID = "vo-main";
 export const SIDEBAR_ID = "vo-sidebar";
 
 /** Narrowest the chat may get beside the side panel before the panel takes the main area instead. */
-export const MIN_CHAT_WIDTH = 480;
+export const MIN_CHAT_WIDTH = 500;
 
 /**
- * Window layout widths (DESIGN §3), the one definition Shell draws and the fit math reads. The floating side panel
- * sits on a strip of canvas with `DOCK_INSET` on each side; the sheet has a 1px seam against the sidebar. The resize
+ * Window layout widths (DESIGN §3), the one definition Shell draws and the fit math reads. The attached side panel
+ * shares a 1px seam against the sheet (`DOCK_INSET = 0`); the sheet has a 1px seam against the sidebar. The resize
  * handles overlap their neighbours (-mx-0.5 on a 4px handle), so they take no width.
  */
-export const DOCK_INSET = 8;
+export const DOCK_INSET = 0;
 const SHEET_SEAM = 1;
 
 /** Home and full pages are not about one chat, so the side panel stands aside while they show. */

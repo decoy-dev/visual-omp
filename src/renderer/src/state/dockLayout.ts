@@ -15,9 +15,9 @@ export interface DockLayout {
 
 export type DockLayouts = Readonly<Record<string, DockLayout>>;
 
-export const DOCK_MIN_WIDTH = 320;
+export const DOCK_MIN_WIDTH = 296;
 export const DOCK_MAX_WIDTH = 640;
-export const DEFAULT_DOCK: DockLayout = { open: false, pane: "diff", width: 420 };
+export const DEFAULT_DOCK: DockLayout = { open: false, pane: "diff", width: 400 };
 /** Key of the layout the views that are not one chat share. Open-chat ids start with `t`, so it never clashes. */
 export const OVERVIEW_DOCK = "overview";
 

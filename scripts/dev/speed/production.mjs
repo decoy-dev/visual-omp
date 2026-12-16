@@ -107,7 +107,7 @@ export async function productionRenderer({ sourceRoot, checkout, workspace }) {
     configFile: false, root, base: '/', cacheDir: evidence.cacheDir,
     mode: 'production', plugins: [plugin, dependencies(), speedServerMiddleware({ onConfigure: () => detachPreviewListeners?.() }), react(), tailwindcss()],
     worker: { plugins: () => [dependencies()] },
-    resolve: { alias: { '@shared': join(sourceRoot, 'src/shared'), '@': join(root, 'src'), '@oh-my-pi/pi-wire': join(sourceRoot, 'src/shared/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(root, 'src/collab/math-delimiters.ts'), 'tailwindcss': join(checkout, 'node_modules/tailwindcss/index.css'), '@fontsource-variable/geist': join(checkout, 'node_modules/@fontsource-variable/geist/index.css'), '@fontsource-variable/geist-mono': join(checkout, 'node_modules/@fontsource-variable/geist-mono/index.css') } },
+    resolve: { alias: { '@shared': join(sourceRoot, 'src/shared'), '@': join(root, 'src'), '@oh-my-pi/pi-wire': join(sourceRoot, 'src/shared/wire/index.ts'), '@oh-my-pi/pi-utils/marked': 'marked', '@oh-my-pi/pi-utils/math-delimiters': join(root, 'src/collab/math-delimiters.ts'), 'tailwindcss': join(checkout, 'node_modules/tailwindcss/index.css'), '@fontsource-variable/schibsted-grotesk': join(checkout, 'node_modules/@fontsource-variable/schibsted-grotesk/index.css'), '@fontsource-variable/sono': join(checkout, 'node_modules/@fontsource-variable/sono/index.css') } },
     build: { outDir: evidence.outputDir, emptyOutDir: true, minify: true, sourcemap: true },
     preview: { host: '127.0.0.1', port: 0, strictPort: false },
   };

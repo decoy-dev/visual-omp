@@ -71,7 +71,7 @@ it("shows Try again inside the side panel when a pane does not load, then the pa
 
 it("renders 1-click core pane tabs with keyboard navigation and secondary overflow menu", async () => {
 	const { useApp } = await import("../state/app");
-	useApp.setState({ docks: { overview: { open: true, pane: "diff", width: 420 } } });
+	useApp.setState({ docks: { overview: { open: true, pane: "diff", width: 400 } } });
 	const Stub = (name: string): PaneSpec["component"] => () => createElement("div", { "data-pane-body": name }, name);
 	panes.register({ id: "diff", order: 10, title: "panes:names.diff", icon: Folder, component: Stub("diff") });
 	panes.register({ id: "files", order: 20, title: "panes:names.files", icon: Folder, component: Stub("files") });
@@ -79,7 +79,7 @@ it("renders 1-click core pane tabs with keyboard navigation and secondary overfl
 	panes.register({ id: "terminal", order: 60, title: "panes:names.terminal", icon: Folder, component: Stub("terminal") });
 	panes.register({ id: "preview", order: 30, title: "panes:names.preview", icon: Folder, component: Stub("preview") });
 
-	await act(async () => root.render(createElement(TooltipProvider, null, createElement(Dock, { chatKey: "overview", width: 420 }))));
+	await act(async () => root.render(createElement(TooltipProvider, null, createElement(Dock, { chatKey: "overview", width: 400 }))));
 
 	const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')];
 	expect(tabs.map(el => el.textContent?.trim())).toEqual(["Changes", "Files", "Tasks", "Terminal"]);
