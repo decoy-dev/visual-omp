@@ -4,6 +4,37 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+visual-omp 1.0.1 adds compatibility and matching UI rendering for omp 19.7.0, updates slash command and Tern dialog handling, and fixes cross-platform file containment, SQLite locking and Windows daemon cleanup. It supports omp 19.4.0 through 19.7.0.
+
+### Highlights
+
+- **New:** **Support for omp 19.7.0 and `/refresh`.** In-app updates target omp 19.7.0, `/refresh` runs from both the composer and Context popover, and transcripts render saved `/live` voice turns, `live-delegation` notices, expired `wait` rows and inline commit hash chips.
+- **Changed:** Tern dialogs, panels and usage views handle button-only hook confirmations, `omp.dock.dialog`, `omp.approval`, silent `/tree` rewinds, `Spotlit` labels, stacked hatched meters, closeable icon tabs and new provider names, and Settings > Memory matches its documented responsive list width.
+- **Fixed:** **File containment, SQLite locking and probe cleanup.** Path containment resolves symlinked parent directories above temporary roots on macOS and Windows while blocking symlinks inside roots, mnemopi retries avoid blocking main-thread SQLite busy waits, and Windows scratch probes set a 50 ms daemon idle-exit grace so probe folders unlock during cleanup.
+
+### Detailed changes
+
+#### New
+
+- Maximum supported in-app omp updates rise from `19.6.1` to `19.7.0` across [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts), [README.md](README.md) and the architecture docs, while externally updated newer omp binaries continue to run.
+- The built-in command catalog in [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) grows to 97 entries (96 active on omp 19.7.0) with `/refresh`; running `/refresh` from the composer or clicking **Refresh context** in [src/renderer/src/features/compaction/ContextControls.tsx](src/renderer/src/features/compaction/ContextControls.tsx) on omp 19.7.0 and newer marks cached command listings stale for a minute in [src/renderer/src/features/session-tools/slash.ts](src/renderer/src/features/session-tools/slash.ts) as documented in [docs/COMMANDS.md](docs/COMMANDS.md).
+- Transcripts render and search (via Find in chat) saved `/live` voice turns (`live-transcript`) and `live-delegation` notices with voice icons and labels without overlapping empty-chat state, compact expired `wait` tool rows (`Wait timed out` with a struck icon and no empty body in normal mode), and render inline commit chips (`data-commit-hash`) for standalone 7 to 40 character lowercase git hashes outside links while keeping copied hash text intact.
+- [src/shared/tsp/known-roles.ts](src/shared/tsp/known-roles.ts), [src/shared/tsp/constants.ts](src/shared/tsp/constants.ts) and [src/shared/tsp.ts](src/shared/tsp.ts) register 27 new omp 19.7.0 role literals in `known-roles.ts`, 2 `omp.hook-select` sub-roles in `constants.ts` (29 exact role strings total plus the `omp.hook-select` prefix rule), `close-tab` and `compaction.cancel` actions, optional hidden menu items (`TspMenuItem.hidden`) and meter part and mark wire props.
+
+#### Improved
+
+- Native dialog cards, collab question matching and worktree removal prompts accept button-only `omp.overlay.hook-confirm` dialogs with `pick:<n>` buttons sorted in option order, handle `omp.dock.dialog` containers, recognize standalone `omp.approval` prompts without `omp.approval.choices` in composer availability and advisor guards, complete silent `/tree` rewinds (`navigateTsp.ts`) alongside error notices and button-only `"Summarize branch?"` prompts, and accept `"Spotlit"` compaction labels.
+- Semantic Tern panels in `NodeView`, `Live` and `TspSession` draw underline tabs with optional icons, tones, close buttons, badges, titles and accessibility labels, render stacked hatched meters with sibling interactive tick marks, filter hidden menu items, and strike through expired `omp.tool` headings.
+- Usage reporting in [src/renderer/src/features/extensions/usage/planUsage.ts](src/renderer/src/features/extensions/usage/planUsage.ts) adds friendly display names for new omp 19.7.0 providers (`amazon-bedrock`, `bedrock-mantle`, `anthropic-long-lived`, `openai-codex-device`, `antigravity-cli`, `apple`, `devin-cli`, `firepass`, `llama.cpp`, `lm-studio`, `moonshot`, `perplexity`, `stencil`, `vllm`, `wafer-serverless` and `zai-coding-plan`).
+- [docs/DESIGN.md](docs/DESIGN.md) records the responsive `clamp(192px, 38%, 280px)` list width used by **Memories** and **Mental models** in Settings > Memory, covered by `MemorySection.test.tsx`, and the default release tour updates to `1.0.1` (`scripts/dev/tours/1.0.1.mjs`) while `docs/images/` and `assets/readme/banner.png` capture regeneration waits for a macOS Electron run.
+
+#### Fixed
+
+- `unclaimed()` in `src/shared/tsp/view-state.ts` drops empty `omp.dock.dialog` containers once a native card claims their child dialog so the semantic omp screen stays closed until unclaimed content remains, and `session.send` rejects direct `pick:<n>` or hidden and disabled menu actions outside their valid states.
+- `readBoundedContainedFile` resolves symlinked parent directories above temporary roots (such as macOS `/var` and Windows short profile names) while rejecting symlinks inside the root, `mnemopi.ts` avoids synchronous SQLite busy waits on the main thread, `locate.ts` skips loading `electron` cache paths outside Electron processes, and `windows-probe.ts` sets `OMP_DAEMON_IDLE_EXIT_GRACE_MS=50` with a 10-second probe cleanup timeout so Windows releases scratch daemon folders before cleanup finishes.
+
 ## [1.0.0] - 2026-12-15
 
 visual-omp 1.0.0 introduces a unified visual redesign across the brand identity, app shell, composer, side panel, setup wizard and Settings modal for omp 19.4.0 through 19.6.1.
