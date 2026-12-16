@@ -110,7 +110,17 @@ try {
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value !== undefined && /^(PATH|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TEMP|TMP)$/i.test(key)) lifecyclePlatform.env[key] = value;
 	}
-	Object.assign(lifecyclePlatform.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
+	// Shorten the scratch daemon's dropped-lease and idle-exit graces (v19.4 and v19.7+ env names)
+	// so Windows releases home/.omp/run/daemon before teardown after force-stop cycles.
+	Object.assign(lifecyclePlatform.env, {
+		HOME: home,
+		USERPROFILE: home,
+		APPDATA: join(home, "AppData", "Roaming"),
+		LOCALAPPDATA: join(home, "AppData", "Local"),
+		OMP_DAEMON_RESUME_LEASE_GRACE_MS: "50",
+		OMP_DAEMON_IDLE_EXIT_GRACE_MS: "50",
+		OMP_DAEMON_IDLE_GRACE_MS: "50",
+	});
 	// Production path readers use os.homedir(); keep this isolated recorder's own home aligned.
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;

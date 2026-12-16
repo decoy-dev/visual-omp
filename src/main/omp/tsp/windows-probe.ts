@@ -165,9 +165,13 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 			LOCALAPPDATA: join(home, "AppData", "Local"),
 			// PI_CONFIG_DIR is a name relative to home, not an absolute config path.
 			// Let omp derive its normal ~/.omp/agent and ~/.omp/run paths from this scratch home.
-			// Shorten the scratch daemon's idle exit grace so Windows releases home/.omp/run/daemon before cleanup.
+			// Shorten the scratch daemon's dropped-lease and idle-exit graces (v19.4 and v19.7+ env names)
+			// so Windows releases home/.omp/run/daemon promptly after child.kill().
 			TERM_PROGRAM: "tern", TERM: "xterm-256color",
-			COLORTERM: "truecolor", OMP_SKIP_SETUP: "1", OMP_DAEMON_IDLE_EXIT_GRACE_MS: "50" });
+			COLORTERM: "truecolor", OMP_SKIP_SETUP: "1",
+			OMP_DAEMON_RESUME_LEASE_GRACE_MS: "50",
+			OMP_DAEMON_IDLE_EXIT_GRACE_MS: "50",
+			OMP_DAEMON_IDLE_GRACE_MS: "50" });
 		let nativeSpawn = deps.spawn;
 		if (!nativeSpawn) {
 			// node-pty exposes this runtime API from the selected native installation.

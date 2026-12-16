@@ -1406,7 +1406,7 @@ async function runMnemopiProbeUnlocked(options: ProbeOptions = {}): Promise<Mnem
     const secondaryBankRows = scale === 'quick' ? 30 : 150;
     const needleTarget = scale === 'quick' ? 10 : 35;
     const iterations = scale === 'quick' ? 3 : 10;
-    const holdMs = scale === 'quick' ? 180 : 200;
+    const holdMs = scale === 'quick' ? 500 : 600;
 
     const fixtureSql = await readFile(
       join(checkoutRoot, 'src/main/features/memory/fixtures/mnemopi-bank.sql'),
