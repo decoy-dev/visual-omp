@@ -20,22 +20,22 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/decoy-dev/visual-omp?style=flat-square&colorA=141919&colorB=10726F" alt="License: MIT"></a>
-  <a href="https://github.com/decoy-dev/visual-omp/releases"><img src="https://img.shields.io/github/v/release/decoy-dev/visual-omp?style=flat-square&colorA=141919&colorB=10726F&include_prereleases" alt="Latest release"></a>
-  <a href="#installation"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-10726F?style=flat-square&colorA=141919" alt="Platforms: macOS and Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/decoy-dev/visual-omp?style=flat-square&colorA=111516&colorB=087E9B" alt="License: MIT"></a>
+  <a href="https://github.com/decoy-dev/visual-omp/releases"><img src="https://img.shields.io/github/v/release/decoy-dev/visual-omp?style=flat-square&colorA=111516&colorB=087E9B&include_prereleases" alt="Latest release"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-087E9B?style=flat-square&colorA=111516" alt="Platforms: macOS and Windows"></a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/glance-still.webp">
-    <img src="docs/images/glance.webp" width="1440" alt="Four chats in three color-coded projects work at once. While a new chat adds request logging, the sidebar shows the others working, one helper chat running its helpers, a troubleshooting page finishing with a new result mark, and a tags chat waiting for an answer. The tags question is answered from its card, and the finished request logging chat opens from the top of the list.">
+    <img src="docs/images/glance.webp" width="1440" alt="Four chats in three color-coded projects work at once. The sidebar shows a finished request logging chat with a green check mark, a helper chat with a breathing robot mark, a troubleshooting chat moving to the top with a new result tooltip, and a release tags chat pausing with an amber question mark until it is answered from its card.">
   </picture>
 </p>
 
 <p align="center"><sub>Four chats in three projects work at once. One stops to ask a question, and the others finish with a result mark that moves them to the top of Current chats.</sub></p>
 
 > [!NOTE]
-> The recordings on this page come from a development build made after visual-omp 0.8.6, using demo projects. A scripted demo model writes omp's replies, and omp runs every tool call in those projects. Some recordings speed up typing, waits and reply text, so they do not show a model's speed.
+> The recordings on this page come from visual-omp 1.0.1, using demo projects. A scripted demo model writes omp's replies, and omp runs every tool call in those projects. Some recordings speed up typing, waits and reply text, so they do not show a model's speed.
 
 ## Your own omp
 
@@ -65,22 +65,22 @@ visual-omp uses these omp mechanisms:
 
 ### Every chat in one window
 
-Each chat runs its own omp, and Current chats lists them all with their status. A spinner means omp is working, a pulsing robot means only its helpers are still working, a question mark means omp is waiting for your answer, and double check marks with a bold title mark a result you haven't opened yet. Chats with unopened results move to the top of the list. Give each project one of seven colors, and its folder and chat rows show that color.
+Each chat runs its own omp, and Current chats lists them all with their status. A spinning ring means omp is working, a breathing robot means only its helpers are still working, a pulsing question mark means omp is waiting for your answer, and a green circled check mark with a bold title marks a result you haven't opened yet. Chats with unopened results move to the top of the list. Give each project one of seven colors, and its folder and chat rows show that color. Under the message box, one row holds the model, thinking level, account switcher, permission mode and runtime options.
 
 The Dock icon on macOS and the taskbar button on Windows show how many chats have unopened results. With **Alert me in the background** on in Settings → Sounds & alerts, a chat that finishes or asks a question while the window is in the background also bounces the Dock icon once on macOS. On Windows it flashes the taskbar button and sends a notification, which plays a sound if your Windows notification settings allow it. <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> + <kbd>K</kbd> on Windows) searches commands by what they do, and Open side by side shows two chats together.
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/chats-still.webp">
-    <img src="docs/images/chats.webp" width="1440" alt="The command palette opens a second chat side by side. Each chat gets a follow-up, both reply, and the Outputs pane previews the Markdown page that one of them wrote.">
+    <img src="docs/images/chats.webp" width="1440" alt="Sensor calibration notes opens side by side from the sidebar, Search commands hides the sidebar so both chats stay visible together, both chats receive follow-ups, and the Outputs pane previews calibration.md.">
   </picture>
 </p>
 
-<p align="center"><sub>Two chats in different projects work on follow-ups, and Outputs previews the page one of them adds.</sub></p>
+<p align="center"><sub>Two chats in different projects work side by side on follow-ups, and Outputs previews the calibration note one of them saves.</sub></p>
 
 ### Helpers
 
-When omp hands work to helpers (subagents), each one gets a card in the chat that shows what it is doing and updates as it works. Open a helper to read its conversation while it runs, and use the Tasks pane for every helper's token count next to omp's todo list and background jobs. While only helpers are still working, the chat's row in the sidebar shows a pulsing robot.
+When omp hands work to helpers (subagents), each one gets a card in the chat that shows what it is doing and updates as it works. Open a helper to read its conversation while it runs, and use the Tasks pane for every helper's token count next to omp's todo list and background jobs. While only helpers are still working, the chat's row in the sidebar shows a breathing robot.
 
 <p align="center">
   <picture>
@@ -93,7 +93,7 @@ When omp hands work to helpers (subagents), each one gets a card in the chat tha
 
 ### Files, PDFs and web pages
 
-Images, PDFs, video and audio open in the side panel, from the Files pane or from the Outputs pane, which lists the files omp saves as it works. Saved HTML files open as pages. A link to a local server opens in the chat's Preview pane, a built-in browser for dev servers, from the link's right-click menu.
+An attached side panel holds Changes, Files, Tasks and Terminal on its top rail, with Outputs, Preview, Plan and Side questions under More panels. In Files, filter the file tree as you type, read images, PDFs, video, audio and code, or add line margin notes to send back to omp. Saved HTML files open as pages, and a link to a local server opens in the built-in Preview pane from the link's right-click menu.
 
 <p align="center">
   <picture>
@@ -111,7 +111,7 @@ The Outputs pane previews HTML, Markdown, CSV, SVG and Mermaid as omp writes the
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/outputs-still.webp">
-    <img src="docs/images/outputs.webp" width="1440" alt="A message asks for a spring sale landing page. omp writes a stylesheet and then the page, and the Outputs pane beside the chat shows the page filling in with a headline, artwork and three deal cards.">
+    <img src="docs/images/outputs.webp" width="1440" alt="A message asks for a spring sale landing page. omp writes spring-sale.css and then spring-sale.html, and the Outputs pane beside the chat renders the page with a headline, artwork and three deal cards while omp writes and saves the files.">
   </picture>
 </p>
 
@@ -119,12 +119,12 @@ The Outputs pane previews HTML, Markdown, CSV, SVG and Mermaid as omp writes the
 
 ### Themes and settings
 
-Appearance offers six color themes, each in light and dark, and each one recolors the whole window. Settings also covers omp's providers, model roles, permissions, helpers, MCP servers, skills and memory, and it saves changes to omp's own settings. **Models & roles** assigns models to jobs such as chat, planning and commits, and provider sign-in opens omp's own sign-in inside the app, including when a token expires.
+Settings opens as a centered frosted modal with grouped sections, search across every section and raw `cfg://` key, and a scope selector between all projects and the current project. Appearance offers six color themes, each in light and dark, and each one recolors the whole window. Settings also covers omp's providers, model roles, permissions, helpers, MCP servers, skills and memory, and saves changes to omp's own settings. **Models & roles** assigns models to jobs such as chat, planning and commits, and provider sign-in opens omp's own sign-in inside the app, including when a token expires.
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/settings-still.webp">
-    <img src="docs/images/settings.webp" width="1440" alt="In Settings, Appearance, choosing the Ocean, Plum and Ember color themes recolors the whole window. The dark theme follows, and the window returns to Teal in light mode.">
+    <img src="docs/images/settings.webp" width="1440" alt="In Settings, Appearance, choosing the Ocean, Plum and Ember color themes recolors the whole window. The dark theme follows, and the window returns to Aqua Prism in light mode.">
   </picture>
 </p>
 
@@ -136,7 +136,7 @@ The status bar shows plan usage for the providers your chats use, such as Claude
 
 ### Plan review
 
-In plan mode, omp writes a plan and waits for you. Read it in the side panel, then approve it, compact the chat first or send a comment back from the card in the chat.
+In plan mode, omp writes a plan and waits for you. Read it in the side panel, or use the review card in the chat to add inline annotations where changes are needed, approve the plan, compact the chat first or send comments back.
 
 <p align="center">
   <picture>
@@ -162,12 +162,12 @@ When omp asks several questions, the card shows one at a time. Previous question
 
 ### Changes and line comments
 
-The Changes pane shows uncommitted diffs and commit history. Comment on a line to send it to omp, then commit with a generated message, open a pull request and check CI.
+The Changes pane shows uncommitted diffs and commit history, and filters uncommitted files between **All changes** and **This chat**. Comment on a line to send it to omp, then commit with a generated message, open a pull request and check CI.
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/changes-still.webp">
-    <img src="docs/images/changes.webp" width="1440" alt="A comment on line 4 of shipping.js asks to read the threshold from store settings. Sending it starts a chat in which omp adds data/store.json, rewrites the line and reruns the tests while the diff updates.">
+    <img src="docs/images/changes.webp" width="1440" alt="In the Changes pane beside the chat, a comment on line 4 of src/shipping.js asks to read the threshold from data/store.json. Sending it continues the chat as omp adds data/store.json, updates src/shipping.js and reruns the tests while both files appear in the diff.">
   </picture>
 </p>
 
@@ -180,7 +180,7 @@ Tool calls fold into a short list of steps. Open a bash step to see each command
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/tools-still.webp">
-    <img src="docs/images/tools.webp" width="1440" alt="omp times each test file. Opening its bash step shows the Pseudo view of the loop with recorded values and durations, the output names the slowest file, and Replay opens its event controls.">
+    <img src="docs/images/tools.webp" width="1440" alt="omp times each test file. Opening its bash step shows the Pseudo view of the loop with recorded values and durations, the output names the slowest file, and Replay opens its step-by-step event controls.">
   </picture>
 </p>
 
@@ -201,10 +201,10 @@ The computer stays awake while sharing, though closing its lid can still put it 
 
 | Area | What's included |
 | --- | --- |
-| **Projects** | Start a chat in any folder, create a folder or clone a repository, and sort or group the sidebar |
+| **Projects** | Start a chat in any folder, add workspace folders in Files, create a folder or clone a repository, and sort or group the sidebar |
 | **Transcript** | SVG and Mermaid diagrams, charts drawn from tables in omp's replies, and Normal, Thinking and Verbose views of omp's work |
-| **Modes** | Plan, Goal, Vibe and Loop modes and the Advisor, from the chat's ⋯ menu or the command palette |
-| **omp features** | MCP servers, skills and plugins, memory, usage and cost, live collaboration, Claude Code, Codex and Antigravity imports, the session tree, the security scan and `omp cleanse` |
+| **Modes** | Plan, Goal, Vibe and Loop modes and the Advisor, from the chat's ⋯ menu or Search commands |
+| **omp features** | MCP servers, skills and plugins, memory, usage and cost, live collaboration, `/btw` side questions, `/context` and `/debug` inspectors, structured Ask forms, Claude Code, Codex and Antigravity imports, the session tree, the security scan and `omp cleanse` |
 | **Accessibility** | Text size, reduced motion, light and dark themes, keyboard commands, screen-reader labels, the first-launch tour and Help's glossary |
 
 ## Installation
@@ -398,7 +398,7 @@ npm install
 npm run dev
 ```
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the app drives omp, [docs/SPEC.md](docs/SPEC.md) covers the product scope, and [docs/RELEASING.md](docs/RELEASING.md) describes how a version is published. visual-omp has been in beta since 0.7, and [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the app drives omp, [docs/SPEC.md](docs/SPEC.md) covers the product scope, and [docs/RELEASING.md](docs/RELEASING.md) describes how a version is published. [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
 
 ## License
 
