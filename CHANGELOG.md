@@ -4,6 +4,44 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-15
+
+visual-omp 1.0.0 introduces a unified visual redesign across the brand identity, app shell, composer, side panel, setup wizard and Settings modal for omp 19.4.0 through 19.6.1.
+
+### Highlights
+
+- **New:** **Prism Aperture, Aqua Prism palette and Settings.** A new brand mark, six preset color themes pairing `Schibsted Grotesk` with `Sono`, and a centered frosted Settings modal with global UI and `cfg://` search unify light and dark windows.
+- **Improved:** **Consolidated single-row composer, attached dock and normal-flow sidebar.** One bottom composer row with colored account monograms, an attached 400px side panel with bottom hover tooltips, distinct chat status indicators and normal-flow sidebar project groups simplify navigation and keep controls within reach.
+- **Changed:** Minimum window bounds start at 1040 by 660 pixels with 420px minimum split chat columns, updated `DESIGN.md` tokens and omp `19.4.0` through `19.6.1` documentation.
+- **Fixed:** Sidebar project groups keep expanded chats in normal CSS flow without nested layout projections so scrolling or toggling projects never overlaps headers.
+
+### Detailed changes
+
+#### New
+
+- Brand identity updates replace the legacy periscope artwork with the Prism Aperture mark across packaged app icons (`.icns`, `.ico`, PNG and SVG), README SVG lockups, the sidebar header, the Home screen and the Settings > About header.
+- Color theming introduces the Aqua Prism default (`#087E9B` light sheet accent and `#22D3EE` dark and ink-chrome accent) alongside `Ocean`, `Forest`, `Plum`, `Ember` and `Rose` presets and `Schibsted Grotesk` plus `Sono` variable typography.
+- **Settings** opens in a centered frosted modal (`vo-frost-modal`) with a grouped navigation rail (**App**, **Agent**, **Context & tools**, **System**), `Tab` focus trapping, Escape/backdrop/Close actions, global search over UI controls and live `cfg://` settings with project scope switching, and a header status pill (`Synced`, `Saving…` or `Sync failed`) backed by a 120-second SWR config cache.
+- Account switching in `AccountButton` displays 1 to 2 letter colored monogram badges when multiple OAuth accounts exist for the selected provider, backed by persistent `accountColors` preferences and per-account swatch pickers in **Settings > Providers**; model pickers add brand-colored `@lobehub/icons` `ProviderMark` artwork and a four-bar `ThinkingGlyph`.
+- The Home screen centers a `44px` active mark above `HomeComposer` over a radial background veil and staggered spectral `PingField` animation.
+
+#### Improved
+
+- The chat composer combines session pickers and trailing actions into one `ComposerToolbar` row inside a `.vo-composer-ring` frame that stays flat at rest, adds a single subtle perimeter ring on focus, illuminates with a spectral halo during turns and voice capture, draws a circular red Stop progress ring while omp works, and opens a `344px` Context popover with an `84px` donut chart.
+- Side panels attach flush at `400px` default (`296` to `640px`) with a `36px` top rail where inactive tabs show icons with bottom hover tooltips, the active tab expands its pill label on click, and tab or chat switches use `PresenceSwap` `replace` transitions; `/btw` opens a frosted bottom drawer over the active chat column.
+- `ChatStatusMark` pairs an orbital ring spinner, a breathing robot icon for helper-only turns, a pulsing question icon and a green unseen completion ring with folder icons beside project names and a `24px` (`10.5px` monospace) status bar.
+- `SetupWizard` removes the divider line above its footer navigation buttons and pairs onboarding steps with the updated `MiniShell` preview.
+
+#### Changed
+
+- Desktop window minimum dimensions increase to `1040x660` pixels (`minWidth: 1040`, `minHeight: 660`), split chat columns maintain a `420px` minimum width with `0.94` opacity on the unfocused pane, and `--z-settings` (`55`) orders the Settings modal beneath sheets, dialogs, the command palette and notifications.
+- Documentation in [docs/DESIGN.md](docs/DESIGN.md) and [README.md](README.md) matches v1.0.0 tokens and the `19.4.0` through `19.6.1` omp compatibility range, while updated animated README captures remain scheduled for `1.0.1`.
+
+#### Fixed
+
+- Moving expanded `ProjectGroup` rows and `RowList` items out of nested FLIP `layout="position"` wrappers and `AnimatePresence` `mode="popLayout"` prevents scrolled or toggling project chats from painting over preceding headers, while `CurrentChats` animates removed rows inline in the flow.
+- `SettingsPage` keeps the active section mounted inside a hidden `inert` container while searching so unsaved edits retain leave guards, `Shortcuts` ignores background workspace shortcuts while Settings is open, and `ChatView` disables main chat interaction whenever an active `/btw` projection is open.
+
 ## [0.9.1] - 2026-12-15
 
 visual-omp 0.9.1 adds optional profile-configured empty-chat greetings for local installations.
