@@ -1003,7 +1003,7 @@ The Skills & plugins section (`features/extensions/skills/SkillsSection.tsx`) ha
 The Memory section (`features/extensions/memory/MemorySection.tsx`) shows what omp remembers, with a backend chip in the header meta line. Its description reads "Notes omp keeps between chats so it doesn't start from scratch."
 
 - **Toolbar**: the toolbar offers a 240px scope select, search and [Forget everything]. Forget everything asks you to type "forget".
-- **List**: the keyboard-navigable list is 280px wide and appears beside a reader that shows the entry's kind, dates, tags and content, with [Export memory…] and [Forget this]. The list and reader scroll on their own inside a bordered frame.
+- **List**: the keyboard-navigable list uses a responsive clamp(192px, 38%, 280px) width and appears beside a reader that shows the entry's kind, dates, tags and content, with [Export memory…] and [Forget this]. The list and reader scroll on their own inside a bordered frame.
 - **Backend off**: a notice links to the memory backend setting in Advanced.
 - **Empty**: "omp hasn't saved any memories yet."
 
