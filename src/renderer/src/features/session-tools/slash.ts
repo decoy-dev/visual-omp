@@ -24,15 +24,15 @@ import { setSessionMode } from "./nativeModes";
 import { reportFailure } from "./drive";
 import { exportChat } from "./export";
 import { toggleChatPause } from "./pauseState";
+import { isSlashCommandsFresh, markSlashCommandsChanged } from "./slashCache";
 import { AGY_IMPORT_MIN_OMP_VERSION, SECRETS_MIN_OMP_VERSION, supportsOmpFeature } from "./versionGate";
+
+export { markSlashCommandsChanged };
 
 // ─── Catalog ───────────────────────────────────────────────────────────────
 
 /** Requests in flight per project; main keeps omp's answers (and drops them on app events). */
 const inFlight = new Map<string, Promise<SlashCommandListing>>();
-
-/** Typed lines that can change omp's command list (MCP prompts, skills, plugin commands). */
-const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins", "plugin", "marketplace", "reload-plugins", "refresh"]);
 
 /**
  * Bare app commands that run in omp, plus the `/goal` actions handled below. In a chat whose omp is not running,
@@ -43,27 +43,13 @@ const NEEDS_OMP: ReadonlySet<string> = new Set(["restart", "plan", "vibe", "prec
 const GOAL_ACTIONS: readonly string[] = ["pause", "resume", "drop"];
 
 /**
- * When such a line last ran per project. Listings ask omp again for a minute afterwards, because the
- * command may still be installing or reconnecting when the menu opens next.
- */
-const changedAt = new Map<string, number>();
-const CHANGE_WINDOW_MS = 60_000;
-
-/** Marks a project's slash command list as needing a fresh read from omp for a minute. */
-export function markSlashCommandsChanged(projectPath: string | undefined, commandName: string): void {
-	if (projectPath && CHANGES_COMMANDS.has(commandName)) changedAt.set(projectPath, Date.now());
-}
-
-/**
  * Every slash command omp accepts in `projectPath` (builtins first). `complete` is false when omp
  * couldn't be asked; main keeps no such answer, so the next call asks again.
  */
 export function slashCommands(projectPath: string): Promise<SlashCommandListing> {
 	const pending = inFlight.get(projectPath);
 	if (pending) return pending;
-	const since = changedAt.get(projectPath);
-	const fresh = since !== undefined && Date.now() - since < CHANGE_WINDOW_MS;
-	if (!fresh) changedAt.delete(projectPath);
+	const fresh = isSlashCommandsFresh(projectPath);
 	const started = window.vomp.invoke("composer:slashCommands", projectPath, fresh).finally(() => {
 		if (inFlight.get(projectPath) === started) inFlight.delete(projectPath);
 	});

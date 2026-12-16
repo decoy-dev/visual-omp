@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ResumeDeclinedError } from "../../registry/guards";
 import type { SessionController } from "../../state/session";
-import { parseSlash, routeSlash, slashCommands } from "./slash";
+import { markSlashCommandsChanged, parseSlash, routeSlash, slashCommands } from "./slash";
 
 const mocks = vi.hoisted(() => {
 	const invoke = vi.fn();
@@ -316,5 +316,12 @@ describe("routeSlash", () => {
 		expect(await routeSlash(session, "/precise")).toBe(true);
 		expect(ranCommands()).toContain("chat.precise");
 		expect(await routeSlash(session, "/precise focus on edge cases")).toBe(false);
+	});
+
+	it("marks slashCommands fresh for a minute when markSlashCommandsChanged runs", async () => {
+		mocks.invoke.mockResolvedValue({ commands: [], complete: true });
+		markSlashCommandsChanged("/cache-repo", "refresh");
+		await slashCommands("/cache-repo");
+		expect(mocks.invoke).toHaveBeenCalledWith("composer:slashCommands", "/cache-repo", true);
 	});
 });

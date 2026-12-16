@@ -7,17 +7,8 @@ import { useApp } from "../../state/app";
 import type { SessionController, SessionView } from "../../state/session";
 import { clearToasts, MotionProvider, TooltipProvider, useToasts } from "../../ui";
 import { ContextControls, normalizeContextBreakdown, supportsOmp19410ContextTools } from "./ContextControls";
-import { slashCommands } from "../session-tools/slash";
+import { isSlashCommandsFresh } from "../session-tools/slashCache";
 import "../../i18n";
-
-vi.hoisted(() => {
-	if (typeof window !== "undefined" && !("vomp" in window)) {
-		Object.defineProperty(window, "vomp", {
-			configurable: true,
-			value: { platform: "darwin", invoke: () => Promise.resolve(null), on: () => () => {} },
-		});
-	}
-});
 
 const originalCancel = window.Animation?.prototype.cancel;
 if (originalCancel) {
@@ -384,6 +375,7 @@ describe("ContextControls (A-52)", () => {
 		expect(refreshButton?.disabled).toBe(false);
 
 		const breakdownCallsBefore = invoke.mock.calls.filter(([channel]) => channel === "native:contextBreakdown").length;
+		expect(isSlashCommandsFresh("/refresh-project")).toBe(false);
 		await act(async () => {
 			refreshButton?.click();
 		});
@@ -393,8 +385,7 @@ describe("ContextControls (A-52)", () => {
 			expect(breakdownCallsAfter).toBeGreaterThan(breakdownCallsBefore);
 		});
 
-		await slashCommands("/refresh-project");
-		expect(invoke).toHaveBeenCalledWith("composer:slashCommands", "/refresh-project", true);
+		expect(isSlashCommandsFresh("/refresh-project")).toBe(true);
 
 		await renderFor("19.7.0", true);
 		expect(container.querySelector("[data-context-refresh] button")?.hasAttribute("disabled")).toBe(true);
