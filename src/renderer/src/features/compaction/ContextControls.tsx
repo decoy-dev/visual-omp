@@ -1,4 +1,4 @@
-import { ArrowClockwise, Eraser, Image, Scissors, Sparkle, Trash } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowsClockwise, Eraser, Image, Scissors, Sparkle, Trash } from "@phosphor-icons/react";
 import { compareSemver } from "@shared/semver";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,6 +34,11 @@ const SEGMENT_FILLS: Record<ContextBreakdownCategory, string> = {
 /** Breakdown, `/shake`, and `/compact smolscan|spotlight` require omp 19.4.10 or newer. */
 export function supportsOmp19410ContextTools(ompVersion: string | null | undefined): boolean {
 	return Boolean(ompVersion && compareSemver(ompVersion, "19.4.10") >= 0);
+}
+
+/** `/refresh` requires omp 19.7.0 or newer. */
+export function supportsOmp1970Refresh(ompVersion: string | null | undefined): boolean {
+	return Boolean(ompVersion && compareSemver(ompVersion, "19.7.0") >= 0);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -175,11 +180,13 @@ export function ContextControls({
 	const installedOmpVersion = useApp(state => state.omp?.version ?? null);
 	const resolvedVersion = ompVersion ?? installedOmpVersion;
 	const supported = supportsOmp19410ContextTools(resolvedVersion);
+	const refreshSupported = supportsOmp1970Refresh(resolvedVersion);
 	const [breakdown, setBreakdown] = useState<NormalizedContextBreakdown | null>(null);
 	const [breakdownStatus, setBreakdownStatus] = useState<BreakdownStatus>("idle");
 	const [loading, setLoading] = useState(() => Boolean(supported && hostId && generation !== null));
 	const [shaking, setShaking] = useState<ShakeKind | null>(null);
 	const [compactingMode, setCompactingMode] = useState<CompactMode | null>(null);
+	const [refreshing, setRefreshing] = useState(false);
 
 	const loadBreakdown = useCallback(async (signal?: { cancelled: boolean }) => {
 		if (!supported) {
@@ -231,7 +238,7 @@ export function ContextControls({
 		) : null;
 	}
 
-	const actionBusy = shaking !== null || compactingMode !== null;
+	const actionBusy = shaking !== null || compactingMode !== null || refreshing;
 	const canControl = !readOnly && hostId !== null;
 	const runShake = async (kind: ShakeKind) => {
 		if (!canControl || actionBusy) return;
@@ -285,6 +292,24 @@ export function ContextControls({
 			});
 		} finally {
 			setCompactingMode(null);
+		}
+	};
+
+	const runRefresh = async () => {
+		if (!canControl || actionBusy || working || !refreshSupported) return;
+		setRefreshing(true);
+		try {
+			await session.command("/refresh", () => {});
+			await loadBreakdown();
+			toast({ message: t("context.refresh.done") });
+		} catch (error) {
+			toast({
+				tone: "err",
+				message: t("context.refresh.failed"),
+				description: error instanceof Error ? error.message : String(error),
+			});
+		} finally {
+			setRefreshing(false);
 		}
 	};
 
@@ -439,6 +464,22 @@ export function ContextControls({
 					</Button>
 				</fieldset>
 			</section>
+			{refreshSupported ? (
+				<section data-context-refresh="" aria-label={t("context.refresh.title")} className="space-y-1">
+					<p className="text-sm font-medium text-fg">{t("context.refresh.title")}</p>
+					<p className="text-xs text-fg-muted">{t("context.refresh.hint")}</p>
+					<Button
+						size="sm"
+						variant="ghost"
+						disabled={!canControl || actionBusy || working}
+						loading={refreshing}
+						icon={<ArrowsClockwise aria-hidden />}
+						onClick={() => { void runRefresh(); }}
+					>
+						{t("context.refresh.action")}
+					</Button>
+				</section>
+			) : null}
 		</section>
 	);
 }

@@ -326,4 +326,63 @@ describe("ContextControls (A-52)", () => {
 			expect(container.textContent).toContain("System prompt");
 		});
 	});
+
+	it("shows Refresh context only on omp 19.7.0+, runs /refresh, and disables while working", async () => {
+		const invoke = vi.fn((channel: string) =>
+			channel === "native:contextBreakdown"
+				? Promise.resolve({ ok: true, breakdown: { system: 10_000, messages: 30_000 } })
+				: Promise.resolve(null),
+		);
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const command = vi.fn().mockResolvedValue(undefined);
+		const session = {
+			tabId: "t1",
+			getSnapshot: () => ({ host: { hostId: "h1", generation: 1 } as HostState } as unknown as SessionView),
+			command,
+		} as unknown as SessionController;
+
+		const renderFor = async (ompVersion: string, working: boolean) => {
+			await act(async () => {
+				root.render(
+					createElement(MotionProvider, null,
+						createElement(TooltipProvider, null,
+							createElement(ContextControls, {
+								session,
+								hostId: "h1",
+								generation: 1,
+								ompVersion,
+								contextTokens: 40_000,
+								contextWindow: 200_000,
+								readOnly: false,
+								working,
+							}),
+						),
+					),
+				);
+			});
+		};
+
+		await renderFor("19.6.1", false);
+		expect(container.querySelector("[data-context-refresh]")).toBeNull();
+
+		await renderFor("19.7.0", false);
+		const section = container.querySelector("[data-context-refresh]");
+		expect(section).not.toBeNull();
+		const refreshButton = section?.querySelector("button");
+		expect(refreshButton).not.toBeNull();
+		expect(refreshButton?.disabled).toBe(false);
+
+		const breakdownCallsBefore = invoke.mock.calls.filter(([channel]) => channel === "native:contextBreakdown").length;
+		await act(async () => {
+			refreshButton?.click();
+		});
+		expect(command).toHaveBeenCalledWith("/refresh", expect.any(Function));
+		await vi.waitFor(() => {
+			const breakdownCallsAfter = invoke.mock.calls.filter(([channel]) => channel === "native:contextBreakdown").length;
+			expect(breakdownCallsAfter).toBeGreaterThan(breakdownCallsBefore);
+		});
+
+		await renderFor("19.7.0", true);
+		expect(container.querySelector("[data-context-refresh] button")?.hasAttribute("disabled")).toBe(true);
+	});
 });

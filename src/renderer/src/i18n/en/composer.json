@@ -235,6 +235,13 @@
 			"title": "Compaction style",
 			"smolscan": "Compact with smolscan",
 			"spotlight": "Compact with spotlight"
+		},
+		"refresh": {
+			"title": "Refresh context",
+			"hint": "Applies held tool, MCP, skill and instruction changes now.",
+			"action": "Refresh context",
+			"done": "Context refreshed.",
+			"failed": "Couldn't refresh context"
 		}
 	},
 	"schedule": {

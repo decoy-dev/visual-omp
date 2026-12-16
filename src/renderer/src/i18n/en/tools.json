@@ -68,7 +68,7 @@
 	"recall": { "running": "Searching memories…", "ok": "Searched memories", "error": "Couldn't search memories" },
 	"checkpoint": { "running": "Saving a checkpoint…", "ok": "Saved a checkpoint", "error": "Couldn't save a checkpoint" },
 	"rewind": { "running": "Returning to the checkpoint…", "ok": "Returned to the checkpoint", "error": "Couldn't return to the checkpoint" },
-	"wait": { "running": "Waiting for background work…", "ok": "Finished waiting", "error": "Stopped waiting" },
+	"wait": { "running": "Waiting for background work…", "ok": "Finished waiting", "expired": "Wait timed out", "expiredLabel": "Timed out", "error": "Stopped waiting" },
 	"job": {
 		"retry": "retrying {{attempt}}/{{max}}",
 		"retryIn": "retrying {{attempt}}/{{max}} in {{remaining}}",

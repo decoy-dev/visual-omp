@@ -180,4 +180,26 @@ describe("activityKey", () => {
 			result: ok({ exitCode: 0, toolCommands: [{ tool: "lsp", mode: "execute", exitCode: 0, args: { action: "hover" }, inner: { success: false } }] }),
 		}).status).toBe("error");
 	});
+
+	it("marks expired wait tool results as expired while keeping waits with jobs or completed waits normal", () => {
+		expect(summarize({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: ok({ expired: true, jobs: [], agents: [] }),
+		})).toMatchObject({
+			key: "wait.expired",
+			expired: true,
+			status: "neutral",
+		});
+		expect(summarize({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: ok({ expired: true, jobs: [{ id: "bg-1" }], agents: [] }),
+		}).expired).toBeFalsy();
+		expect(summarize({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: ok({ jobs: [], agents: [] }),
+		}).expired).toBeFalsy();
+	});
 });

@@ -11,6 +11,46 @@
 .tsp-tab { padding: var(--spacing-toolbar) var(--spacing-stack); border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--fg-muted); }
 .tsp-tab:hover { background: var(--bg-inset); }
 .tsp-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
+.tsp-tab-wrap { border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding-inline-end: 4px; }
+.tsp-tab-wrap:hover { background: var(--bg-inset); }
+.tsp-tab-wrap[data-tab-active="true"] { border-color: var(--accent); }
+.tsp-tab-wrap .tsp-tab-main { border-bottom: 0; padding-inline-end: 4px; }
+.tsp-tab-wrap .tsp-tab-main:hover { background: transparent; }
+.tsp-meter-hatch {
+	background-image: repeating-linear-gradient(
+		-45deg,
+		transparent 0 4px,
+		color-mix(in srgb, var(--bg-panel) 55%, transparent) 4px 7px
+	);
+}
+.tsp-meter-mark {
+	position: absolute;
+	top: -3px;
+	bottom: -3px;
+	width: 12px;
+	transform: translateX(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.tsp-meter-tick {
+	display: block;
+	width: 2px;
+	height: 100%;
+	border-radius: var(--radius-full);
+	background: currentColor;
+}
+.tsp-meter-mark-btn {
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+.tsp-meter-mark-btn:hover {
+	background: var(--hover);
+}
+.tsp-meter-mark-btn:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
 .tsp-screen input[type="checkbox"] { accent-color: var(--accent); }
 /* omp 19's question card: a framed card, its tag and progress on one muted line, and each folded question under a rule. */
 .tsp-ask-card { display: grid; gap: var(--spacing-stack); max-width: 48rem; padding: var(--spacing-card); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }

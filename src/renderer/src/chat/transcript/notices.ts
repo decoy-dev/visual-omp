@@ -50,6 +50,7 @@ export type Notice =
 	| { kind: "launch"; processes: ProcessExit[] }
 	| { kind: "advisor"; notes: AdvisorNote[] }
 	| { kind: "skill"; name: string; args: string | null; path: string | null; text: string }
+	| { kind: "liveDelegation"; text: string }
 	| { kind: "other"; text: string };
 
 export interface NoticeSource {
@@ -449,6 +450,9 @@ export function parseNotice(entry: NoticeSource): Notice {
 		case "skill-prompt":
 			notice = parseSkill(entry.details, text);
 			break;
+		case "live-delegation":
+			notice = { kind: "liveDelegation", text: stripNoticeMarkup(text) };
+			break;
 		default:
 			notice = { kind: "other", text: stripNoticeMarkup(text) };
 	}
@@ -476,6 +480,7 @@ export function noticeVisible(notice: Notice): boolean {
 		case "irc":
 		case "skill":
 			return true;
+		case "liveDelegation":
 		case "other":
 			return notice.text !== "";
 	}
@@ -545,6 +550,8 @@ export function noticeSummary(notice: Notice, t: Translate): string {
 			return `${t("notice.advisor.title")}: ${firstLine(notice.notes[0]?.note ?? "")}`;
 		case "skill":
 			return t("notice.skill.used", { name: notice.name });
+		case "liveDelegation":
+			return `${t("notice.liveDelegation.title")}: ${firstLine(notice.text)}`;
 		case "other":
 			return firstLine(notice.text);
 	}

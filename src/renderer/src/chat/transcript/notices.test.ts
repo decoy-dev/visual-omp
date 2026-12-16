@@ -277,6 +277,16 @@ describe("parseNotice: other types", () => {
 		expect(parseNotice({ customType: "launch-completion", content: "", details: { daemons: [{ name: " worker ", state: 1, exitCode: Number.MAX_SAFE_INTEGER + 1 }] } }))
 			.toMatchObject({ processes: [{ name: "worker", failed: false, exitCode: null }] });
 	});
+
+	it("parses live-delegation notices and strips any wrapper markup", () => {
+		expect(parseNotice({
+			customType: "live-delegation",
+			content: "<system-notice>\nChecked the build logs and tests passed.\n</system-notice>",
+		})).toEqual({
+			kind: "liveDelegation",
+			text: "Checked the build logs and tests passed.",
+		});
+	});
 });
 
 describe("stripNoticeMarkup", () => {

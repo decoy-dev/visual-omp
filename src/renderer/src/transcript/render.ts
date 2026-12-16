@@ -251,6 +251,9 @@ const CALLOUT_MARKER = /^\[!(note|tip|important|warning|caution)\][ \t]*/i;
 const plain = new Renderer();
 /** omp charts only top-level tables, leaving quoted and list-nested tables as their original data. */
 const chartTables = new WeakSet<Tokens.Table>();
+/** Lowercase 7-40 hex commit hashes with at least one digit and one a-f letter. */
+const CODE_COMMIT = /^(?=[\da-f]*\d)(?=[\da-f]*[a-f])[\da-f]{7,40}$/;
+let inLinkDepth = 0;
 
 const md = new Marked({
 	gfm: true,
@@ -260,6 +263,10 @@ const md = new Marked({
 			return decorateColors(plain.text.call(this, token));
 		},
 		codespan(token) {
+			if (inLinkDepth === 0 && CODE_COMMIT.test(token.text)) {
+				const hash = escapeHtml(token.text);
+				return `<code class="tr-commit-chip" data-commit-hash="${hash}"><span class="tr-commit-icon" aria-hidden="true"></span>${hash}</code>`;
+			}
 			return `<code>${decorateColors(escapeHtml(token.text), true)}</code>`;
 		},
 		// Only images and iframe links are interpreted from raw HTML. Every other tag stays escaped.
@@ -267,7 +274,17 @@ const md = new Marked({
 			return renderRawHtml(text);
 		},
 		link({ href, title, tokens, autolink, text }) {
-			const inner = autolink ? escapeHtml(text) : this.parser.parseInline(tokens);
+			let inner: string;
+			if (autolink) {
+				inner = escapeHtml(text);
+			} else {
+				inLinkDepth++;
+				try {
+					inner = this.parser.parseInline(tokens);
+				} finally {
+					inLinkDepth--;
+				}
+			}
 			const url = safeHref(href);
 			if (url === null) return inner;
 			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
@@ -346,12 +363,15 @@ md.use(mathExtension);
 
 /** The whole message as one HTML string (saved messages and every non-streaming surface). */
 export function renderMarkdown(text: string): string {
+	inLinkDepth = 0;
 	try {
 		const tokens = md.lexer(text);
 		for (const token of tokens) if (token.type === "table") chartTables.add(token as Tokens.Table);
 		return md.parser(tokens);
 	} catch {
 		return escapeHtml(text);
+	} finally {
+		inLinkDepth = 0;
 	}
 }
 
@@ -387,6 +407,7 @@ export class MarkdownBlocks {
 
 	render(text: string): MarkdownBlock[] {
 		let blocks: MarkdownBlock[];
+		inLinkDepth = 0;
 		try {
 			// The lexer normalizes line endings first; doing it here keeps `raw` aligned with `source`.
 			const source = text.replace(/\r\n|\r/g, "\n");
@@ -409,6 +430,8 @@ export class MarkdownBlocks {
 			this.#tokens = [];
 			this.#links = "{}";
 			blocks = [{ key: `\u0001${text}`, html: escapeHtml(text) }];
+		} finally {
+			inLinkDepth = 0;
 		}
 		this.#html = new Map(blocks.map(block => [block.key, block.html]));
 		return blocks;

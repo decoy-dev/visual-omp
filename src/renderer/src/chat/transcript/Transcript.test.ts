@@ -650,4 +650,64 @@ describe("structured user richText (omp 19.4.2+)", () => {
 		expect(html).not.toContain('data-entry-id="exit-1"');
 		expect(html).not.toContain('data-entry-id="sched-null"');
 	});
+
+	it("renders omp 19.7.0 live-transcript voice turns and live-delegation notices while keeping custom live-delegation hidden", () => {
+		const raw = [
+			JSON.stringify({ type: "session", version: 3, id: "voice-smoke", timestamp: "2026-10-01T00:00:00Z", cwd: "/repo" }),
+			JSON.stringify({
+				type: "custom",
+				id: "vt-user",
+				parentId: null,
+				timestamp: "2026-10-01T00:00:01Z",
+				customType: "live-transcript",
+				data: { role: "user", text: "Can you check the logs?", delegationId: "del-1" },
+			}),
+			JSON.stringify({
+				type: "custom",
+				id: "vt-assistant",
+				parentId: "vt-user",
+				timestamp: "2026-10-01T00:00:02Z",
+				customType: "live-transcript",
+				data: { role: "assistant", text: "Checking build logs now." },
+			}),
+			JSON.stringify({
+				type: "custom",
+				id: "vt-delegation-custom",
+				parentId: "vt-assistant",
+				timestamp: "2026-10-01T00:00:03Z",
+				customType: "live-delegation",
+				data: { ignored: true },
+			}),
+			JSON.stringify({
+				type: "custom_message",
+				id: "ld-msg",
+				parentId: "vt-delegation-custom",
+				timestamp: "2026-10-01T00:00:04Z",
+				customType: "live-delegation",
+				content: "All 42 unit tests passed after the fix.",
+				display: true,
+			}),
+		].join("\n");
+
+		const history = parseSessionHistory(raw);
+		const html = renderToStaticMarkup(createElement(TranscriptBody, {
+			scope: { tabId: "voice-smoke", projectPath: "/repo" },
+			entries: history.entries,
+			mode: "normal",
+			ready: true,
+			identity: "voice-smoke",
+			helpersMayRun: false,
+		}));
+
+		expect(html).toContain("Can you check the logs?");
+		expect(html).toContain("Checking build logs now.");
+		expect(html).toContain('data-live-turn="user"');
+		expect(html).toContain('data-live-turn="assistant"');
+		expect(html).toContain('data-live-delegation=""');
+		expect(html).toContain("All 42 unit tests passed after the fix.");
+		expect(html).toContain('data-entry-id="vt-user"');
+		expect(html).toContain('data-entry-id="vt-assistant"');
+		expect(html).toContain('data-entry-id="ld-msg"');
+		expect(html).not.toContain('data-entry-id="vt-delegation-custom"');
+	});
 });

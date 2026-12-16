@@ -115,4 +115,33 @@ describe("tool card result status", () => {
 		expect(toggle?.textContent).toContain("Ran npm test (output incomplete)");
 		expect(status()).toBe("ok");
 	});
+
+	it("marks expired wait cards with data-tool-expired, non-expandable in normal mode, and expandable in verbose", async () => {
+		await renderStatus({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: { content: [{ type: "text", text: "Timed out" }], details: { expired: true, jobs: [], agents: [] }, isError: false },
+			verbose: false,
+		});
+		expect(element.querySelector("[data-tool-expired]")).not.toBeNull();
+		expect(element.querySelector("button[aria-expanded]")).toBeNull();
+
+		await renderStatus({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: { content: [{ type: "text", text: "Timed out" }], details: { expired: true, jobs: [], agents: [] }, isError: false },
+			verbose: true,
+		});
+		expect(element.querySelector("[data-tool-expired]")).not.toBeNull();
+		expect(element.querySelector("button[aria-expanded]")).not.toBeNull();
+
+		await renderStatus({
+			name: "wait",
+			args: { jobId: "bg-1" },
+			result: { content: [{ type: "text", text: "Finished" }], details: { expired: false, jobs: [], agents: [] }, isError: false },
+			verbose: false,
+		});
+		expect(element.querySelector("[data-tool-expired]")).toBeNull();
+		expect(element.querySelector("button[aria-expanded]")).not.toBeNull();
+	});
 });

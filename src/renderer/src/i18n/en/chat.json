@@ -238,11 +238,16 @@
 			"severity": { "blocker": "Blocker", "concern": "Concern", "nit": "Nit" }
 		},
 		"skill": { "used": "Used the {{name}} skill" },
+		"liveDelegation": { "title": "Delegated from voice" },
 		"other": "Note from omp",
 		"raw": "Text sent to the model",
 		"ok": "Finished",
 		"failed": "Failed",
 		"stopped": "Stopped"
+	},
+	"voiceTurn": {
+		"you": "You · voice",
+		"assistant": "Voice reply"
 	},
 	"find": {
 		"commandTitle": "Find in chat",

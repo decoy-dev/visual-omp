@@ -158,9 +158,61 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 	const renderer = resolveToolRenderer(call.name, call.result?.details);
 	const ToolIcon = ICONS[call.name] ?? Wrench;
 	const running = summary.status === "running";
+	const expired = summary.expired === true;
+	const compactExpired = call.name === "wait" && expired && !props.verbose;
 	const details = detailsRecord(call.result);
 	const progress = running && isMcpResult(details) ? mcpProgressOf(details?.progress) : null;
 	const tail = running && !progress ? stripAnsi(replaceTabs(partialText(props.partialResult))) : "";
+
+	const iconNode = expired ? (
+		<span data-tool-expired="" className="relative inline-flex size-4 shrink-0 items-center justify-center text-fg-faint opacity-75" aria-hidden>
+			<ToolIcon className="size-4" />
+			<svg viewBox="0 0 16 16" className="pointer-events-none absolute inset-0 size-4">
+				<line x1="2" y1="14" x2="14" y2="2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+			</svg>
+		</span>
+	) : (
+		<ToolIcon className={cn("size-4 shrink-0 transition-colors duration-(--dur)", running ? "text-accent" : "text-fg-faint")} aria-hidden />
+	);
+
+	const rowBody = (
+		<>
+			{iconNode}
+			<span className={cn("min-w-0 flex-1 truncate text-md transition-colors duration-(--dur)", running ? "text-fg" : expired ? "text-fg-faint" : "text-fg-muted group-hover/tool:text-fg")}>
+				{t(summary.key, summary.values)}
+			</span>
+			<TranscriptTime timestamp={props.timestamp} previous={props.previousTime} className="ml-auto" inControl={!compactExpired} />
+			{summary.added !== undefined && (
+				<span className="shrink-0 font-mono text-sm">
+					<span className="text-diff-add-text">+{summary.added}</span> <span className="text-diff-del-text">−{summary.removed}</span>
+				</span>
+			)}
+			<span data-tool-status={summary.status} className="inline-flex size-4 shrink-0 items-center justify-center">
+				{running ? (
+					<PulseDot label={t("generic.running", { tool: call.name })} />
+				) : summary.status === "error" ? (
+					<span className="inline-flex text-err" role="img" aria-label={tc("toolFailed")}>
+						<X weight="bold" className="size-3.5" aria-hidden />
+					</span>
+				) : summary.status === "neutral" ? (
+					<span className="inline-flex text-fg-faint" role="img" aria-label={summary.statusLabel ? t(summary.statusLabel) : undefined}>
+						<Minus weight="bold" className="size-3.5" aria-hidden />
+					</span>
+				) : (
+					<Check weight="bold" className="size-3.5 text-fg-faint" aria-hidden />
+				)}
+			</span>
+			{!compactExpired && (
+				<CaretRight
+					className={cn(
+						"size-3.5 shrink-0 text-fg-faint opacity-0 transition-[rotate,opacity] duration-(--dur) ease-(--ease-out) group-hover/tool:opacity-100 group-focus-within/tool:opacity-100",
+						shown && "rotate-90 opacity-100",
+					)}
+					aria-hidden
+				/>
+			)}
+		</>
+	);
 
 	return (
 		<Rise
@@ -176,49 +228,29 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps): ReactNode 
 		>
 			{shell.availability}
 			<div className="group/watch relative">
-				<button
-					type="button"
-					data-context-tool-path={reference.path}
-					data-context-url={reference.url}
-					data-context-changes={reference.path && ["edit", "apply_patch", "write"].includes(call.name) && summary.status === "ok" ? "" : undefined}
-					aria-expanded={shown}
-					onClick={toggleOpen}
-					title={call.intent}
-					className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-has-[[data-live-watch]]/watch:pr-8.5"
-				>
-					<ToolIcon className={cn("size-4 shrink-0 transition-colors duration-(--dur)", running ? "text-accent" : "text-fg-faint")} aria-hidden />
-					<span className={cn("min-w-0 flex-1 truncate text-md transition-colors duration-(--dur)", running ? "text-fg" : "text-fg-muted group-hover/tool:text-fg")}>
-						{t(summary.key, summary.values)}
-					</span>
-					<TranscriptTime timestamp={props.timestamp} previous={props.previousTime} className="ml-auto" inControl />
-					{summary.added !== undefined && (
-						<span className="shrink-0 font-mono text-sm">
-							<span className="text-diff-add-text">+{summary.added}</span> <span className="text-diff-del-text">−{summary.removed}</span>
-						</span>
-					)}
-					<span data-tool-status={summary.status} className="inline-flex size-4 shrink-0 items-center justify-center">
-						{running ? (
-							<PulseDot label={t("generic.running", { tool: call.name })} />
-						) : summary.status === "error" ? (
-							<span className="inline-flex text-err" role="img" aria-label={tc("toolFailed")}>
-								<X weight="bold" className="size-3.5" aria-hidden />
-							</span>
-						) : summary.status === "neutral" ? (
-							<span className="inline-flex text-fg-faint" role="img" aria-label={summary.statusLabel ? t(summary.statusLabel) : undefined}>
-								<Minus weight="bold" className="size-3.5" aria-hidden />
-							</span>
-						) : (
-							<Check weight="bold" className="size-3.5 text-fg-faint" aria-hidden />
-						)}
-					</span>
-					<CaretRight
-						className={cn(
-							"size-3.5 shrink-0 text-fg-faint opacity-0 transition-[rotate,opacity] duration-(--dur) ease-(--ease-out) group-hover/tool:opacity-100 group-focus-within/tool:opacity-100",
-							shown && "rotate-90 opacity-100",
-						)}
-						aria-hidden
-					/>
-				</button>
+				{compactExpired ? (
+					<div
+						data-context-tool-path={reference.path}
+						data-context-url={reference.url}
+						title={call.intent}
+						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left"
+					>
+						{rowBody}
+					</div>
+				) : (
+					<button
+						type="button"
+						data-context-tool-path={reference.path}
+						data-context-url={reference.url}
+						data-context-changes={reference.path && ["edit", "apply_patch", "write"].includes(call.name) && summary.status === "ok" ? "" : undefined}
+						aria-expanded={shown}
+						onClick={toggleOpen}
+						title={call.intent}
+						className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-has-[[data-live-watch]]/watch:pr-8.5"
+					>
+						{rowBody}
+					</button>
+				)}
 				{/* Watch follows the caret visually and the row toggle in tab order, with the same icon-center spacing. */}
 				<div className="absolute inset-y-0 -right-1.5 z-1 flex items-center">
 					<WatchAction name={props.name} args={props.args} callId={props.engageId} />

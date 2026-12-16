@@ -594,7 +594,7 @@ it("sends select on row click and enables the family action for unfolded /resume
 	}
 });
 
-it("renders omp 19.7.0 pick buttons, underline tab badges/titles, expired tools, and filters hidden menu entries", async () => {
+it("renders omp 19.7.0 pick buttons, underline tab icons/badges/close actions, expired tools, stacked hatched meters, and filters hidden menu entries", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const { menuEntryActions } = await import("@shared/tsp/roles");
 	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -617,8 +617,8 @@ it("renders omp 19.7.0 pick buttons, underline tab badges/titles, expired tools,
 						role: "omp.jobs.tabs",
 						active: "bg_1",
 						items: [
-							{ id: "bg_1", label: "Build", badge: "2s", title: "Background build", aria: "Build job" },
-							{ id: "bg_2", label: "Tests", badge: "done" },
+							{ id: "bg_1", label: "Build", icon: "spinner", tone: "accent", badge: "2s", title: "Background build", aria: "Build job", close: "Cancel job: Build" },
+							{ id: "bg_2", label: "Tests", icon: "check", tone: "success", badge: "done" },
 						],
 					},
 				},
@@ -628,6 +628,35 @@ it("renders omp 19.7.0 pick buttons, underline tab badges/titles, expired tools,
 					p: { name: "wait", title: "Wait", status: "done", expired: true },
 				},
 				{
+					id: "ctx-meter",
+					k: "meter",
+					p: {
+						value: 0.72,
+						label: "72%",
+						total: "200K",
+						parts: [
+							{ value: 0.45, token: "accent", label: "Kept" },
+							{ value: 0.27, token: "muted", label: "Trimmed", hatch: true },
+						],
+						marks: [
+							{ at: 0.45, tone: "accent", title: "Cancel queued compaction", act: "compaction.cancel" },
+							{ at: 0.9, tone: "warning", title: "Window limit" },
+						],
+					},
+				},
+				{
+					id: "menu-1",
+					k: "menu",
+					p: {
+						text: "Options",
+						items: [
+							{ id: "copy", label: "Copy", hidden: true },
+							{ id: "show", label: "Show" },
+							{ id: "hide", label: "Hidden radio", radio: "vis", hidden: true },
+						],
+					},
+				},
+				{
 					id: "pick-btn",
 					k: "button",
 					p: { role: "omp.btn", text: "Continue", actions: { click: "pick:0" } },
@@ -635,16 +664,46 @@ it("renders omp 19.7.0 pick buttons, underline tab badges/titles, expired tools,
 			],
 		};
 		await act(async () => root.render(createElement(NodeView, { node: doc, context })));
+		expect(container.querySelectorAll("button button")).toHaveLength(0);
 		const firstTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Build job"]')!;
 		expect(firstTab.title).toBe("Background build");
 		expect(firstTab.textContent).toContain("Build");
 		expect(firstTab.textContent).toContain("2s");
+		const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Cancel job: Build"]')!;
+		expect(closeBtn.disabled).toBe(false);
+		await act(async () => closeBtn.click());
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "tabs", act: "close-tab", value: "bg_1" });
+
 		const heading = container.querySelector("h4")!;
 		expect(heading.className).toContain("line-through");
+		expect(container.querySelector("[data-tsp-tool-expired]")).not.toBeNull();
+
+		const meter = container.querySelector('[role="meter"]')!;
+		expect(meter.getAttribute("aria-valuenow")).toBe("72");
+		expect(container.textContent).toContain("72%");
+		expect(container.textContent).toContain("200K");
+		expect(meter.querySelectorAll('[data-meter-hatch="true"]')).toHaveLength(1);
+		send.mockClear();
+		const cancelMark = container.querySelector<HTMLButtonElement>('button[data-meter-mark-act="compaction.cancel"]')!;
+		expect(cancelMark.disabled).toBe(false);
+		await act(async () => cancelMark.click());
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "ctx-meter", act: "compaction.cancel" });
+
 		const pickBtn = [...container.querySelectorAll("button")].find(btn => btn.textContent?.trim() === "Continue")!;
 		expect(pickBtn.disabled).toBe(false);
+		send.mockClear();
 		await act(async () => pickBtn.click());
 		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "pick-btn", act: "pick:0" });
+
+		const menuTrigger = [...container.querySelectorAll("button")].find(btn => btn.textContent?.trim() === "Options")!;
+		await act(async () => menuTrigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })));
+		expect(document.body.textContent).toContain("Show");
+		expect(document.body.textContent).not.toContain("Hidden radio");
+
+		send.mockClear();
+		await act(async () => root.render(createElement(NodeView, { node: doc, context: { ...context, readOnly: true } })));
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label="Cancel job: Build"]')!.disabled).toBe(true);
+		expect(container.querySelector<HTMLButtonElement>('button[data-meter-mark-act="compaction.cancel"]')!.disabled).toBe(true);
 		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
 		expect(tspWarnings).toEqual([]);
 	} finally {

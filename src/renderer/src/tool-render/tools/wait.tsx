@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isExpiredWait } from "../../chat/friendly";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord } from "../util";
 import { ircRenderer } from "./irc";
@@ -15,6 +16,7 @@ function interrupted(props: ToolRenderProps): boolean {
 /** A consumed peer message renders as IRC; otherwise show the job snapshot. */
 function Summary(props: ToolRenderProps): ReactNode {
 	if (interrupted(props)) return <span className="tv-muted">interrupted by message</span>;
+	if (isExpiredWait(props.result)) return <span className="tv-muted">timed out</span>;
 	return detailsRecord(props.result)?.waited ? (
 		<ircRenderer.Summary {...props} args={{ op: "wait" }} />
 	) : (
@@ -23,7 +25,7 @@ function Summary(props: ToolRenderProps): ReactNode {
 }
 
 function Body(props: ToolRenderProps): ReactNode {
-	if (interrupted(props)) return null;
+	if (interrupted(props) || isExpiredWait(props.result)) return null;
 	return detailsRecord(props.result)?.waited ? (
 		ircRenderer.Body ? (
 			<ircRenderer.Body {...props} args={{ op: "wait" }} />

@@ -11,6 +11,7 @@ import {
 	type Icon,
 	Info,
 	Lightbulb,
+	Microphone,
 	Minus,
 	Robot,
 	TerminalWindow,
@@ -301,6 +302,22 @@ function SkillRow({ notice, verbose }: { notice: Extract<Notice, { kind: "skill"
 	);
 }
 
+function LiveDelegationCard({ notice }: { notice: Extract<Notice, { kind: "liveDelegation" }> }): ReactNode {
+	const { t } = useTranslation("chat");
+	return (
+		<div className={cn(cardClass, "border-accent/35")} data-live-delegation="">
+			<div className="flex min-w-0 items-center gap-2">
+				<Microphone className="size-4 shrink-0 text-accent" aria-hidden />
+				<span className="min-w-0 truncate text-md font-medium text-fg">{t("notice.liveDelegation.title")}</span>
+				<NoticeTime />
+			</div>
+			<div className="selectable mt-1.5 pl-6">
+				<Markdown text={notice.text} />
+			</div>
+		</div>
+	);
+}
+
 export interface NoticeRowProps {
 	/** A displayed `custom_message` entry (anything but `collab-prompt`, which is a user message). */
 	entry: NoticeSource;
@@ -356,6 +373,9 @@ export function NoticeRow({ entry, mode }: NoticeRowProps): ReactNode {
 			break;
 		case "skill":
 			body = <SkillRow notice={notice} verbose={verbose} />;
+			break;
+		case "liveDelegation":
+			body = <LiveDelegationCard notice={notice} />;
 			break;
 		case "other":
 			body = (

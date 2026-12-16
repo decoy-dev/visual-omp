@@ -24,6 +24,17 @@ export interface FriendlySummary {
 	/** Lines added/removed, shown as colored meta when present. */
 	added?: number;
 	removed?: number;
+	/** Wait call timed out with nothing to report (omp 19.7.0). */
+	expired?: boolean;
+}
+
+/** True when a settled wait result timed out with no jobs or agents to show. */
+export function isExpiredWait(result?: ToolResultLike): boolean {
+	const details = detailsRecord(result);
+	if (!details || details.expired !== true || result?.isError === true) return false;
+	const jobs = Array.isArray(details.jobs) ? details.jobs : [];
+	const agents = Array.isArray(details.agents) ? details.agents : [];
+	return jobs.length === 0 && agents.length === 0;
 }
 
 export interface ToolCallView {
@@ -319,6 +330,9 @@ export function friendlySummary(call: ToolCallView): FriendlySummary {
 		case "rewind":
 			return { key: `rewind.${status}`, values: {}, status };
 		case "wait":
+			if (!call.running && isExpiredWait(call.result)) {
+				return { key: "wait.expired", values: {}, status: "neutral", statusLabel: "wait.expiredLabel", expired: true };
+			}
 			return { key: `wait.${status}`, values: {}, status };
 		default: {
 			const text = status === "error" ? firstLine(resultTextOf(call.result), 60) : "";

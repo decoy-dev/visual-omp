@@ -1,4 +1,5 @@
 import type { AssistantMessage, SessionEntry, ToolResultMessage } from "@oh-my-pi/pi-wire";
+import { Microphone } from "@phosphor-icons/react";
 import type { CustomGreeting } from "@shared/ipc";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,7 +23,7 @@ import type { FindRevealTarget } from "./find";
 import { pickGreetingForTab } from "./greetingRotation";
 import { ModelFallbackNotice } from "./ModelFallbackNotice";
 import { NoticeRow } from "./NoticeRow";
-import { noticeIsStep, noticeVisible, parseNotice } from "./notices";
+import { contentText, noticeIsStep, noticeVisible, parseNotice } from "./notices";
 import { isExecutionMessage, SavedRunRow } from "./RunRow";
 import { TranscriptTime } from "./TranscriptTime";
 import { sameEditTotals, TurnSummary } from "./TurnSummary";
@@ -97,6 +98,61 @@ function rowEqual(prev: RowProps, next: RowProps): boolean {
 	return true;
 }
 
+export interface LiveTranscriptTurn {
+	role: "user" | "assistant";
+	text: string;
+}
+
+/** Saved or live voice turn metadata (`live-transcript`), distinct from coding-agent messages. */
+export function parseLiveTranscript(entry: SessionEntry): LiveTranscriptTurn | null {
+	if (entry.type === "custom" && entry.customType === "live-transcript") {
+		if (isRecord(entry.data) && (entry.data.role === "user" || entry.data.role === "assistant") && typeof entry.data.text === "string") {
+			const text = entry.data.text.trim();
+			return text ? { role: entry.data.role, text } : null;
+		}
+		return null;
+	}
+	if (entry.type === "custom_message" && entry.customType === "live-transcript" && entry.display) {
+		const role = entry.details === "user" || entry.details === "assistant"
+			? entry.details
+			: isRecord(entry.details) && (entry.details.role === "user" || entry.details.role === "assistant")
+				? entry.details.role
+				: null;
+		if (!role) return null;
+		const text = contentText(entry.content).trim();
+		return text ? { role, text } : null;
+	}
+	return null;
+}
+
+function LiveTranscriptRow({ turn, timestamp }: { turn: LiveTranscriptTurn; timestamp: string }): ReactNode {
+	const { t } = useTranslation("chat");
+	if (turn.role === "user") {
+		return (
+			<div className="flex flex-col items-end gap-1" data-live-turn="user">
+				<div className="flex items-center gap-1.5 text-xs text-fg-faint">
+					<TranscriptTime timestamp={timestamp} />
+					<Microphone className="size-3.5 text-fg-muted" aria-hidden />
+					<span className="font-medium text-fg-muted">{t("voiceTurn.you")}</span>
+				</div>
+				<div className="max-w-[85%] min-w-0 rounded-lg border border-border bg-inset px-4 py-3 text-left [overflow-wrap:anywhere]">
+					<p className="selectable text-base whitespace-pre-wrap text-fg">{turn.text}</p>
+				</div>
+			</div>
+		);
+	}
+	return (
+		<div className="flex flex-col gap-1.5" data-live-turn="assistant">
+			<div className="flex items-center gap-1.5 text-xs text-fg-faint">
+				<Microphone className="size-3.5 text-accent" aria-hidden />
+				<span className="font-medium text-fg-muted">{t("voiceTurn.assistant")}</span>
+				<TranscriptTime timestamp={timestamp} />
+			</div>
+			<p className="selectable text-base italic whitespace-pre-wrap text-fg-muted [overflow-wrap:anywhere]">{turn.text}</p>
+		</div>
+	);
+}
+
 /**
  * Whether {@link Row} draws anything for `entry`. Hidden entries (tool results, omp's `custom`
  * bookkeeping such as `tool_execution_start`, setup changes) get no row wrapper: an empty wrapper
@@ -106,8 +162,10 @@ export function rowShown(entry: SessionEntry, mode: TranscriptMode, afterFirstPr
 	switch (entry.type) {
 		case "message":
 			return entry.message.role === "user" || entry.message.role === "assistant" || isExecutionMessage(entry.message);
+		case "custom":
+			return parseLiveTranscript(entry) !== null;
 		case "custom_message":
-			return entry.customType === "collab-prompt" || (entry.display && noticeVisible(parseNotice(entry)));
+			return entry.customType === "collab-prompt" || parseLiveTranscript(entry) !== null || (entry.display && noticeVisible(parseNotice(entry)));
 		case "compaction":
 		case "branch_summary":
 			return true;
@@ -180,7 +238,13 @@ function RowContent({
 				</div>
 			);
 		}
+		case "custom": {
+			const live = parseLiveTranscript(entry);
+			return live ? <LiveTranscriptRow turn={live} timestamp={entry.timestamp} /> : null;
+		}
 		case "custom_message": {
+			const live = parseLiveTranscript(entry);
+			if (live) return <LiveTranscriptRow turn={live} timestamp={entry.timestamp} />;
 			if (entry.customType === "collab-prompt") {
 				const details = entry.details;
 				const from = details && typeof details === "object" && "from" in details && typeof details.from === "string" ? details.from : undefined;

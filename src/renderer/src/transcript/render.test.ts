@@ -190,6 +190,23 @@ describe("Markdown upgrades", () => {
 		expect(html).toContain("MATH_TAIL_SENTINEL");
 		expect(elapsedMs).toBeLessThan(1500);
 	});
+
+	it("renders standalone lowercase git commit hashes as commit chips with raw textContent", () => {
+		const html = renderMarkdown(
+			"Shipped `2ba45da0` and `0123456789abcdef0123456789abcdef01234567`, not `deadbeef`, `1234567`, `A1B2C3D`, or [`a1b2c3d`](https://example.com).",
+		);
+
+		expect(html).toContain('<code class="tr-commit-chip" data-commit-hash="2ba45da0"><span class="tr-commit-icon" aria-hidden="true"></span>2ba45da0</code>');
+		expect(html).toContain('<code class="tr-commit-chip" data-commit-hash="0123456789abcdef0123456789abcdef01234567"><span class="tr-commit-icon" aria-hidden="true"></span>0123456789abcdef0123456789abcdef01234567</code>');
+		expect(html).not.toContain('data-commit-hash="deadbeef"');
+		expect(html).not.toContain('data-commit-hash="1234567"');
+		expect(html).not.toContain('data-commit-hash="A1B2C3D"');
+		expect(html).not.toContain('data-commit-hash="a1b2c3d"');
+		expect(html).toContain("<code>deadbeef</code>");
+		expect(html).toContain("<code>1234567</code>");
+		expect(html).toContain("<code>A1B2C3D</code>");
+		expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener"><code>a1b2c3d</code></a>');
+	});
 });
 
 describe("math while KaTeX loads", () => {

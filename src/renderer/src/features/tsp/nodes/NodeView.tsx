@@ -1,16 +1,17 @@
-import type { TspKind, TspMenuItem, TspNode, TspText } from "@shared/tsp";
+import type { TspKind, TspMenuItem, TspNode, TspText, TspTone } from "@shared/tsp";
 import { shellProps } from "@shared/tsp/shell";
 import { readTerminalTheme, type TerminalColors } from "@shared/contracts/native";
 import { isHookNode, isKnownAction, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { isKnownRole } from "@shared/tsp/known-roles";
 import { HookDialog } from "../interactive/HookDialog";
-import { CaretDown, CheckCircle, Circle, DotsThree, File, Globe, Image, Info, Newspaper, Warning, X } from "@phosphor-icons/react";
+import { CaretDown, CheckCircle, Circle, Clock, CodeSimple, DotsThree, File, Globe, Image, Info, Newspaper, Robot, StopCircle, TerminalWindow, Warning, Wrench, X, XCircle } from "@phosphor-icons/react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
 import { DiffBlock } from "../../../tool-render/parts";
 import { Button } from "../../../ui/Button";
 import { cn } from "../../../ui/cn";
+import { Spinner } from "../../../ui/Spinner";
 import { toast } from "../../../ui/toast";
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../../../ui/Menu";
 import { ansiRuns } from "../ansi";
@@ -59,10 +60,32 @@ function warnMenuActions(items: readonly TspMenuItem[] | undefined): void {
 			if (!isMenuSeparator(item) && !isKnownAction(item)) warnOnce(`action:${item}`);
 			continue;
 		}
-		if ("header" in item) continue;
+		if ("header" in item || item.hidden) continue;
 		if (item.items?.length) { warnMenuActions(item.items); continue; }
 		if (!isKnownAction(item.id)) warnOnce(`action:${item.id}`);
 	}
+}
+const toneClasses: Readonly<Partial<Record<TspTone, string>>> = {
+	accent: "text-accent",
+	success: "text-ok",
+	warning: "text-warn",
+	error: "text-err",
+	info: "text-info",
+	pending: "text-accent",
+	muted: "text-fg-muted",
+};
+function tabIcon(icon: string | undefined, toneClass: string | undefined) {
+	if (!icon) return null;
+	if (/spin|running|progress|load/i.test(icon)) return <Spinner size={12} tone={toneClass ? "current" : "accent"} className={toneClass} />;
+	const Icon = /check|done|success|completed/i.test(icon) ? CheckCircle
+		: /fail|error/i.test(icon) ? XCircle
+		: /stop|cancel|abort/i.test(icon) ? StopCircle
+		: /warn|alert/i.test(icon) ? Warning
+		: /agent|robot|task/i.test(icon) ? Robot
+		: /term|bash|shell/i.test(icon) ? TerminalWindow
+		: /code|eval|python|js/i.test(icon) ? CodeSimple
+		: null;
+	return Icon ? <Icon className={cn("size-3.5 shrink-0", toneClass)} aria-hidden /> : null;
 }
 function warnUnsupportedActions(node: TspNode): void {
 	const actions = node.p?.actions;
@@ -221,15 +244,17 @@ function Body({ node, context }: NodeProps) {
 						continue;
 					}
 					if ("header" in item) { rendered.push(<MenuLabel key={`hdr-${index}`}>{item.header}</MenuLabel>); continue; }
+					if (item.hidden) continue;
 					if (item.radio) {
 						const groupName = item.radio;
 						const groupItems = [item];
 						while (index + 1 < list.length) {
 							const next = list[index + 1]!;
 							if (typeof next === "string" || "header" in next || next.radio !== groupName) break;
-							groupItems.push(next);
+							if (!next.hidden) groupItems.push(next);
 							index++;
 						}
+						if (groupItems.length === 0) continue;
 						const activeValue = groupItems.find(entry => entry.checked)?.id ?? "";
 						rendered.push(
 							<MenuRadioGroup key={`radio-${groupName}-${index}`} value={activeValue}>
@@ -267,14 +292,38 @@ function Body({ node, context }: NodeProps) {
 				</Menu>
 			);
 		}
-		case "tabs": if (node.p?.variant === "segmented") return <Segmented aria-label={node.p.aria ?? t("tsp.choices")} value={node.p.active ?? ""} options={node.p.items.map(item => ({ value: item.id, label: plain(item.label) }))} disabled={context.readOnly} onValueChange={item => context.send({ ev: "select", sf: context.sf, id: node.id, item })} className="max-w-full flex-wrap" />;
-			return <div role="tablist" aria-label={node.p?.aria ?? t("tsp.choices")} className="flex flex-wrap gap-2">{node.p?.items.map(item => <button type="button" className="tsp-tab inline-flex items-center gap-1.5" key={item.id} role="tab" aria-selected={node.p?.active === item.id} aria-label={item.aria} title={item.title} disabled={context.readOnly} onClick={() => context.send({ ev: "select", sf: context.sf, id: node.id, item: item.id })}><span>{plain(item.label)}</span>{item.badge && <span className="text-xs text-fg-muted">{item.badge}</span>}</button>)}</div>;
+		case "tabs": {
+			const items = node.p?.items ?? [];
+			const hasClose = items.some(item => typeof item.close === "string" && item.close.length > 0);
+			if (node.p?.variant === "segmented" && !hasClose) return <Segmented aria-label={node.p.aria ?? t("tsp.choices")} value={node.p.active ?? ""} options={items.map(item => ({ value: item.id, label: plain(item.label) }))} disabled={context.readOnly} onValueChange={item => context.send({ ev: "select", sf: context.sf, id: node.id, item })} className="max-w-full flex-wrap" />;
+			return <div role="tablist" aria-label={node.p?.aria ?? t("tsp.choices")} className="flex flex-wrap gap-2">{items.map(item => {
+				const active = node.p?.active === item.id;
+				const toneClass = item.tone ? toneClasses[item.tone] : undefined;
+				const icon = tabIcon(item.icon, toneClass);
+				const tabContent = <>
+					{icon}
+					<span>{plain(item.label)}</span>
+					{item.badge && <span className="text-xs text-fg-muted">{item.badge}</span>}
+				</>;
+				if (!item.close) {
+					return <button type="button" className={cn("tsp-tab inline-flex items-center gap-1.5", !active && toneClass)} key={item.id} role="tab" aria-selected={active} aria-label={item.aria} title={item.title} disabled={context.readOnly} onClick={() => context.send({ ev: "select", sf: context.sf, id: node.id, item: item.id })}>{tabContent}</button>;
+				}
+				return <span key={item.id} className="tsp-tab-wrap inline-flex items-center" data-tab-active={active ? "true" : undefined}>
+					<button type="button" className={cn("tsp-tab tsp-tab-main inline-flex items-center gap-1.5", !active && toneClass)} role="tab" aria-selected={active} aria-label={item.aria} title={item.title} disabled={context.readOnly} onClick={() => context.send({ ev: "select", sf: context.sf, id: node.id, item: item.id })}>{tabContent}</button>
+					<button type="button" aria-label={item.close} title={item.close} disabled={context.readOnly} onClick={() => context.send({ ev: "action", sf: context.sf, id: node.id, act: TSP_ACTIONS.closeTab, value: item.id })} className="inline-flex size-5 items-center justify-center rounded-sm text-fg-muted transition-colors duration-(--dur-fast) hover:bg-hover hover:text-fg disabled:opacity-50"><X className="size-3" aria-hidden /></button>
+				</span>;
+			})}</div>;
+		}
 		case "kv": return <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-2">{node.p?.items.map((item, index) => <div key={index} className="contents"><dt className="text-fg-muted">{plain(item.k)}</dt><dd className="break-words">{plain(item.v)}</dd></div>)}</dl>;
 		case "table": return <Table p={node.p} />;
 		case "checklist": return <div className="space-y-stack">{node.p?.phases.map(phase => <section key={phase.id}><h4 className="font-semibold">{plain(phase.title)}</h4><ul>{phase.items.map(item => <li className="flex items-start gap-2 py-1" key={item.id}>{item.status === "done" ? <CheckCircle aria-label={item.status} className="mt-0.5 size-4 text-ok" /> : <Circle aria-label={item.status} className="mt-0.5 size-4 text-fg-muted" />}<span>{plain(item.text)}{item.note && <span className="block text-sm text-fg-muted">{plain(item.note)}</span>}</span></li>)}</ul></section>)}</div>;
 		case "prefs": case "input": case "editor": case "effort": return <Forms node={node} context={context} />;
 		case "spinner": case "shimmer": case "elapsed": case "progress": case "meter": case "rate": case "chart": return <Live node={node} context={context} />;
-		case "tool": return <section className="space-y-2 py-2"><h4 className={cn("font-semibold", node.p?.expired && "line-through opacity-75")}>{plain(node.p?.title) || node.p?.name}</h4>{node.p?.target && <p className="break-words font-mono text-code">{plain(node.p.target)}</p>}{node.p?.status && <p className="text-sm text-fg-muted">{node.p.status}</p>}{children}</section>;
+		case "tool": {
+			const expired = node.p?.expired === true;
+			const ToolGlyph = node.p?.name === "wait" ? Clock : Wrench;
+			return <section className="space-y-2 py-2"><h4 className={cn("font-semibold", expired && "flex items-center gap-1.5 line-through text-fg-muted opacity-75")}>{expired && <span data-tsp-tool-expired="" className="relative inline-flex size-4 shrink-0 items-center justify-center" aria-hidden><ToolGlyph className="size-4" /><svg viewBox="0 0 16 16" className="pointer-events-none absolute inset-0 size-4"><line x1="2" y1="14" x2="14" y2="2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" /></svg></span>}{plain(node.p?.title) || node.p?.name}</h4>{node.p?.target && <p className="break-words font-mono text-code">{plain(node.p.target)}</p>}{node.p?.status && <p className="text-sm text-fg-muted">{node.p.status}</p>}{children}</section>;
+		}
 		case "agent": return <section className="space-y-2 py-2"><h4 className="font-semibold">{node.p?.name}</h4><p>{plain(node.p?.task)}</p><p className="text-sm text-fg-muted">{node.p?.status}{node.p?.model && ` · ${node.p.model}`}</p>{children}</section>;
 		case "json": return <Suspense fallback={<pre className="font-mono text-code">{JSON.stringify(node.p?.value, null, 2)}</pre>}><FieldTree value={node.p?.value} /></Suspense>;
 		case "image": case "media": return <div className="flex items-center gap-3 rounded-sm bg-inset p-card text-fg-muted"><Image aria-hidden className="size-5 shrink-0" /><span>{node.k === "image" ? node.p?.alt ?? t("tsp.image") : node.p?.path}<span className="block text-sm">{t("tsp.mediaUnavailable")}</span></span></div>;
