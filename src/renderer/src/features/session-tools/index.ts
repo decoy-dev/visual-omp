@@ -15,11 +15,11 @@ const RuntimeOptionsButton = lazyView(() => import("./RuntimeOptionsButton").the
 const LargeHandoffRow = lazyView(() => import("./largeHandoff").then(m => m.LargeHandoffRow), null, LoadFailedNotice);
 const sessionDialogs = () => import("./SessionDialogs");
 
-chatSlots.register({ id: "session-permission", placement: "composerTools", order: 20, component: PermissionButton });
-chatSlots.register({ id: "session-model", placement: "composerTools", order: 70, component: ModelButton });
-chatSlots.register({ id: "session-account", placement: "composerTools", order: 75, component: AccountButton });
-chatSlots.register({ id: "session-thinking", placement: "composerTools", order: 80, component: ThinkingButton });
-chatSlots.register({ id: "session-runtime-options", placement: "composerTools", order: 85, component: RuntimeOptionsButton });
+chatSlots.register({ id: "session-model", placement: "composerTools", order: 20, component: ModelButton });
+chatSlots.register({ id: "session-thinking", placement: "composerTools", order: 30, component: ThinkingButton });
+chatSlots.register({ id: "session-account", placement: "composerTools", order: 35, component: AccountButton });
+chatSlots.register({ id: "session-permission", placement: "composerTools", order: 40, component: PermissionButton });
+chatSlots.register({ id: "session-runtime-options", placement: "composerTools", order: 70, component: RuntimeOptionsButton });
 chatSlots.register({ id: "session-pause-banner", placement: "aboveComposer", order: 4, component: PauseBanner });
 chatSlots.register({ id: "session-large-handoff", placement: "aboveComposer", order: 5, component: LargeHandoffRow });
 chatSlots.register({ id: "session-plan-review", placement: "transcriptEnd", order: 10,

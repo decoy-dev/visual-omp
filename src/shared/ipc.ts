@@ -21,7 +21,7 @@ import type { TspHookAnswer } from "./tsp/dialogs";
 import type { TspHostPatch } from "./tsp/patch";
 import type { CollabQuestionState } from "./tsp/question-match";
 
-export { DEFAULT_SIDEBAR_SORT, PROJECT_COLORS } from "./contracts/preferences";
+export { ACCOUNT_COLORS, DEFAULT_SIDEBAR_SORT, PROJECT_COLORS } from "./contracts/preferences";
 export type {
 	HostNotice,
 	HostPhase,
@@ -31,7 +31,7 @@ export type {
 	ProgramStatus,
 	PromptSubmissionFailure,
 } from "./contracts/host";
-export type { AppPreferences, ProjectColor, SidebarSort, ThemePreference } from "./contracts/preferences";
+export type { AccountColor, AppPreferences, ProjectColor, SidebarSort, ThemePreference } from "./contracts/preferences";
 
 export type Platform = "darwin" | "win32" | "linux";
 

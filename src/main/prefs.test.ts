@@ -544,7 +544,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 		expect(disk.appUpdateSkipThrough).toBeNull();
 	});
 
-	it("accepts all 24 allowlisted renderer keys, nullable clears, and avoids realpathSync on non-project updates", async () => {
+	it("accepts all 25 allowlisted renderer keys, nullable clears, and avoids realpathSync on non-project updates", async () => {
 		fake.contents = JSON.stringify({
 			extraProjects: ["/saved/proj"],
 			newChatFolder: "/saved/folder",
@@ -552,7 +552,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			projectColors: { "/saved/proj": "blue" },
 		});
 		const { getPrefs, RENDERER_PREF_KEYS, setRendererPrefs, flushPrefs } = await import("./prefs");
-		expect(RENDERER_PREF_KEYS).toHaveLength(24);
+		expect(RENDERER_PREF_KEYS).toHaveLength(25);
 		fake.realpathSync.mockClear();
 
 		setRendererPrefs({
@@ -570,6 +570,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			sidebarSort: { by: "name", groupByProject: false },
 			statusBar: { hidden: ["app.cpu"], order: ["git.branch"], seen: STATUS_BAR_KNOWN_ITEMS },
 			archivedSessions: ["s1"],
+			accountColors: { "anthropic:7": "emerald", "bad:1": "neon" as never, constructor: "indigo" as never },
 			notifications: false,
 			voiceInput: true,
 			sendCrashReports: false,
@@ -586,6 +587,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			newChatFolder: null,
 		});
 		await flushPrefs();
+		expect(Object.hasOwn(getPrefs().accountColors, "constructor")).toBe(false);
 		expect(getPrefs()).toMatchObject({
 			theme: "dark",
 			colorTheme: "ocean",
@@ -602,6 +604,7 @@ describe("hardened setPrefs and renderer IPC boundary", () => {
 			extraProjects: ["/new/proj"],
 			pinnedProjects: ["/new/pin"],
 			projectColors: {},
+			accountColors: { "anthropic:7": "emerald" },
 			notifications: false,
 			voiceInput: true,
 			sendCrashReports: false,

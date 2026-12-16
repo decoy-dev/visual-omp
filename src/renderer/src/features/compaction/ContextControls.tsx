@@ -2,7 +2,7 @@ import { ArrowClockwise, Eraser, Image, Scissors, Sparkle, Trash } from "@phosph
 import { compareSemver } from "@shared/semver";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, cn, toast } from "@/ui";
+import { Button, toast } from "@/ui";
 import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
 
@@ -22,13 +22,13 @@ export interface NormalizedContextBreakdown {
 
 const SEGMENT_ORDER: readonly ContextBreakdownCategory[] = ["system", "tools", "messages", "thinking", "media", "other"];
 
-const SEGMENT_TONES: Record<ContextBreakdownCategory, string> = {
-	system: "bg-accent",
-	tools: "bg-info",
-	messages: "bg-ok",
-	thinking: "bg-warn",
-	media: "bg-fg-muted",
-	other: "bg-border-strong",
+const SEGMENT_FILLS: Record<ContextBreakdownCategory, string> = {
+	system: "var(--accent)",
+	tools: "var(--spectrum-2)",
+	messages: "var(--spectrum-3)",
+	thinking: "var(--spectrum-1)",
+	media: "var(--fg-muted)",
+	other: "var(--border-strong)",
 };
 
 /** Breakdown, `/shake`, and `/compact smolscan|spotlight` require omp 19.4.10 or newer. */
@@ -288,8 +288,28 @@ export function ContextControls({
 		}
 	};
 
+	const circumference = 2 * Math.PI * 32;
+	const fillRatio = breakdown && breakdown.contextWindow && breakdown.contextWindow > 0
+		? Math.min(1, breakdown.totalTokens / breakdown.contextWindow)
+		: 1;
+	const centerLabel = breakdown?.contextWindow && breakdown.contextWindow > 0
+		? `${Math.min(100, Math.round((breakdown.totalTokens / breakdown.contextWindow) * 100))}%`
+		: breakdown
+			? formatTokens(breakdown.totalTokens)
+			: "";
+
+	let arcOffset = 0;
+	const donutArcs = breakdown
+		? breakdown.segments.map(segment => {
+			const arcLength = Math.max(0, (segment.share / 100) * fillRatio * circumference);
+			const arc = { segment, arcLength, offset: arcOffset };
+			arcOffset += arcLength;
+			return arc;
+		})
+		: [];
+
 	return (
-		<section aria-label={t("context.title")} className="mt-3 space-y-3 border-t border-border pt-3">
+		<section aria-label={t("context.title")} className="mt-2.5 space-y-2.5 border-t border-border pt-2.5">
 			{readOnly && <p className="text-xs text-fg-muted">{t("context.breakdown.readOnly")}</p>}
 			<section data-context-breakdown="" aria-label={t("context.breakdown.title")}>
 				<div className="flex items-center justify-between gap-2">
@@ -306,24 +326,47 @@ export function ContextControls({
 					<p className="mt-1 text-xs text-fg-muted">{t("context.breakdown.failed")}</p>
 				)}
 				{breakdown && breakdown.segments.length > 0 && (
-					<div className="mt-2 space-y-2">
-						<div className="flex h-2 w-full overflow-hidden rounded-full bg-inset" aria-hidden="true">
-							{breakdown.segments.map(segment => (
-								<div
+					<div className="mt-2 grid grid-cols-[84px_1fr] items-center gap-3">
+						<svg width={84} height={84} viewBox="0 0 84 84" className="shrink-0" aria-hidden="true">
+							<circle cx={42} cy={42} r={32} fill="none" stroke="var(--bg-inset)" strokeWidth={9} />
+							{donutArcs.map(({ segment, arcLength, offset }) => (
+								<circle
 									key={segment.id}
-									className={cn("h-full shrink-0", SEGMENT_TONES[segment.id])}
-									style={{ width: `${Math.max(segment.share, 2)}%` }}
+									cx={42}
+									cy={42}
+									r={32}
+									fill="none"
+									stroke={SEGMENT_FILLS[segment.id]}
+									strokeWidth={9}
+									strokeDasharray={`${arcLength} ${circumference}`}
+									strokeDashoffset={-offset}
+									transform="rotate(-90 42 42)"
 								/>
 							))}
-						</div>
-						<ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+							<text
+								x={42}
+								y={46}
+								textAnchor="middle"
+								fill="var(--fg)"
+								fontSize={13}
+								fontWeight={600}
+								className="tabular-nums"
+							>
+								{centerLabel}
+							</text>
+						</svg>
+						<ul className="min-w-0 space-y-1 text-xs">
 							{breakdown.segments.map(segment => (
-								<li key={segment.id} className="flex items-center justify-between gap-1.5 text-fg-muted">
+								<li key={segment.id} className="flex items-center justify-between gap-2 text-fg-muted">
 									<span className="flex min-w-0 items-center gap-1.5">
-										<span className={cn("size-2 shrink-0 rounded-full", SEGMENT_TONES[segment.id])} aria-hidden />
+										<span
+											className="size-2 shrink-0 rounded-full"
+											style={{ background: SEGMENT_FILLS[segment.id] }}
+											aria-hidden
+										/>
 										<span className="truncate">{t(`context.breakdown.categories.${segment.id}`)}</span>
 									</span>
-									<span className="tabular-nums text-fg">{formatTokens(segment.tokens)}</span>
+									<span className="font-mono tabular-nums text-fg">{formatTokens(segment.tokens)}</span>
 								</li>
 							))}
 						</ul>
@@ -331,7 +374,7 @@ export function ContextControls({
 				)}
 			</section>
 
-			<section data-context-shake="" aria-label={t("context.shake.title")} className="space-y-1.5">
+			<section data-context-shake="" aria-label={t("context.shake.title")} className="space-y-1">
 				<div className="flex items-center justify-between gap-2">
 					<p className="text-sm font-medium text-fg">{t("context.shake.title")}</p>
 					{shaking !== null && <span className="text-xs text-fg-muted">{t("context.shake.running")}</span>}
@@ -371,7 +414,7 @@ export function ContextControls({
 				</fieldset>
 			</section>
 
-			<section data-context-modes="" aria-label={t("context.compactionModes.title")} className="space-y-1.5">
+			<section data-context-modes="" aria-label={t("context.compactionModes.title")} className="space-y-1">
 				<p className="text-sm font-medium text-fg">{t("context.compactionModes.title")}</p>
 				<fieldset aria-label={t("context.compactionModes.title")} className="m-0 flex flex-wrap gap-1.5 border-0 p-0">
 					<Button

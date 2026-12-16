@@ -104,12 +104,12 @@ function ContextTool({ session }: ChatSlotProps) {
 						aria-label={t("context.label", { percent })}
 						className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 					>
-						<ContextRing value={state.percent} showLabel={zone !== "normal"} />
+						<ContextRing size={17} value={state.percent} showLabel={zone !== "normal"} labelClassName="@max-[27rem]/composer:hidden" />
 					</button>
 				</PopoverTrigger>
 			</Tooltip>
 			<PopoverContent
-				width={320}
+				width={344}
 				side="top"
 				align="end"
 				aria-label={t("context.title")}
@@ -117,7 +117,7 @@ function ContextTool({ session }: ChatSlotProps) {
 			>
 				<p className="text-md font-semibold text-fg">{t("context.title")}</p>
 				<p className="mt-1 text-sm text-fg-muted">{t("context.body")}</p>
-				<div className="mt-3 flex items-baseline justify-between text-sm">
+				<div className="mt-2.5 flex items-baseline justify-between text-sm">
 					<span className="font-mono tabular-nums text-fg">
 						{state.tokens !== null ? formatTokens.format(state.tokens) : t("context.unknown")}
 						<span className="text-fg-faint"> / {state.contextWindow !== null ? formatTokens.format(state.contextWindow) : t("context.unknown")}</span>
@@ -132,26 +132,28 @@ function ContextTool({ session }: ChatSlotProps) {
 					tone={zone === "normal" ? "accent" : zone}
 					className="mt-2"
 				/>
-				<Button
-					size="sm"
-					variant={zone === "normal" ? "secondary" : "primary"}
-					className="mt-3 w-full"
-					disabled={state.readOnly}
-					title={t(state.working ? "context.compactBusy" : "context.compactTip")}
-					onClick={() => void compactNow()}
-				>
-					{t(state.working ? "context.queueCompact" : "context.compact")}
-				</Button>
-				<Button
-					size="sm"
-					variant="secondary"
-					className="mt-2 w-full"
-					disabled={handoffDisabled}
-					title={handoffTip}
-					onClick={() => useApp.getState().openSheet("session-text-action", { tabId: session.tabId, kind: "handoff-new" })}
-				>
-					{t("context.handoffNew")}
-				</Button>
+				<div className="mt-2.5 grid grid-cols-2 gap-1.5">
+					<Button
+						size="sm"
+						variant={zone === "normal" ? "secondary" : "primary"}
+						className="w-full"
+						disabled={state.readOnly}
+						title={t(state.working ? "context.compactBusy" : "context.compactTip")}
+						onClick={() => void compactNow()}
+					>
+						{t(state.working ? "context.queueCompact" : "context.compact")}
+					</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						className="w-full"
+						disabled={handoffDisabled}
+						title={handoffTip}
+						onClick={() => useApp.getState().openSheet("session-text-action", { tabId: session.tabId, kind: "handoff-new" })}
+					>
+						{t("context.handoffNew")}
+					</Button>
+				</div>
 				{state.working && <p className="mt-2 text-xs text-fg-faint">{t("context.compactBusy")}</p>}
 				<ChatCompaction session={session} />
 				<ContextControls
@@ -169,5 +171,5 @@ function ContextTool({ session }: ChatSlotProps) {
 	);
 }
 
-chatSlots.register({ id: "composer.context", placement: "composerTools", order: 90, component: ContextTool });
-chatSlots.register({ id: "composer.suggestions", placement: "composerTools", order: 40, component: SuggestionsTool });
+chatSlots.register({ id: "composer.context", placement: "composerTools", order: 80, component: ContextTool });
+chatSlots.register({ id: "composer.suggestions", placement: "composerTools", order: 60, component: SuggestionsTool });

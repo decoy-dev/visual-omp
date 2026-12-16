@@ -107,6 +107,7 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	useComposerSizer({ textarea, mirror, sizer, draft, mode });
 
 	const [focused, setFocused] = useState(false);
+	const [voiceActive, setVoiceActive] = useState(false);
 	const [caret, setCaret] = useState(0);
 	const caretRef = useRef(caret);
 	caretRef.current = caret;
@@ -385,6 +386,15 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 	const { formPresented, displayScope, questionId, formQuestionBlocked, sendReady } = useComposerQuestionDisplay({ view, readOnly, drawerOpen, tspReason });
 	const visualCanSend = !readOnly && !sendBlocked && sendReady && hasMessage;
 	const actionSet = `${queueing}:${visualCanSend}`;
+	const ringState = readOnly || drawerOpen || btwReasonBlocked
+		? "resting"
+		: voiceActive
+			? "voice"
+			: working
+				? "thinking"
+				: focused
+					? "focused"
+					: "resting";
 
 	return (
 		<div ref={setRoot} className="@container/composer relative mx-auto w-full max-w-(--chat-max)">
@@ -414,86 +424,86 @@ export const Composer = memo(function Composer({ session }: { session: SessionCo
 				strandedImages={view.strandedImages}
 			/>
 			<div
-				className={cn(
-					"relative rounded-xl border border-border-strong bg-panel shadow-(--shadow-card) transition-colors duration-(--dur-fast) focus-within:border-control has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring",
-					readOnly && "bg-inset",
-				)}
+				data-state={ringState}
+				className="vo-composer-ring"
 			>
-				<AttachmentTray tabId={tabId} attachments={attachments} />
-				{/* Two rows: full-width editor on top, quiet toolbar under it so a busy action set never narrows the text. */}
-				<div className="relative flex flex-col gap-2 p-2">
-					<ComposerPopupMenu
-						tagOpen={tagOpen} tagId={tagId} tagItems={assist.items} tagActive={tagActive} onTagActive={setTagActive} onPickTag={pickTag}
-						mention={mention !== null} pickerId={pickerId} matches={matches} activeMatch={activeMatch} onActiveMatch={setActiveMatch} onPickMention={pickMention}
-						slashOpen={slashOpen} slashId={slashId} slashMenu={slashMenu} slashActive={slashActive} onSlashActive={index => setSlashActive(index)} onPickSlash={pickSlash}
-					/>
-					<div className="flex min-w-0 items-start gap-2 px-1 pt-1">
-						<ComposerModeBadge mode={mode} tabId={tabId} textarea={textarea} />
-						<div className="relative grid min-w-0 flex-1">
-							<div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
-								<div ref={sizer} data-composer-sizer className={cn(boxTextLayout, "h-auto overflow-y-auto", mode && "font-mono text-code")}>
-									{draft ? (draft.endsWith("\n") ? `${draft}\u200b` : draft) : "\u200b"}
+				<div className={cn("vo-composer-inner relative", readOnly && "bg-inset")}>
+					<AttachmentTray tabId={tabId} attachments={attachments} />
+					{/* Two interior layers: full-width editor on top, single-row toolbar underneath. */}
+					<div className="relative flex flex-col gap-2 p-2">
+						<ComposerPopupMenu
+							tagOpen={tagOpen} tagId={tagId} tagItems={assist.items} tagActive={tagActive} onTagActive={setTagActive} onPickTag={pickTag}
+							mention={mention !== null} pickerId={pickerId} matches={matches} activeMatch={activeMatch} onActiveMatch={setActiveMatch} onPickMention={pickMention}
+							slashOpen={slashOpen} slashId={slashId} slashMenu={slashMenu} slashActive={slashActive} onSlashActive={index => setSlashActive(index)} onPickSlash={pickSlash}
+						/>
+						<div className="flex min-w-0 items-start gap-2 px-1 pt-1">
+							<ComposerModeBadge mode={mode} tabId={tabId} textarea={textarea} />
+							<div className="relative grid min-w-0 flex-1">
+								<div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+									<div ref={sizer} data-composer-sizer className={cn(boxTextLayout, "h-auto overflow-y-auto", mode && "font-mono text-code")}>
+										{draft ? (draft.endsWith("\n") ? `${draft}\u200b` : draft) : "\u200b"}
+									</div>
 								</div>
+								<div ref={mirror} aria-hidden className={cn(textLayout, "pointer-events-none overflow-hidden text-fg", mode && "font-mono text-code")}>
+									<ComposerMirror text={draft} keywords={assist.keywords} />
+									{/* A trailing break opportunity lets only the ghost suffix wrap, keeping the draft's line breaks. */}
+									{ghost.suffix && <><wbr /><span className="text-fg-faint" data-composer-ghost>{ghost.suffix}</span></>}
+								</div>
+								<Tooltip content={hoverKeyword?.description ?? ""} open={keywordTip}>
+									<textarea
+										ref={textarea} value={draft} disabled={readOnly} rows={1} spellCheck={!mode}
+										placeholder={ghost.suffix ? "" : placeholder} aria-label={t("label")} role="combobox"
+										aria-expanded={tagOpen || mention !== null || slashOpen}
+										aria-controls={tagOpen ? tagId : mention ? pickerId : slashOpen ? slashId : undefined}
+										aria-autocomplete={ghost.suffix ? "both" : "list"}
+										aria-description={assist.keywords.find(keyword => caret >= keyword.start && caret <= keyword.end)?.description ?? (ghost.suffix ? t("prediction.available", { text: ghost.suffix }) : undefined)}
+										aria-activedescendant={
+											tagOpen && assist.items?.length ? `${tagId}-${tagActive}`
+												: mention && matches?.length ? `${pickerId}-${Math.min(activeMatch, matches.length - 1)}`
+													: slashOpen && slashMenu?.items.length ? `${slashId}-${slashActive}` : undefined
+										}
+										onChange={event => {
+											setDraft(event.target.value);
+											updateCaret(event.target.selectionStart === event.target.selectionEnd ? event.target.selectionStart : -1);
+											refreshMention(event.target.value, event.target.selectionStart);
+										}}
+										onSelect={event => {
+											updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
+											if (!historyCursor.current.browsing) refreshMention(event.currentTarget.value, event.currentTarget.selectionStart);
+										}}
+										onFocus={event => {
+											setFocused(true);
+											updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
+										}}
+										onBlur={() => { setFocused(false); updateMention(null); updateSlash(null); clearHoverKeyword(); }}
+										onPointerMove={onPointerMove}
+										onPointerLeave={clearHoverKeyword}
+										onScroll={event => {
+											clearHoverKeyword();
+											if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
+										}}
+										onKeyDown={onKeyDown}
+										onPaste={onPaste}
+										className={cn(
+											textLayout,
+											"resize-none overflow-y-auto bg-transparent text-transparent caret-fg outline-none placeholder:text-fg-faint selection:bg-accent/25 disabled:cursor-not-allowed",
+											mode && "font-mono text-code",
+										)}
+									/>
+								</Tooltip>
 							</div>
-							<div ref={mirror} aria-hidden className={cn(textLayout, "pointer-events-none overflow-hidden text-fg", mode && "font-mono text-code")}>
-								<ComposerMirror text={draft} keywords={assist.keywords} />
-								{/* A trailing break opportunity lets only the ghost suffix wrap, keeping the draft's line breaks. */}
-								{ghost.suffix && <><wbr /><span className="text-fg-faint" data-composer-ghost>{ghost.suffix}</span></>}
-							</div>
-							<Tooltip content={hoverKeyword?.description ?? ""} open={keywordTip}>
-								<textarea
-									ref={textarea} value={draft} disabled={readOnly} rows={1} spellCheck={!mode}
-									placeholder={ghost.suffix ? "" : placeholder} aria-label={t("label")} role="combobox"
-									aria-expanded={tagOpen || mention !== null || slashOpen}
-									aria-controls={tagOpen ? tagId : mention ? pickerId : slashOpen ? slashId : undefined}
-									aria-autocomplete={ghost.suffix ? "both" : "list"}
-									aria-description={assist.keywords.find(keyword => caret >= keyword.start && caret <= keyword.end)?.description ?? (ghost.suffix ? t("prediction.available", { text: ghost.suffix }) : undefined)}
-									aria-activedescendant={
-										tagOpen && assist.items?.length ? `${tagId}-${tagActive}`
-											: mention && matches?.length ? `${pickerId}-${Math.min(activeMatch, matches.length - 1)}`
-												: slashOpen && slashMenu?.items.length ? `${slashId}-${slashActive}` : undefined
-									}
-									onChange={event => {
-										setDraft(event.target.value);
-										updateCaret(event.target.selectionStart === event.target.selectionEnd ? event.target.selectionStart : -1);
-										refreshMention(event.target.value, event.target.selectionStart);
-									}}
-									onSelect={event => {
-										updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
-										if (!historyCursor.current.browsing) refreshMention(event.currentTarget.value, event.currentTarget.selectionStart);
-									}}
-									onFocus={event => {
-										setFocused(true);
-										updateCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : -1);
-									}}
-									onBlur={() => { setFocused(false); updateMention(null); updateSlash(null); clearHoverKeyword(); }}
-									onPointerMove={onPointerMove}
-									onPointerLeave={clearHoverKeyword}
-									onScroll={event => {
-										clearHoverKeyword();
-										if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
-									}}
-									onKeyDown={onKeyDown}
-									onPaste={onPaste}
-									className={cn(
-										textLayout,
-										"resize-none overflow-y-auto bg-transparent text-transparent caret-fg outline-none placeholder:text-fg-faint selection:bg-accent/25 disabled:cursor-not-allowed",
-										mode && "font-mono text-code",
-									)}
-								/>
-							</Tooltip>
 						</div>
+						<ComposerToolbar
+							session={session} tabId={tabId} readOnly={readOnly} mode={mode} voiceOn={voiceOn}
+							working={working} questionPending={view.questionPending} awaitingAsyncWork={view.awaitingAsyncWork}
+							queueing={queueing} canSend={canSend} visualCanSend={visualCanSend} actionSet={actionSet}
+							tspReason={tspReason} textarea={textarea}
+							onPickFiles={onPickFiles} onStartMention={startMention} onOpenLibrary={setLibrary} onVoiceActiveChange={setVoiceActive} onSubmit={submit}
+						/>
 					</div>
-					<ComposerToolbar
-						session={session} tabId={tabId} readOnly={readOnly} mode={mode} voiceOn={voiceOn}
-						working={working} questionPending={view.questionPending} awaitingAsyncWork={view.awaitingAsyncWork}
-						queueing={queueing} canSend={canSend} visualCanSend={visualCanSend} actionSet={actionSet}
-						tspReason={tspReason} textarea={textarea}
-						onPickFiles={onPickFiles} onStartMention={startMention} onOpenLibrary={setLibrary} onSubmit={submit}
-					/>
 				</div>
 			</div>
-			<ComposerSettingsFooter session={session} tspReason={tspReason} formQuestionBlocked={formQuestionBlocked} btwReasonBlocked={btwReasonBlocked} btwDraft={btwDraft} />
+			<ComposerSettingsFooter tspReason={tspReason} formQuestionBlocked={formQuestionBlocked} btwReasonBlocked={btwReasonBlocked} btwDraft={btwDraft} />
 			{(library !== null || libraryMounted) && (
 				<PromptLibrary
 					open={library !== null} tab={library ?? "saved"} projectPath={projectPath} draft={draft} onTabChange={setLibrary}

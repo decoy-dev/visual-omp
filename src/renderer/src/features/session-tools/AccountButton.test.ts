@@ -10,9 +10,10 @@ import { AccountButton } from "./AccountButton";
 
 const fake = vi.hoisted(() => {
 	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
-	return { listing: null as SessionAccounts | null, working: false, readOnly: false, pin: vi.fn() };
+	return { listing: null as SessionAccounts | null, working: false, readOnly: false, pin: vi.fn(), openSettings: vi.fn() };
 });
 vi.mock("./accounts", () => ({ useSessionAccounts: () => fake.listing, pinSessionAccount: (...args: unknown[]) => fake.pin(...args) }));
+vi.mock("../../state/navigation", () => ({ openSettings: (...args: unknown[]) => fake.openSettings(...args) }));
 // Hoisted UI mock factories must import their actual primitives after mocks initialize.
 vi.mock("@/ui", async () => ({
 	...await import("../../ui/Menu"), ...await import("../../ui/Tooltip"),
@@ -30,12 +31,14 @@ beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	fake.listing = listing; fake.working = false; fake.readOnly = false;
 	fake.pin.mockReset().mockResolvedValue(listing);
+	fake.openSettings.mockReset();
 	Object.assign(window, { vomp: { invoke: vi.fn().mockResolvedValue(listing) } });
 	element = document.createElement("div"); document.body.append(element); root = createRoot(element);
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
 async function render() { await act(async () => root.render(createElement(TooltipProvider, null, createElement(AccountButton, { session })))); }
 function trigger() { return element.querySelector<HTMLButtonElement>("button")!; }
+function monogram() { return trigger().querySelector<HTMLElement>("[data-account-monogram]"); }
 async function open() { await act(async () => trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))); }
 function options() { return [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]; }
 
@@ -52,48 +55,49 @@ describe("chat account picker", () => {
 		expect(options().map(row => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
 		expect(document.body.textContent).toContain("omp can still switch accounts at usage limits");
 	});
-	it("shortens the email while retaining the complete account identity for assistive technology", async () => {
+	it("renders a 2-letter monogram for long email accounts while retaining full assistive identity", async () => {
 		const label = "averylongaccountname@example.com (Work)";
 		fake.listing = { ...listing, accounts: [{ ...listing.accounts[0]!, label }, listing.accounts[1]!] };
 		await render();
-		expect(trigger().textContent).toContain("averylon…tname");
+		expect(monogram()?.textContent).toBe("AV");
 		expect(trigger().textContent).not.toContain("@example.com");
 		expect(trigger().getAttribute("aria-label")).toContain(label);
 		await open();
 		expect(options()[0]?.textContent).toBe(label);
 	});
-	it("retains a short non-email account label", async () => {
+	it("renders 1-letter monograms for 1-character emails and 2 letters for short labels", async () => {
+		fake.listing = { ...listing, accounts: [{ ...listing.accounts[0]!, label: "a@example.com" }, listing.accounts[1]!] };
+		await render();
+		expect(monogram()?.textContent).toBe("A");
 		fake.listing = { ...listing, accounts: [{ ...listing.accounts[0]!, label: "Personal" }, listing.accounts[1]!] };
 		await render();
-		expect(trigger().textContent).toBe("Personal");
+		expect(monogram()?.textContent).toBe("PE");
 	});
-	it.each([
-		["same@example.com (Personal)", "same@example.com (Work)"],
-		["same@personal.example.com", "same@work.example.com"],
-		["averylongPERSONALaccountname@example.com", "averylongWORKaccountname@example.com"],
-	])("keeps colliding compact accounts visibly distinct: %s", async (first, second) => {
-		const visible: string[] = [];
+	it("assigns distinct default colors across peer accounts and keeps dropdown labels unambiguous", async () => {
+		const colors: string[] = [];
 		for (const active of [7, 12]) {
-			fake.listing = { ...listing, accounts: [
-				{ credentialId: 7, label: first, active: active === 7 },
-				{ credentialId: 12, label: second, active: active === 12 },
-			] };
+			fake.listing = { ...listing, accounts: listing.accounts.map(account => ({ ...account, active: account.credentialId === active })) };
 			await render();
-			visible.push(trigger().textContent!);
+			colors.push(monogram()?.getAttribute("data-account-color") ?? "");
 		}
-		expect(visible).toEqual([first, second]);
-		expect(new Set(visible).size).toBe(2);
+		expect(new Set(colors).size).toBe(2);
 	});
-	it("distinguishes identical labels with omp's stored credential identity", async () => {
-		const visible: string[] = [];
+	it("distinguishes identical labels with omp's stored credential identity and opens profile color settings", async () => {
+		const ariaLabels: string[] = [];
 		for (const active of [7, 12]) {
 			fake.listing = { ...listing, accounts: listing.accounts.map(account => ({ ...account, label: "same@example.com", active: account.credentialId === active })) };
 			await render();
-			visible.push(trigger().textContent!);
+			expect(monogram()?.textContent).toBe("SA");
+			ariaLabels.push(trigger().getAttribute("aria-label") ?? "");
 		}
-		expect(visible).toEqual(["same@example.com · #7", "same@example.com · #12"]);
+		expect(ariaLabels[0]).toContain("same@example.com · #7");
+		expect(ariaLabels[1]).toContain("same@example.com · #12");
 		await open();
 		expect(options().map(option => option.textContent)).toEqual(["same@example.com · #7", "same@example.com · #12"]);
+		const customizeItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes("Customize profile colors"));
+		expect(customizeItem).toBeDefined();
+		await act(async () => customizeItem!.click());
+		expect(fake.openSettings).toHaveBeenCalledWith("providers");
 	});
 	it("keeps an unknown account unchecked", async () => {
 		fake.listing = { ...listing, accounts: listing.accounts.map(account => ({ ...account, active: false })) };

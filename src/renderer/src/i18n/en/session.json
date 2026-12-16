@@ -84,7 +84,8 @@
     "sessionChanged": "The chat or model changed before omp confirmed the account. Try again.",
     "unavailable": "This account is no longer available. Choose another account.",
     "notConfirmed": "omp did not confirm this account. Open the terminal sheet to see what omp reported.",
-    "notConfirmedTsp": "omp did not confirm this account. Open the omp screen to see what omp reported."
+    "notConfirmedTsp": "omp did not confirm this account. Open the omp screen to see what omp reported.",
+    "customizeColors": "Customize profile colors…"
   },
   "thinking": {
     "title": "Thinking",

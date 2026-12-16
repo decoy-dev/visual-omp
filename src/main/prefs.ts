@@ -3,8 +3,10 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { app } from "electron";
 import {
+	ACCOUNT_COLORS,
 	DEFAULT_SIDEBAR_SORT,
 	PROJECT_COLORS,
+	type AccountColor,
 	type AppPreferences,
 	type ProjectColor,
 	type SidebarSort,
@@ -51,6 +53,7 @@ export const RENDERER_PREF_KEYS = [
 	"archivedSessions",
 	"extraProjects",
 	"projectColors",
+	"accountColors",
 	"notifications",
 	"voiceInput",
 	"sendCrashReports",
@@ -84,6 +87,7 @@ const DEFAULTS: AppPreferences = {
 	archivedSessions: [],
 	extraProjects: [],
 	projectColors: {},
+	accountColors: {},
 	notifications: true,
 	voiceInput: false,
 	sendCrashReports: true,
@@ -95,6 +99,7 @@ const DEFAULTS: AppPreferences = {
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 const PROJECT_COLOR_SET: ReadonlySet<string> = new Set(PROJECT_COLORS);
+const ACCOUNT_COLOR_SET: ReadonlySet<string> = new Set(ACCOUNT_COLORS);
 const INTERNAL_PREF_KEYS: readonly (keyof Omit<StoredPreferences, keyof AppPreferences>)[] = [
 	"newUserApproval",
 	"pinnedSessions",
@@ -137,6 +142,10 @@ function isProjectColor(value: unknown): value is ProjectColor {
 	return typeof value === "string" && PROJECT_COLOR_SET.has(value);
 }
 
+function isAccountColor(value: unknown): value is AccountColor {
+	return typeof value === "string" && ACCOUNT_COLOR_SET.has(value);
+}
+
 function nonEmptyStrings(value: unknown, fallback: string[]): string[] {
 	return Array.isArray(value)
 		? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0))]
@@ -177,6 +186,19 @@ function normalizeProjectColors(
 		const canonical = normalizePath(path);
 		if (!canonical || FORBIDDEN_KEYS.has(canonical)) continue;
 		if (!Object.hasOwn(colors, canonical) || path === canonical) colors[canonical] = color;
+	}
+	return colors;
+}
+
+function normalizeAccountColors(
+	value: unknown,
+	fallback: AppPreferences["accountColors"],
+): AppPreferences["accountColors"] {
+	if (!isPlainObject(value)) return fallback;
+	const colors: AppPreferences["accountColors"] = {};
+	for (const [key, color] of Object.entries(value)) {
+		if (!key || FORBIDDEN_KEYS.has(key) || !isAccountColor(color)) continue;
+		colors[key] = color;
 	}
 	return colors;
 }
@@ -237,6 +259,7 @@ function defaultStoredPreferences(): StoredPreferences {
 		archivedSessions: [],
 		extraProjects: [],
 		projectColors: {},
+		accountColors: {},
 		expiredSignInsShown: [],
 	};
 }
@@ -315,6 +338,7 @@ function load(): StoredPreferences {
 		archivedSessions: nonEmptyStrings(parsed.archivedSessions, []),
 		extraProjects,
 		projectColors,
+		accountColors: normalizeAccountColors(parsed.accountColors, {}),
 		notifications: boolPref(parsed.notifications, DEFAULTS.notifications),
 		voiceInput: boolPref(parsed.voiceInput, DEFAULTS.voiceInput),
 		sendCrashReports: parsed.sendCrashReports !== false,
@@ -367,6 +391,7 @@ export function setPrefs(patch: Partial<StoredPreferences>): StoredPreferences {
 		sidebarSort: raw.sidebarSort === undefined ? current.sidebarSort : sidebarSort(raw.sidebarSort),
 		statusBar: raw.statusBar === undefined ? current.statusBar : normalizeStatusBar(raw.statusBar),
 		archivedSessions: raw.archivedSessions === undefined ? current.archivedSessions : nonEmptyStrings(raw.archivedSessions, current.archivedSessions),
+		accountColors: Object.hasOwn(raw, "accountColors") ? normalizeAccountColors(raw.accountColors, current.accountColors) : current.accountColors,
 		notifications: Object.hasOwn(raw, "notifications") ? boolPref(raw.notifications, current.notifications) : current.notifications,
 		voiceInput: Object.hasOwn(raw, "voiceInput") ? boolPref(raw.voiceInput, current.voiceInput) : current.voiceInput,
 		sendCrashReports: typeof raw.sendCrashReports === "boolean" ? raw.sendCrashReports : current.sendCrashReports,
@@ -492,6 +517,13 @@ export function sanitizeRendererPrefsPatch(raw: unknown): RendererPreferencesPat
 			if (path && !FORBIDDEN_KEYS.has(path) && isProjectColor(color)) colors[path] = color;
 		}
 		patch.projectColors = colors;
+	}
+	if (Object.hasOwn(raw, "accountColors") && isPlainObject(raw.accountColors)) {
+		const colors: AppPreferences["accountColors"] = {};
+		for (const [key, color] of Object.entries(raw.accountColors)) {
+			if (key && !FORBIDDEN_KEYS.has(key) && isAccountColor(color)) colors[key] = color;
+		}
+		patch.accountColors = colors;
 	}
 	if (Object.hasOwn(raw, "notifications") && typeof raw.notifications === "boolean") patch.notifications = raw.notifications;
 	if (Object.hasOwn(raw, "voiceInput") && typeof raw.voiceInput === "boolean") patch.voiceInput = raw.voiceInput;

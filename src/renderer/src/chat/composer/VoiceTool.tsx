@@ -20,13 +20,17 @@ export const useVoiceRequests = create<VoiceRequests>()(set => ({
 }));
 type VoiceState = "idle" | "starting" | "recording" | "transcribing";
 
-export function VoiceTool({ session }: ChatSlotProps) {
+export function VoiceTool({ session, onActiveChange }: ChatSlotProps & { onActiveChange?: (active: boolean) => void }) {
 	const { t } = useTranslation("composer");
 	const voiceOn = useApp(state => state.prefs?.voiceInput ?? false);
 	const readOnly = useSyncExternalStore(session.subscribe, () => session.getSnapshot().readOnly);
 	const [state, setState] = useState<VoiceState>("idle");
 	const [consent, setConsent] = useState(false);
 	const capture = useRef<{ id: string; cancelled: boolean; state: VoiceState } | null>(null);
+	useEffect(() => {
+		onActiveChange?.(state !== "idle");
+		return () => onActiveChange?.(false);
+	}, [state, onActiveChange]);
 	const setUpVoice = () => void runInTerminal(session.projectPath, "omp setup speech", session.tabId);
 	const failed = (error: unknown) => toast({ tone: "err", message: t("voice.failed"), description: String(error), action: { label: t("voice.setUp"), onClick: setUpVoice } });
 
@@ -116,10 +120,10 @@ export function VoiceTool({ session }: ChatSlotProps) {
 			{busy && <span className="text-sm text-fg-muted" role="status">{t(`voice.${state}`)}</span>}
 			<Tooltip content={label}>
 				<button type="button" aria-label={label} aria-pressed={recording} disabled={readOnly || state === "transcribing"}
-					onClick={onClick} className={cn("relative inline-flex size-8 shrink-0 items-center justify-center rounded-sm outline-none transition-colors duration-(--dur-fast)",
+					onClick={onClick} className={cn("relative inline-flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-(--dur-fast)",
 						"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
 						recording ? "bg-err-bg text-err" : "text-fg-muted enabled:hover:bg-hover enabled:hover:text-fg")}>
-					{recording && <span aria-hidden className="vo-ping absolute inset-0 rounded-sm ring-2 ring-err" />}
+					{recording && <span aria-hidden className="vo-ping absolute inset-0 rounded-md ring-2 ring-err" />}
 					<AnimatePresence initial={false} mode="popLayout"><motion.span key={busy ? "busy" : recording ? "recording" : "idle"}
 						initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={spring.snappy} className="inline-flex">
 						{busy ? <CircleNotch className="vo-spin size-4" aria-hidden /> : recording ? <Square weight="fill" className="size-3.5" aria-hidden /> : <Microphone className="size-4" aria-hidden />}

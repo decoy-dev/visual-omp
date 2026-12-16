@@ -8,6 +8,10 @@ export type ThemePreference = "light" | "dark" | "system";
 export const PROJECT_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
+/** Profile badge colors for OAuth accounts stored in preferences (`${provider}:${credentialId}`). */
+export const ACCOUNT_COLORS = ["indigo", "cyan", "emerald", "orange", "pink", "violet", "blue", "slate"] as const;
+export type AccountColor = (typeof ACCOUNT_COLORS)[number];
+
 export interface SidebarSort {
 	by: "recent" | "name" | "created";
 	groupByProject: boolean;
@@ -48,6 +52,8 @@ export interface AppPreferences {
 	extraProjects: string[];
 	/** Folder color per project path; a project without an entry keeps the plain folder. */
 	projectColors: Record<string, ProjectColor>;
+	/** Profile swatch color keyed by `${provider}:${credentialId}`. */
+	accountColors: Record<string, AccountColor>;
 	notifications: boolean;
 	/** Enable omp's speech-to-text in each chat's hidden omp (per-process overlay, never the global config). */
 	voiceInput: boolean;

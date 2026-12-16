@@ -277,7 +277,7 @@ function TreeSheet({ props, close }: SheetProps<TreeProps>) {
 	return (
 		<RD.Root open onOpenChange={open => !open && closeSheet()}>
 			<RD.Portal>
-				<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-dialog-scrim) bg-backdrop" />
+				<RD.Overlay className="vo-scrim fixed inset-0 z-(--z-dialog-scrim) bg-backdrop vo-frost-modal" />
 				<RD.Content className="vo-dialog fixed left-1/2 top-1/2 z-(--z-dialog) flex h-[min(640px,calc(100vh-64px))] w-[min(960px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-overlay text-fg shadow-(--shadow-overlay) outline-none">
 					<header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
 						<Mark size={20} title={title} />

@@ -58,7 +58,7 @@ export function useComposerSizer({
 		});
 		observer.observe(el);
 		observer.observe(measure);
-		// Geist and Geist Mono load on first use, after the first fit with a fallback font.
+		// Schibsted Grotesk and Sono load on first use, after the first fit with a fallback font.
 		document.fonts?.addEventListener("loadingdone", fitHeight);
 		return () => {
 			observer.disconnect();

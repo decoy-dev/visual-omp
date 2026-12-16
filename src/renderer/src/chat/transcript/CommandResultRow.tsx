@@ -107,57 +107,59 @@ export function CommandResultRow({ result, onDismiss }: { result: CommandResultR
 	});
 	return (
 		<section aria-label={t("commandResult.aria", { command: result.command })} className="group/result flex flex-col">
-			<div className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2">
-				<ToneIcon className={cn("size-4 shrink-0", TONE_CLASS[result.tone])} aria-hidden />
-				<span className="selectable min-w-0 flex-1 truncate font-mono text-sm text-fg-muted">{result.command}</span>
-				<TranscriptTime timestamp={result.createdAt} />
-				{result.markdown && <IconButton
-					label={t("commandResult.copy")}
-					icon={<Copy />}
-					size="sm"
-					onClick={() => void navigator.clipboard.writeText(result.lines.join("\n")).then(
-						() => toast({ tone: "ok", message: t("commandResult.copied") }),
-						() => toast({ tone: "err", message: t("commandResult.copyFailed") }),
+			<div className="overflow-hidden rounded-lg border border-border bg-panel">
+				<div className="flex h-8 items-center gap-2 border-b border-border bg-inset/50 px-2.5">
+					<ToneIcon className={cn("size-3.5 shrink-0", TONE_CLASS[result.tone])} aria-hidden />
+					<span className="selectable min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg">{result.command}</span>
+					<TranscriptTime timestamp={result.createdAt} />
+					{result.markdown && <IconButton
+						label={t("commandResult.copy")}
+						icon={<Copy />}
+						size="sm"
+						onClick={() => void navigator.clipboard.writeText(result.lines.join("\n")).then(
+							() => toast({ tone: "ok", message: t("commandResult.copied") }),
+							() => toast({ tone: "err", message: t("commandResult.copyFailed") }),
+						)}
+					/>}
+					<IconButton
+						label={t("commandResult.dismiss")}
+						icon={<X />}
+						size="sm"
+						className="opacity-0 transition-opacity duration-(--dur) group-hover/result:opacity-100 group-focus-within/result:opacity-100"
+						onClick={onDismiss}
+					/>
+				</div>
+				<div className="p-3">
+					{result.title && <h3 className="selectable mb-2 text-sm font-medium text-fg [overflow-wrap:anywhere]">{result.title}</h3>}
+					{result.markdown ? (
+						<div ref={markdownBody} className={cn("selectable min-w-0 rounded-md bg-inset px-3 py-2 text-sm [overflow-wrap:anywhere]", !open && "max-h-96 overflow-auto")}>
+							<Markdown text={result.lines.join("\n")} />
+						</div>
+					) : (
+						<pre className="selectable max-h-96 overflow-auto rounded-md bg-inset px-3 py-2 font-mono text-code whitespace-pre text-fg-muted">
+							{shown.join("\n")}
+						</pre>
 					)}
-				/>}
-				<IconButton
-					label={t("commandResult.dismiss")}
-					icon={<X />}
-					size="sm"
-					className="opacity-0 transition-opacity duration-(--dur) group-hover/result:opacity-100 group-focus-within/result:opacity-100"
-					onClick={onDismiss}
-				/>
-			</div>
-			<div className="pb-1 pl-6.5">
-				{result.title && <h3 className="selectable mb-2 text-sm font-medium text-fg [overflow-wrap:anywhere]">{result.title}</h3>}
-				{result.markdown ? (
-					<div ref={markdownBody} className={cn("selectable min-w-0 rounded-md bg-inset px-3 py-2 text-sm [overflow-wrap:anywhere]", !open && "max-h-96 overflow-auto")}>
-						<Markdown text={result.lines.join("\n")} />
-					</div>
-				) : (
-					<pre className="selectable max-h-96 overflow-auto rounded-md bg-inset px-3 py-2 font-mono text-code whitespace-pre text-fg-muted">
-						{shown.join("\n")}
-					</pre>
-				)}
-				{(long || overflows || open) && (
-					<button
-						type="button"
-						aria-expanded={open}
-						onClick={() => setOpen(value => !value)}
-						className="mt-1 rounded-sm text-sm font-medium text-fg-muted outline-none transition-colors duration-(--dur-fast) hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-					>
-						{result.markdown ? t(open ? "commandResult.lessReport" : "commandResult.moreReport")
-							: open ? t("commandResult.less") : t("commandResult.more", { count: result.lines.length })}
-					</button>
-				)}
-				{locations.length > 0 && (
-					<ul aria-label={t("commandResult.locations")} className="mt-2 flex min-w-0 flex-col gap-2">
-						{locations.map(location => (
-							<CommandResultLocation key={JSON.stringify([result.id, location.kind, location.value])} location={location} />
-						))}
-					</ul>
-				)}
-				<CommandPanelOwnership result={result} onRelease={onDismiss} />
+					{(long || overflows || open) && (
+						<button
+							type="button"
+							aria-expanded={open}
+							onClick={() => setOpen(value => !value)}
+							className="mt-1.5 rounded-sm text-sm font-medium text-fg-muted outline-none transition-colors duration-(--dur-fast) hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						>
+							{result.markdown ? t(open ? "commandResult.lessReport" : "commandResult.moreReport")
+								: open ? t("commandResult.less") : t("commandResult.more", { count: result.lines.length })}
+						</button>
+					)}
+					{locations.length > 0 && (
+						<ul aria-label={t("commandResult.locations")} className="mt-2 flex min-w-0 flex-col gap-2">
+							{locations.map(location => (
+								<CommandResultLocation key={JSON.stringify([result.id, location.kind, location.value])} location={location} />
+							))}
+						</ul>
+					)}
+					<CommandPanelOwnership result={result} onRelease={onDismiss} />
+				</div>
 			</div>
 		</section>
 	);

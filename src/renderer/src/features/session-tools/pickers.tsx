@@ -33,6 +33,7 @@ import {
 	formatShortcut,
 } from "@/ui";
 import { focusRing, menuCheckSlot, menuItem, menuItemActive, menuSeparator, rowPicker } from "@/ui/styles";
+import { ProviderMark } from "../../ui/ProviderMark";
 import { useBranchEntries } from "../../chat/branch";
 import { composerModel } from "../../collab/lib/modelFallback";
 import { getCommand } from "../../registry/commands";
@@ -44,7 +45,7 @@ import { semanticThinkingEffort } from "./modelTsp";
 import { autoAcknowledged, setApprovalMode, useApprovalMode } from "./approval";
 import { setThinking, switchModel, thinkingChoices, useChatModels } from "./model";
 import { observeSessionThinking, thinkingState, type ThinkingState } from "./thinking";
-import { ThinkingLabel, thinkingLabel } from "./ThinkingLabel";
+import { ThinkingGlyph, ThinkingLabel, thinkingLabel } from "./ThinkingLabel";
 import { containsCurrent, modelRows, modelTree, searchModelTree, type ModelBranch, type ModelNode } from "./modelTree";
 import { type StatusLine, THINKING_LEVELS, type ThinkingLevel } from "./screen";
 import { useOmpScreen } from "./status";
@@ -177,10 +178,10 @@ export function PermissionMenu({ projectPath, disabled = false, workLabel = null
 						aria-label={t("permission.aria", { mode: workLabel ? `${level}, ${workLabel}` : level })}
 						aria-description={description}
 						data-tour="permission"
-						className={cn(rowPicker, "h-7 shrink-0 whitespace-nowrap")}
+						className={cn(rowPicker, "h-7 shrink-0 whitespace-nowrap px-1.5")}
 					>
 						{loaded ? <Shield className="size-3.5 shrink-0" aria-hidden /> : <Spinner size={12} tone="current" />}
-						<span className="min-w-0">
+						<span className="min-w-0 @max-[30rem]/composer:hidden">
 							{loaded && <span>{level}</span>}
 						</span>
 						<CaretDown className="size-3 shrink-0" aria-hidden />
@@ -359,6 +360,11 @@ export function ModelList({ projectPath, current, onPick, onDone, session }: Mod
 					{model ? busy === model.selector ? <Spinner size={12} /> : containsCurrent(node, current) && <Check className="size-4" aria-hidden />
 						: open ? <CaretDown className="size-3.5" aria-hidden /> : <CaretRight className="size-3.5" aria-hidden />}
 				</span>
+				{node.kind === "provider" ? (
+					<ProviderMark provider={node.label} size={14} />
+				) : model ? (
+					<ProviderMark provider={model.provider} modelId={model.id} size={14} />
+				) : null}
 				<span className="min-w-0 flex-1 truncate">{node.label}</span>
 				{model?.vision && <Eye className="size-3.5 shrink-0 text-fg-faint" aria-label={t("model.vision")} />}
 				{model?.reasoning && <Brain className="size-3.5 shrink-0 text-fg-faint" aria-label={t("model.reasoning")} />}
@@ -477,9 +483,9 @@ export function ModelButton({ session }: ChatSlotProps) {
 					<button
 						type="button"
 						aria-label={label}
-						className={cn(rowPicker, "h-7 min-w-24 max-w-64 shrink @max-[40rem]/composer:max-w-36", fallback && "text-warn")}
+						className={cn(rowPicker, "h-7 min-w-0 max-w-44 shrink px-1.5 @max-[29rem]/composer:max-w-28 @max-[23rem]/composer:max-w-20", fallback && "text-warn")}
 					>
-						{fallback && <Warning weight="fill" className="size-3.5 shrink-0" aria-hidden />}
+						{fallback ? <Warning weight="fill" className="size-3.5 shrink-0" aria-hidden /> : <ProviderMark provider={model?.provider} modelId={model?.id} size={14} />}
 						<span className="truncate">{name}</span>
 						{fallback && <span className="shrink-0 text-xs">{t("model.fallback")}</span>}
 						<CaretDown className="size-3 shrink-0" aria-hidden />
@@ -567,9 +573,11 @@ export function ThinkingButton({ session }: ChatSlotProps) {
 		<Menu open={open} onOpenChange={setOpen}>
 			<Tooltip content={unsupported ? t("thinking.unsupported") : label}>
 				<MenuTrigger asChild disabled={disabled}>
-					<button type="button" aria-label={label} aria-busy={busy !== null} className={cn(rowPicker, "min-h-7 max-w-full shrink-0 py-1 text-left leading-tight")}>
-						{busy ? <Spinner size={12} tone="current" /> : <Brain className="size-3.5 shrink-0" aria-hidden />}
-						<ThinkingLabel thinking={thinking} />
+					<button type="button" aria-label={label} aria-busy={busy !== null} className={cn(rowPicker, "h-7 max-w-full shrink-0 px-1.5 text-left leading-tight")}>
+						{busy ? <Spinner size={12} tone="current" /> : <ThinkingGlyph level={level} resolved={thinking.resolved} size={13} />}
+						<span className="@max-[24rem]/composer:hidden">
+							<ThinkingLabel thinking={thinking} />
+						</span>
 						<CaretDown className="size-3 shrink-0" aria-hidden />
 					</button>
 				</MenuTrigger>
@@ -589,7 +597,10 @@ export function ThinkingButton({ session }: ChatSlotProps) {
 								void pick(choice);
 							}}
 						>
-							{choice === "auto" && level === "auto" ? <ThinkingLabel thinking={thinking} /> : t(`thinking.levels.${choice}.label`)}
+							<span className="inline-flex items-center gap-2">
+								<ThinkingGlyph level={choice} size={13} className="text-fg-muted" />
+								<span>{choice === "auto" && level === "auto" ? <ThinkingLabel thinking={thinking} /> : t(`thinking.levels.${choice}.label`)}</span>
+							</span>
 						</MenuRadioItem>
 					))}
 				</MenuRadioGroup>

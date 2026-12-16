@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionController, SessionView } from "../../state/session";
 import { useVisualSelection } from "../../state/visualSnapshot";
-import { Popover, PopoverContent, PopoverTrigger } from "../../ui";
+import { cn, Popover, PopoverContent, PopoverTrigger } from "../../ui";
 import { rowPicker } from "../../ui/styles";
 // Imported synchronously so Radix PopoverContent mounts controls on the opening frame.
 import { RuntimeOptionsContent } from "./RuntimeOptionsContent";
@@ -37,10 +37,10 @@ export function RuntimeOptionsButton({ session }: { session: SessionController }
 					disabled={disabled}
 					aria-label={t("runtime.label")}
 					title={t("runtime.label")}
-					className={rowPicker}
+					className={cn(rowPicker, "h-7 shrink-0 px-1.5")}
 				>
 					<SlidersHorizontal className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
-					<span className="truncate">{t("runtime.label")}</span>
+					<span className="truncate @max-[31rem]/composer:hidden">{t("runtime.label")}</span>
 				</button>
 			</PopoverTrigger>
 			<PopoverContent

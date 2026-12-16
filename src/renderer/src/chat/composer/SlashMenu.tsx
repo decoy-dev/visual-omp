@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { slashCommands } from "../../features/session-tools/slash";
 import { cn } from "../../ui";
-import { menuContent, menuItem, menuItemActive, menuLabel } from "../../ui/styles";
+import { menuContent, menuItem, menuLabel } from "../../ui/styles";
 
 /** Where the caret is in a slash command: in its name, or in the first argument after it. */
 export type SlashContext =
@@ -182,7 +182,7 @@ export function SlashMenu({ id, options, active, onActive, onPick }: SlashMenuPr
 	}, [id, active]);
 	const command = options?.command ?? null;
 	return (
-		<div className={cn(menuContent, "absolute inset-x-2 bottom-full mb-1.5")}>
+		<div className={cn(menuContent, "border-border-strong bg-panel absolute inset-x-2 bottom-full mb-1.5")}>
 			<p className={menuLabel}>{command ? t("slash.subcommands", { name: command.name }) : t("slash.header")}</p>
 			{options === null ? (
 				<p className="px-row py-3 text-sm text-fg-muted">{t("slash.loading")}</p>
@@ -204,11 +204,11 @@ export function SlashMenu({ id, options, active, onActive, onPick }: SlashMenuPr
 									event.preventDefault();
 									onPick(item);
 								}}
-								className={cn(menuItem, "items-start py-1.5", index === active && menuItemActive)}
+								className={cn(menuItem, "items-start py-1.5", index === active && "bg-accent-muted")}
 							>
 								{/* The name column gives way first, so descriptions stay readable at split widths. */}
 								<span className="flex min-w-0 max-w-[45%] shrink-0 flex-col">
-									<span className="truncate font-mono text-sm text-fg">
+									<span className={cn("truncate font-mono text-sm", index === active ? "font-medium text-accent" : "text-fg")}>
 										{item.label}
 										{item.aliases.length > 0 && (
 											<span className="font-sans text-xs text-fg-faint"> {t("slash.aliases", { list: item.aliases.join(", ") })}</span>
@@ -217,7 +217,7 @@ export function SlashMenu({ id, options, active, onActive, onPick }: SlashMenuPr
 									{item.usage && <span className="break-words font-mono text-xs text-fg-faint">{item.usage}</span>}
 								</span>
 								{item.description && <span className="line-clamp-2 min-w-0 flex-1 text-sm text-fg-muted">{item.description}</span>}
-								{item.source && <span className="ml-auto shrink-0 pl-2 text-xs text-fg-faint">{t(`slash.source.${item.source}`)}</span>}
+								{item.source && <span className="ml-auto shrink-0 rounded-sm bg-inset px-1.5 py-0.5 text-xs text-fg-muted">{t(`slash.source.${item.source}`)}</span>}
 							</li>
 						))}
 					</ul>
