@@ -1,4 +1,4 @@
-import type { TspNode } from "../tsp";
+import type { TspNode, TspText } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
 import { TSP_ROLES } from "./constants";
 
@@ -6,6 +6,12 @@ export interface TspNodeTarget { surface: TspSurfaceSnapshot; node: TspNode }
 export type TspSurfaces = readonly TspSurfaceSnapshot[];
 /** Renderer supplies ownership scoped to one exact host and protocol epoch. */
 export type TspPresentationClaims = ReadonlyMap<string, ReadonlySet<string>>;
+
+export function plainTspText(value: TspText | undefined): string {
+	return typeof value === "string"
+		? value
+		: value?.filter(span => !span.s?.split(" ").some(token => token === "hide" || token === "icon")).map(span => span.t).join("") ?? "";
+}
 
 export function* walkNodes(node: TspNode): Generator<TspNode> {
 	if (node.p?.hidden) return;

@@ -863,6 +863,43 @@ it("reports paused availability and accepts resume actions on omp.overlay.pause"
 	expect(h.bodies()).toEqual([{ ev: "action", sf: "s:1", id: "layer/0/0/actions/resume", act: "resume" }]);
 });
 
+it("reports Wrapped offer availability, accepts play/later/prev actions, and dismisses Wrapped on prepareRestart", async () => {
+	const h = harness(); h.hello(); h.open(); h.frame(1, regions);
+	h.frame(2, [
+		["set", "editor", { sendable: true }],
+		["add", "layer", "s:1", null, { id: "layer", k: "col" }],
+		["add", "layer/0", "layer", null, {
+			id: "layer/0",
+			k: "overlay",
+			p: { role: TSP_ROLES.wrapped, anchor: "top", size: "md" },
+			c: [{
+				id: "offer",
+				k: "col",
+				p: { role: "omp.wrapped.offer" },
+				c: [
+					{ id: "offer/later", k: "button", p: { role: "omp.btn", text: "Not now", actions: { click: "later" } } },
+					{ id: "offer/play", k: "button", p: { role: "omp.btn", text: "Play", actions: { click: "play" } } },
+					{ id: "offer/prev", k: "button", p: { role: "omp.btn", text: "Back", actions: { click: "prev" } } },
+				],
+			}],
+		}],
+	]);
+	await h.flush();
+	expect(h.session.availability()).toEqual({ available: false, reason: "Dismiss or play omp Wrapped before sending a message." });
+	h.messages.length = 0;
+	await h.session.send({ ev: "action", sf: "s:1", id: "offer/play", act: "play" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "offer/prev", act: "prev" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "offer/play", act: "play" },
+		{ ev: "action", sf: "s:1", id: "offer/prev", act: "prev" },
+	]);
+	h.messages.length = 0;
+	const prep = h.session.prepareRestart(() => {});
+	await vi.waitFor(() => expect(h.bodies()).toContainEqual({ ev: "action", sf: "s:1", id: "offer/later", act: "later" }));
+	h.frame(3, [["del", "layer/0"]]);
+	expect(await prep).toBe(true);
+});
+
 it("treats omp.dock.dialog as a blocking panel and rejects raw send of pick:<n> actions", async () => {
 	const h = harness();
 	h.hello();

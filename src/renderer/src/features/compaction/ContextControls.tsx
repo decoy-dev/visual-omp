@@ -300,8 +300,9 @@ export function ContextControls({
 		if (!canControl || actionBusy || working || !refreshSupported) return;
 		setRefreshing(true);
 		try {
-			await session.command("/refresh", () => {});
-			markSlashCommandsChanged(session.projectPath, "refresh");
+			const command = resolvedVersion && compareSemver(resolvedVersion, "19.7.1") >= 0 ? "reload" : "refresh";
+			await session.command(`/${command}`, () => {});
+			markSlashCommandsChanged(session.projectPath, command);
 			await loadBreakdown();
 			toast({ message: t("context.refresh.done") });
 		} catch (error) {

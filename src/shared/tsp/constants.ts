@@ -59,13 +59,14 @@ export const TSP_ROLES = {
 	composerFact: "omp.composer.fact", composerCache: "omp.composer.cache", composerCacheCard: "omp.composer.cache.card",
 	report: "omp.overlay.report", reportBody: "omp.report.body", omfg: "omp.overlay.omfg", cleanse: "omp.overlay.cleanse", sheetHead: "omp.sheet.head",
 	pause: "omp.overlay.pause",
+	wrapped: "omp.overlay.wrapped", appScreen: "omp.app.screen", title: "omp.title",
 } as const;
 const nativeHookRoles: ReadonlySet<string> = new Set([TSP_ROLES.hookSelect, TSP_ROLES.hookConfirm, TSP_ROLES.hookInput, TSP_ROLES.hookEditor]);
 export const TSP_ACTIONS = {
 	submit: "submit", cancel: "cancel", page: "page", scope: "scope", tab: "tab", strip: "strip",
 	confirm: "confirm", close: "close", yes: "yes", no: "no", assign: "assign", switch: "switch", summarize: "summarize",
 	label: "label", labelSave: "label-save", filter: "filter", clear: "clear", copy: "copy",
-	resume: "resume", click: "click", next: "next", show: "show", hide: "hide",
+	resume: "resume", click: "click", next: "next", prev: "prev", show: "show", hide: "hide",
 	thinkingCycle: "thinking.cycle", use: "use",
 	copyPlan: "copyPlan", externalEditor: "externalEditor", save: "save",
 	btwFollowUp: "follow-up", btwSend: "send", btwDiscard: "discard", btwStop: "stop", btwCopy: "copy-answer", btwInject: "inject",
@@ -76,6 +77,7 @@ export const TSP_ACTIONS = {
 	family: "family",
 	closeTab: "close-tab",
 	compactionCancel: "compaction.cancel",
+	play: "play", later: "later",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */
@@ -121,6 +123,7 @@ export function isKnownAction(action: string): boolean {
 export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = {
 	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-focus": true, "btw-stop": true,
 	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "agent.fold": true, "agent.steer": true,
+	preview: true, "open-editor": true,
 };
 /**
  * omp 19.0.0's ask card in the transcript opens a folded question (`open:<question>`) and picks or flips an option pill

@@ -156,6 +156,7 @@ const textRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.swipePips]: "tsp-swipe-pips",
 	[TSP_ROLES.swipeDoneTitle]: "tsp-swipe-done-title whitespace-pre-wrap break-words",
 	[TSP_ROLES.swipeDoneTally]: "tsp-swipe-done-tally whitespace-pre-wrap break-words",
+	[TSP_ROLES.title]: "text-xl font-semibold tracking-tight text-fg whitespace-pre-wrap break-words",
 };
 const spanClasses: Readonly<Record<string, string>> = {
 	strong: "font-semibold",
@@ -189,10 +190,27 @@ function StyledText({ value }: { value: TspText | undefined }) {
 }
 function Body({ node, context }: NodeProps) {
 	const { t } = useTranslation("palette");
-	const children = node.c?.map(child => context.render(child));
 	const role = node.p?.role;
+	if (node.k === "overlay") {
+		const head = plain(node.p?.head);
+		const meta = plain(node.p?.meta);
+		const endChild = node.p?.end ? node.c?.find(child => child.id === node.p?.end && !child.p?.hidden) : undefined;
+		const bodyChildren = (endChild ? node.c?.filter(child => child.id !== endChild.id) : node.c)?.map(child => context.render(child));
+		return (
+			<section role="dialog" aria-label={head || t("tsp.title")} className="space-y-stack">
+				{(meta || endChild) && (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+						{head && <h3 className="m-0 text-md font-semibold">{head}</h3>}
+						{meta && <span className="text-sm text-fg-muted">{meta}</span>}
+						{endChild && <div className="ml-auto flex shrink-0 items-center">{context.render(endChild)}</div>}
+					</div>
+				)}
+				{bodyChildren}
+			</section>
+		);
+	}
+	const children = node.c?.map(child => context.render(child));
 	switch (node.k) {
-		case "overlay": return <section role="dialog" aria-label={plain(node.p?.head) || t("tsp.title")} className="space-y-stack">{children}</section>;
 		case "col": return <div className={(role && colRoleClasses[role]) ?? "space-y-stack"}>{children}</div>;
 		case "row": return <div className={(role && rowRoleClasses[role]) ?? "flex flex-wrap items-center gap-3"}>{children}</div>;
 		case "card": case "section": {

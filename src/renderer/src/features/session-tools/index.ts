@@ -5,6 +5,7 @@ import { chatSlots, globals, sheets, type ChatSlotProps } from "../../registry/s
 import { askLargeResume, LargeResumeHost } from "./largeResume";
 import { NativeCardFailed, NativeCardLoading, NativeCardPresentation } from "./NativeCardLoading";
 import { PauseBanner } from "./PauseBanner";
+import { WrappedOfferBanner } from "./WrappedOfferBanner";
 import { ModelButton, PermissionButton, ThinkingButton } from "./pickers";
 import "./modes";
 
@@ -20,6 +21,7 @@ chatSlots.register({ id: "session-thinking", placement: "composerTools", order: 
 chatSlots.register({ id: "session-account", placement: "composerTools", order: 35, component: AccountButton });
 chatSlots.register({ id: "session-permission", placement: "composerTools", order: 40, component: PermissionButton });
 chatSlots.register({ id: "session-runtime-options", placement: "composerTools", order: 70, component: RuntimeOptionsButton });
+chatSlots.register({ id: "session-wrapped-offer", placement: "aboveComposer", order: 3, component: WrappedOfferBanner });
 chatSlots.register({ id: "session-pause-banner", placement: "aboveComposer", order: 4, component: PauseBanner });
 chatSlots.register({ id: "session-large-handoff", placement: "aboveComposer", order: 5, component: LargeHandoffRow });
 chatSlots.register({ id: "session-plan-review", placement: "transcriptEnd", order: 10,

@@ -7,6 +7,7 @@ import type { TspHostSnapshot, TspSurfaceSnapshot } from "../../../shared/tsp-ho
 import type { TspFrame, TspNode, TspOpen } from "../../../shared/tsp";
 import { composer, isEditorSuggestion, openOverlay, screenSurface, unclaimed } from "../../../shared/tsp/view-state";
 import { isClaimed, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
+import { wrappedOfferOverlay } from "../../../shared/tsp/wrapped";
 
 function snap(revision = 1): TspHostSnapshot {
 	return { hostId: "host", generation: 1, epoch: 1, availability: { available: true, reason: null }, revision, negotiated: true, lifecycle: "live", documentGeneration: 1, failure: null, surfaces: [{ documentGeneration: 1, open: { id: "s:1", mode: "inline", role: "omp.session" }, sequence: revision, closed: false, focus: "editor", suspended: false, settled: [], document: { id: "s:1", k: "col", c: [{ id: "dock", k: "col", p: { role: "omp.editor" }, c: [{ id: "editor", k: "editor", p: { sendable: true, text: "draft" } }] }] } }] };
@@ -80,4 +81,44 @@ it("recognizes omp 19.7.0 TSP roles and hook confirm pick actions", () => {
 	}
 	expect(isKnownAction("pick:0")).toBe(true);
 	expect(isKnownAction("pick:12")).toBe(true);
+});
+it("recognizes omp 19.7.1 Wrapped and chipPreview roles/actions and locates wrappedOfferOverlay", () => {
+	for (const role of ["omp.overlay.wrapped", "omp.wrapped", "omp.wrapped.offer", "omp.title", "omp.composer.chipPreview"]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+	for (const act of ["play", "later", "prev"]) expect(isKnownAction(act), act).toBe(true);
+	for (const act of ["preview", "open-editor"]) expect(isReadOnlyAction(act), act).toBe(true);
+
+	const surface = snap().surfaces[0]!;
+	surface.document = {
+		id: "s:1",
+		k: "col",
+		c: [{
+			id: "layer",
+			k: "col",
+			c: [{
+				id: "layer.wrapped",
+				k: "overlay",
+				p: { role: "omp.overlay.wrapped", anchor: "top", size: "md" },
+				c: [{
+					id: "offer",
+					k: "col",
+					p: { role: "omp.wrapped.offer" },
+					c: [
+						{ id: "offer/shimmer", k: "shimmer", p: { text: "Your omp Wrapped 2026 is ready" } },
+						{ id: "offer/teaser", k: "text", p: { tone: "muted", text: "312 prompts across 42 days" } },
+						{ id: "offer/disabled-play", k: "button", p: { text: "Disabled", disabled: true, actions: { click: "play" } } },
+						{ id: "offer/later", k: "button", p: { text: "Not now", actions: { click: "later" } } },
+						{ id: "offer/play", k: "button", p: { text: "Play", actions: { click: "play" } } },
+					],
+				}],
+			}],
+		}],
+	};
+	const offer = wrappedOfferOverlay([surface]);
+	expect(offer?.overlay.id).toBe("layer.wrapped");
+	expect(offer?.title).toBe("Your omp Wrapped 2026 is ready");
+	expect(offer?.teaser).toBe("312 prompts across 42 days");
+	expect(offer?.playButton?.id).toBe("offer/play");
+	expect(offer?.laterButton?.id).toBe("offer/later");
 });

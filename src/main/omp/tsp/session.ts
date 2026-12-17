@@ -8,6 +8,7 @@ import { hookAnswerEvents } from "../../../shared/tsp/dialogs";
 import { TspHookAnswer } from "../../../shared/tsp/dialogs.schema";
 import { planReview } from "../../../shared/tsp/plan-review";
 import { pauseOverlay } from "../../../shared/tsp/pause";
+import { wrappedOfferOverlay } from "../../../shared/tsp/wrapped";
 import { advisorActionEvents, advisorOverlay } from "../../../shared/tsp/advisor";
 import { TspAdvisorAction } from "../../../shared/tsp/advisor.schema";
 import { commandNodeText } from "../../../shared/tsp/command-result";
@@ -492,8 +493,11 @@ export class TspSession {
 		const target = screen ? { surface: screen, node: screen.document } : openOverlay(surfaces, true);
 		if (!target) return false;
 		const controls = [...walkNodes(target.node)];
-		let dismissal: { id: string; act: "close" | "cancel" } | undefined;
-		for (const act of [TSP_ACTIONS.close, TSP_ACTIONS.cancel] as const) {
+		const acts = target.node.p?.role === TSP_ROLES.wrapped
+			? ([TSP_ACTIONS.close, TSP_ACTIONS.cancel, TSP_ACTIONS.later] as const)
+			: ([TSP_ACTIONS.close, TSP_ACTIONS.cancel] as const);
+		let dismissal: { id: string; act: "close" | "cancel" | "later" } | undefined;
+		for (const act of acts) {
 			for (const node of controls) {
 				if (node.k === "button" && !node.p?.disabled && node.p?.actions?.click === act
 					|| Array.isArray(node.p?.actions) && node.p.actions.some(action => action.id === act && !action.disabled)) {
@@ -687,6 +691,7 @@ export class TspSession {
 			if (hasHook) return { available: false, reason: "Answer omp's question before sending a message." };
 			if (planReview(surfaces)) return { available: false, reason: "Choose how to continue with the plan before sending a message." };
 			if (pauseOverlay(surfaces)) return { available: false, reason: "Agents are paused. Resume this chat before sending a message." };
+			if (wrappedOfferOverlay(surfaces)) return { available: false, reason: "Dismiss or play omp Wrapped before sending a message." };
 			return { available: false, reason: "Close the open omp menu before sending a message." };
 		}
 		if (!hasHook && (askEditorOwnsDock(scoped) || askCardWaits(scoped))) {

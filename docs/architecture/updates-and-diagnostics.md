@@ -21,7 +21,7 @@ For unmanaged disk-image and NSIS installations, `main/features/updates/install-
 
 Rollback (`shared/rollback.ts`) selects eligible earlier published releases with SHA-256 digests. Package-manager installs use a verified download-only flow (`shell.showItemInFolder`) rather than running installers automatically, persisting `appUpdateSkipThrough` via `flushPrefs()` so background update checks (`effectiveUpdateSkip`, `updateIsAvailable`) skip the left-behind version until a newer version runs or `updates:app:resume` clears it. Explicit **Check for updates** checks pass `includeSkipped: true` without erasing the stored skip.
 
-Forward visual-omp upgrades trigger a one-time background `omp update` inside `consumeOutcome` when eligible within `MAX_SUPPORTED_OMP_VERSION` (`"19.7.0"`), while tracking acknowledgments and stale running chats across restarts.
+Forward visual-omp upgrades trigger a one-time background `omp update` inside `consumeOutcome` when eligible within `MAX_SUPPORTED_OMP_VERSION` (`"19.7.1"`), while tracking acknowledgments and stale running chats across restarts.
 
 ## Crash and freeze diagnostics
 

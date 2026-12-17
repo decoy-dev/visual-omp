@@ -228,6 +228,9 @@ describe("routeSlash", () => {
 		expect(await routeSlash({ ...session, projectPath: "/refresh-proj" } as unknown as SessionController, "/refresh")).toBe(false);
 		await slashCommands("/refresh-proj");
 		expect(mocks.invoke).toHaveBeenLastCalledWith("composer:slashCommands", "/refresh-proj", true);
+		expect(await routeSlash({ ...session, projectPath: "/reload-proj" } as unknown as SessionController, "/reload keep")).toBe(false);
+		await slashCommands("/reload-proj");
+		expect(mocks.invoke).toHaveBeenLastCalledWith("composer:slashCommands", "/reload-proj", true);
 	});
 
 	it("sends a line to omp when the app command isn't available", async () => {

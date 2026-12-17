@@ -389,5 +389,96 @@ describe("ContextControls (A-52)", () => {
 
 		await renderFor("19.7.0", true);
 		expect(container.querySelector("[data-context-refresh] button")?.hasAttribute("disabled")).toBe(true);
+
+		const reloadSession = {
+			...session,
+			projectPath: "/reload-project",
+		} as unknown as SessionController;
+		const renderVersion = async (ompVersion: string | null) => {
+			await act(async () => {
+				root.render(
+					createElement(MotionProvider, null,
+						createElement(TooltipProvider, null,
+							createElement(ContextControls, {
+								session: reloadSession,
+								hostId: "h1",
+								generation: 1,
+								ompVersion,
+								contextTokens: 40_000,
+								contextWindow: 200_000,
+								readOnly: false,
+								working: false,
+							}),
+						),
+					),
+				);
+			});
+		};
+		await renderVersion("19.7.1");
+		const reloadButton = container.querySelector("[data-context-refresh] button") as HTMLButtonElement | null;
+		expect(reloadButton?.disabled).toBe(false);
+		expect(isSlashCommandsFresh("/reload-project")).toBe(false);
+		command.mockClear();
+		await act(async () => {
+			reloadButton?.click();
+		});
+		expect(command).toHaveBeenCalledWith("/reload", expect.any(Function));
+		expect(isSlashCommandsFresh("/reload-project")).toBe(true);
+	});
+
+	it("sends /reload when session ompVersion is null and useApp.omp.version is 19.7.1", async () => {
+		const invoke = vi.fn(async () => null);
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		useApp.setState({
+			omp: {
+				found: true,
+				path: "/usr/local/bin/omp",
+				version: "19.7.1",
+				supported: true,
+				minVersion: "19.0.0",
+				problem: null,
+				refused: false,
+				installCommand: "npm i -g @oh-my-pi/pi-coding-agent",
+			},
+		});
+		const command = vi.fn(async (_line: string, onApplied?: () => void) => {
+			onApplied?.();
+		});
+		const fallbackSession = {
+			tabId: "t1",
+			projectPath: "/reload-app-version",
+			getSnapshot: () => ({
+				host: { hostId: "h1", generation: 1 } as HostState,
+				guest: { state: { contextUsage: { tokens: 40_000, contextWindow: 200_000, percent: 20 } } },
+			} as unknown as SessionView),
+			command,
+			send: vi.fn(),
+		} as unknown as SessionController;
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session: fallbackSession,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: null,
+							contextTokens: 40_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+		const reloadButton = container.querySelector("[data-context-refresh] button") as HTMLButtonElement | null;
+		expect(reloadButton?.disabled).toBe(false);
+		expect(isSlashCommandsFresh("/reload-app-version")).toBe(false);
+		await act(async () => {
+			reloadButton?.click();
+		});
+		expect(command).toHaveBeenCalledWith("/reload", expect.any(Function));
+		expect(isSlashCommandsFresh("/reload-app-version")).toBe(true);
 	});
 });

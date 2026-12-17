@@ -715,3 +715,78 @@ it("renders omp 19.7.0 pick buttons, underline tab icons/badges/close actions, e
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.7.1 overlay meta/end header row, omp.title styling, and Wrapped actions without fallback warnings", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const send = vi.fn();
+	const context: NodeContext = {
+		sf: "surface",
+		readOnly: false,
+		send,
+		keys: vi.fn(),
+		render: child => createElement(NodeView, { key: child.id, node: child, context }),
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const doc: TspNode = {
+			id: "col-root",
+			k: "col",
+			c: [
+				{
+					id: "ov-with-meta",
+					k: "overlay",
+					p: { role: "omp.composer.chipPreview", head: "notes.json", meta: "42 lines", end: "edit-btn" },
+					c: [
+						{ id: "edit-btn", k: "button", p: { text: "Close preview", actions: { click: "close" } } },
+						{ id: "body-title", k: "text", p: { role: "omp.title", text: "1,240" } },
+						{ id: "btn-later", k: "button", p: { text: "Not now", actions: { click: "later" } } },
+						{ id: "btn-play", k: "button", p: { text: "Play", actions: { click: "play" } } },
+						{ id: "btn-prev", k: "button", p: { text: "Back", actions: { click: "prev" } } },
+					],
+				},
+				{
+					id: "ov-plain",
+					k: "overlay",
+					p: { head: "Plain Overlay", end: "missing-end" },
+					c: [{ id: "plain-child", k: "text", p: { text: "Only child" } }],
+				},
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: doc, context })));
+
+		const metaOverlay = container.querySelector('[data-tsp-id="ov-with-meta"]')!;
+		const headings = metaOverlay.querySelectorAll("h3");
+		expect(headings).toHaveLength(1);
+		expect(headings[0]!.textContent).toBe("notes.json");
+		expect(metaOverlay.textContent).toContain("42 lines");
+		expect(metaOverlay.querySelectorAll('[data-tsp-id="edit-btn"]')).toHaveLength(1);
+		expect(headings[0]!.parentElement?.querySelector('[data-tsp-id="edit-btn"]')).not.toBeNull();
+
+		const heroTitle = container.querySelector('[data-tsp-id="body-title"] p')!;
+		expect(heroTitle.className).toContain("text-xl");
+		expect(heroTitle.textContent).toBe("1,240");
+
+		for (const [label, actName] of [["Not now", "later"], ["Play", "play"], ["Back", "prev"]] as const) {
+			const button = [...container.querySelectorAll("button")].find(btn => btn.textContent?.trim() === label)!;
+			expect(button.disabled).toBe(false);
+			send.mockClear();
+			await act(async () => button.click());
+			expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: `btn-${actName}`, act: actName });
+		}
+
+		const plainOverlay = container.querySelector('[data-tsp-id="ov-plain"]')!;
+		expect(plainOverlay.querySelectorAll("h3")).toHaveLength(0);
+		expect(plainOverlay.textContent).toBe("Only child");
+
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

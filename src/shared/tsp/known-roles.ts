@@ -99,6 +99,8 @@ function roleSet(): ReadonlySet<string> {
 		"omp.ask.note.editor", "omp.assistant.label", "omp.assistant.spoken", "omp.custom", "omp.custom.delegation", "omp.custom.voice",
 		"omp.dock.dialog", "omp.hook", "omp.hud.job.icon", "omp.jobs.bar", "omp.jobs.prefix", "omp.jobs.run", "omp.jobs.tabs",
 		"omp.overlay", "omp.user.spoken",
+		// omp 19.7.1 additions: Wrapped startup offer and presentation roles, hero title, and composer chip preview popover.
+		"omp.overlay.wrapped", "omp.wrapped", "omp.wrapped.offer", "omp.title", "omp.composer.chipPreview",
 	]));
 }
 

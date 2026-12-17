@@ -1,8 +1,10 @@
 import type { TspHostSnapshot, TspRendererEvent } from "@shared/tsp-host";
 import type { TspNode } from "@shared/tsp";
+import { TSP_ROLES } from "@shared/tsp/roles";
 import { unclaimed } from "@shared/tsp/view-state";
 import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
+import { rawKey } from "./keys";
 import { NodeView } from "./nodes/NodeView";
 import type { NodeContext } from "./nodes/context";
 import { usePresentationClaims } from "../../state/tsp/presentation-claims";
@@ -21,6 +23,9 @@ export interface OmpScreenProps {
 	readOnly: boolean;
 	contentRef?: Ref<HTMLDivElement>;
 }
+
+const INTERACTIVE_KEY_TARGET =
+	'input, textarea, select, button, summary, a[href], [contenteditable="true"], [role="button"], [role="option"], [role="tab"], [role="switch"], [role="combobox"], [role="menuitem"], [role="slider"], [role="checkbox"], [role="radio"], [data-tsp-kind="rows"], [data-tsp-kind="ansi"]';
 
 /** omp retains empty layout containers when no menu is open. They are not readable output. */
 function hasVisibleContent(node: TspNode): boolean {
@@ -41,6 +46,11 @@ export function OmpScreenSheet({ hostId, generation, snapshot, failed, readOnly,
 	const feedback = useCommandFeedbackClaims(hostId, snapshot?.epoch, generation);
 	const empty = current && surfaces.length > 0 && !surfaces.some(surface =>
 		["layer", "dock", "main"].some(region => unclaimed(surface, region as "layer" | "dock" | "main", claims.get(surface.open.id), feedback.get(surface.open.id)).some(hasVisibleContent)));
+	const hasAppScreen = !readOnly && current && !snapshot?.closing && surfaces.some(surface =>
+		!surface.closed && !surface.suspended
+		&& unclaimed(surface, "layer", claims.get(surface.open.id)).some(
+			node => node.k === "overlay" && node.p?.role === TSP_ROLES.appScreen && !node.p?.hidden,
+		));
 	const report = (promise: Promise<unknown>) => { void promise.catch(error => setError(error instanceof Error ? error.message : String(error))); };
 	useEffect(() => {
 		const element = content.current;
@@ -55,7 +65,22 @@ export function OmpScreenSheet({ hostId, generation, snapshot, failed, readOnly,
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, [hostId, readOnly]);
-	return <div ref={element => { content.current = element; if (typeof contentRef === "function") contentRef(element); else if (contentRef) contentRef.current = element; }} role="region" aria-label={t("tsp.title")} tabIndex={0} className="tsp-screen h-full overflow-auto rounded-sm bg-overlay p-card text-md text-fg">
+	return <div
+		ref={element => { content.current = element; if (typeof contentRef === "function") contentRef(element); else if (contentRef) contentRef.current = element; }}
+		role="region"
+		aria-label={t("tsp.title")}
+		tabIndex={0}
+		onKeyDown={event => {
+			if (!hasAppScreen || event.defaultPrevented || event.key === "Tab" || readOnly || !current || snapshot?.closing || typeof snapshot?.epoch !== "number") return;
+			if (event.target instanceof Element && event.target.closest(INTERACTIVE_KEY_TARGET)) return;
+			const key = rawKey(event);
+			if (!key) return;
+			event.preventDefault();
+			event.stopPropagation();
+			report(window.vomp.invoke("host:keys", hostId, key, generation, snapshot.epoch));
+		}}
+		className="tsp-screen h-full overflow-auto rounded-sm bg-overlay p-card text-md text-fg"
+	>
 		{error && <p role="alert" className="mb-card whitespace-pre-wrap break-words text-err">{error}</p>}
 		{!current && <p role="status" className="text-fg-muted">{snapshot?.failure ?? t(failed ? "tsp.unavailable" : snapshot ? `tsp.${snapshot.lifecycle}` : "tsp.waiting")}</p>}
 		{snapshot?.lifecycle === "exited" && <p className="mt-card text-fg-muted">{t("tsp.recovery")}</p>}

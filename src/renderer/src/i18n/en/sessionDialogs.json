@@ -40,6 +40,12 @@
     "bannerBody": "Background helpers and advisors stay frozen until you resume.",
     "resume": "Resume"
   },
+  "wrapped": {
+    "fallbackTitle": "Your omp Wrapped is ready",
+    "play": "Play",
+    "later": "Not now",
+    "failed": "Couldn't update omp Wrapped"
+  },
   "compact": { "title": "Compact this chat", "description": "omp summarizes the conversation so far to free context space.", "label": "What should the summary keep? (optional)", "action": "Compact chat" },
   "handoff": { "title": "Write a handoff", "description": "omp summarizes this chat into a handoff document and compacts the context around it, so work continues here with less context.", "label": "What should the handoff focus on? (optional)", "action": "Write handoff" },
   "guided": { "title": "Set up a guided goal", "description": "Describe a rough objective. omp asks a few questions, then sets up the goal.", "label": "What do you want to accomplish? (optional)", "action": "Start questions" },

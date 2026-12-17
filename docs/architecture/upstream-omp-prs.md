@@ -80,7 +80,7 @@ Keep the `LoopbackRelay` WebSocket and `collab.worker.ts` AES-GCM path active fo
 
 ### Motivation
 
-`src/main/omp/native-extension.ts` relies on deep internal subpath imports inside `@oh-my-pi/pi-tui` (`theme/loader`, `theme/color`, `theme/runtime`, and `theme/theme`) and inside `@oh-my-pi/pi-coding-agent` (`modes/magic-keywords`, `session/magic-keywords`, and `modes/settings`), which break when upstream reorganizes internal files. Separately, `src/main/services/omp-builtin-commands.ts` manually mirrors all 96 active top-level builtin slash commands from `v19.7.0` (97 catalog entries including removed `/seance`) because `pi.getCommands()` omits builtins and `BUILTIN_SLASH_COMMAND_DEFS` is not exported from `@oh-my-pi/pi-coding-agent`.
+`src/main/omp/native-extension.ts` relies on deep internal subpath imports inside `@oh-my-pi/pi-tui` (`theme/loader`, `theme/color`, `theme/runtime`, and `theme/theme`) and inside `@oh-my-pi/pi-coding-agent` (`modes/magic-keywords`, `session/magic-keywords`, and `modes/settings`), which break when upstream reorganizes internal files. Separately, `src/main/services/omp-builtin-commands.ts` manually mirrors all 96 active top-level builtin slash commands from `v19.7.1` (99 catalog entries including removed `/seance`, `/refresh` and `/reload-plugins`) because `pi.getCommands()` omits builtins and `BUILTIN_SLASH_COMMAND_DEFS` is not exported from `@oh-my-pi/pi-coding-agent`.
 
 ### Proposed upstream surface
 

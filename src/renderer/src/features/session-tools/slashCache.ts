@@ -1,5 +1,5 @@
 /** Typed lines that can change omp's command list (MCP prompts, skills, plugin commands). */
-const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins", "plugin", "marketplace", "reload-plugins", "refresh"]);
+const CHANGES_COMMANDS: ReadonlySet<string> = new Set(["mcp", "skills", "plugins", "plugin", "marketplace", "reload-plugins", "refresh", "reload"]);
 
 /**
  * When such a line last ran per project. Listings ask omp again for a minute afterwards, because the

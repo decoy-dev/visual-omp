@@ -581,3 +581,66 @@ it("renders string menu items, separators, and radio groups without crashing", a
 	expect(fallbackWarnings(warning)).toEqual([["TSP screen fallback: action:unknown-string-act"]]);
 	warning.mockRestore();
 });
+it("forwards container keys on fullscreen omp.app.screen while leaving interactive controls and normal overlays untouched", async () => {
+	const invoke = vi.fn().mockResolvedValue(undefined);
+	Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+	const makeSnapshot = (role: string): TspHostSnapshot => ({
+		hostId: "host",
+		generation: 1,
+		epoch: 2,
+		revision: 1,
+		lifecycle: "live",
+		negotiated: true,
+		documentGeneration: 1,
+		availability: { available: false, reason: "Overlay open" },
+		failure: null,
+		surfaces: [{
+			open: { id: "s:1", mode: "inline" },
+			documentGeneration: 1,
+			closed: false,
+			sequence: 1,
+			suspended: false,
+			settled: [],
+			focus: null,
+			document: {
+				id: "s:1",
+				k: "col",
+				c: [{
+					id: "layer",
+					k: "col",
+					c: [{
+						id: "ov",
+						k: "overlay",
+						p: { role, size: "full" },
+						c: [
+							{ id: "hero", k: "text", p: { role: "omp.title", text: "2026" } },
+							{ id: "btn", k: "button", p: { text: "Action", actions: { click: "close" } } },
+							{ id: "fld", k: "input", p: { text: "query" } },
+						],
+					}],
+				}],
+			},
+		}],
+	});
+
+	await act(async () => root.render(createElement(OmpScreenSheet, { hostId: "host", generation: 1, snapshot: makeSnapshot("omp.app.screen"), failed: false, readOnly: false })));
+	const screenEl = element.querySelector<HTMLElement>(".tsp-screen")!;
+	for (const [key, expected] of [["ArrowRight", "\x1b[C"], ["ArrowLeft", "\x1b[D"], ["m", "m"], ["p", "p"], ["q", "q"]] as const) {
+		await act(async () => screenEl.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+		expect(invoke).toHaveBeenLastCalledWith("host:keys", "host", expected, 1, 2);
+	}
+	invoke.mockClear();
+	for (const ignored of ["Tab", "Escape"]) {
+		await act(async () => screenEl.dispatchEvent(new KeyboardEvent("keydown", { key: ignored, bubbles: true, cancelable: true })));
+	}
+	const btn = element.querySelector("button")!;
+	await act(async () => btn.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true })));
+	const input = element.querySelector("input")!;
+	await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true })));
+	expect(invoke.mock.calls.filter(([channel]) => channel === "host:keys")).toEqual([]);
+
+	await act(async () => root.render(createElement(OmpScreenSheet, { hostId: "host", generation: 1, snapshot: makeSnapshot("omp.overlay.report"), failed: false, readOnly: false })));
+	await act(async () => element.querySelector<HTMLElement>(".tsp-screen")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
+	expect(invoke.mock.calls.filter(([channel]) => channel === "host:keys")).toEqual([]);
+});
+

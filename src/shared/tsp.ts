@@ -743,6 +743,8 @@ export interface TspEditorProps {
 	/** The program cannot read input yet: while the field has the focus, the terminal keeps
 	 *  what is typed into it, draws it at the caret, and sends it once this clears. */
 	typeahead?: boolean;
+	/** Keys whose holds the program wants reported (`hold` events) while focused when `hello.features` lists `"hold"`. */
+	hold?: readonly string[];
 }
 export type TspInputProps = Omit<TspEditorProps, "maxLines">;
 export interface TspStatusProps {
@@ -768,6 +770,10 @@ export interface TspOverlayProps {
 	size?: "sm" | "md" | "lg" | "full";
 	modal?: boolean;
 	head?: TspText;
+	/** Muted text after the title. */
+	meta?: TspText;
+	/** The id of the child drawn at the title row's right end instead of in the body. */
+	end?: string;
 }
 export interface TspToastProps {
 	text: string;
@@ -1755,6 +1761,11 @@ export type TspEvent =
 	 * the supplied prompt.
 	 */
 	| { ev: "send"; sf: string; id: string; text: string }
+	/**
+	 * Key `key` (as listed in `editor`/`input` node `id`'s `hold` prop) became held (`on: true`) or
+	 * that hold ended (`on: false`). Sent only when `hello` lists `"hold"`.
+	 */
+	| { ev: "hold"; sf: string; id: string; key: string; on: boolean }
 	/**
 	 * The user clicked into node `id` (an `editor`/`input` without the focus, or
 	 * a `prefs` sheet while the focus is outside it): the program moves its
