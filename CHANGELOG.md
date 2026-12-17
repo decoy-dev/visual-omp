@@ -4,6 +4,36 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-17
+
+visual-omp 1.0.2 adds compatibility and UI parity for omp 19.7.1, places message actions inline on trailing tool and thinking rows, and updates the README banner and 25 fps product demos for the 1.0 interface. It supports omp 19.4.0 through 19.7.1.
+
+### Highlights
+
+- **New:** **Support for omp 19.7.1, `/reload` and Wrapped.** In-app updates target omp 19.7.1, context refreshes send `/reload` on omp 19.7.1 and newer, startup Wrapped offers appear in a banner above the composer until dismissed or played, `/wrapped` supports `omp.app.screen` keyboard forwarding and `omp.title` headings, and overlays support `meta` and `end` header rows.
+- **Improved:** **Inline actions on tool and thinking rows.** Copy, rewind and fork controls appear inline on trailing tool rows (replacing the trailing timestamp on hover or focus) and beside trailing thinking block toggle buttons so tool-only turns leave no blank action rows underneath.
+- **Changed:** The README copy, social banner and ten 25 fps WebP demos show the 1.0 interface, and the release tour advances to `1.0.2`.
+
+### Detailed changes
+
+#### New
+
+- Maximum supported in-app omp updates rise from `19.7.0` to `19.7.1` across [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts), [README.md](README.md) and the architecture docs.
+- The built-in command catalog in [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) expands to 99 entries (96 active on omp 19.7.1, 11 aliases) with `/reload` and `/wrapped [year]`, while marking `/refresh` (kept as an alias to `/reload`) and `/reload-plugins` removed in `19.7.1`.
+- [src/renderer/src/features/compaction/ContextControls.tsx](src/renderer/src/features/compaction/ContextControls.tsx) resolves session or application omp versions to send `/reload` on `19.7.1` and newer while keeping `/refresh` on `19.7.0`, and [src/renderer/src/features/session-tools/slashCache.ts](src/renderer/src/features/session-tools/slashCache.ts) invalidates cached command listings on `/reload`.
+- [src/renderer/src/features/session-tools/WrappedOfferBanner.tsx](src/renderer/src/features/session-tools/WrappedOfferBanner.tsx) and [src/shared/tsp/wrapped.ts](src/shared/tsp/wrapped.ts) claim startup `omp.overlay.wrapped` prompts above the composer during `live` and `starting` session modes without auto-opening the omp screen, support **Not now** dismissal and session restart teardown in [src/main/omp/tsp/session.ts](src/main/omp/tsp/session.ts), and hand off to `omp.app.screen` when the user chooses **Play**.
+- [src/shared/tsp.ts](src/shared/tsp.ts), [src/shared/tsp/constants.ts](src/shared/tsp/constants.ts), [src/shared/tsp/known-roles.ts](src/shared/tsp/known-roles.ts) and [src/shared/tsp/roles.ts](src/shared/tsp/roles.ts) add `hold` wire events and editor props, overlay `meta` and `end` header fields, `TSP_ROLES.wrapped`, `TSP_ROLES.appScreen` and `TSP_ROLES.title` constants (`known-roles.ts` registers `omp.overlay.wrapped`, `omp.wrapped`, `omp.wrapped.offer`, `omp.title` and `omp.composer.chipPreview`), and `play`, `later`, `prev`, `preview` and `open-editor` actions.
+- [src/renderer/src/features/tsp/nodes/NodeView.tsx](src/renderer/src/features/tsp/nodes/NodeView.tsx) formats `omp.title` display headings and generic overlay `meta` and `end` header bars, and [src/renderer/src/features/tsp/OmpScreenSheet.tsx](src/renderer/src/features/tsp/OmpScreenSheet.tsx) forwards container keyboard navigation on unclaimed `omp.app.screen` views while keeping `Tab`, `Escape` and interactive controls local.
+
+#### Improved
+
+- [src/renderer/src/chat/transcript/TranscriptRow.tsx](src/renderer/src/chat/transcript/TranscriptRow.tsx), [src/renderer/src/chat/transcript/AssistantBlocks.tsx](src/renderer/src/chat/transcript/AssistantBlocks.tsx), [src/renderer/src/chat/transcript/ToolCard.tsx](src/renderer/src/chat/transcript/ToolCard.tsx), [src/renderer/src/chat/transcript/ToolGroup.tsx](src/renderer/src/chat/transcript/ToolGroup.tsx) and [src/renderer/src/chat/transcript/ThinkingBlock.tsx](src/renderer/src/chat/transcript/ThinkingBlock.tsx) place assistant actions (**Copy** where copyable targets exist, **Rewind to here** and **Fork from here**) inline over the trailing timestamp on trailing tool calls and folded tool groups and beside trailing thinking block toggle buttons. Tool-only turns leave no blank vertical gaps underneath, while prose replies keep their bottom action bars.
+
+#### Changed
+
+- [README.md](README.md), [assets/readme/banner.png](assets/readme/banner.png) and `docs/images/` show the 1.0 desktop interface, with ten 25 fps WebP demos recorded at real-time pacing and without accidental hover focus on chat rows alongside their static `-still.webp` frames.
+- The default release tour moves to `1.0.2` ([scripts/dev/tours/1.0.2.mjs](scripts/dev/tours/1.0.2.mjs)) to exercise `/reload`, `/wrapped`, Wrapped screen parity, inline tool hover actions and **Settings > About**.
+
 ## [1.0.1] - 2026-12-16
 
 visual-omp 1.0.1 adds compatibility and matching UI rendering for omp 19.7.0, updates slash command and Tern dialog handling, and fixes cross-platform file containment, SQLite locking and Windows daemon cleanup. It supports omp 19.4.0 through 19.7.0.
