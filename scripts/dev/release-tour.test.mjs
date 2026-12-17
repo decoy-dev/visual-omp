@@ -29,13 +29,14 @@ import release0815 from "./tours/0.8.15.mjs";
 import release090 from "./tours/0.9.0.mjs";
 import release100 from "./tours/1.0.0.mjs";
 import release101 from "./tours/1.0.1.mjs";
+import release102 from "./tours/1.0.2.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.1");
+  assert.equal(parseArguments([]).release, "1.0.2");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -447,8 +448,8 @@ test("0.9.0 remains available and covers v0.9.0 UX, omp 19.6.1 controls, Bug-01,
   assert.equal(layout.docks["tour-commit-roots-notes"].pane, "diff");
 });
 
-test("1.0.1 is the default and covers omp 19.7.0 compatibility, Memory clamp list layout, CI test notes, and macOS capture scope", () => {
-  assert.equal(defaultRelease, "1.0.1");
+test("1.0.1 remains available and covers omp 19.7.0 compatibility, Memory clamp list layout, CI test notes, and macOS capture scope", () => {
+  assert.notEqual(defaultRelease, "1.0.1");
   assert.equal(release101.version, "1.0.1");
   assert.deepEqual(release101.updateFixture, { ompUpdate: false });
   assert.deepEqual(release101.chats.map(chat => chat.id), [
@@ -474,6 +475,36 @@ test("1.0.1 is the default and covers omp 19.7.0 compatibility, Memory clamp lis
   assert.equal(layout.tabs.length, 2);
   assert.equal(layout.docks["tour-omp-19-7-0-compat"].pane, "diff");
   assert.equal(layout.docks["tour-memory-clamp-about-fixes"].pane, "files");
+});
+
+test("1.0.2 is the default and covers omp 19.7.1 compatibility, Wrapped parity, inline tool actions, and README captures", () => {
+  assert.equal(defaultRelease, "1.0.2");
+  assert.equal(release102.version, "1.0.2");
+  assert.deepEqual(release102.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release102.chats.map(chat => chat.id), [
+    "omp-19-7-1-wrapped",
+    "inline-tool-actions-about",
+  ]);
+  const byId = Object.fromEntries(release102.chats.map(chat => [chat.id, chat]));
+  assert.equal(byId["omp-19-7-1-wrapped"].pane, "diff");
+  assert.deepEqual(byId["omp-19-7-1-wrapped"].files, ["README.md", "src/compat.ts"]);
+  assert.deepEqual(byId["omp-19-7-1-wrapped"].recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(byId["omp-19-7-1-wrapped"].prompts[0], /\/reload.*\/wrapped.*Refresh context.*ContextControls\.test\.tsx.*omp\.app\.screen.*omp\.title.*NodeView\.test\.ts.*omp\.overlay\.wrapped.*WrappedOfferBanner\.test\.tsx/s);
+  assert.doesNotMatch(byId["omp-19-7-1-wrapped"].prompts[0], /December 1|January 15/i);
+  assert.equal(byId["inline-tool-actions-about"].pane, "files");
+  assert.deepEqual(byId["inline-tool-actions-about"].files, ["docs/notes.md"]);
+  assert.deepEqual(byId["inline-tool-actions-about"].recordedTools.map(tool => tool.name), ["bash", "read", "edit"]);
+  assert.match(byId["inline-tool-actions-about"].prompts[0], /bash.*3 tool calls.*Copy.*Rewind to here.*Fork from here.*Verbose.*Transcript\.actions\.test\.tsx.*1\.0\.2.*19\.7\.1.*docs\/images\//s);
+  for (const chat of release102.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+  }
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(release102.chats.flatMap(chat => chat.recordedTools ?? []))));
+  const layout = tourLayout(release102.chats.map(chat => ({ ...chat, projectPath: `/scratch/${chat.id}`, sessionFile: `/scratch/${chat.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 2);
+  assert.equal(layout.docks["tour-omp-19-7-1-wrapped"].pane, "diff");
+  assert.equal(layout.docks["tour-inline-tool-actions-about"].pane, "files");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
