@@ -359,6 +359,7 @@ export const EVENT_CHANNEL_MAP = {
 	"term:exit": true,
 	"updates:app": true,
 	"updates:app:download": true,
+	"updates:app:launchCanceled": true,
 	"updates:app:operation": true,
 	"updates:omp": true,
 	"updates:omp:finished": true,

@@ -1,9 +1,10 @@
 /**
  * App update release checks, ETag caching, skip-through preferences, and install-method detection.
  */
+import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { app } from "electron";
 import type { Platform } from "@shared/ipc";
 import { compareSemver, parseSemver } from "@shared/semver";
@@ -27,6 +28,8 @@ import {
 	fetchReleaseHistory,
 	installerAsset,
 	isScoopGlobal,
+	WINDOWS_NSIS_APP_GUID,
+	parseWindowsMachineInstallDirs,
 	plistVersion,
 	releaseSummary,
 	reinstallAvailability,
@@ -256,6 +259,36 @@ export async function caskApps(brew: string): Promise<string[]> {
 	return apps;
 }
 
+const MACHINE_INSTALL_KEYS = [
+	`HKLM\\Software\\${WINDOWS_NSIS_APP_GUID}`,
+	`HKLM\\Software\\WOW6432Node\\${WINDOWS_NSIS_APP_GUID}`,
+	`HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${WINDOWS_NSIS_APP_GUID}`,
+	`HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${WINDOWS_NSIS_APP_GUID}`,
+] as const;
+
+function queryRegistryKey(key: string): Promise<string> {
+	const regExe = win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+	return new Promise(resolve => {
+		execFile(
+			regExe,
+			["query", key],
+			{ timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024 },
+			(error, stdout) => resolve(error ? "" : stdout),
+		);
+	});
+}
+
+async function findLegacyMachineInstallDir(currentExePath: string): Promise<string | null> {
+	const outputs = await Promise.all(MACHINE_INSTALL_KEYS.map(queryRegistryKey));
+	const dirs = parseWindowsMachineInstallDirs(outputs.join("\n"), currentExePath);
+	for (const dir of dirs) {
+		if ((await exists(win32.join(dir, "visual-omp.exe"))) || (await exists(win32.join(dir, "Uninstall visual-omp.exe")))) {
+			return dir;
+		}
+	}
+	return null;
+}
+
 async function detectInstall(): Promise<AppInstallInfo> {
 	const feed = await devFeed().catch(() => null);
 	const platform = process.platform as Platform;
@@ -272,9 +305,9 @@ async function detectInstall(): Promise<AppInstallInfo> {
 		}
 	}
 	// Scoop records each install beside the executable: scoop-install.json, or install.json before Scoop 0.6.
-	const versionDir = dirname(process.execPath);
 	const layout = platform === "win32" ? scoopLayout(process.execPath) : null;
-	const scoop = layout !== null && ((await exists(join(versionDir, "scoop-install.json"))) || (await exists(join(versionDir, "install.json"))));
+	const versionDir = layout ? win32.dirname(process.execPath) : dirname(process.execPath);
+	const scoop = layout !== null && ((await exists(win32.join(versionDir, "scoop-install.json"))) || (await exists(win32.join(versionDir, "install.json"))));
 	const method =
 		feed?.method ??
 		detectInstallMethod({ platform, isPackaged: app.isPackaged, bundle, caskApps: brew && bundle ? [bundle] : [], scoop });
@@ -284,7 +317,22 @@ async function detectInstall(): Promise<AppInstallInfo> {
 	const retained = method === "scoop"
 		? feed?.scoopRetainedVersions ?? (scoop && layout ? scoopRetainedVersions(await readdir(layout.appDir, { withFileTypes: true }).catch(() => [])) : [])
 		: undefined;
-	return { method, appPath, command, scoopGlobal, ...(retained ? { scoopRetainedVersions: retained } : {}) };
+	const legacyMachineInstallDir =
+		method === "nsis"
+			? feed?.legacyMachineInstallDir !== undefined
+				? feed.legacyMachineInstallDir
+				: platform === "win32" && app.isPackaged
+					? await findLegacyMachineInstallDir(process.execPath)
+					: null
+			: undefined;
+	return {
+		method,
+		appPath,
+		command,
+		scoopGlobal,
+		...(retained ? { scoopRetainedVersions: retained } : {}),
+		...(legacyMachineInstallDir ? { legacyMachineInstallDir } : {}),
+	};
 }
 
 /** The `global_path` setting in Scoop's config.json, where Scoop itself reads it; undefined when unset or unreadable. */

@@ -316,7 +316,7 @@ export interface InstallProbe {
  * - `brew`: a packaged macOS app whose bundle is the one a visual-omp cask installed (`brew upgrade --cask`).
  * - `dmg`: any other packaged macOS app, including a second copy beside a cask install.
  * - `scoop`: a packaged Windows app that Scoop installed (`scoop update visual-omp` after quitting).
- * - `nsis`: any other packaged Windows app (download and run the installer).
+ * - `nsis`: any other packaged Windows app (download and run the installer silently).
  * - `manual`: development builds and other platforms (open the release page).
  */
 export function detectInstallMethod(probe: InstallProbe): AppInstallMethod {
@@ -507,4 +507,79 @@ export function isPathWithin(target: string, root: string, platform: NodeJS.Plat
 	};
 	const rel = path.relative(normalize(root), normalize(target));
 	return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * Arguments passed to the NSIS installer when updating, rolling back, or reinstalling silently.
+ * `/S` skips the wizard, `--updated` signals an app-initiated update, `--force-run` relaunches
+ * the app even on silent runs, and `/currentuser` keeps legacy assisted installers per-user.
+ */
+export function nsisSilentUpdateArgs(): string[] {
+	return ["--updated", "/S", "--force-run", "/currentuser"];
+}
+
+/**
+ * Electron-builder's UUIDv5 for `appId: ltd.decoy.visualomp` using its NSIS namespace
+ * (`50e065bc-3134-11e6-9bab-38c9862bdaf3`). Older per-machine installs write `InstallLocation`
+ * under `HKLM\Software\${guid}` and `UninstallString` / `QuietUninstallString` under Uninstall.
+ */
+export const WINDOWS_NSIS_APP_GUID = "724e21e5-1691-5d43-9f66-e72e6cb9e648";
+
+const hasInvalidWindowsPathChars = (value: string): boolean => {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || '<>"|?*'.includes(value.charAt(i))) return true;
+	}
+	return false;
+};
+
+function extractMachineInstallDir(line: string): string | null {
+	const rawLocation = /^\s*InstallLocation\s+REG_(?:EXPAND_)?SZ\s+(.+)$/i.exec(line)?.[1];
+	if (rawLocation !== undefined) {
+		let candidate = rawLocation.trim();
+		if (candidate.startsWith('"')) {
+			// Legacy registry entries sometimes preserve a trailing backslash outside quotes (`"C:\...\app"\`).
+			const trimmedSlashes = candidate.replace(/[\\/]+$/, "");
+			if (!trimmedSlashes.endsWith('"') || trimmedSlashes.length < 2) return null;
+			candidate = trimmedSlashes.slice(1, -1).trim();
+		}
+		return candidate || null;
+	}
+	const rawCmd = /^\s*(?:Quiet)?UninstallString\s+REG_(?:EXPAND_)?SZ\s+(.+)$/i.exec(line)?.[1];
+	if (!rawCmd) return null;
+	const cmd = rawCmd.trim();
+	const rawExe = (
+		cmd.startsWith('"')
+			? /^"([A-Za-z]:[^"]+?\.exe)"(?:\s|$)/i.exec(cmd)
+			: /^([A-Za-z]:[\\/].+?\.exe)(?:\s|$)/i.exec(cmd)
+	)?.[1];
+	if (!rawExe) return null;
+	const exePath = rawExe.trim();
+	if (hasInvalidWindowsPathChars(exePath) || exePath.slice(2).includes(":")) return null;
+	return win32.dirname(win32.normalize(exePath));
+}
+
+/**
+ * Parse `InstallLocation`, `UninstallString`, and `QuietUninstallString` values returned by
+ * `reg.exe query` under `HKLM\Software\...`, deduplicating case-insensitively and excluding the
+ * directory of `currentExePath`.
+ */
+export function parseWindowsMachineInstallDirs(stdout: string, currentExePath: string): string[] {
+	const currentDir = currentExePath
+		? win32.dirname(win32.normalize(currentExePath)).replace(/[\\/]+$/, "").toLowerCase()
+		: "";
+	const seen = new Set<string>();
+	const dirs: string[] = [];
+	for (const line of stdout.split(/\r?\n/)) {
+		const candidate = extractMachineInstallDir(line);
+		if (!candidate || hasInvalidWindowsPathChars(candidate)) continue;
+		if (!/^[A-Za-z]:[\\/]/.test(candidate) || candidate.slice(2).includes(":")) continue;
+		const normalized = win32.normalize(candidate).replace(/[\\/]+$/, "");
+		if (!/^[A-Za-z]:\\[^\\]/.test(normalized)) continue;
+		const key = normalized.toLowerCase();
+		if (key === currentDir || seen.has(key)) continue;
+		seen.add(key);
+		dirs.push(normalized);
+	}
+	return dirs;
 }

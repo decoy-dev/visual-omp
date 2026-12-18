@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
+import type * as ChildProcess from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppDownload, AppInstallMethod } from "@shared/contracts/updates";
-import { installerName } from "../services/updates";
+import { installerName, nsisSilentUpdateArgs } from "../services/updates";
 import type { Platform } from "@shared/ipc";
 import type * as UpdateService from "../services/updates";
 
 const fake = vi.hoisted(() => ({
 	root: "", version: 1, currentVersion: "0.0.1", digest: "" as string | null | undefined, sizeOffset: 0, writeLimit: Infinity, writeCalls: 0,
 	failPendingWrite: false, failPendingCleanup: false, preferenceWriteFailures: 0, openPath: vi.fn(), showItemInFolder: vi.fn(),
+	spawn: vi.fn(), spawnUnref: vi.fn(), willQuitListeners: new Set<() => void>(),
 	method: null as AppInstallMethod | null, draft: false, prerelease: false, assetUrl: null as string | null, stallDownload: false,
 	isPackaged: true, unavailable: null as "offline" | "missing-release" | "missing-installer" | null,
 	releaseVersion: null as string | null,
@@ -20,6 +23,11 @@ const fake = vi.hoisted(() => ({
 vi.mock("../services/updates", async importOriginal => ({
 	...(await importOriginal<typeof UpdateService>()),
 	detectInstallMethod: () => fake.method ?? (process.platform === "win32" ? "nsis" : "dmg"),
+}));
+vi.mock("node:child_process", async importOriginal => ({
+	...(await importOriginal<typeof ChildProcess>()),
+	spawn: (...args: unknown[]) => fake.spawn(...args),
+	execFile: (_bin: string, _args: string[], _opts: unknown, cb: (err: Error | null, stdout: string) => void) => cb(null, ""),
 }));
 vi.mock("node:fs/promises", async importOriginal => {
 	const actual = await importOriginal<typeof FsPromises>();
@@ -55,7 +63,22 @@ vi.mock("node:fs/promises", async importOriginal => {
 		},
 	};
 });
-vi.mock("electron", () => ({ app: { get isPackaged() { return fake.isPackaged; }, getPath: () => fake.root, getVersion: () => fake.currentVersion, on: vi.fn(), quit: vi.fn() }, shell: { openPath: fake.openPath, showItemInFolder: fake.showItemInFolder } }));
+vi.mock("electron", () => ({
+	app: {
+		get isPackaged() { return fake.isPackaged; },
+		getPath: () => fake.root,
+		getVersion: () => fake.currentVersion,
+		on: vi.fn(),
+		once: (event: string, listener: () => void) => { if (event === "will-quit") fake.willQuitListeners.add(listener); },
+		off: (event: string, listener: () => void) => { if (event === "will-quit") fake.willQuitListeners.delete(listener); },
+		quit: vi.fn(() => {
+			const listeners = [...fake.willQuitListeners];
+			fake.willQuitListeners.clear();
+			for (const listener of listeners) listener();
+		}),
+	},
+	shell: { openPath: fake.openPath, showItemInFolder: fake.showItemInFolder },
+}));
 vi.mock("../attention", () => ({ tagScoopShortcut: vi.fn() }));
 vi.mock("../env", () => ({ userEnv: async () => ({}) }));
 vi.mock("../ipc", () => ({ handle: (channel: string, handler: (...args: unknown[]) => unknown) => fake.handlers.set(channel, handler), broadcast: (channel: string, value: AppDownload) => { if (channel === "updates:app:download") fake.events.push({ ...value }); } }));
@@ -227,6 +250,8 @@ async function prepareRollback(previousSkip: string | null = null): Promise<void
 	setPrefs({ appUpdateSkipThrough: previousSkip });
 	await flushPrefs();
 	fake.openPath.mockReset();
+	fake.spawn.mockReset().mockReturnValue({ once: vi.fn(), unref: vi.fn() });
+	fake.willQuitListeners.clear();
 	await fake.handlers.get("updates:app:download")!(`1.0.${fake.version}`);
 	await expect.poll(() => fake.events.at(-1)?.state).toBe("done");
 }
@@ -235,6 +260,8 @@ async function resetRollback(): Promise<void> {
 	fake.failPendingWrite = false;
 	fake.failPendingCleanup = false;
 	fake.preferenceWriteFailures = 0;
+	fake.willQuitListeners.clear();
+	fake.spawn.mockReset();
 	fake.currentVersion = "0.0.1";
 	const { setPrefs, flushPrefs } = await import("../prefs");
 	setPrefs({ appUpdateSkipThrough: null });
@@ -245,36 +272,60 @@ async function resetRollback(): Promise<void> {
 it.skipIf(!installerName("1.0.0", process.platform as Platform, process.arch)).each([null, "3.0.0"])("persists rollback boundary with prior skip %s and pending version before opening the installer", async previousSkip => {
 	await prepareRollback(previousSkip);
 	let opened = false;
-	fake.openPath.mockImplementation(async () => {
+	if (process.platform === "win32") {
+		fake.spawn.mockImplementation((file: string, args: string[]) => {
+			const preferences = JSON.parse(readFileSync(join(fake.root, "preferences.json"), "utf8"));
+			const pending = JSON.parse(readFileSync(join(fake.root, "update-pending.json"), "utf8"));
+			expect(preferences.appUpdateSkipThrough).toBe(previousSkip ?? "2.0.0");
+			expect(pending).toMatchObject({ method: "nsis", from: "2.0.0", to: `1.0.${fake.version}` });
+			expect(args).toEqual(nsisSilentUpdateArgs());
+			expect(file.endsWith(".exe")).toBe(true);
+			opened = true;
+			return { once: vi.fn(), unref: vi.fn() };
+		});
+	} else {
+		fake.openPath.mockImplementation(async () => {
+			const preferences = JSON.parse(await readFile(join(fake.root, "preferences.json"), "utf8"));
+			const pending = JSON.parse(await readFile(join(fake.root, "update-pending.json"), "utf8"));
+			expect(preferences.appUpdateSkipThrough).toBe(previousSkip ?? "2.0.0");
+			expect(pending).toMatchObject({ from: "2.0.0", to: `1.0.${fake.version}` });
+			opened = true;
+			return "";
+		});
+	}
+	try {
+		await fake.handlers.get("updates:app:runInstaller")!();
+		expect(opened).toBe(true);
 		const preferences = JSON.parse(await readFile(join(fake.root, "preferences.json"), "utf8"));
 		const pending = JSON.parse(await readFile(join(fake.root, "update-pending.json"), "utf8"));
 		expect(preferences.appUpdateSkipThrough).toBe(previousSkip ?? "2.0.0");
 		expect(pending).toMatchObject({ from: "2.0.0", to: `1.0.${fake.version}` });
-		opened = true;
-		return "";
-	});
-	try {
-		await fake.handlers.get("updates:app:runInstaller")!();
-		expect(opened).toBe(true);
 	} finally {
 		await resetRollback();
 	}
 });
 
+const rollbackFailures = process.platform === "win32"
+	? (["pending", "preferences", "cleanup"] as const)
+	: (["open", "pending", "preferences", "cleanup"] as const);
+
 it.skipIf(!installerName("1.0.0", process.platform as Platform, process.arch)).each(
-	["open", "pending", "preferences", "cleanup"].flatMap(failure => [null, "3.0.0"].map(previousSkip => ({ failure, previousSkip }))),
+	rollbackFailures.flatMap(failure => [null, "3.0.0"].map(previousSkip => ({ failure, previousSkip }))),
 )("restores prior boundary $previousSkip after a $failure failure", async ({ failure, previousSkip }) => {
 	await prepareRollback(previousSkip);
 	const { getPrefs } = await import("../prefs");
 	fake.openPath.mockResolvedValue("Installer launch failed");
-	fake.failPendingWrite = failure === "pending";
+	fake.failPendingWrite = failure === "pending" || (process.platform === "win32" && failure === "cleanup");
 	fake.preferenceWriteFailures = failure === "preferences" ? 1 : 0;
 	fake.failPendingCleanup = failure === "cleanup";
 	try {
 		await expect(fake.handlers.get("updates:app:runInstaller")!()).rejects.toThrow();
 		expect(getPrefs().appUpdateSkipThrough).toBe(previousSkip);
 		expect(JSON.parse(await readFile(join(fake.root, "preferences.json"), "utf8")).appUpdateSkipThrough).toBe(previousSkip);
-		if (failure === "pending" || failure === "preferences") expect(fake.openPath).not.toHaveBeenCalled();
+		if (failure === "pending" || failure === "preferences") {
+			expect(fake.openPath).not.toHaveBeenCalled();
+			expect(fake.spawn).not.toHaveBeenCalled();
+		}
 		if (failure !== "cleanup") await expect(access(join(fake.root, "update-pending.json"))).rejects.toThrow();
 	} finally {
 		await resetRollback();
@@ -292,6 +343,8 @@ it.skipIf(!installerName("1.0.0", process.platform as Platform, process.arch)).e
 	await flushPrefs();
 	const before = await readFile(join(fake.root, "preferences.json"), "utf8");
 	fake.openPath.mockReset().mockResolvedValue("");
+	fake.spawn.mockReset().mockReturnValue({ once: vi.fn(), unref: vi.fn() });
+	fake.willQuitListeners.clear();
 	try {
 		const available = await fake.handlers.get("updates:app:reinstallInfo")!();
 		expect(available).toMatchObject({ version: fake.currentVersion, available: true, reason: null });
@@ -303,8 +356,15 @@ it.skipIf(!installerName("1.0.0", process.platform as Platform, process.arch)).e
 		expect(getPrefs().appUpdateSkipThrough).toBe(previousSkip);
 		expect(await readFile(join(fake.root, "preferences.json"), "utf8")).toBe(before);
 		await expect(access(join(fake.root, "update-pending.json"))).rejects.toThrow();
-		fake.openPath.mockResolvedValueOnce("Installer launch failed");
-		await expect(fake.handlers.get("updates:app:runInstaller")!()).rejects.toThrow("Installer launch failed");
+		if (process.platform === "win32") {
+			expect(fake.spawn).toHaveBeenCalledWith(started.filePath, nsisSilentUpdateArgs(), { detached: true, stdio: "ignore", windowsHide: true });
+			fake.spawn.mockImplementationOnce(() => { throw new Error("spawn EACCES"); });
+			await fake.handlers.get("updates:app:runInstaller")!();
+			expect(fake.openPath).toHaveBeenCalledWith(started.filePath);
+		} else {
+			fake.openPath.mockResolvedValueOnce("Installer launch failed");
+			await expect(fake.handlers.get("updates:app:runInstaller")!()).rejects.toThrow("Installer launch failed");
+		}
 		expect(getPrefs().appUpdateSkipThrough).toBe(previousSkip);
 		expect(await readFile(join(fake.root, "preferences.json"), "utf8")).toBe(before);
 	} finally {

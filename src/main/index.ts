@@ -8,6 +8,7 @@ import { buildTextContextMenu } from "./contextMenu";
 import { registerHandlers } from "./handlers";
 import { ensureNewUserApproval } from "./features/config";
 import { stopShellVisualizations } from "./features/shell-visualization";
+import { cancelPendingAppUpdateLaunch } from "./features/updates/app-install";
 import { attachWindowHealth } from "./features/window-health";
 import { broadcast } from "./ipc";
 import { buildMenu } from "./menu";
@@ -186,6 +187,7 @@ async function shutdown(): Promise<void> {
 	} catch (error) {
 		quitting = false;
 		quitApproved = false;
+		await cancelPendingAppUpdateLaunch().catch(() => {});
 		dialog.showErrorBox("Could not quit visual-omp", `omp cleanup could not be confirmed. Try Quit again to stop the remaining process.\n\n${error instanceof Error ? error.message : String(error)}`);
 	}
 }
@@ -205,7 +207,10 @@ app.whenReady().then(async () => {
 	initMainDataWorker();
 	registerAppProtocol(join(__dirname, "../renderer"));
 	registerHandlers(allow => {
-		if (!allow) return;
+		if (!allow) {
+			void cancelPendingAppUpdateLaunch().catch(() => {});
+			return;
+		}
 		quitApproved = true;
 		void shutdown();
 	});

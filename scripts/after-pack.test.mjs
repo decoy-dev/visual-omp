@@ -91,6 +91,14 @@ test("packaging wires fuses before signing and preserves unpacked node-pty", asy
 	assert.notEqual(config.disableAsarIntegrity, true);
 });
 
+test("Windows NSIS packaging uses silent per-user one-click installs", async () => {
+	const config = parse(await readFile(new URL("../electron-builder.yml", import.meta.url), "utf8"));
+	assert.equal(config.nsis?.oneClick, true);
+	assert.equal(config.nsis?.perMachine, false);
+	assert.equal(config.nsis?.allowToChangeInstallationDirectory, undefined);
+	assert.equal(config.nsis?.deleteAppDataOnUninstall, false);
+});
+
 test("main builds disable ws native loaders and reject any remaining bare require", async () => {
 	const loaded = await loadConfigFromFile(
 		{ command: "build", mode: "production" },

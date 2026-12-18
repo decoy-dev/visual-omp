@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compareSemver } from "@shared/semver";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import type { AppInstallMethod, ReleaseAsset } from "@shared/contracts/updates";
 import {
 	type GitHubRelease,
 	type InstallerTrust,
+	WINDOWS_NSIS_APP_GUID,
 	appBundlePath,
 	brewCandidates,
 	caskroomPath,
@@ -15,7 +19,9 @@ import {
 	installerAsset,
 	isPathWithin,
 	isScoopGlobal,
+	nsisSilentUpdateArgs,
 	parseOmpUpdateCheck,
+	parseWindowsMachineInstallDirs,
 	plistVersion,
 	redirectTarget,
 	reinstallAvailability,
@@ -616,6 +622,68 @@ describe("isPathWithin", () => {
 		expect(isPathWithin(root, root)).toBe(false);
 		expect(isPathWithin(resolve(root, "..", "escape.bin"), root)).toBe(false);
 		expect(isPathWithin(join(root, "installer\0.bin"), root)).toBe(false);
+	});
+});
+
+function uuidv5(namespace: string, name: string): string {
+	const nsBytes = Buffer.from(namespace.replaceAll("-", ""), "hex");
+	const digest = createHash("sha1").update(nsBytes).update(name, "utf8").digest();
+	digest[6] = ((digest[6] ?? 0) & 0x0f) | 0x50;
+	digest[8] = ((digest[8] ?? 0) & 0x3f) | 0x80;
+	const hex = digest.subarray(0, 16).toString("hex");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+describe("Windows NSIS helpers", () => {
+	it("returns a fresh silent update argument array", () => {
+		const args = nsisSilentUpdateArgs();
+		expect(args).toEqual(["--updated", "/S", "--force-run", "/currentuser"]);
+		args.push("mutated");
+		expect(nsisSilentUpdateArgs()).toEqual(["--updated", "/S", "--force-run", "/currentuser"]);
+	});
+
+	it("matches electron-builder UUIDv5 for appId in electron-builder.yml", () => {
+		const config = parseYaml(readFileSync(new URL("../../../electron-builder.yml", import.meta.url), "utf8")) as { appId: string };
+		expect(WINDOWS_NSIS_APP_GUID).toBe(uuidv5("50e065bc-3134-11e6-9bab-38c9862bdaf3", config.appId));
+	});
+
+	it("parses InstallLocation and UninstallString entries with dedupe, exclusion, and rejection", () => {
+		const runningExe = "C:\\Users\\Alice\\AppData\\Local\\Programs\\visual-omp\\visual-omp.exe";
+		const stdout = [
+			"HKEY_LOCAL_MACHINE\\Software\\724e21e5-1691-5d43-9f66-e72e6cb9e648",
+			"    InstallLocation    REG_SZ    C:\\Users\\Alice\\AppData\\Local\\Programs\\visual-omp\\",
+			"    InstallLocation    REG_SZ    \"C:\\Program Files\\visual-omp\"\\",
+			"    InstallLocation    REG_EXPAND_SZ    \"C:\\Program Files\\visual-omp\\\"",
+			"    InstallLocation    REG_SZ    c:\\program files\\visual-omp",
+			"    InstallLocation    REG_SZ    D:/Apps/visual-omp/",
+			"",
+			"HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\724e21e5-1691-5d43-9f66-e72e6cb9e648",
+			"    UninstallString    REG_SZ    \"C:\\Program Files (x86)\\visual-omp\\Uninstall visual-omp.exe\" /allusers",
+			"    QuietUninstallString    REG_SZ    D:\\Legacy\\visual-omp\\Uninstall visual-omp.exe /allusers /S",
+			"    UninstallString    REG_SZ    \"C:\\Program Files\\visual-omp\\Uninstall visual-omp.exe\" /allusers",
+			"",
+			"HKEY_LOCAL_MACHINE\\Software\\Malformed",
+			"    InstallLocation    REG_SZ    ",
+			"    InstallLocation    REG_SZ    (value not set)",
+			"    InstallLocation    REG_SZ    relative\\visual-omp",
+			"    InstallLocation    REG_SZ    \\WindowsRelative\\visual-omp",
+			"    InstallLocation    REG_SZ    C:driveRelative",
+			"    InstallLocation    REG_SZ    C:\\",
+			"    InstallLocation    REG_SZ    \"C:\\Program Files\\unclosed",
+			"    InstallLocation    REG_SZ    C:\\Program Files\\bad\"dir",
+			"    InstallLocation    REG_SZ    C:\\Program Files\\bad*dir",
+			"    InstallLocation    REG_SZ    C:\\Program Files\\stream:alt",
+			"    InstallLocation    REG_SZ    https://example.test/visual-omp",
+			"    UninstallString    REG_SZ    C:\\unins000.exe /allusers",
+			"    UninstallString    REG_SZ    \"C:\\bad\"dir\\Uninstall.exe\"",
+		].join("\r\n");
+
+		expect(parseWindowsMachineInstallDirs(stdout, runningExe)).toEqual([
+			"C:\\Program Files\\visual-omp",
+			"D:\\Apps\\visual-omp",
+			"C:\\Program Files (x86)\\visual-omp",
+			"D:\\Legacy\\visual-omp",
+		]);
 	});
 });
 

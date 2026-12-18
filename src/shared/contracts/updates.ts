@@ -20,7 +20,7 @@ export interface ReleaseAsset {
  * - `dmg`: macOS without Homebrew; the disk image downloads to ~/Downloads and opens in Finder.
  * - `scoop`: Windows with Scoop; the app quits, `scoop update visual-omp` runs in a PowerShell
  *   window, and the updated copy starts.
- * - `nsis`: other Windows installs; the installer downloads to ~/Downloads, runs, and the app quits.
+ * - `nsis`: other Windows installs; the installer downloads, runs silently after quit, and relaunches the app.
  * - `manual`: development builds and other platforms; the release page opens in the browser.
  */
 export type AppInstallMethod = "brew" | "dmg" | "scoop" | "nsis" | "manual";
@@ -38,6 +38,8 @@ export interface AppInstallInfo {
 	scoopGlobal: boolean;
 	/** Version directories Scoop still retains, excluding its `current` link. */
 	scoopRetainedVersions?: string[];
+	/** Older all-users Windows install directory found in HKLM besides this per-user NSIS copy. */
+	legacyMachineInstallDir?: string | null;
 }
 
 /** Direct copies can transfer to their platform's package manager. */
@@ -239,8 +241,9 @@ declare module "../ipc" {
 		"updates:app:resume": { args: []; result: void };
 		"updates:app:cancelDownload": { args: []; result: void };
 		/**
-		 * Open the downloaded installer: the disk image in Finder, or on Windows the NSIS installer,
-		 * after which the app quits so the installer can replace it. The renderer confirms the quit first.
+		 * Open the downloaded installer: the disk image in Finder, or on Windows quit and launch the
+		 * NSIS installer silently after exit so it updates and restarts the app. The renderer confirms
+		 * the quit first.
 		 */
 		"updates:app:runInstaller": { args: []; result: void };
 		/**
@@ -286,6 +289,7 @@ declare module "../ipc" {
 		/** An app release check result: every fresh check, including the background check at launch and every 30 minutes. */
 		"updates:app": AppUpdateStatus;
 		"updates:app:operation": AppInstallOperation | null;
+		"updates:app:launchCanceled": null;
 		/** An `omp update --check` result, on the same terms as `updates:app` (and after each `omp update`). */
 		"updates:omp": OmpUpdateStatus;
 		"updates:omp:installed": { version: string };

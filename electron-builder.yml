@@ -63,10 +63,11 @@ win:
     - target: nsis
       arch:
         - x64
+# One-click per-user installs enable silent in-place updates without a setup wizard,
+# while keeping $PLUGINSDIR\app-64.7z intact for Scoop extraction.
 nsis:
-  oneClick: false
+  oneClick: true
   perMachine: false
-  allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
   artifactName: visual-omp-${version}-win-${arch}.${ext}
 publish:

@@ -40,6 +40,7 @@ export const DevFeed = z.object({
 	installedVersion: z.string().nullable().optional(),
 	scoopGlobal: z.boolean().optional(),
 	scoopRetainedVersions: z.array(z.string()).optional(),
+	legacyMachineInstallDir: z.string().nullable().optional(),
 	ompCheck: z
 		.object({ code: z.number().default(0), stdout: z.string().default(""), stderr: z.string().default("") })
 		.optional(),

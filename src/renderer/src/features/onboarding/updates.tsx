@@ -660,6 +660,9 @@ export function installUpdateWatchers(): void {
 	});
 	window.vomp.on("updates:app:operation", operation => useUpdates.setState({ operation }));
 	window.vomp.on("updates:app:download", onDownload);
+	window.vomp.on("updates:app:launchCanceled", () => {
+		useUpdates.setState({ installerOpened: false });
+	});
 	const onInstalled = (version: string) => {
 		const changed = useUpdates.getState().installedOmp !== version;
 		reconcileInstalledOmp(version);

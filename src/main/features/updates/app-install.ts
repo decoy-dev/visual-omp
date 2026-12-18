@@ -14,11 +14,16 @@ import { writeText } from "../../files";
 import { broadcast } from "../../ipc";
 import { flushPrefs, getPrefs, setPrefs } from "../../prefs";
 import { InstallOperation } from "../../services/install-operation";
-import { appBundlePath, fetchInstaller, hasInstallerSha256, installerAsset, isPathWithin, scoopLayout, scoopUpdateScript, toReleaseNotes, verifyInstallerDigest } from "../../services/updates";
+import { appBundlePath, fetchInstaller, hasInstallerSha256, installerAsset, isPathWithin, nsisSilentUpdateArgs, scoopLayout, scoopUpdateScript, toReleaseNotes, verifyInstallerDigest } from "../../services/updates";
 import { applyUpdateSkip, checkApp, fetchReleases, getCachedAppStatus, installedVersion, installInfo, readCachedAppVersion, refreshCachedAppStatusSkip, updateSkip } from "./app-check";
 import { devFeed, METHODS, PENDING_TTL_MS, pendingFile, PROGRESS_INTERVAL_MS, stagedUpdatesDir, trust } from "./shared";
 
 export const installOperation = new InstallOperation(operation => broadcast("updates:app:operation", operation));
+
+interface PendingWillQuit {
+	listener: (event?: Electron.Event) => void;
+	rollback?: () => Promise<void>;
+}
 
 let download: AppDownload | null = null;
 let downloadAbort: AbortController | null = null;
@@ -26,6 +31,36 @@ let downloadDigest: string | null = null;
 let downloadExpectedSize = 0;
 let downloadStarting = false;
 let startupUpgradeHandled = false;
+let pendingWillQuit: PendingWillQuit | null = null;
+
+function disarmWillQuit(): PendingWillQuit | null {
+	const current = pendingWillQuit;
+	if (!current) return null;
+	pendingWillQuit = null;
+	app.off("will-quit", current.listener);
+	return current;
+}
+
+function armWillQuit(action: (event?: Electron.Event) => void, rollback?: () => Promise<void>): void {
+	disarmWillQuit();
+	const listener = (event?: Electron.Event) => {
+		if (pendingWillQuit?.listener === listener) pendingWillQuit = null;
+		action(event);
+	};
+	pendingWillQuit = { listener, rollback };
+	app.once("will-quit", listener);
+}
+
+/** Disarms an armed post-quit installer or relaunch hook and reverts pending state if quit aborts. */
+export async function cancelPendingAppUpdateLaunch(): Promise<void> {
+	const canceled = disarmWillQuit();
+	if (!canceled) return;
+	try {
+		await canceled.rollback?.();
+	} finally {
+		broadcast("updates:app:launchCanceled", null);
+	}
+}
 
 export function cancelDownload(): void {
 	downloadAbort?.abort();
@@ -271,8 +306,8 @@ export async function consumeOutcome(onForwardAppUpgrade: () => void): Promise<A
 			: rolledBack ? compareSemver(running, pending.to) === 0 : compareSemver(running, pending.from) > 0;
 		const expired = Date.now() - pending.at > PENDING_TTL_MS;
 		// A disk image or installer the user hasn't run yet is not a failure: stay quiet until it runs.
-		// Homebrew and Scoop update during the restart, so their result is known at the next launch.
-		if (!updated && pending.method !== "brew" && pending.method !== "scoop" && !expired) return null;
+		// Homebrew, Scoop, and silent NSIS updates run during the restart, so their result is known at the next launch.
+		if (!updated && pending.method !== "brew" && pending.method !== "scoop" && pending.method !== "nsis" && !expired) return null;
 		await rm(pendingFile, { force: true });
 		if (updated || !expired) {
 			outcome = {
@@ -283,6 +318,69 @@ export async function consumeOutcome(onForwardAppUpgrade: () => void): Promise<A
 	}
 	await handleStartupUpgrade(outcome, onForwardAppUpgrade);
 	return outcome;
+}
+
+const NSIS_SPAWN_SETTLE_MS = 1500;
+
+function launchNsisSilentInstaller(filePath: string, event?: Electron.Event): void {
+	if (typeof event?.preventDefault !== "function") {
+		try {
+			const child = spawn(filePath, [...nsisSilentUpdateArgs()], {
+				detached: true,
+				stdio: "ignore",
+				windowsHide: true,
+			});
+			child.once("error", () => {
+				void shell.openPath(filePath);
+			});
+			child.unref();
+		} catch {
+			void shell.openPath(filePath);
+		}
+		return;
+	}
+
+	event.preventDefault();
+	let settled = false;
+	let fallbackStarted = false;
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const finish = () => {
+		if (settled) return;
+		settled = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		app.exit(0);
+	};
+	const fallback = () => {
+		if (settled || fallbackStarted) return;
+		fallbackStarted = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		void Promise.resolve(shell.openPath(filePath))
+			.catch(() => "")
+			.finally(finish);
+	};
+	timer = setTimeout(finish, NSIS_SPAWN_SETTLE_MS);
+	try {
+		const child = spawn(filePath, [...nsisSilentUpdateArgs()], {
+			detached: true,
+			stdio: "ignore",
+			windowsHide: true,
+		});
+		child.once("spawn", () => {
+			child.unref();
+			finish();
+		});
+		child.once("error", () => {
+			fallback();
+		});
+	} catch {
+		fallback();
+	}
 }
 
 export async function runInstaller(): Promise<void> {
@@ -304,7 +402,21 @@ export async function runInstaller(): Promise<void> {
 		publishDownload();
 		throw error;
 	}
+	const filePath = download.filePath;
+	const silentNsis = method === "nsis" && app.isPackaged;
+	if (silentNsis) await cancelPendingAppUpdateLaunch();
 	const previousSkip = rollback ? updateSkip() : null;
+	const revertPendingState = async () => {
+		try {
+			if (rollback) {
+				setPrefs({ appUpdateSkipThrough: previousSkip });
+				await flushPrefs();
+				refreshCachedAppStatusSkip();
+			}
+		} finally {
+			if (!reinstall) await rm(pendingFile, { force: true });
+		}
+	};
 	try {
 		if (rollback) {
 			const boundary = previousSkip && compareSemver(previousSkip, app.getVersion()) > 0 ? previousSkip : app.getVersion();
@@ -312,22 +424,20 @@ export async function runInstaller(): Promise<void> {
 			await flushPrefs();
 		}
 		if (!reinstall) await recordPending(method, download.version);
-		const failure = await shell.openPath(download.filePath);
-		if (failure) throw new Error(failure);
-	} catch (error) {
-		try {
-			if (rollback) {
-				setPrefs({ appUpdateSkipThrough: previousSkip });
-				await flushPrefs();
-			}
-		} finally {
-			if (!reinstall) await rm(pendingFile, { force: true });
+		if (silentNsis) {
+			armWillQuit(event => launchNsisSilentInstaller(filePath, event), revertPendingState);
+		} else {
+			const failure = await shell.openPath(filePath);
+			if (failure) throw new Error(failure);
 		}
+	} catch (error) {
+		if (silentNsis) disarmWillQuit();
+		await revertPendingState();
 		throw error;
 	}
 	if (!reinstall) refreshCachedAppStatusSkip();
-	// The NSIS installer can't replace files the running app holds open.
-	if (method === "nsis" && app.isPackaged) setTimeout(() => app.quit(), 500);
+	// Silent NSIS installs run from will-quit once omp hosts and main resources finish closing.
+	if (silentNsis) app.quit();
 }
 
 /**
@@ -371,8 +481,15 @@ export async function quitApp(relaunch: boolean): Promise<void> {
 	if (!app.isPackaged) throw new Error("Development builds don't restart themselves. Quit npm run dev and start it again.");
 	const { method, scoopGlobal } = await installInfo();
 	if (method === "scoop" && scoopGlobal) throw new Error("This copy was installed for all users, so Scoop needs an administrator PowerShell to update it.");
+	await cancelPendingAppUpdateLaunch();
 	const to = (method === "brew" ? await installedVersion() : null) ?? download?.version ?? getCachedAppStatus()?.latestVersion;
-	if (to && compareSemver(to, app.getVersion()) !== 0) await recordPending(method, to);
-	if (relaunch) app.once("will-quit", method === "scoop" ? updateWithScoopAfterExit : relaunchAfterExit);
+	const pendingVersion = to && compareSemver(to, app.getVersion()) !== 0 ? to : null;
+	if (pendingVersion) await recordPending(method, pendingVersion);
+	if (relaunch) {
+		armWillQuit(
+			method === "scoop" ? updateWithScoopAfterExit : relaunchAfterExit,
+			pendingVersion ? () => rm(pendingFile, { force: true }) : undefined,
+		);
+	}
 	app.quit();
 }

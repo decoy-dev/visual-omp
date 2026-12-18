@@ -147,6 +147,11 @@ export function AboutSection() {
 					</p>
 					<StatusLine row={appRow} />
 					{updates.app?.skippedThroughVersion && <p className="mt-stack text-sm text-fg-muted">{t("onboarding:update.rollback.skipped", { version: updates.app.skippedThroughVersion })}</p>}
+					{updates.install?.legacyMachineInstallDir && (
+						<p role="status" className="mt-stack text-sm text-warn">
+							{t("about.legacyMachineInstall", { path: updates.install.legacyMachineInstallDir })}
+						</p>
+					)}
 					<ReinstallAction busy={!!updates.operation} />
 					<PackageManagerSwitch busy={updates.operation !== null && updates.operation !== "switch"} />
 				</dd>

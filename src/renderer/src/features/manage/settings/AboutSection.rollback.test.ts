@@ -67,3 +67,20 @@ it.each(["manual", "missing", "digest"])("disables About rollback with a reason 
 	expect(action.disabled).toBe(true);
 	expect(action.title.length).toBeGreaterThan(0);
 });
+
+it("warns in About when a legacy all-users Windows copy remains installed", async () => {
+	fake.updates.install = {
+		method: "nsis",
+		appPath: null,
+		command: null,
+		scoopGlobal: false,
+		legacyMachineInstallDir: "C:\\Program Files\\visual-omp",
+	};
+	await act(async () => root.render(e(AboutSection)));
+	expect(element.textContent).toContain("C:\\Program Files\\visual-omp");
+	expect(element.textContent).toContain("Windows Settings > Apps");
+
+	fake.updates.install = { method: "nsis", appPath: null, command: null, scoopGlobal: false, legacyMachineInstallDir: null };
+	await act(async () => root.render(e(AboutSection)));
+	expect(element.textContent).not.toContain("Windows Settings > Apps");
+});

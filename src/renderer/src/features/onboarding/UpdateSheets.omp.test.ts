@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import i18next from "i18next";
 import type * as ReactI18next from "react-i18next";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { OmpUpdateRun } from "@shared/contracts/updates";
+import type { AppDownload, AppInstallMethod, OmpUpdateRun } from "@shared/contracts/updates";
 import messages from "../../i18n/en/onboarding.json";
 
 const fake = vi.hoisted(() => ({
@@ -28,9 +28,9 @@ const fake = vi.hoisted(() => ({
 			fromCache: false,
 			error: null,
 		},
-		install: { method: "brew", appPath: "/Applications/visual-omp.app", command: "brew upgrade --cask visual-omp", scoopGlobal: false },
+		install: { method: "brew" as AppInstallMethod, appPath: "/Applications/visual-omp.app" as string | null, command: "brew upgrade --cask visual-omp" as string | null, scoopGlobal: false },
 		brew: null,
-		download: null,
+		download: null as AppDownload | null,
 		downloadTarget: null as string | null,
 		downloadOperation: "update" as const,
 		installerOpened: false,
@@ -68,7 +68,9 @@ vi.mock("./updates", async () => {
 		startBrewUpgrade: vi.fn(),
 	};
 });
-vi.mock("./PackageManagerSwitch", () => ({ PackageManagerSuggestion: () => null }));
+vi.mock("./PackageManagerSwitch", () => ({
+	PackageManagerSuggestion: () => createElement("div", { "data-testid": "package-manager-suggestion" }, "package-manager-suggestion"),
+}));
 vi.mock("./InlineTerminal", () => ({ InlineTerminal: () => null }));
 vi.mock("./ReleaseNotesViewer", () => ({ ReleaseNotesViewer: () => null }));
 vi.mock("../../ui", () => {
@@ -104,6 +106,9 @@ beforeEach(() => {
 	fake.listeners.clear();
 	fake.invoke.mockReset();
 	fake.appOmp = { minVersion: "18.15.0" };
+	fake.updatesState.install = { method: "brew", appPath: "/Applications/visual-omp.app", command: "brew upgrade --cask visual-omp", scoopGlobal: false };
+	fake.updatesState.download = null;
+	fake.updatesState.installerOpened = false;
 	fake.updatesState.downloadTarget = null;
 	fake.updatesState.omp.managedBy = null;
 	Object.assign(window, {
@@ -209,4 +214,32 @@ it.each([
 	expect(element.textContent).toContain(expectedOutput);
 	expect(element.textContent).not.toContain("omp is up to date");
 	expect([...element.querySelectorAll("button")].find(button => button.textContent === "Try again")).toBeDefined();
+});
+
+it("renders silent restart states and hides PackageManagerSuggestion on nsis", async () => {
+	fake.updatesState.download = {
+		version: "0.8.11",
+		fileName: "visual-omp-0.8.11-win-x64.exe",
+		filePath: "C:\\temp\\visual-omp-0.8.11-win-x64.exe",
+		received: 10,
+		total: 10,
+		state: "done",
+		error: null,
+	};
+
+	fake.updatesState.install = { method: "dmg", appPath: null, command: null, scoopGlobal: false };
+	await act(async () => root.render(createElement(AppUpdateSheet, { props: undefined, close: () => {} })));
+	expect(element.querySelector('[data-testid="package-manager-suggestion"]')).not.toBeNull();
+
+	fake.updatesState.install = { method: "nsis", appPath: "C:\\Users\\Alice\\AppData\\Local\\Programs\\visual-omp\\visual-omp.exe", command: null, scoopGlobal: false };
+	fake.updatesState.installerOpened = false;
+	await act(async () => root.render(createElement(AppUpdateSheet, { props: undefined, close: () => {} })));
+	expect(element.querySelector('[data-testid="package-manager-suggestion"]')).toBeNull();
+	expect(element.textContent).toContain("visual-omp quits, installs the update silently, and opens again when it finishes.");
+	expect([...element.querySelectorAll("button")].find(button => button.textContent === "Install and restart")).toBeDefined();
+
+	fake.updatesState.installerOpened = true;
+	await act(async () => root.render(createElement(AppUpdateSheet, { props: undefined, close: () => {} })));
+	expect(element.textContent).toContain("Installing the update and restarting visual-omp…");
+	expect([...element.querySelectorAll("button")].find(button => button.textContent === "Install and restart")).toBeUndefined();
 });

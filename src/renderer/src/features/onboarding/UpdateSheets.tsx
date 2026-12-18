@@ -254,7 +254,7 @@ export function AppUpdateSheet({ close }: SheetProps<undefined>) {
 				>
 					{t("update.app.releaseNotes")}
 				</button>
-				{(method === "nsis" || method === "dmg") && <PackageManagerSuggestion />}
+				{method === "dmg" && <PackageManagerSuggestion />}
 			</DialogContent>
 		</Dialog>
 	);

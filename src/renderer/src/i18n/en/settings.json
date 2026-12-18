@@ -463,6 +463,7 @@
 		"brewRunning": "Homebrew is upgrading visual-omp…",
 		"brewReady": "v{{version}} is installed. Restart to start using it.",
 		"restartApp": "Restart visual-omp",
+		"legacyMachineInstall": "An older all-users copy of visual-omp is still installed at {{path}}. Uninstall that older copy from Windows Settings > Apps so shortcuts keep opening this copy.",
 		"downloading": "Downloading the installer…",
 		"downloadingPercent": "Downloading the installer ({{percent}}%)",
 		"showProgress": "Show progress",

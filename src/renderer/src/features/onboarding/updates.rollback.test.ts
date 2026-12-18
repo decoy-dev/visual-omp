@@ -116,4 +116,19 @@ describe("managed rollback download events", () => {
 		expect(useUpdates.getState()).toMatchObject({ operation: null, downloadTarget: "0.7.10", download: { state: "cancelled" } });
 		expect(fake.openSheet).not.toHaveBeenCalled();
 	});
+	it("resets installerOpened on updates:app:launchCanceled and toasts failed nsis outcomes", async () => {
+		useUpdates.setState({ installerOpened: true });
+		watchOutcome({ method: "nsis", from: "0.7.11", to: "0.7.12", running: "0.7.11", updated: false });
+		await flush();
+		expect(fake.toast).toHaveBeenCalledWith({
+			tone: "warn",
+			message: "visual-omp is still v0.7.11",
+			description: "The installer left the previous copy in place. Try installing again, or download the release installer from GitHub.",
+		});
+
+		const onLaunchCanceled = fake.listeners.get("updates:app:launchCanceled");
+		expect(onLaunchCanceled).toBeDefined();
+		onLaunchCanceled?.(null);
+		expect(useUpdates.getState().installerOpened).toBe(false);
+	});
 });
