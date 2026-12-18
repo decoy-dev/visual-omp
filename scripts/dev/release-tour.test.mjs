@@ -508,7 +508,7 @@ test("1.0.2 remains available and covers omp 19.7.1 compatibility, Wrapped parit
   assert.equal(layout.docks["tour-inline-tool-actions-about"].pane, "files");
 });
 
-test("1.0.3 is the default and covers silent Windows NSIS updates and legacy HKLM warnings", async t => {
+test("1.0.3 is the default and covers silent Windows NSIS updates, legacy HKLM warnings, and omp 19.8.2 parity", async t => {
   assert.equal(defaultRelease, "1.0.3");
   assert.equal(release103.version, "1.0.3");
   assert.deepEqual(release103.updateFixture, {
@@ -518,23 +518,31 @@ test("1.0.3 is the default and covers silent Windows NSIS updates and legacy HKL
   });
   assert.deepEqual(release103.chats.map(chat => chat.id), [
     "nsis-silent-updates-about",
+    "omp-19-8-2-asides-live",
   ]);
-  const [chat] = release103.chats;
-  assert.equal(chat.pane, "files");
-  assert.deepEqual(chat.files, ["docs/windows-updates.md"]);
-  assert.deepEqual(chat.recordedTools.map(tool => tool.name), ["read"]);
-  assert.match(chat.prompts[0], /Settings > About.*v1\.0\.3.*updates with the Windows installer.*Program Files\\visual-omp.*oneClick: true.*will-quit.*updates\.nsis\.test\.ts.*updates\.test\.ts/s);
-  assert.ok(chat.prompts[0].startsWith("fixture notes\n"));
-  assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
-  assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
-  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  const [nsis, compat] = release103.chats;
+  assert.equal(nsis.pane, "files");
+  assert.deepEqual(nsis.files, ["docs/windows-updates.md"]);
+  assert.deepEqual(nsis.recordedTools.map(tool => tool.name), ["read"]);
+  assert.match(nsis.prompts[0], /Settings > About.*v1\.0\.3.*updates with the Windows installer.*omp 19\.8\.2.*Program Files\\visual-omp.*oneClick: true.*will-quit.*updates\.nsis\.test\.ts.*updates\.test\.ts/s);
+  assert.equal(compat.pane, "diff");
+  assert.deepEqual(compat.files, ["README.md", "src/compat.ts"]);
+  assert.deepEqual(compat.recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(compat.prompts[0], /\/live.*Codex or Stencil Cloud.*19\.8\.2.*omp\.btw\.aside.*btw-inject.*stencil.*OmpScreen\.test\.ts/s);
+  for (const chat of release103.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"));
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
   const layout = tourLayout(release103.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
-  assert.equal(layout.tabs.length, 1);
+  assert.equal(layout.tabs.length, 2);
   assert.equal(layout.docks["tour-nsis-silent-updates-about"].pane, "files");
+  assert.equal(layout.docks["tour-omp-19-8-2-asides-live"].pane, "diff");
 
   const root = await mkdtemp(join(tmpdir(), "vomp-tour-103-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const feed = JSON.parse(await readFile(await prepareUpdateFixture(root, "omp/19.7.1", release103.updateFixture), "utf8"));
+  const feed = JSON.parse(await readFile(await prepareUpdateFixture(root, "omp/19.8.2", release103.updateFixture), "utf8"));
   assert.equal(feed.method, "nsis");
   assert.equal(feed.legacyMachineInstallDir, "C:\\Program Files\\visual-omp");
 });
