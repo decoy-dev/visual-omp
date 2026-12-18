@@ -65,6 +65,8 @@ export class SessionDeliveryManager {
 	#submissions = new Map<string, PendingSubmission>();
 	/** Keep consumed entry ids after their watches retire, so repeated text needs a new transcript entry. */
 	#submissionEntries = new Set<string>();
+	/** Highest consumed aside question count per normalized prompt text when steeringTarget is aside. */
+	#consumedAsideCounts = new Map<string, number>();
 	/**
 	 * While `strandedImages` holds: `restartFrom` is the host generation when `restart` began typing /restart
 	 * (null until then, or after that attempt failed). Only a later generation clears the hold, because omp
@@ -83,6 +85,7 @@ export class SessionDeliveryManager {
 	bumpRoom(): void {
 		this.#submissions.clear();
 		this.#submissionEntries.clear();
+		this.#consumedAsideCounts.clear();
 		this.awaiting = null;
 		this.room++;
 	}
@@ -95,6 +98,7 @@ export class SessionDeliveryManager {
 		this.receivePromptFailures(host);
 		this.#submissions.clear();
 		this.#submissionEntries.clear();
+		this.#consumedAsideCounts.clear();
 		// Nothing typed into the omp that stopped is coming back to acknowledge itself, and its editor is gone.
 		this.room++;
 		this.awaiting = null;
@@ -124,6 +128,7 @@ export class SessionDeliveryManager {
 	dispose(): void {
 		this.#submissions.clear();
 		this.#submissionEntries.clear();
+		this.#consumedAsideCounts.clear();
 	}
 
 	/** TSP commands must not consume an approval's pending decision. */
@@ -300,12 +305,16 @@ export class SessionDeliveryManager {
 				}
 				const hostId = this.#host.getHostId();
 				if (!hostId) throw new Error("omp is not running");
+				const asides = view.working ? (view.host?.tspComposer?.asideItems ?? []) : [];
+				const trimmedItem = item.text.trim();
+				const asideMatchBefore = view.working ? this.#matchingAsideCount(asides, trimmedItem, item.images.length) : 0;
 				const before: Acknowledgement = {
 					room: this.room,
 					turns: this.turnStarts,
 					entries: view.guest?.entries.length ?? 0,
 					run: localRun(item.text),
 					steered: view.working,
+					...(view.working ? { asideTotalBefore: asides.length, asideMatchBefore } : {}),
 				};
 				const timestamp = Date.now();
 				this.#host.endMainFeedback();
@@ -348,6 +357,17 @@ export class SessionDeliveryManager {
 				}
 				if (submission?.rejected) return before;
 				if (submission) submission.submitted = true;
+				if (before.room === this.room && view.working && !before.run && !item.text.startsWith("/")) {
+					const postView = this.#host.getView();
+					const liveMatchCount = postView.working
+						? this.#matchingAsideCount(postView.host?.tspComposer?.asideItems ?? [], trimmedItem, item.images.length)
+						: 0;
+					const recorded = this.#consumedAsideCounts.get(trimmedItem);
+					if (recorded !== undefined && recorded > liveMatchCount) {
+						if (liveMatchCount === 0) this.#consumedAsideCounts.delete(trimmedItem);
+						else this.#consumedAsideCounts.set(trimmedItem, liveMatchCount);
+					}
+				}
 				if (before.room === this.room) this.#host.recordInput(item.text, timestamp);
 				return before;
 			});
@@ -456,6 +476,24 @@ export class SessionDeliveryManager {
 		this.#submissionEntries.add(id);
 	}
 
+	#recordAsideCount(key: string, count: number): void {
+		if (this.#consumedAsideCounts.has(key)) this.#consumedAsideCounts.delete(key);
+		while (this.#consumedAsideCounts.size >= 500) {
+			const oldest = this.#consumedAsideCounts.keys().next().value;
+			if (oldest === undefined) break;
+			this.#consumedAsideCounts.delete(oldest);
+		}
+		this.#consumedAsideCounts.set(key, count);
+	}
+
+	#matchingAsideCount(asideItems: readonly { question: string }[], trimmedPrompt: string, images: number): number {
+		if (trimmedPrompt === "" && images === 0) return 0;
+		return asideItems.filter(aside => {
+			const q = aside.question.trim();
+			return q === trimmedPrompt || expandedPromptTextMatches(q, trimmedPrompt, images);
+		}).length;
+	}
+
 	/** Match delivery ownership independently of the activity that releases the queue's wait. */
 	submissionDelivered(submission: PendingSubmission): boolean {
 		const ack = submission.ack;
@@ -463,6 +501,7 @@ export class SessionDeliveryManager {
 		if (submission.deliveryEntry === undefined) {
 			const entries = this.#host.getView().guest?.entries ?? [];
 			const trimmedExpected = submission.item.text.trim();
+			const expectedImages = submission.item.images.length;
 			for (let index = ack.entries; index < entries.length; index++) {
 				const entry = entries[index]!;
 				if (this.#submissionEntries.has(entry.id) || entry.type !== "message"
@@ -471,12 +510,21 @@ export class SessionDeliveryManager {
 					: entry.message.content.filter(block => block.type === "image").length;
 				const rawText = contentText(entry.message.content);
 				const trimmedText = rawText.trim();
-				if (images !== submission.item.images.length
+				if (images !== expectedImages
 					|| (!expandedPromptTextMatches(rawText, submission.item.text, images)
 						&& !expandedPromptTextMatches(trimmedText, trimmedExpected, images))) continue;
 				this.#recordSubmissionEntry(entry.id);
 				submission.deliveryEntry = entry.id;
 				break;
+			}
+			if (submission.deliveryEntry === undefined && ack.steered && (trimmedExpected !== "" || expectedImages > 0)) {
+				const asides = this.#host.getView().host?.tspComposer?.asideItems ?? [];
+				const matches = this.#matchingAsideCount(asides, trimmedExpected, expectedImages);
+				const needed = Math.max(ack.asideMatchBefore ?? 0, Math.min(this.#consumedAsideCounts.get(trimmedExpected) ?? 0, matches)) + 1;
+				if (matches >= needed) {
+					this.#recordAsideCount(trimmedExpected, needed);
+					submission.deliveryEntry = `aside:${JSON.stringify([trimmedExpected, expectedImages])}:${needed}`;
+				}
 			}
 		}
 		return submission.deliveryEntry !== undefined && (ack.steered || this.turnStarts > ack.turns);
@@ -500,6 +548,8 @@ export class SessionDeliveryManager {
 			return content === ack.collabPrompt && typeof entry.details === "object" && entry.details !== null
 				&& "from" in entry.details && entry.details.from === APP_GUEST_NAME;
 		});
-		return ack.steered && added.some(entry => entry.type === "message" && entry.message.role === "user" && !entry.message.synthetic);
+		if (!ack.steered) return false;
+		if (added.some(entry => entry.type === "message" && entry.message.role === "user" && !entry.message.synthetic)) return true;
+		return (this.#host.getView().host?.tspComposer?.asideItems?.length ?? 0) > (ack.asideTotalBefore ?? 0);
 	}
 }

@@ -109,7 +109,7 @@ export class TspNoticeProjection {
 		const byId = new Map(entries.map(entry => [entry.id, entry]));
 		const turns = new Map<string, string>();
 		for (const entry of entries) {
-			if (entry.type !== "custom_message" || !entry.display || entry.customType === "collab-prompt") continue;
+			if (entry.type !== "custom_message" || !entry.display || entry.customType === "collab-prompt" || entry.customType === "btw-inject") continue;
 			let cursor: string | null = entry.id;
 			const path: string[] = [];
 			const visited = new Set<string>();
@@ -119,7 +119,7 @@ export class TspNoticeProjection {
 				const cached = turns.get(cursor);
 				if (cached) { turn = cached; break; }
 				const ancestor = byId.get(cursor);
-				if (ancestor && ((ancestor.type === "message" && ancestor.message.role === "user") || (ancestor.type === "custom_message" && ancestor.customType === "collab-prompt"))) { turn = ancestor.id; break; }
+				if (ancestor && ((ancestor.type === "message" && ancestor.message.role === "user") || (ancestor.type === "custom_message" && (ancestor.customType === "collab-prompt" || ancestor.customType === "btw-inject")))) { turn = ancestor.id; break; }
 				if (ancestor) cursor = ancestor.parentId;
 				else if (saved?.has(cursor)) cursor = saved.get(cursor) ?? null;
 				else { turn = `unknown:${cursor}`; break; }
@@ -127,7 +127,7 @@ export class TspNoticeProjection {
 			for (const id of path) turns.set(id, turn);
 			this.#collab.add(key(turn, contentText(entry.content)));
 		}
-		this.#turn = displayed.findLast(entry => (entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt"))?.id ?? "startup";
+		this.#turn = displayed.findLast(entry => (entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject")))?.id ?? "startup";
 		this.#anchor = displayed.at(-1)?.id ?? null;
 		this.#authoritative = true;
 		for (const [id, row] of this.#rows) if (row.turn === null) this.#rows.set(id, { ...row, anchor: this.#anchor, turn: this.#turn });

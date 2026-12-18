@@ -149,4 +149,52 @@ describe("omp usage reset --json", () => {
 			expect(parseResetListing(raw)).toEqual({ readable: false, accounts: [] });
 		}
 	});
+
+	it("parses stencil (omp pass) usage reports and saved reset accounts", () => {
+		const snapshot = UsageLimitsSnapshotSchema.parse({
+			generatedAt: 1,
+			reports: [{
+				provider: "stencil",
+				fetchedAt: 1,
+				metadata: { accountId: "pass-user-1", email: "pass@example.com" },
+				limits: [{
+					id: "stencil:pass",
+					label: "omp pass",
+					scope: { provider: "stencil", tier: "standard" },
+					window: { id: "monthly", label: "Monthly", durationMs: 2_592_000_000, resetsAt: 1791000000000 },
+					amount: { unit: "percent", used: 12, limit: 100, remaining: 88, usedFraction: 0.12 },
+					status: "ok",
+				}],
+				resetCredits: { availableCount: 2, redeemableCount: 2 },
+			}],
+			accountsWithoutUsage: [],
+			disabledCredentials: [],
+			capacity: {},
+		});
+		expect(snapshot.reports[0]).toMatchObject({ provider: "stencil", limits: [{ id: "stencil:pass" }] });
+
+		const reset = parseResetListing({
+			generatedAt: 1,
+			accounts: [{
+				provider: "stencil",
+				credentialId: 11,
+				email: "pass@example.com",
+				availableCount: 2,
+				redeemableCount: 2,
+				soonestExpiry: "2026-12-31T00:00:00Z",
+			}],
+		});
+		expect(reset).toMatchObject({
+			readable: true,
+			accounts: [{
+				provider: "stencil",
+				credentialId: 11,
+				label: "pass@example.com",
+				savedCount: 2,
+				usableCount: 2,
+				expiresAt: "2026-12-31T00:00:00Z",
+				unavailable: null,
+			}],
+		});
+	});
 });

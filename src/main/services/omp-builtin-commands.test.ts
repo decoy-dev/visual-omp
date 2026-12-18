@@ -73,6 +73,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor("19.6.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
 		expect(builtinCommandsFor("19.7.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
 		expect(builtinCommandsFor("19.7.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
+		expect(builtinCommandsFor("19.8.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -258,6 +259,11 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 			subcommands: [],
 			source: "builtin",
 		});
+		expect(findIn("19.8.1", "live").description).toBe("Start Codex-backed realtime voice mode");
+		expect(findIn("19.8.2", "live").description).toBe("Start realtime voice mode (Codex or Stencil Cloud)");
+		expect(builtinCommandsFor(null).find(entry => entry.name === "live")?.description).toBe(
+			"Start realtime voice mode (Codex or Stencil Cloud)",
+		);
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
 		const fast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "fast")!;

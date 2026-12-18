@@ -30,7 +30,7 @@ export class TspNoticeStore {
 	#feedbackInput: { line: string; history: unknown; users: Set<string> } | null = null;
 	beginMainFeedback(before: TspHostSnapshot, line: string, accept: (output: MainOutput, snapshot: TspHostSnapshot) => boolean): () => void {
 		const view = this.session.getSnapshot();
-		const input = { line, history: view.inputHistory, users: new Set(view.guest?.entries.filter(entry => entry.type === "message" && entry.message.role === "user" || entry.type === "custom_message" && entry.customType === "collab-prompt").map(entry => entry.id)) };
+		const input = { line, history: view.inputHistory, users: new Set(view.guest?.entries.filter(entry => entry.type === "message" && entry.message.role === "user" || entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject")).map(entry => entry.id)) };
 		this.#feedbackInput = input;
 		const end = this.#mainFeedback.begin(before, accept);
 		return () => { end(); if (this.#feedbackInput === input) this.#feedbackInput = null; };
@@ -56,7 +56,7 @@ export class TspNoticeStore {
 		const view = this.session.getSnapshot();
 		const input = this.#feedbackInput;
 		if (input) {
-			const newerUser = view.guest?.entries.some(entry => !input.users.has(entry.id) && (entry.type === "message" && entry.message.role === "user" || entry.type === "custom_message" && entry.customType === "collab-prompt"));
+			const newerUser = view.guest?.entries.some(entry => !input.users.has(entry.id) && (entry.type === "message" && entry.message.role === "user" || entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject")));
 			if (newerUser || input.history !== view.inputHistory && view.inputHistory.at(-1)?.text !== input.line) {
 				this.#mainFeedback.end(); this.#feedbackInput = null;
 			}

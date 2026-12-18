@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.7.1 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.8.2 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -12,12 +12,13 @@
  * 19.4.7, `/debug` subcommands, `/secrets rm #<n>` and updated `/branch` wording in omp 19.4.9,
  * `/perf` and expanded `/compact` modes in omp 19.4.10, `/resume @agy` in omp 19.4.11, `/handoff --local`
  * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0), `/precise` and `/effort persistent` in omp
- * 19.6.0, `/modelpreset clear` in omp 19.6.1, `/refresh` in omp 19.7.0, and `/reload` (replacing
+ * 19.6.0, `/modelpreset clear` in omp 19.6.1, `/refresh` in omp 19.7.0, `/reload` (replacing
  * `/refresh` and `/reload-plugins` while keeping `/refresh` as an alias and adding `tree` and `keep`)
- * alongside `/wrapped` in omp 19.7.1. omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`,
- * added `[model]` to `/model`, and added `:speed` to `/switch`, and omp 19.7.1 removed `/refresh` and
- * `/reload-plugins`. `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and `usageSince` keep
- * commands, aliases, subcommands, hints and descriptions matched to the omp version (`builtinCommandsFor`).
+ * alongside `/wrapped` in omp 19.7.1, and `/live` updated its description for Codex or Stencil Cloud
+ * in omp 19.8.2. omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`, added `[model]` to
+ * `/model`, and added `:speed` to `/switch`, and omp 19.7.1 removed `/refresh` and `/reload-plugins`.
+ * `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and `usageSince` keep commands, aliases,
+ * subcommands, hints and descriptions matched to the omp version (`builtinCommandsFor`).
  *
  * When omp is asked, known builtins keep this catalog's terminal UI entry while unknown newer
  * builtins and dynamic commands are appended (`mergeSlashCommands`). omp 19.5.0 marks some commands
@@ -617,7 +618,11 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		],
 	},
 	{ name: "force", aliases: ["force:"], description: "Force next turn to use a specific tool", hint: "<tool-name> [prompt]" },
-	{ name: "live", description: "Start Codex-backed realtime voice mode" },
+	{
+		name: "live",
+		description: "Start Codex-backed realtime voice mode",
+		descriptionSince: [{ version: "19.8.2", description: "Start realtime voice mode (Codex or Stencil Cloud)" }],
+	},
 	{ name: "record", description: "Start or stop recording this screen to a replayable file (omp play)" },
 	{ name: "pause", description: "Freeze all agents (main, subagents, advisor) until resumed" },
 	{ name: "forget-approvals", description: "Forget every file and folder approval Ask and remember has recorded" },

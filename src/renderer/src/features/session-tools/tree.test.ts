@@ -94,4 +94,22 @@ describe("session tree model", () => {
 		// Assistant text keeps its own extraction, blocks run together.
 		expect(tree.entries.get("a1")?.text).toBe("Part one. Part two.");
 	});
+
+	it("marks btw-inject entries as user turns and keeps their text for tree layout", () => {
+		const tree = parseSessionTree(
+			[
+				entry("u1", null, "message", "2026-01-01T00:00:00Z", { message: { role: "user", content: "start" } }),
+				entry("b1", "u1", "custom_message", "2026-01-01T00:00:01Z", {
+					customType: "btw-inject",
+					display: true,
+					attribution: "user",
+					content: "Stop retrying the flaky build",
+				}),
+			].join("\n"),
+		);
+		expect(tree.entries.get("b1")?.userTurn).toBe(true);
+		expect(tree.entries.get("b1")?.text).toBe("Stop retrying the flaky build");
+		const node = layoutTree(tree).nodes.find(item => item.id === "b1");
+		expect(node).toMatchObject({ kind: "user", text: "Stop retrying the flaky build" });
+	});
 });

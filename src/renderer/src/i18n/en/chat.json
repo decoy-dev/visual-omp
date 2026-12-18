@@ -239,11 +239,17 @@
 		},
 		"skill": { "used": "Used the {{name}} skill" },
 		"liveDelegation": { "title": "Delegated from voice" },
+		"btwInject": { "title": "From side question" },
 		"other": "Note from omp",
 		"raw": "Text sent to the model",
 		"ok": "Finished",
 		"failed": "Failed",
 		"stopped": "Stopped"
+	},
+	"btwAside": {
+		"title": "Side answer",
+		"answering": "Answering",
+		"requestLabel": "Sent to chat"
 	},
 	"voiceTurn": {
 		"you": "You · voice",

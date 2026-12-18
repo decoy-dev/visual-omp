@@ -51,7 +51,7 @@ function NoticeTime({ inControl = false }: { inControl?: boolean }): ReactNode {
 const rowClass = "-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 text-left";
 const rowInteractive =
 	"outline-none transition-colors duration-(--dur-fast) hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-const cardClass = "rounded-lg border border-border bg-panel px-card py-3";
+export const cardClass = "rounded-lg border border-border bg-panel px-card py-3";
 /** The expanded well under a step row, indented to the row's text. */
 const wellIndent = "selectable pt-1 pb-3 pl-6.5";
 
@@ -318,6 +318,22 @@ function LiveDelegationCard({ notice }: { notice: Extract<Notice, { kind: "liveD
 	);
 }
 
+function BtwInjectCard({ notice }: { notice: Extract<Notice, { kind: "btwInject" }> }): ReactNode {
+	const { t } = useTranslation("chat");
+	return (
+		<div className={cn(cardClass, "border-accent/35")} data-btw-inject="">
+			<div className="flex min-w-0 items-center gap-2">
+				<ChatCircleText className="size-4 shrink-0 text-accent" aria-hidden />
+				<span className="min-w-0 truncate text-md font-medium text-fg">{t("notice.btwInject.title")}</span>
+				<NoticeTime />
+			</div>
+			<div className="selectable mt-1.5 pl-6">
+				<Markdown text={notice.text} />
+			</div>
+		</div>
+	);
+}
+
 export interface NoticeRowProps {
 	/** A displayed `custom_message` entry (anything but `collab-prompt`, which is a user message). */
 	entry: NoticeSource;
@@ -376,6 +392,9 @@ export function NoticeRow({ entry, mode }: NoticeRowProps): ReactNode {
 			break;
 		case "liveDelegation":
 			body = <LiveDelegationCard notice={notice} />;
+			break;
+		case "btwInject":
+			body = <BtwInjectCard notice={notice} />;
 			break;
 		case "other":
 			body = (

@@ -97,3 +97,18 @@ it("leaves other projected notices containing terminal glyphs literal", () => {
 	expect(element.querySelector("p")?.textContent).toBe(content);
 	expect(element.querySelector("kbd")).toBeNull();
 });
+
+it("renders btw-inject entries as a BtwInjectCard instead of a generic step row", () => {
+	const element = document.createElement("div");
+	element.innerHTML = renderToStaticMarkup(
+		createElement(NoticeRow, {
+			entry: { customType: "btw-inject", content: "Also update **CHANGELOG.md**" },
+			mode: "normal",
+		}),
+	);
+	const card = element.querySelector("[data-btw-inject]");
+	expect(card).not.toBeNull();
+	expect(card?.className).not.toContain("border-l-");
+	expect(card?.textContent).toContain("From side question");
+	expect(card?.textContent).toContain("Also update CHANGELOG.md");
+});

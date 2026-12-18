@@ -790,3 +790,63 @@ it("renders omp 19.7.1 overlay meta/end header row, omp.title styling, and Wrapp
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.8.2 omp.btw.aside card cleanly without fallback warnings", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const context: NodeContext = {
+		sf: "surface",
+		readOnly: false,
+		send: vi.fn(),
+		keys: vi.fn(),
+		render: child => createElement(NodeView, { key: child.id, node: child, context }),
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const doc: TspNode = {
+			id: "aside-1",
+			k: "col",
+			p: { role: "omp.btw.aside", tone: "success", gap: "sm" },
+			c: [
+				{
+					id: "aside-head",
+					k: "row",
+					p: { role: "omp.btw.aside.head", gap: "sm", align: "center" },
+					c: [
+						{
+							id: "aside-q",
+							k: "text",
+							p: {
+								role: "omp.btw.aside.question",
+								spans: [{ s: "accent", t: "aside" }, { s: "muted", t: "  How is the build going?" }],
+							},
+						},
+					],
+				},
+				{ id: "aside-a", k: "md", p: { role: "omp.btw.aside.answer", text: "Tests are running." } },
+				{
+					id: "aside-req",
+					k: "text",
+					p: { role: "omp.btw.aside.request", spans: [{ s: "accent", t: "→ " }, { s: "muted", t: "Also update CHANGELOG" }] },
+				},
+				{ id: "aside-note", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "success", t: "Passed to the agent" }] } },
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: doc, context })));
+		const card = container.querySelector(".tsp-btw-aside")!;
+		expect(card).not.toBeNull();
+		expect(card.textContent).toContain("How is the build going?");
+		expect(card.textContent).toContain("Tests are running.");
+		expect(card.textContent).toContain("Also update CHANGELOG");
+		expect(card.textContent).toContain("Passed to the agent");
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

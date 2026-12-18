@@ -1,5 +1,6 @@
 import type { TspComposerFacts, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import type { TspNode } from "../../../shared/tsp";
+import { extractBtwAsides } from "../../../shared/tsp/btw-aside";
 import { isEditorSuggestion, liveSurfaces, region, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
 import { isHookNode, TSP_ROLES } from "../../../shared/tsp/roles";
 
@@ -43,6 +44,9 @@ export function composerFacts(surfaces: readonly TspSurfaceSnapshot[]): TspCompo
 			text: (node.c ?? []).find(child => child.k === "text")?.p?.text ?? "",
 			kind: (node.p?.title === "After yield" ? "followUp" : "steer") as "steer" | "followUp",
 		}));
+	const asideItems = !helperFocused && target
+		? extractBtwAsides(live).map(card => ({ id: `${card.surfaceId}\0${card.nodeId}`, question: card.question }))
+		: [];
 	const queued = queuedItems.map(item => item.text);
 	const text = target?.node.k === "editor" ? target.node.p?.text ?? "" : "";
 	const cursor = target?.node.k === "editor" ? target.node.p?.cursor : undefined;
@@ -58,6 +62,7 @@ export function composerFacts(surfaces: readonly TspSurfaceSnapshot[]): TspCompo
 		// (`omp.composer.focus`) means they are that helper's queue, and a selector that replaces the editor also
 		// removes that header while the helper stays focused, so the queue then has no known owner.
 		...(!helperFocused && target ? { queuedItems } : {}),
+		...(asideItems.length > 0 ? { asideItems } : {}),
 		blockedBy: panel ? "panel" : approval ? "approval" : ask ? "ask" : null,
 	};
 }

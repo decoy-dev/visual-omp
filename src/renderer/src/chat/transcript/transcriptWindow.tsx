@@ -376,6 +376,7 @@ export function useTranscriptTailFollow({
 	working,
 	tspNotices,
 	localRuns,
+	btwAsides,
 	footer,
 }: {
 	rootRef: RefObject<HTMLDivElement | null>;
@@ -396,6 +397,7 @@ export function useTranscriptTailFollow({
 	working: boolean;
 	tspNotices: unknown;
 	localRuns: unknown;
+	btwAsides?: unknown;
 	footer: unknown;
 }) {
 	const settledRef = useRef(false);
@@ -407,6 +409,7 @@ export function useTranscriptTailFollow({
 		void working;
 		void tspNotices;
 		void localRuns;
+		void btwAsides;
 		void footer;
 		const formCommit = inPlaceQuestion || previousInPlaceQuestion.current;
 		previousInPlaceQuestion.current = inPlaceQuestion;
@@ -439,6 +442,7 @@ export function useTranscriptTailFollow({
 		working,
 		tspNotices,
 		localRuns,
+		btwAsides,
 		footer,
 		end,
 		entriesLength,

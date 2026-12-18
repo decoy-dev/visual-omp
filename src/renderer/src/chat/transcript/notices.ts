@@ -52,6 +52,7 @@ export type Notice =
 	| { kind: "advisor"; notes: AdvisorNote[] }
 	| { kind: "skill"; name: string; args: string | null; path: string | null; text: string }
 	| { kind: "liveDelegation"; text: string }
+	| { kind: "btwInject"; text: string }
 	| { kind: "other"; text: string };
 
 export interface NoticeSource {
@@ -454,6 +455,9 @@ export function parseNotice(entry: NoticeSource): Notice {
 		case "live-delegation":
 			notice = { kind: "liveDelegation", text: stripNoticeMarkup(text) };
 			break;
+		case "btw-inject":
+			notice = { kind: "btwInject", text: text.trim() };
+			break;
 		default:
 			notice = { kind: "other", text: stripNoticeMarkup(text) };
 	}
@@ -482,6 +486,7 @@ export function noticeVisible(notice: Notice): boolean {
 		case "skill":
 			return true;
 		case "liveDelegation":
+		case "btwInject":
 		case "other":
 			return notice.text !== "";
 	}
@@ -553,6 +558,8 @@ export function noticeSummary(notice: Notice, t: Translate): string {
 			return t("notice.skill.used", { name: notice.name });
 		case "liveDelegation":
 			return `${t("notice.liveDelegation.title")}: ${firstLine(notice.text)}`;
+		case "btwInject":
+			return `${t("notice.btwInject.title")}: ${firstLine(notice.text)}`;
 		case "other":
 			return firstLine(notice.text);
 	}

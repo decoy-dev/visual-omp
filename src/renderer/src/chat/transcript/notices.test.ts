@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentText, fenced, hostNotices, jobPayload, latestMessageAt, type Notice, parseNotice, parseOmpDuration, stripNoticeMarkup } from "./notices";
+import { contentText, fenced, hostNotices, jobPayload, latestMessageAt, type Notice, noticeIsStep, noticeSummary, noticeVisible, parseNotice, parseOmpDuration, stripNoticeMarkup } from "./notices";
 
 const helperResult = [
 	"<system-notice>",
@@ -286,6 +286,23 @@ describe("parseNotice: other types", () => {
 			kind: "liveDelegation",
 			text: "Checked the build logs and tests passed.",
 		});
+	});
+
+	it("parses btw-inject entries verbatim as standalone cards and summarizes them", () => {
+		const parsed = parseNotice({
+			customType: "btw-inject",
+			content: "  Keep <system-notice>literal</system-notice> text and update CHANGELOG.md  ",
+		});
+		expect(parsed).toEqual({
+			kind: "btwInject",
+			text: "Keep <system-notice>literal</system-notice> text and update CHANGELOG.md",
+		});
+		expect(noticeIsStep(parsed)).toBe(false);
+		expect(noticeVisible(parsed)).toBe(true);
+		expect(noticeVisible(parseNotice({ customType: "btw-inject", content: "   " }))).toBe(false);
+		expect(noticeSummary(parsed, (key) => key === "notice.btwInject.title" ? "From side question" : key)).toBe(
+			"From side question: Keep <system-notice>literal</system-notice> text and update CHANGELOG.md",
+		);
 	});
 });
 

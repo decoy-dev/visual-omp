@@ -6,7 +6,8 @@ import { TspStream } from "./stream";
 import type { TspHostSnapshot, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import type { TspFrame, TspNode, TspOpen } from "../../../shared/tsp";
 import { composer, isEditorSuggestion, openOverlay, screenSurface, unclaimed } from "../../../shared/tsp/view-state";
-import { isClaimed, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
+import { isClaimable, isClaimed, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
+import { extractBtwAsides, isBtwAsideCard, isBtwToMainNode } from "../../../shared/tsp/btw-aside";
 import { wrappedOfferOverlay } from "../../../shared/tsp/wrapped";
 
 function snap(revision = 1): TspHostSnapshot {
@@ -121,4 +122,113 @@ it("recognizes omp 19.7.1 Wrapped and chipPreview roles/actions and locates wrap
 	expect(offer?.teaser).toBe("312 prompts across 42 days");
 	expect(offer?.playButton?.id).toBe("offer/play");
 	expect(offer?.laterButton?.id).toBe("offer/later");
+});
+
+it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, and parses aside state", () => {
+	for (const role of [
+		"omp.btw.aside",
+		"omp.btw.aside.head",
+		"omp.btw.aside.question",
+		"omp.btw.aside.answer",
+		"omp.btw.aside.request",
+		"omp.btw.aside.error",
+		"omp.btw.aside.note",
+	]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+
+	const runningCard: TspNode = {
+		id: "aside-running",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "sm" },
+		c: [
+			{
+				id: "aside-running.head",
+				k: "row",
+				p: { role: "omp.btw.aside.head", gap: "sm" },
+				c: [
+					{
+						id: "aside-running.q",
+						k: "text",
+						p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  Check test status" }] },
+					},
+					{ id: "aside-running.spin", k: "spinner" },
+				],
+			},
+			{ id: "aside-running.a", k: "md", p: { role: "omp.btw.aside.answer", text: "Still running.", stream: true } },
+			{ id: "aside-running.req", k: "text", p: { role: "omp.btw.aside.request", spans: [{ s: "accent", t: "→ " }, { s: "muted", t: "Skip slow tests" }] } },
+			{ id: "aside-running.note", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "dim", t: "Passing to the agent…" }] } },
+		],
+	};
+
+	const passedCard: TspNode = {
+		id: "aside-passed",
+		k: "col",
+		p: { role: "omp.btw.aside", tone: "success", gap: "sm" },
+		c: [
+			{
+				id: "aside-passed.head",
+				k: "row",
+				p: { role: "omp.btw.aside.head" },
+				c: [{ id: "aside-passed.q", k: "text", p: { role: "omp.btw.aside.question", text: "◆ aside  Update docs" } }],
+			},
+			{ id: "aside-passed.err", k: "text", p: { role: "omp.btw.aside.error", spans: [{ s: "error", t: "Rate limited" }] } },
+			{ id: "aside-passed.note", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "warning", t: "Not passed to the agent" }] } },
+		],
+	};
+
+	const toMainNode: TspNode = {
+		id: "btw-to-main",
+		k: "col",
+		p: { role: "omp.btw.aside", tone: "success", gap: "sm" },
+		c: [
+			{ id: "btw-to-main.head", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "btw → main" }] } },
+			{ id: "btw-to-main.body", k: "md", p: { role: "omp.btw.aside.answer", text: "Also update CHANGELOG" } },
+		],
+	};
+
+	expect(isBtwAsideCard(runningCard)).toBe(true);
+	expect(isBtwToMainNode(runningCard)).toBe(false);
+	expect(isBtwAsideCard(toMainNode)).toBe(false);
+	expect(isBtwToMainNode(toMainNode)).toBe(true);
+
+	const surface = snap().surfaces[0]!;
+	expect(isClaimable(runningCard, surface)).toBe(true);
+	expect(isClaimable(toMainNode, surface)).toBe(false);
+
+	surface.document = {
+		id: "s:1",
+		k: "col",
+		c: [{ id: "main", k: "col", c: [runningCard, passedCard, toMainNode] }],
+	};
+
+	expect(extractBtwAsides([surface])).toEqual([
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-running",
+			question: "Check test status",
+			answer: "Still running.",
+			request: "Skip slow tests",
+			error: null,
+			note: { text: "Passing to the agent…", tone: "muted" },
+			running: true,
+			passed: false,
+		},
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-passed",
+			question: "Update docs",
+			answer: "",
+			request: null,
+			error: "Rate limited",
+			note: { text: "Not passed to the agent", tone: "warning" },
+			running: false,
+			passed: true,
+		},
+	]);
+
+	// Before claiming, BtwAside stays in unclaimed main while BtwToMain is dropped (collab shows btw-inject).
+	expect(unclaimed(surface, "main").map(node => node.id)).toEqual(["aside-running", "aside-passed"]);
+	// Once claimed natively, unclaimed main drops them cleanly.
+	expect(unclaimed(surface, "main", new Set(["aside-running", "aside-passed"]))).toEqual([]);
 });

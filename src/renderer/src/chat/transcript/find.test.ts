@@ -310,4 +310,34 @@ describe("findTranscriptMatches", () => {
 			["ld-1", "notice"],
 		]);
 	});
+
+	it("matches displayed btw-inject messages as user prompts in all and prompts filters and bounds turnWindowStart", () => {
+		const u1 = userEntry("u-1", "Earlier prompt", 500);
+		const a1 = assistantEntry("a-1", [{ type: "text", text: "Earlier reply" }], 800);
+		const bi1: SessionEntry = {
+			type: "custom_message",
+			id: "bi-1",
+			parentId: "a-1",
+			timestamp: new Date(1000).toISOString(),
+			customType: "btw-inject",
+			content: "Stop retrying the flaky build",
+			display: true,
+		};
+		const a2 = assistantEntry("a-2", [{ type: "text", text: "Injected reply" }], 1500);
+		const biHidden: SessionEntry = {
+			type: "custom_message",
+			id: "bi-hidden",
+			parentId: "a-2",
+			timestamp: new Date(2000).toISOString(),
+			customType: "btw-inject",
+			content: "Hidden flaky detail",
+			display: false,
+		};
+		const entries: SessionEntry[] = [u1, a1, bi1, a2, biHidden];
+		expect(findTranscriptMatches(entries, "flaky", "all").map(m => [m.entryId, m.kind])).toEqual([["bi-1", "prompt"]]);
+		expect(findTranscriptMatches(entries, "flaky", "prompts").map(m => m.entryId)).toEqual(["bi-1"]);
+		expect(findTranscriptMatches(entries, "", "prompts").map(m => m.entryId)).toEqual(["u-1", "bi-1"]);
+		expect(findTranscriptMatches(entries, "flaky", "tools")).toEqual([]);
+		expect(turnWindowStart(entries, 3)).toBe(2);
+	});
 });

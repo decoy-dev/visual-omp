@@ -34,7 +34,7 @@ export interface SessionTree {
 	leafId: string | null;
 }
 
-const USER_CUSTOM_TYPES: Record<string, true> = { "collab-prompt": true, "skill-prompt": true };
+const USER_CUSTOM_TYPES: Record<string, true> = { "collab-prompt": true, "skill-prompt": true, "btw-inject": true };
 
 const Content = z.union([
 	z.string(),
@@ -95,7 +95,7 @@ export function parseSessionTree(jsonl: string): SessionTree {
 		if (raw.type === "custom_message" && customType !== undefined && customType !== "collab-prompt") {
 			const notice = parseNotice({ customType, content: raw.content ?? "", details: raw.details });
 			summary = noticeSummary(notice, (key, values) => i18n.t(key, { ns: "chat", ...values }));
-			text = notice.kind === "skill" ? (notice.args ?? "") : summary;
+			text = notice.kind === "skill" ? (notice.args ?? "") : notice.kind === "btwInject" ? notice.text : summary;
 		}
 		const entry: TreeEntry = {
 			id: raw.id,

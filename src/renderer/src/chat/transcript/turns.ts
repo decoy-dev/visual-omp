@@ -126,7 +126,10 @@ interface Turn {
 }
 
 function isUserTurnStart(entry: SessionEntry): boolean {
-	return (entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt");
+	return (
+		(entry.type === "message" && entry.message.role === "user")
+		|| (entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject"))
+	);
 }
 
 interface CachedTurnSlice {

@@ -41,6 +41,11 @@ export interface TspQueuedItem {
 	kind: "steer" | "followUp";
 }
 
+export interface TspComposerAsideItem {
+	id: string;
+	question: string;
+}
+
 export interface TspComposerFacts {
 	sendable: boolean;
 	text: string;
@@ -50,6 +55,7 @@ export interface TspComposerFacts {
 	surfaceId: string | null;
 	queued: string[];
 	queuedItems?: readonly TspQueuedItem[];
+	asideItems?: readonly TspComposerAsideItem[];
 	blockedBy: "ask" | "approval" | "panel" | null;
 }
 

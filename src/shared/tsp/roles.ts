@@ -1,6 +1,7 @@
 import type { TspNode } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
 import { advisorScope } from "./advisor";
+import { isBtwAsideCard } from "./btw-aside";
 import { settledCommandPanel } from "./command-panels";
 import {
 	askFormPresentation,
@@ -26,6 +27,7 @@ export function isClaimable(node: TspNode, surface?: TspSurfaceSnapshot): boolea
 	if (isTreeSelectorNode(node)) return true;
 	if (node.k === "prefs" || node.p?.role === TSP_ROLES.advisor) return advisorScope(node, surface?.open.mode) !== null;
 	if (node.p?.role === TSP_ROLES.userShell || node.p?.role === TSP_ROLES.userPython) return isUserRunNode(node);
+	if (isBtwAsideCard(node)) return true;
 	if (node.p?.role === TSP_ROLES.planReview) return projectPlanReview(node, "") !== null;
 	if (node.p?.role === TSP_ROLES.planSave) return projectPlanSave(node, "") !== null;
 	if (node.p?.role === TSP_ROLES.pause) return !node.p?.hidden;

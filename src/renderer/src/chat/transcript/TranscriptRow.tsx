@@ -25,6 +25,8 @@ import {
 	type TranscriptMode,
 	type WorkView,
 } from "./AssistantBlocks";
+import { BtwAsideRow } from "./BtwAsideRows";
+import type { PlacedBtwAside } from "./btwAsides";
 import { CommandResultRow } from "./CommandResultRow";
 import { CompactionRow } from "./CompactionRow";
 import type { FindRevealTarget } from "./find";
@@ -400,6 +402,8 @@ export function buildTranscriptRows({
 	placedAfterResults,
 	placedEndResults,
 	placedAfterNotices,
+	placedAfterAsides,
+	asideHidden = false,
 	results,
 	activeTools,
 	mode,
@@ -434,6 +438,8 @@ export function buildTranscriptRows({
 	placedAfterResults: ReadonlyMap<string, readonly CommandResultRecord[]>;
 	placedEndResults: readonly CommandResultRecord[];
 	placedAfterNotices: ReadonlyMap<string, readonly TspNotice[]>;
+	placedAfterAsides?: ReadonlyMap<string, readonly PlacedBtwAside[]>;
+	asideHidden?: boolean;
 	results: ReadonlyMap<string, ToolResultMessage>;
 	activeTools: ReadonlyMap<string, ActiveTool>;
 	mode: TranscriptMode;
@@ -494,14 +500,23 @@ export function buildTranscriptRows({
 		rows.push(...renderNoticeRows(list, mode));
 		previousAssistant = null;
 	};
+	const pushAsides = (list: readonly PlacedBtwAside[] | undefined) => {
+		if (!list?.length) return;
+		endRun();
+		for (const item of list) {
+			rows.push(<BtwAsideRow key={`aside:${JSON.stringify(item.target)}`} item={item} tabId={tabId} hidden={asideHidden} />);
+		}
+		previousAssistant = null;
+	};
 	visible.forEach((entry, index) => {
 		const isUser =
 			(entry.type === "message" && entry.message.role === "user") ||
-			(entry.type === "custom_message" && entry.customType === "collab-prompt");
+			(entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject"));
 		if (isUser) seenUser = true;
 		if (!rowShown(entry, mode, seenUser)) {
 			pushResults(placedAfterResults.get(entry.id));
 			pushNotices(placedAfterNotices.get(entry.id));
+			pushAsides(placedAfterAsides?.get(entry.id));
 			return;
 		}
 		const message = entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
@@ -550,6 +565,7 @@ export function buildTranscriptRows({
 		}
 		pushResults(placedAfterResults.get(entry.id));
 		pushNotices(placedAfterNotices.get(entry.id));
+		pushAsides(placedAfterAsides?.get(entry.id));
 	});
 	pushResults(placedEndResults);
 	endRun();

@@ -15,7 +15,7 @@ import { ResetFlow } from "./resets";
 export interface ResetDialogProps {
 	open: boolean;
 	onOpenChange(open: boolean): void;
-	/** Provider id (`openai-codex`, `anthropic`). */
+	/** Provider id (`openai-codex`, `anthropic`, `stencil`). */
 	provider: string;
 	/** Product name ("Codex"). */
 	providerName: string;

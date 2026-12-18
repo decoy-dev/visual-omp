@@ -84,3 +84,4 @@
 .tsp-section > h3 { margin: 0; font-size: var(--text-md); }
 .tsp-code-number { display: inline-block; min-width: 4ch; padding-inline-end: 1ch; color: var(--fg-faint); text-align: right; user-select: none; }
 .tsp-code-gap { color: var(--fg-muted); }
+.tsp-btw-aside { display: grid; gap: var(--spacing-toolbar); padding: var(--spacing-card); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }

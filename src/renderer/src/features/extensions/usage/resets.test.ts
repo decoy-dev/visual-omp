@@ -130,4 +130,28 @@ describe("ResetFlow", () => {
 		expect(flow.snapshot()).toMatchObject({ kind: "spent", outcome: null, error: "omp is already spending a reset for this account." });
 		expect(deps.refresh).toHaveBeenCalledTimes(1);
 	});
+
+	it("matches a stencil account and spends stencil/<credentialId>", async () => {
+		const stencilAccount: UsageResetAccount = {
+			provider: "stencil",
+			credentialId: 11,
+			label: "pass@example.com",
+			email: "pass@example.com",
+			savedCount: 2,
+			usableCount: 2,
+			expiresAt: null,
+			unavailable: null,
+		};
+		const { deps, flow } = setup({ list: vi.fn(async () => readable([stencilAccount])) });
+		flow.check("stencil", { email: "pass@example.com" });
+		await vi.waitFor(() => expect(flow.snapshot().kind).toBe("ready"));
+		await flow.spend();
+		expect(deps.spend).toHaveBeenCalledExactlyOnceWith({ provider: "stencil", credentialId: 11 });
+		expect(flow.snapshot()).toMatchObject({
+			kind: "spent",
+			entry: stencilAccount,
+			outcome: { output: "Reset applied.", confirmed: true },
+			refresh: { kind: "done" },
+		});
+	});
 });

@@ -1,5 +1,6 @@
 import type { TspNode } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
+import { isBtwToMainNode } from "./btw-aside";
 import { isClaimed, isHookNode, isReplicatedRole, TSP_ROLES } from "./constants";
 import { mainOutputFingerprint } from "./main-output";
 import { isClaimable } from "./roles";
@@ -79,7 +80,7 @@ export function unclaimed(surface: TspSurfaceSnapshot, area: "main" | "dock" | "
 		// A visible shell makes this subtree ineligible for a feedback fingerprint.
 		if (version !== undefined && version === mainOutputFingerprint(node)) return [];
 		if (node.p?.hidden || isClaimed(node) || presented?.has(node.id) && isClaimable(node, surface)) return [];
-		if (area === "main" && !inUserRun && isReplicatedRole(node.p?.role)) return shellDescendants(node);
+		if (area === "main" && !inUserRun && (isReplicatedRole(node.p?.role) || isBtwToMainNode(node))) return shellDescendants(node);
 		if (node.p?.role === TSP_ROLES.editor) return [];
 		// User-run bodies reuse omp.tool.* roles without being replicated assistant tool messages.
 		const userRun = inUserRun || node.p?.role === TSP_ROLES.userShell || node.p?.role === TSP_ROLES.userPython;

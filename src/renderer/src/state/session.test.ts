@@ -3085,4 +3085,122 @@ describe("visible Send now pending messages", () => {
 		expect(session.getSnapshot().sendingNow).toEqual([]);
 		await session.dispose();
 	});
+
+	it("clears sendingNow and acks submission when steeringTarget aside opens a matching omp.btw.aside card (even with reused slot ids or duplicate questions)", async () => {
+		const session = new SessionController({ tabId: "send-now-aside", projectPath: "/p", sessionFile: null });
+		const composer = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "ed", surfaceId: "s1", blockedBy: null as null, queued: [], queuedItems: [] as { text: string; kind: "steer" }[] };
+		const publishAside = (asideItems: { id: string; question: string }[]) => {
+			for (const listener of hostListeners) {
+				listener(liveHost({
+					transport: "tsp",
+					tspComposer: { ...composer, ...(asideItems.length > 0 ? { asideItems } : {}) },
+				}));
+			}
+		};
+		session.attach(liveHost({ transport: "tsp", tspComposer: composer }));
+		fakes.guests.at(-1)!.emit("live", [], true);
+
+		// 1. First steered prompt settles via dock.slot aside card with positional id "s:1\0slot".
+		await session.steer("Check test progress");
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "Check test progress" }]);
+		publishAside([{ id: "s:1\0slot", question: "Check test progress" }]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(true);
+
+		// 2. Second prompt (different text): omp moves #1 to transcript node "s:1\0placed-1" and reuses "s:1\0slot".
+		submissionAcks.length = 0;
+		await session.steer("What about docs?");
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "What about docs?" }]);
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0slot", question: "What about docs?" },
+		]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(true);
+
+		// 3. Duplicate prompt text waits for count = 2 before settling and acking.
+		submissionAcks.length = 0;
+		await session.steer("What about docs?");
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "What about docs?" }]);
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0slot", question: "What about docs?" },
+		]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "What about docs?" }]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(false);
+
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0placed-2", question: "What about docs?" },
+			{ id: "s:1\0slot", question: "What about docs?" },
+		]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(true);
+
+		// 4. Image-bearing steer with identical prompt text shares the text count instead of settling on card #2.
+		submissionAcks.length = 0;
+		await session.steer("What about docs?", [{ path: "a.png", name: "a.png" }]);
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "What about docs?" }]);
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0placed-2", question: "What about docs?" },
+			{ id: "s:1\0slot", question: "What about docs?" },
+		]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "What about docs?" }]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(false);
+
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0placed-2", question: "What about docs?" },
+			{ id: "s:1\0placed-3", question: "What about docs?" },
+			{ id: "s:1\0slot", question: "What about docs?" },
+		]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(true);
+
+		// 5. Aside card arriving mid-flight during a concurrent duplicate host:submit preserves consumed count = 1.
+		submissionAcks.length = 0;
+		await session.steer("In-flight race?");
+		const inflight = Promise.withResolvers<void>();
+		respond = channel => (channel === "host:submit" ? inflight.promise : undefined);
+		const secondSteer = session.steer("In-flight race?");
+		await Promise.resolve();
+		await Promise.resolve();
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0placed-2", question: "What about docs?" },
+			{ id: "s:1\0placed-3", question: "What about docs?" },
+			{ id: "s:1\0placed-4", question: "What about docs?" },
+			{ id: "s:1\0slot", question: "In-flight race?" },
+		]);
+		await flush();
+		expect(submissionAcks).toHaveLength(1);
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "In-flight race?" }]);
+
+		respond = null;
+		inflight.resolve();
+		await secondSteer;
+		await flush();
+		expect(submissionAcks).toHaveLength(1);
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "In-flight race?" }]);
+
+		publishAside([
+			{ id: "s:1\0placed-1", question: "Check test progress" },
+			{ id: "s:1\0placed-2", question: "What about docs?" },
+			{ id: "s:1\0placed-3", question: "What about docs?" },
+			{ id: "s:1\0placed-4", question: "What about docs?" },
+			{ id: "s:1\0placed-5", question: "In-flight race?" },
+			{ id: "s:1\0slot", question: "In-flight race?" },
+		]);
+		await flush();
+		expect(submissionAcks).toHaveLength(2);
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		await session.dispose();
+	});
 });

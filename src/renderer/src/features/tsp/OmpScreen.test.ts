@@ -625,7 +625,7 @@ it("forwards container keys on fullscreen omp.app.screen while leaving interacti
 
 	await act(async () => root.render(createElement(OmpScreenSheet, { hostId: "host", generation: 1, snapshot: makeSnapshot("omp.app.screen"), failed: false, readOnly: false })));
 	const screenEl = element.querySelector<HTMLElement>(".tsp-screen")!;
-	for (const [key, expected] of [["ArrowRight", "\x1b[C"], ["ArrowLeft", "\x1b[D"], ["m", "m"], ["p", "p"], ["q", "q"]] as const) {
+	for (const [key, expected] of [["ArrowRight", "\x1b[C"], ["ArrowLeft", "\x1b[D"], ["s", "s"], ["g", "g"], ["m", "m"], ["p", "p"], ["q", "q"]] as const) {
 		await act(async () => screenEl.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
 		expect(invoke).toHaveBeenLastCalledWith("host:keys", "host", expected, 1, 2);
 	}

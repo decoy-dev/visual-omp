@@ -144,6 +144,7 @@ const colRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.swipeCopy]: "tsp-swipe-copy",
 	[TSP_ROLES.swipeDone]: "tsp-swipe-done",
 	[TSP_ROLES.swipeDoneKeys]: "tsp-swipe-done-keys",
+	[TSP_ROLES.btwAside]: "tsp-btw-aside",
 };
 const rowRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.askCardHead]: "tsp-ask-head",

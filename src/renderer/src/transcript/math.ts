@@ -46,7 +46,7 @@ function subscribeMath(listener: () => void): () => void {
 
 /** True once KaTeX has loaded; Markdown views depend on it to replace math shown as source. */
 export function useMathReady(): boolean {
-	return useSyncExternalStore(subscribeMath, () => typeset !== null);
+	return useSyncExternalStore(subscribeMath, () => typeset !== null, () => typeset !== null);
 }
 
 /**

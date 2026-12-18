@@ -78,7 +78,7 @@ function turnStart(input: SubjectInput): { index: number; time: number } {
 	for (let index = input.entries.length - 1; index >= 0; index--) {
 		const entry = input.entries[index];
 		if (!entry) continue;
-		if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt")) {
+		if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject"))) {
 			return { index: index + 1, time: entry.type === "message" ? entry.message.timestamp : Date.parse(entry.timestamp) };
 		}
 	}

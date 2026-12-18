@@ -127,7 +127,7 @@ export function activeBranch<T extends TreeNode>(entries: readonly T[], leafId?:
 			customType?: unknown;
 			message?: { role?: unknown; content?: unknown };
 		};
-		if (record.type === "custom_message" && record.customType === "collab-prompt") return true;
+		if (record.type === "custom_message" && (record.customType === "collab-prompt" || record.customType === "btw-inject")) return true;
 		if (record.type !== "message" || !record.message) return false;
 		if (record.message.role === "user") return true;
 		if (record.message.role === "assistant" && Array.isArray(record.message.content)) {

@@ -79,9 +79,11 @@ describe("current-turn live subjects", () => {
 		expect(next).toEqual([]);
 	});
 
-	it("keeps only the newest turn, including collab guest prompts", () => {
-		const prompt: SessionEntry = { type: "custom_message", id: "guest", parentId: null, timestamp: new Date(700).toISOString(), customType: "collab-prompt", content: "New request", display: true };
-		expect(deriveSubjects(input({ stream: null, entries: [user(), entry(assistant()), prompt] }), [])).toEqual([]);
+	it("keeps only the newest turn, including collab guest prompts and btw-inject", () => {
+		const collabPrompt: SessionEntry = { type: "custom_message", id: "guest", parentId: null, timestamp: new Date(700).toISOString(), customType: "collab-prompt", content: "New request", display: true };
+		expect(deriveSubjects(input({ stream: null, entries: [user(), entry(assistant()), collabPrompt] }), [])).toEqual([]);
+		const btwInject: SessionEntry = { type: "custom_message", id: "btw", parentId: null, timestamp: new Date(750).toISOString(), customType: "btw-inject", content: "Also update docs", display: true };
+		expect(deriveSubjects(input({ stream: null, entries: [user(), entry(assistant()), btwInject] }), [])).toEqual([]);
 	});
 
 	it("marks collab elision and switches to saved file when the tool completes", () => {

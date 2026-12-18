@@ -329,6 +329,9 @@ export class SessionHostLifecycle {
 		if (host.phase === "live" && !this.#host.getView().working && !this.#host.tspQueueSettling() && host.tspComposer?.queuedItems !== undefined) {
 			this.#host.clearSettledSendingNow();
 		}
+		if (host.tspComposer?.asideItems?.length) {
+			this.#host.checkGuestUpdates(this.#host.getView().working);
+		}
 		this.#syncAsyncWait();
 		if (host.programStatus?.state === "blocked" && previousStatus?.state !== "blocked" && !this.#host.getView().guest?.uiRequest) {
 			this.#host.emit({ kind: "needsInput" });

@@ -35,6 +35,8 @@ import { AssistantBlocks, AssistantHeader, type TranscriptMode } from "./Assista
 import { FileRefContext, toolBasesByReply } from "./fileRefScope";
 import { findMatchGroup, type FindRevealTarget, rowFindTarget } from "./find";
 import { useTranscriptFind } from "./findStore";
+import { type BtwAsideProjection, placeBtwAsides, type PlacedBtwAside, projectBtwAsides, sameBtwAsideSlice, selectBtwAsideSlice } from "./btwAsides";
+import { BtwAsideRows } from "./BtwAsideRows";
 import { nativeRuns, type RunProjection, sameUserRunSlice, selectUserRunSlice } from "./localRuns";
 import { NativeRunRows } from "./NativeRunRows";
 import { type Playout, PlayoutPaused, PlayoutRegistry, synchronizedStream as streamNeedsSync } from "./pace";
@@ -68,6 +70,7 @@ const NO_PINNED: ReadonlySet<string> = new Set();
 const NO_RESULTS: readonly CommandResultRecord[] = [];
 const NO_NOTICES: readonly TspNotice[] = [];
 const NO_RUNS: RunProjection["runs"] = [];
+const NO_BTW_ASIDES: readonly PlacedBtwAside[] = [];
 
 export interface TranscriptProps {
 	session: SessionController;
@@ -101,6 +104,7 @@ export interface TranscriptBodyProps {
 	room?: string | null;
 	tspNotices?: readonly TspNotice[];
 	localRuns?: RunProjection["runs"];
+	btwAsides?: readonly PlacedBtwAside[];
 	pendingQuestion?: { key: string; node: ReactNode; inPlace?: boolean } | null;
 	footer?: ReactNode;
 	emptyState?: ReactNode;
@@ -146,6 +150,16 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 	useLayoutEffect(() => {
 		previousRuns.current = runProjection;
 	}, [runProjection]);
+	const selectBtwAsides = useCallback(
+		(snapshot: TspHostSnapshot | null) => selectBtwAsideSlice(snapshot, tspHostId, tspGeneration),
+		[tspHostId, tspGeneration],
+	);
+	const btwAsideSlice = useTspSelection(tspHostId, selectBtwAsides, sameBtwAsideSlice);
+	const previousBtwAsides = useRef<BtwAsideProjection | undefined>(undefined);
+	const btwAsideProjection = useMemo(() => projectBtwAsides(btwAsideSlice, entries, previousBtwAsides.current), [btwAsideSlice, entries]);
+	useLayoutEffect(() => {
+		previousBtwAsides.current = btwAsideProjection;
+	}, [btwAsideProjection]);
 	const pendingQuestion = usePendingQuestion(session, guest?.uiRequest ?? null);
 	const commandResults = useCommandResults(session);
 	const tspNotices = useVisualSnapshot(session.tspNotices.subscribe, session.tspNotices.getSnapshot);
@@ -266,7 +280,7 @@ export const Transcript = memo(function Transcript({ session, view: viewProp, mo
 			phase={view.guest?.phase} ready={view.guest ? view.guest.phase === "live" && view.guest.loading === null : view.history !== null}
 			identity={`${view.guest?.header?.id ?? view.history?.header?.id ?? session.tabId}:${view.displayLeaf ?? ""}`}
 			helpers={helpers} pinned={pinned} helpersMayRun={helpersMayRun} commandResults={commandResults} room={roomKey(view)}
-			tspNotices={tspNotices} made={outputs?.made} localRuns={runProjection.runs} pendingQuestion={pendingQuestion}
+			tspNotices={tspNotices} made={outputs?.made} localRuns={runProjection.runs} btwAsides={btwAsideProjection.items} pendingQuestion={pendingQuestion}
 			footer={footer} emptyState={emptyState} onSent={onSent} onCommand={onCommand} onDismissResult={onDismissResult}
 			onHelper={onHelper} readOnly={view.readOnly} onRetry={onRetry} onScheduleReset={onScheduleReset}
 			retryingEntryId={retrying?.entryId ?? null}
@@ -289,6 +303,7 @@ export function TranscriptBody({
 	scope, sessionFile = null, outputIdentity, entries, mode, working = false, stream = null, streamDone = true,
 	activeTools = EMPTY_TOOLS, phase = null, ready, identity, helpers = NO_HELPERS, pinned = NO_PINNED,
 	helpersMayRun = false, commandResults = NO_RESULTS, room = "", tspNotices = NO_NOTICES, localRuns = NO_RUNS,
+	btwAsides = NO_BTW_ASIDES,
 	made, pendingQuestion = null, footer, emptyState, onCommand, onSent, onDismissResult, renderUser, onHelper,
 	readOnly = false, onRetry, onScheduleReset, retryingEntryId = null, lastInterruptedId = null, onContinue, continueDisabled = false, continuePending = false, findEnabled = false,
 }: TranscriptBodyProps): ReactNode {
@@ -321,7 +336,7 @@ export function TranscriptBody({
 		for (let i = 0; i < start; i++) {
 			const entry = entries[i];
 			if (!entry) continue;
-			if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && entry.customType === "collab-prompt")) {
+			if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom_message" && (entry.customType === "collab-prompt" || entry.customType === "btw-inject"))) {
 				return true;
 			}
 		}
@@ -329,6 +344,7 @@ export function TranscriptBody({
 	}, [entries, start]);
 	const placedResults = useMemo(() => placeResults(entries.map(entry => entry.id), start, commandResults, room), [entries, start, commandResults, room]);
 	const placedNotices = useMemo(() => placeTspNotices(entries, start, tspNotices), [entries, start, tspNotices]);
+	const placedAsides = useMemo(() => placeBtwAsides(entries, start, btwAsides), [entries, start, btwAsides]);
 	const results = useMemo(() => {
 		const map = new Map<string, ToolResultMessage>();
 		for (const entry of entries) if (entry.type === "message" && entry.message.role === "toolResult") map.set(entry.message.toolCallId, entry.message);
@@ -387,7 +403,7 @@ export function TranscriptBody({
 			|| parseLiveTranscript(entry) !== null,
 	);
 	const empty =
-		!hasMessages && localRuns.length === 0 && fallbacks.size === 0 && stream === null && !working && !pendingQuestion &&
+		!hasMessages && localRuns.length === 0 && btwAsides.length === 0 && fallbacks.size === 0 && stream === null && !working && !pendingQuestion &&
 		placedResults.top.length === 0 && placedResults.after.size === 0 && placedResults.end.length === 0 && tspNotices.length === 0 && ready;
 
 	const arrivalsRef = useRef<Arrivals>({ armed: false, seen: new Set(), streamed: false });
@@ -414,7 +430,7 @@ export function TranscriptBody({
 	// LayoutEffect #3: tail-follow / instant snap for in-place forms (runs before Find jump effect #4).
 	useTranscriptTailFollow({
 		rootRef, pinnedRef, end, entriesLength: entries.length, setPinnedRange, setUnseen, setScrolledUp, follow, inPlaceQuestion, previousInPlaceQuestion, loaded,
-		entries, stream, activeTools, pendingQuestion, working, tspNotices, localRuns, footer,
+		entries, stream, activeTools, pendingQuestion, working, tspNotices, localRuns, btwAsides, footer,
 	});
 	// LayoutEffect #4: move window when Find targets an entry outside it and scroll match into view.
 	useTranscriptFindJump({ findOpen, findJumpNonce, pendingJumpRef, activeFindMatch, activeFindRowKey, entries, start, end, pinnedRange, setPinnedRange, pinnedRef, rootRef, follow });
@@ -422,6 +438,7 @@ export function TranscriptBody({
 	const { rows, previousAssistant } = buildTranscriptRows({
 		visible, initialSeenUser, arrivalsSeen: arrivals.seen, arrivalsArmed: arrivals.armed, arrivalsStreamed: arrivals.streamed,
 		placedAfterResults: placedResults.after, placedEndResults: end >= entries.length ? placedResults.end : NO_RESULTS, placedAfterNotices: placedNotices.after,
+		placedAfterAsides: placedAsides.after, asideHidden: outOfSight,
 		results, activeTools, mode, working, onCommand, layout, work, fallbacks, renderUser, replyFiles,
 		activeFindRowKey, activeFindReveal, readOnly, onRetry, onScheduleReset, retryingEntryId, lastInterruptedId, onContinue, continueDisabled, continuePending, forming, projectPath: scope.projectPath, tabId: scope.tabId,
 		openFile, onDismissResult,
@@ -483,6 +500,7 @@ export function TranscriptBody({
 												</Rise>
 											)}
 											<NativeRunRows items={localRuns} visibleEntries={visibleEntryIds} tabId={scope.tabId} hidden={outOfSight} />
+											<BtwAsideRows items={placedAsides.tail} tabId={scope.tabId} hidden={outOfSight} />
 											{pendingQuestion?.inPlace && <div key={pendingQuestion.key}>{pendingQuestion.node}</div>}
 											<AnimatePresence initial={false} mode="wait">
 												{pendingQuestion && !pendingQuestion.inPlace && (

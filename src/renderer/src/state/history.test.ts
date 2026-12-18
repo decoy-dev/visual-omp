@@ -783,4 +783,18 @@ describe("activeBranch", () => {
 		];
 		expect(activeBranch(live).map(entry => entry.id)).toEqual(["u1", "a1", "tr1", "a1-done", "u2", "a2", "tr2", "a2-done"]);
 	});
+
+	it("treats btw-inject as a turn boundary between reused sequential toolCallIds", () => {
+		const live = [
+			{ id: "u1", parentId: null, type: "message", message: { role: "user", content: "first turn" } },
+			{ id: "a1", parentId: "u1", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call_0", name: "bash", arguments: {} }], stopReason: "toolUse" } },
+			{ id: "tr1", parentId: "custom-start-1", type: "message", message: { role: "toolResult", toolCallId: "call_0", toolName: "bash", content: [], isError: false } },
+			{ id: "a1-done", parentId: "tr1", type: "message", message: { role: "assistant", content: [{ type: "text", text: "First done." }], stopReason: "stop" } },
+			{ id: "bi1", parentId: "a1-done", type: "custom_message", customType: "btw-inject", content: "Stop and recheck", display: true },
+			{ id: "a2", parentId: "bi1", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call_0", name: "bash", arguments: {} }], stopReason: "toolUse" } },
+			{ id: "tr2", parentId: "custom-start-2", type: "message", message: { role: "toolResult", toolCallId: "call_0", toolName: "bash", content: [], isError: false } },
+			{ id: "a2-done", parentId: "tr2", type: "message", message: { role: "assistant", content: [{ type: "text", text: "Second done." }], stopReason: "stop" } },
+		];
+		expect(activeBranch(live).map(entry => entry.id)).toEqual(["u1", "a1", "tr1", "a1-done", "bi1", "a2", "tr2", "a2-done"]);
+	});
 });

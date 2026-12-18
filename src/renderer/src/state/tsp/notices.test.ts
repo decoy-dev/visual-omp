@@ -151,4 +151,11 @@ describe("TSP transcript notices", () => {
 			{ level: "info", content: "collab: Alice joined the collab session" },
 		]);
 	});
+	it("treats btw-inject entries as new turn boundaries for TSP notice deduplication", () => {
+		const btwInject = { id: "bi1", parentId: "u1", type: "custom_message", customType: "btw-inject", display: true, content: "Steer to new target" } as SessionEntry;
+		const projection = new TspNoticeProjection();
+		projection.collab([user("u1"), custom("duplicate", "No model."), btwInject], []);
+		projection.apply(snapshot([error("No model.")]));
+		expect(projection.getSnapshot()).toMatchObject([{ anchor: "bi1", turn: "bi1", content: "No model." }]);
+	});
 });

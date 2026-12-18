@@ -601,5 +601,35 @@ describe("A-08 caching in liveLayoutEntries and turnFiles", () => {
 		const retrying = transcriptLayout(entries, { live: true, group: true, context, active });
 		expect(retrying.entries.get("a1")?.groups.get(0)).toMatchObject({ calls: 1, failed: 0, running: true });
 	});
-});
 
+	it("splits tool groups, todo boards, summaries, and turnFiles across btw-inject boundaries", () => {
+		const inject: SessionEntry = {
+			...base(),
+			type: "custom_message",
+			customType: "btw-inject",
+			content: "Also update b.ts",
+			display: true,
+		};
+		const entries: SessionEntry[] = [
+			user("first"),
+			assistant([tool("t1", "todo"), tool("w1", "write", { path: "one.ts" })], 10, "a1"),
+			result("t1", "todo", board("in_progress"), false, 11),
+			result("w1", "write", { resolvedPath: "/repo/one.ts" }, false, 12),
+			inject,
+			assistant([tool("t2", "todo"), tool("w2", "write", { path: "two.ts" })], 20, "a2"),
+			result("t2", "todo", board("completed"), false, 21),
+			result("w2", "write", { resolvedPath: "/repo/two.ts" }, false, 22),
+		];
+		const layout = transcriptLayout(entries, { live: false, group: true, context });
+		expect(layout.entries.get("a1")?.groups.get(1)?.calls).toBe(1);
+		expect(layout.entries.get("a2")?.groups.get(1)?.calls).toBe(1);
+		expect(layout.todos.get("t1")?.role).toBe("board");
+		expect(layout.todos.get("t2")?.role).toBe("board");
+		expect(layout.summaries.get("a1")?.files).toEqual([{ path: "/repo/one.ts", action: "written", added: null, removed: null }]);
+		expect(layout.summaries.get("a2")?.files).toEqual([{ path: "/repo/two.ts", action: "written", added: null, removed: null }]);
+
+		const files = turnFiles(entries, context);
+		expect(files.get(10)).toBe("/repo/one.ts");
+		expect(files.get(20)).toBe("/repo/two.ts");
+	});
+});

@@ -72,6 +72,8 @@ export interface Acknowledgement {
 	run: LocalRun | null;
 	steered: boolean;
 	collabPrompt?: string;
+	asideMatchBefore?: number;
+	asideTotalBefore?: number;
 	continuationAfter?: number;
 	collabResumeNoticeId?: number;
 	submissionId?: string;
