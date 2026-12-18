@@ -62,10 +62,10 @@ export async function configureTour(env, manifest) {
 
 /**
  * Writes the development update feed. `{{fixtureHealth}}` in release fields becomes the local provider's `/health`
- * URL, a fixed 26-byte download for checksum-verified rollback samples. `method` and the other optional feed fields
- * pass through, and `ompUpdate: false` reports omp as up to date so no omp update is offered.
+ * (`{{fixtureHealth}}` -> 26-byte /health body). `method`, `legacyMachineInstallDir`, and the other optional feed
+ * fields pass through, and `ompUpdate: false` reports omp as up to date so no omp update is offered.
  */
-export async function prepareUpdateFixture(root, version, { releases = [], ompUpdate = true, method, brewCommand, installedVersion, scoopGlobal, scoopRetainedVersions } = {}, baseUrl) {
+export async function prepareUpdateFixture(root, version, { releases = [], ompUpdate = true, method, brewCommand, installedVersion, scoopGlobal, scoopRetainedVersions, legacyMachineInstallDir } = {}, baseUrl) {
   const current = /^omp\/(\d+\.\d+\.\d+)/.exec(version)?.[1];
   if (!current) throw new Error("Cannot prepare the update fixture without an omp version.");
   const [major, minor, patch] = current.split(".").map(Number);
@@ -95,7 +95,7 @@ if (!existsSync(marker)) {
 `);
   await writeFile(feedPath, JSON.stringify({
     releases,
-    ...Object.fromEntries(Object.entries({ method, brewCommand, installedVersion, scoopGlobal, scoopRetainedVersions }).filter(([, value]) => value !== undefined)),
+    ...Object.fromEntries(Object.entries({ method, brewCommand, installedVersion, scoopGlobal, scoopRetainedVersions, legacyMachineInstallDir }).filter(([, value]) => value !== undefined)),
     ompCheck: { code: 0, stdout: ompUpdate ? `Current version: ${current}\nNew version available: ${latest}\n` : `Current version: ${current}\nAlready up to date\n`, stderr: "" },
     ...(ompUpdate ? { ompUpdateCommand: `${quote(process.execPath)} ${quote(scriptPath)}` } : {}),
     ompVersionAfter: current,

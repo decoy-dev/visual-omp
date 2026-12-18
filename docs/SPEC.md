@@ -392,8 +392,17 @@ Current chats, navigation shortcuts and preview release are described under Sess
   exact release, a missing trusted platform installer and an offline release lookup. Drafts are
   excluded; the existing prerelease track applies to the exact running version.
 - On macOS, completing a rollback requires opening the downloaded disk image, quitting visual-omp,
-  copying the app into Applications with **Replace**, and reopening it. On Windows, running the
-  downloaded installer closes visual-omp; the user completes setup and reopens the app.
+  copying the app into Applications with **Replace**, and reopening it. On Windows, packaged NSIS
+  installs use per-user one-click packaging (`oneClick: true`, `perMachine: false`): when a verified
+  update, rollback or reinstall download finishes, the renderer runs `updates:app:runInstaller`
+  automatically after working-chat confirmation (or when **Install and restart** is clicked after
+  postponing or retry). Main arms `will-quit`, calls `app.quit()`, prevents immediate exit until the
+  silent spawn (`--updated /S --force-run /currentuser`) settles, falls back to `shell.openPath` if
+  spawning fails, or exits after a 1.5 s fallback timeout so the installer replaces and reopens the
+  app. Aborted quits or failed shutdowns disarm `will-quit`, revert pending rollback state and emit
+  `updates:app:launchCanceled` to reset the sheet's state; next launch immediately reports failed
+  NSIS runs, and Settings > About warns when `findLegacyMachineInstallDir` detects an older
+  all-users installation in HKLM.
 - Homebrew and Scoop installations offer **Download v{version} installer** for an earlier
   published release with a trusted platform asset and published SHA-256 digest. Main verifies
   and reveals the download without running it. Numbered instructions explain switching to the

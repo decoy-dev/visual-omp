@@ -254,7 +254,7 @@ If Homebrew is missing, About shows a guide to [brew.sh](https://brew.sh) and th
 <details>
 <summary>More about Scoop installs</summary>
 
-Scoop installs visual-omp without the setup wizard, and later updates run from **Settings → About** without it too. visual-omp then appears under **Scoop Apps** in the Start menu. The commands above install it for your user, which is what the in-app update expects. A copy installed for all users with `--global` can only be updated by an administrator, so its update window shows the command to run instead.
+Scoop installs visual-omp from the command line, and later updates run from **Settings → About** in PowerShell. visual-omp then appears under **Scoop Apps** in the Start menu. The commands above install it for your user, which is what the in-app update expects. A copy installed for all users with `--global` can only be updated by an administrator, so its update window shows the command to run instead.
 
 </details>
 
@@ -263,7 +263,7 @@ Scoop installs visual-omp without the setup wizard, and later updates run from *
 
 **macOS:** download the disk image for your processor from the [latest release](https://github.com/decoy-dev/visual-omp/releases/latest), open it, and move visual-omp to Applications.
 
-**Windows:** download `visual-omp-<version>-win-x64.exe` from the [latest release](https://github.com/decoy-dev/visual-omp/releases/latest) and run it. To move this copy to Scoop, install Scoop and Git first, then open **Settings > About**, choose **Switch to Scoop** and confirm **Continue in PowerShell**. The app closes, and a visible PowerShell window reuses an existing Scoop copy or installs `decoy-dev/visual-omp`. It verifies the executable, install record and matching manifest version before running a temporary copy of the old uninstaller with app-data retention enabled, then starts the Scoop copy.
+**Windows:** download `visual-omp-<version>-win-x64.exe` from the [latest release](https://github.com/decoy-dev/visual-omp/releases/latest) and run it to install per-user without a setup wizard. To move this copy to Scoop, install Scoop and Git first, then open **Settings > About**, choose **Switch to Scoop** and confirm **Continue in PowerShell**. The app closes, and a visible PowerShell window reuses an existing Scoop copy or installs `decoy-dev/visual-omp`. It verifies the executable, install record and matching manifest version before running a temporary copy of the old uninstaller with app-data retention enabled, then starts the Scoop copy.
 
 An installation or verification failure keeps and reopens the installer copy. If removal fails after verification, the script starts the Scoop copy and reports that the old copy may still need removal through **Windows Settings > Apps**. The PowerShell window stays open on errors. Its JSON result and plain log are saved as `scoop-switch-result.json` and `scoop-switch-result.json.log` in visual-omp's profile folder. Missing Scoop shows the manual installation guide and **Check package manager again** in About. Both copies use the same chats and settings; omp's installation stays unchanged.
 
@@ -283,7 +283,7 @@ If macOS reports a Homebrew-installed copy as damaged, open Terminal and run `br
 
 ## Updating and rollback
 
-visual-omp checks GitHub for a new release about ten seconds after it opens and every 30 minutes while it stays open, and it checks omp the same way through `omp update --check`. **Settings → About** shows both versions and installs either update. A Homebrew install upgrades through `brew upgrade --cask visual-omp`, and any other macOS install downloads the new disk image. On Windows, a Scoop install closes, updates through `scoop update visual-omp` in a PowerShell window and opens again, and an installer copy downloads and runs the new installer. Open chats keep the omp version they started with until they restart, so after an omp update the app offers to restart them.
+visual-omp checks GitHub for a new release about ten seconds after it opens and every 30 minutes while it stays open, and it checks omp the same way through `omp update --check`. **Settings → About** shows both versions and installs either update. A Homebrew install upgrades through `brew upgrade --cask visual-omp`, and any other macOS install downloads the new disk image. On Windows, a Scoop install closes, updates through `scoop update visual-omp` in a PowerShell window and opens again, and an installer copy downloads the new installer, closes visual-omp, applies the update silently, and reopens automatically. Open chats keep the omp version they started with until they restart, so after an omp update the app offers to restart them.
 
 <details>
 <summary>What the update check sends</summary>
@@ -310,7 +310,9 @@ For macOS disk-image and Windows installer copies, confirming downloads the exac
 version from its official GitHub release through the existing installer window. Downloads use
 the same trusted asset and redirect checks as updates, verify the byte count, and validate a
 SHA256 digest when the release supplies one. Older releases without a digest remain supported.
-Open the disk image or run the installer, then complete the replacement and reopen visual-omp.
+On macOS, open the disk image, replace the copy in Applications, and reopen visual-omp. On Windows,
+once the download finishes, visual-omp confirms if any chats are working, closes, reinstalls silently,
+and opens again (or offers **Install and restart** if you postpone the quit).
 Reinstalling that exact version leaves any update skip saved after a rollback unchanged.
 
 Homebrew and Scoop copies show commands to run after quitting visual-omp:
@@ -341,8 +343,9 @@ omp settings remain available.
 
 - **macOS disk-image installs:** open the downloaded disk image, quit visual-omp, drag the app into
   Applications and choose **Replace**. Reopen visual-omp to use the earlier version.
-- **Windows installer installs:** run the downloaded installer. visual-omp closes so setup can
-  replace it; complete setup and reopen the app.
+- **Windows installer installs:** once the download finishes, visual-omp confirms if any chats are
+  working, closes, installs the earlier version silently, and opens again automatically (or offers
+  **Install and restart** if you postpone the quit).
 - **Homebrew installs:** choose **Show downgrade steps**. Obtain the older `visual-omp.rb` cask
   from the [tap's history](https://github.com/decoy-dev/visual-omp/commits/main/Casks/visual-omp.rb),
   quit visual-omp, run `brew uninstall --cask visual-omp`, then run

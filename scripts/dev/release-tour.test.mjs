@@ -30,13 +30,14 @@ import release090 from "./tours/0.9.0.mjs";
 import release100 from "./tours/1.0.0.mjs";
 import release101 from "./tours/1.0.1.mjs";
 import release102 from "./tours/1.0.2.mjs";
+import release103 from "./tours/1.0.3.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.2");
+  assert.equal(parseArguments([]).release, "1.0.3");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -477,8 +478,8 @@ test("1.0.1 remains available and covers omp 19.7.0 compatibility, Memory clamp 
   assert.equal(layout.docks["tour-memory-clamp-about-fixes"].pane, "files");
 });
 
-test("1.0.2 is the default and covers omp 19.7.1 compatibility, Wrapped parity, inline tool actions, and README captures", () => {
-  assert.equal(defaultRelease, "1.0.2");
+test("1.0.2 remains available and covers omp 19.7.1 compatibility, Wrapped parity, inline tool actions, and README captures", () => {
+  assert.notEqual(defaultRelease, "1.0.2");
   assert.equal(release102.version, "1.0.2");
   assert.deepEqual(release102.updateFixture, { ompUpdate: false });
   assert.deepEqual(release102.chats.map(chat => chat.id), [
@@ -505,6 +506,37 @@ test("1.0.2 is the default and covers omp 19.7.1 compatibility, Wrapped parity, 
   assert.equal(layout.tabs.length, 2);
   assert.equal(layout.docks["tour-omp-19-7-1-wrapped"].pane, "diff");
   assert.equal(layout.docks["tour-inline-tool-actions-about"].pane, "files");
+});
+
+test("1.0.3 is the default and covers silent Windows NSIS updates and legacy HKLM warnings", async t => {
+  assert.equal(defaultRelease, "1.0.3");
+  assert.equal(release103.version, "1.0.3");
+  assert.deepEqual(release103.updateFixture, {
+    ompUpdate: false,
+    method: "nsis",
+    legacyMachineInstallDir: "C:\\Program Files\\visual-omp",
+  });
+  assert.deepEqual(release103.chats.map(chat => chat.id), [
+    "nsis-silent-updates-about",
+  ]);
+  const [chat] = release103.chats;
+  assert.equal(chat.pane, "files");
+  assert.deepEqual(chat.files, ["docs/windows-updates.md"]);
+  assert.deepEqual(chat.recordedTools.map(tool => tool.name), ["read"]);
+  assert.match(chat.prompts[0], /Settings > About.*v1\.0\.3.*updates with the Windows installer.*Program Files\\visual-omp.*oneClick: true.*will-quit.*updates\.nsis\.test\.ts.*updates\.test\.ts/s);
+  assert.ok(chat.prompts[0].startsWith("fixture notes\n"));
+  assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+  assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+  assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  const layout = tourLayout(release103.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 1);
+  assert.equal(layout.docks["tour-nsis-silent-updates-about"].pane, "files");
+
+  const root = await mkdtemp(join(tmpdir(), "vomp-tour-103-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const feed = JSON.parse(await readFile(await prepareUpdateFixture(root, "omp/19.7.1", release103.updateFixture), "utf8"));
+  assert.equal(feed.method, "nsis");
+  assert.equal(feed.legacyMachineInstallDir, "C:\\Program Files\\visual-omp");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
