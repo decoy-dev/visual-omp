@@ -4,6 +4,28 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-17
+
+visual-omp 1.0.3 switches Windows installs to one-click per-user packaging so updates, rollbacks and reinstalls run silently without a setup wizard, and warns in Settings > About when an older all-users Windows copy remains installed.
+
+### Highlights
+
+- **Improved:** **Silent Windows installer updates without a setup wizard.** For Windows installer copies, in-app updates, rollbacks and reinstalls close visual-omp automatically when the download finishes (or pause for active chats with **Install and restart** ready), install silently into your per-user folder and reopen the app.
+- **Improved:** **Legacy all-users install detection.** Settings > About checks HKLM installer registry keys on Windows and warns when an older all-users copy remains installed beside your per-user copy.
+
+### Detailed changes
+
+#### Changed
+
+- [electron-builder.yml](electron-builder.yml) configures Windows NSIS packaging with `oneClick: true` and `perMachine: false` while removing `allowToChangeInstallationDirectory`, installing into per-user AppData without a setup wizard while keeping `$PLUGINSDIR\app-64.7z` unchanged for Scoop extraction, covered by [scripts/after-pack.test.mjs](scripts/after-pack.test.mjs).
+- The update sheet hides the Scoop installation suggestion on NSIS installs in [src/renderer/src/features/onboarding/UpdateSheets.tsx](src/renderer/src/features/onboarding/UpdateSheets.tsx) now that NSIS updates run without wizard prompts, while **Switch to Scoop** stays available in **Settings > About**.
+- The default release tour moves to `1.0.3` ([scripts/dev/tours/1.0.3.mjs](scripts/dev/tours/1.0.3.mjs)), with `legacyMachineInstallDir` passthrough in [scripts/dev/tour-fixtures.mjs](scripts/dev/tour-fixtures.mjs) and updated Windows installer guidance across [README.md](README.md), [docs/RELEASING.md](docs/RELEASING.md), [docs/SPEC.md](docs/SPEC.md) and [docs/architecture/updates-and-diagnostics.md](docs/architecture/updates-and-diagnostics.md).
+
+#### Improved
+
+- Packaged Windows NSIS updates, rollbacks and reinstalls arm a cancellable `will-quit` launch in [src/main/features/updates/app-install.ts](src/main/features/updates/app-install.ts) after `omp` hosts stop in [src/main/index.ts](src/main/index.ts), deferring exit until `spawn` (`--updated /S --force-run /currentuser`) settles or an async `shell.openPath` fallback finishes (within a 1.5 s safeguard), disarming and emitting `updates:app:launchCanceled` in [src/shared/contracts/updates.ts](src/shared/contracts/updates.ts) if quit aborts or shutdown fails, and reporting unsuccessful NSIS runs immediately at next launch.
+- [src/main/features/updates/app-check.ts](src/main/features/updates/app-check.ts) (`findLegacyMachineInstallDir`) queries the four HKLM `WINDOWS_NSIS_APP_GUID` installer and uninstall registry keys exported by [src/main/services/updates.ts](src/main/services/updates.ts) via `reg.exe`, parses candidate folders with `parseWindowsMachineInstallDirs`, checks for `visual-omp.exe` on disk, and shows a warning with the leftover path in [src/renderer/src/features/manage/settings/AboutSection.tsx](src/renderer/src/features/manage/settings/AboutSection.tsx), covered by [src/main/features/updates.nsis.test.ts](src/main/features/updates.nsis.test.ts), [src/main/services/updates.test.ts](src/main/services/updates.test.ts), [src/renderer/src/features/onboarding/UpdateSheets.omp.test.ts](src/renderer/src/features/onboarding/UpdateSheets.omp.test.ts), [src/renderer/src/features/onboarding/updates.rollback.test.ts](src/renderer/src/features/onboarding/updates.rollback.test.ts) and [src/renderer/src/features/manage/settings/AboutSection.rollback.test.ts](src/renderer/src/features/manage/settings/AboutSection.rollback.test.ts).
+
 ## [1.0.2] - 2026-12-17
 
 visual-omp 1.0.2 adds compatibility and UI parity for omp 19.7.1, places message actions inline on trailing tool and thinking rows, and updates the README banner and 25 fps product demos for the 1.0 interface. It supports omp 19.4.0 through 19.7.1.
