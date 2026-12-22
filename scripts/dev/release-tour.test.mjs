@@ -31,13 +31,14 @@ import release100 from "./tours/1.0.0.mjs";
 import release101 from "./tours/1.0.1.mjs";
 import release102 from "./tours/1.0.2.mjs";
 import release103 from "./tours/1.0.3.mjs";
+import release104 from "./tours/1.0.4.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.3");
+  assert.equal(parseArguments([]).release, "1.0.4");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -508,8 +509,8 @@ test("1.0.2 remains available and covers omp 19.7.1 compatibility, Wrapped parit
   assert.equal(layout.docks["tour-inline-tool-actions-about"].pane, "files");
 });
 
-test("1.0.3 is the default and covers silent Windows NSIS updates, legacy HKLM warnings, and omp 19.8.2 parity", async t => {
-  assert.equal(defaultRelease, "1.0.3");
+test("1.0.3 remains available and covers silent Windows NSIS updates, legacy HKLM warnings, and omp 19.8.2 parity", async t => {
+  assert.notEqual(defaultRelease, "1.0.3");
   assert.equal(release103.version, "1.0.3");
   assert.deepEqual(release103.updateFixture, {
     ompUpdate: false,
@@ -545,6 +546,35 @@ test("1.0.3 is the default and covers silent Windows NSIS updates, legacy HKLM w
   const feed = JSON.parse(await readFile(await prepareUpdateFixture(root, "omp/19.8.2", release103.updateFixture), "utf8"));
   assert.equal(feed.method, "nsis");
   assert.equal(feed.legacyMachineInstallDir, "C:\\Program Files\\visual-omp");
+});
+
+test("1.0.4 is the default and covers omp 19.8.9 commands, folded asides, live voice guards, session role storage, and kWh/debt usage", () => {
+  assert.equal(defaultRelease, "1.0.4");
+  assert.equal(release104.version, "1.0.4");
+  assert.deepEqual(release104.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release104.chats.map(chat => chat.id), [
+    "omp-19-8-9-asides-commands",
+    "role-storage-kwh-usage",
+  ]);
+  const [compat, usage] = release104.chats;
+  assert.equal(compat.pane, "diff");
+  assert.deepEqual(compat.files, ["README.md", "src/compat.ts"]);
+  assert.deepEqual(compat.recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(compat.prompts[0], /Settings > About.*v1\.0\.4.*omp 19\.8\.9.*19\.4\.0.*\/wrapped.*95 active builtins.*Minimize side answer.*omp\.btw\.aside\.folded.*Failed.*readOnly.*aside-toggle.*omp\.app\.live\.controls.*tray\.batch\.\*.*NodeView\.test\.ts.*session\.test\.ts/s);
+  assert.equal(usage.pane, "files");
+  assert.deepEqual(usage.files, ["docs/omp-1989-checks.md"]);
+  assert.deepEqual(usage.recordedTools.map(tool => tool.name), ["read"]);
+  assert.match(usage.prompts[0], /Settings > Models & roles.*modelRoleStorage.*"session".*config\.fallbacks\.test\.ts.*Neuralwatt.*Sarvam Token Factory.*SubQ.*kWh.*\$1\.50 debt.*usage\/parse\.test\.ts.*planUsage\.test\.ts.*Read release notes.*v1\.0\.4.*releaseHighlights\.test\.ts/s);
+  for (const chat of release104.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
+  const layout = tourLayout(release104.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 2);
+  assert.equal(layout.docks["tour-omp-19-8-9-asides-commands"].pane, "diff");
+  assert.equal(layout.docks["tour-role-storage-kwh-usage"].pane, "files");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
