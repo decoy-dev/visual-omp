@@ -4,7 +4,9 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
-visual-omp updates compatibility from omp 19.8.2 through omp 19.8.9, adds minimize and expand toggles on inline side-answer cards, accepts `session` model role storage, parses `kWh` and negative USD debt usage balances, and guards live voice call controls in the omp screen.
+## [1.0.4] - 2026-12-22
+
+visual-omp 1.0.4 updates compatibility from omp 19.8.2 through omp 19.8.9, adds minimize and expand toggles on inline side-answer cards, accepts `session` model role storage, parses `kWh` and negative USD debt usage balances, and guards live voice call controls in the omp screen.
 
 ### Highlights
 
@@ -26,6 +28,7 @@ visual-omp updates compatibility from omp 19.8.2 through omp 19.8.9, adds minimi
 - Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.2"` to `"19.8.9"` in [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts) and updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/COMMANDS.md](docs/COMMANDS.md), [docs/SPEC.md](docs/SPEC.md), [docs/architecture/updates-and-diagnostics.md](docs/architecture/updates-and-diagnostics.md), [docs/architecture/process-boundaries-and-data.md](docs/architecture/process-boundaries-and-data.md) and [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
 - Marked `/wrapped` with `removedIn: "19.8.4"` in [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) (keeping `/wrapped` available for `19.7.1` through `19.8.3` and keeping `WrappedOfferBanner` intact) and added `RPC_BUILTINS_1983` (`plan`) and `RPC_BUILTINS_1987` (`goal`, `guided-goal`, `loop`) to [src/main/omp/compat.live.test.ts](src/main/omp/compat.live.test.ts).
 - Exported `ModelRoleStorage = SettingScope | "session"` in [src/shared/contracts/config.ts](src/shared/contracts/config.ts), accepted `"session"` in [src/main/features/config.ts](src/main/features/config.ts) with `roleWriteScope()` defaulting file edits to `"global"` when no explicit scope is given, and narrowed `undoPreset` in [src/renderer/src/features/manage/roles/ModelsSection.tsx](src/renderer/src/features/manage/roles/ModelsSection.tsx) to `"project"` or `"global"`.
+- The default release tour moves to `1.0.4` ([scripts/dev/tours/1.0.4.mjs](scripts/dev/tours/1.0.4.mjs)) with two chats covering `omp 19.8.9` command filtering, folded side answers, guarded live voice controls, session role storage and `kWh`/debt usage, alongside updated [docs/RELEASING.md](docs/RELEASING.md), [scripts/dev/README.md](scripts/dev/README.md), [scripts/dev/release-tour.mjs](scripts/dev/release-tour.mjs) and [scripts/dev/release-tour.test.mjs](scripts/dev/release-tour.test.mjs).
 - Expanded tests across `ompUpdates.test.ts`, `omp-builtin-commands.test.ts`, `config.fallbacks.test.ts`, `usage/parse.test.ts`, `planUsage.test.ts`, `btwAsides.test.ts`, `view-state.test.ts`, `session.test.ts` and `NodeView.test.ts`.
 
 ## [1.0.3] - 2026-12-18
