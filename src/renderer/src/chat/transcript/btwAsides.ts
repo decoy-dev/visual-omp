@@ -6,6 +6,7 @@ import type { PresentationTarget } from "../../state/tsp/presentation-claims";
 export interface BtwAsideSlice {
 	scope: string | null;
 	hostId: string | null;
+	generation: number;
 	epoch: number;
 	cards: readonly TspBtwAside[];
 }
@@ -13,6 +14,7 @@ export interface BtwAsideSlice {
 export interface PlacedBtwAside {
 	card: TspBtwAside;
 	target: PresentationTarget;
+	generation: number;
 	/** Entry id after which a settled card anchors, or null while running / before any entry. */
 	anchorEntryId: string | null;
 }
@@ -33,6 +35,10 @@ function cardKey(surfaceId: string, nodeId: string): string {
 	return `${surfaceId}\0${nodeId}`;
 }
 
+function questionKey(question: string): string {
+	return question.replace(/\s+/g, " ").trim();
+}
+
 function sameCard(left: TspBtwAside, right: TspBtwAside): boolean {
 	return left.surfaceId === right.surfaceId
 		&& left.nodeId === right.nodeId
@@ -42,6 +48,8 @@ function sameCard(left: TspBtwAside, right: TspBtwAside): boolean {
 		&& left.error === right.error
 		&& left.running === right.running
 		&& left.passed === right.passed
+		&& left.folded === right.folded
+		&& left.toggleNodeId === right.toggleNodeId
 		&& left.note?.text === right.note?.text
 		&& left.note?.tone === right.note?.tone;
 }
@@ -61,13 +69,13 @@ export function selectBtwAsideSlice(
 		|| !snapshot.negotiated
 		|| snapshot.lifecycle !== "live"
 	) {
-		return { scope, hostId: null, epoch: 0, cards: EMPTY_ASIDES };
+		return { scope, hostId: null, generation: 0, epoch: 0, cards: EMPTY_ASIDES };
 	}
 	const surfaces = snapshot.surfaces.filter(
 		surface => surface.documentGeneration === generation && !surface.closed && !surface.suspended && surface.open.mode === "inline",
 	);
 	const cards = extractBtwAsides(surfaces);
-	return { scope, hostId: snapshot.hostId, epoch: snapshot.epoch, cards: cards.length ? cards : EMPTY_ASIDES };
+	return { scope, hostId: snapshot.hostId, generation: snapshot.generation, epoch: snapshot.epoch, cards: cards.length ? cards : EMPTY_ASIDES };
 }
 
 export function sameBtwAsideSlice(previous: BtwAsideSlice, next: BtwAsideSlice): boolean {
@@ -75,6 +83,7 @@ export function sameBtwAsideSlice(previous: BtwAsideSlice, next: BtwAsideSlice):
 	if (
 		previous.scope !== next.scope
 		|| previous.hostId !== next.hostId
+		|| previous.generation !== next.generation
 		|| previous.epoch !== next.epoch
 		|| previous.cards.length !== next.cards.length
 	) {
@@ -109,7 +118,7 @@ export function projectBtwAsides(
 	const resolvedAnchors = new Array<string | null>(slice.cards.length);
 	const directMatched = new Array<boolean>(slice.cards.length);
 
-	// Pass 1: preserve direct key matches only when the question also matches, removing that anchor from the pool first.
+	// Pass 1: preserve direct key matches only when the normalized question also matches, removing that anchor from the pool first.
 	for (let index = 0; index < slice.cards.length; index++) {
 		const card = slice.cards[index]!;
 		if (card.running) {
@@ -117,11 +126,12 @@ export function projectBtwAsides(
 			continue;
 		}
 		const key = cardKey(card.surfaceId, card.nodeId);
+		const normalized = questionKey(card.question);
 		const prev = prevAnchors.get(key);
-		if (!prev || prev.question !== card.question) continue;
+		if (!prev || prev.question !== normalized) continue;
 		resolvedAnchors[index] = prev.anchor;
 		directMatched[index] = true;
-		const list = pool.get(card.question);
+		const list = pool.get(normalized);
 		if (list) {
 			const pos = list.indexOf(prev.anchor);
 			if (pos >= 0) list.splice(pos, 1);
@@ -136,23 +146,25 @@ export function projectBtwAsides(
 	// Pass 2: assign orphaned settled anchors (when #placeHeldAside moves a card) or current tail entry.
 	for (let index = 0; index < slice.cards.length; index++) {
 		const card = slice.cards[index]!;
+		const normalized = questionKey(card.question);
 		let anchorEntryId: string | null;
 		if (card.running) {
 			anchorEntryId = null;
 		} else if (directMatched[index]) {
 			anchorEntryId = resolvedAnchors[index] ?? null;
 		} else {
-			const queue = pool.get(card.question);
+			const queue = pool.get(normalized);
 			anchorEntryId = queue && queue.length > 0 ? (queue.shift() ?? null) : tailEntryId;
 		}
 		if (!card.running) {
-			settledAnchors.set(cardKey(card.surfaceId, card.nodeId), { anchor: anchorEntryId, question: card.question });
-			const group = settledByQuestion.get(card.question);
+			settledAnchors.set(cardKey(card.surfaceId, card.nodeId), { anchor: anchorEntryId, question: normalized });
+			const group = settledByQuestion.get(normalized);
 			if (group) group.push(anchorEntryId);
-			else settledByQuestion.set(card.question, [anchorEntryId]);
+			else settledByQuestion.set(normalized, [anchorEntryId]);
 		}
 		items.push({
 			card,
+			generation: slice.generation,
 			anchorEntryId,
 			target: {
 				hostId: slice.hostId,

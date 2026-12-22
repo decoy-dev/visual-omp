@@ -500,7 +500,7 @@ export function TranscriptBody({
 												</Rise>
 											)}
 											<NativeRunRows items={localRuns} visibleEntries={visibleEntryIds} tabId={scope.tabId} hidden={outOfSight} />
-											<BtwAsideRows items={placedAsides.tail} tabId={scope.tabId} hidden={outOfSight} />
+											<BtwAsideRows items={placedAsides.tail} tabId={scope.tabId} hidden={outOfSight} readOnly={readOnly} />
 											{pendingQuestion?.inPlace && <div key={pendingQuestion.key}>{pendingQuestion.node}</div>}
 											<AnimatePresence initial={false} mode="wait">
 												{pendingQuestion && !pendingQuestion.inPlace && (

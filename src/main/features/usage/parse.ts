@@ -26,7 +26,7 @@ import type {
 
 // Units/statuses are closed unions in omp; unknown future values degrade instead of failing the whole report.
 const UsageUnitSchema = z
-	.enum(["percent", "tokens", "requests", "credits", "usd", "minutes", "bytes", "unknown"])
+	.enum(["percent", "tokens", "requests", "credits", "usd", "kwh", "minutes", "bytes", "unknown"])
 	.catch("unknown");
 const UsageStatusSchema = z.enum(["ok", "warning", "exhausted", "unknown"]).catch("unknown");
 

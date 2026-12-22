@@ -17,6 +17,7 @@ import {
 	type ModelInfo,
 	type ModelPresetInfo,
 	type ModelRoleInfo,
+	type ModelRoleStorage,
 	type ModelRolesState,
 	type PresetApplyResult,
 	type PresetDeleteResult,
@@ -354,7 +355,10 @@ const ModelTagsSchema = z.record(
 	z.string(),
 	z.object({ name: z.string().optional(), color: z.string().optional(), hidden: z.boolean().optional() }).loose(),
 );
-const StorageSchema = z.enum(["global", "project"]);
+const StorageSchema = z.enum(["global", "project", "session"]);
+function roleWriteScope(storage: ModelRoleStorage): SettingScope {
+	return storage === "project" ? "project" : "global";
+}
 const DefaultThinkingSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
 const RoleThinkingSchema = z.enum(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
 
@@ -420,7 +424,7 @@ async function readRoles(cwd: string | undefined): Promise<ModelRolesState> {
 }
 
 async function roleStorage(cwd: string | undefined): Promise<SettingScope> {
-	return StorageSchema.parse((await readLeaf("modelRoleStorage", cwd)).value);
+	return roleWriteScope(StorageSchema.parse((await readLeaf("modelRoleStorage", cwd)).value));
 }
 
 async function setRole(role: string, assignment: RoleAssignment | null, options: RoleWriteOptions = {}): Promise<ModelRolesState> {

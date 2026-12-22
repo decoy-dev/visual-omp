@@ -215,10 +215,12 @@ export interface ModelRoleInfo {
 	projectValue: string | null;
 }
 
+export type ModelRoleStorage = SettingScope | "session";
+
 export interface ModelRolesState {
 	cwd: string | null;
-	/** `modelRoleStorage`: where role edits are written by default. */
-	storage: SettingScope;
+	/** `modelRoleStorage`: where role edits apply (`session` applies to the current session; Settings file edits fall back to `global` when no explicit scope is given). */
+	storage: ModelRoleStorage;
 	storageSource: SettingSource;
 	defaultThinkingLevel: DefaultThinkingLevel;
 	/** Built-in roles first (display order), then custom roles from assignments, `cycleOrder` and `modelTags`. */

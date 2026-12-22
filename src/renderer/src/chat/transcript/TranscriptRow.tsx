@@ -504,7 +504,7 @@ export function buildTranscriptRows({
 		if (!list?.length) return;
 		endRun();
 		for (const item of list) {
-			rows.push(<BtwAsideRow key={`aside:${JSON.stringify(item.target)}`} item={item} tabId={tabId} hidden={asideHidden} />);
+			rows.push(<BtwAsideRow key={`aside:${JSON.stringify(item.target)}`} item={item} tabId={tabId} hidden={asideHidden} readOnly={readOnly} />);
 		}
 		previousAssistant = null;
 	};

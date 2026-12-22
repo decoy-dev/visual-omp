@@ -143,12 +143,14 @@
 			"used": "{{percent}}% used",
 			"amountRemaining": "{{amount}} remaining",
 			"amountUsed": "{{amount}} used",
+			"amountDebt": "{{amount}} debt",
 			"amountRemainingUnit": "{{amount}} {{unit}} remaining",
 			"amountUsedUnit": "{{amount}} {{unit}} used",
 			"unit": {
 				"tokens": "tokens",
 				"requests": "requests",
 				"credits": "credits",
+				"kwh": "kWh",
 				"minutes": "minutes",
 				"bytes": "bytes"
 			},

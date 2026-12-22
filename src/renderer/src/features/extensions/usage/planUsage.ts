@@ -89,6 +89,9 @@ const PROVIDER_NAMES: Record<string, string> = {
 	"coralbricks-subscription": "CoralBricks",
 	commandcode: "Command Code",
 	"muse-code": "Muse Code",
+	neuralwatt: "Neuralwatt",
+	sarvam: "Sarvam Token Factory",
+	subq: "SubQ",
 };
 
 /** Short product name of a model provider; unknown ids are title-cased the way `omp usage` prints them. */

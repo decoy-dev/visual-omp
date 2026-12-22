@@ -102,6 +102,8 @@ function roleSet(): ReadonlySet<string> {
 		// omp 19.7.1 additions: Wrapped startup offer and presentation roles, hero title, and composer chip preview popover.
 		"omp.overlay.wrapped", "omp.wrapped", "omp.wrapped.offer", "omp.title", "omp.composer.chipPreview",
 		// omp 19.8.2 additions (via TSP_ROLES): omp.btw.aside, omp.btw.aside.head, omp.btw.aside.question, omp.btw.aside.answer, omp.btw.aside.request, omp.btw.aside.error, omp.btw.aside.note.
+		// omp 19.8.9 additions: omp.app.live.controls (omp.app.live, omp.btw.aside.folded, omp.btw.aside.tools, omp.btw.aside.tool come from TSP_ROLES; omp.thinking.live and omp.thinking.spin match isReplicatedRole).
+		"omp.app.live.controls",
 	]));
 }
 

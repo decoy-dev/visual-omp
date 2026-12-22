@@ -55,16 +55,17 @@ function resetText(row: LimitRow, now: number, t: TFunction<"extensions">): stri
 	return row.resetLabel ? t("usage.limits.resetVerbIn", { verb: row.resetLabel.charAt(0).toUpperCase() + row.resetLabel.slice(1), time }) : t("usage.limits.resetsIn", { time });
 }
 
-const TRANSLATED_UNITS = new Set(["tokens", "requests", "credits", "minutes", "bytes"]);
+const TRANSLATED_UNITS = new Set(["tokens", "requests", "credits", "kwh", "minutes", "bytes"]);
 
 export function formatBarlessAmount(amount: BarlessLimitAmount | null, language: string, t: TFunction<"extensions">): string | null {
 	if (!amount) return null;
 	const key = amount.kind === "remaining" ? "usage.limits.amountRemaining" : "usage.limits.amountUsed";
 	if (amount.unit === "usd") {
-		const formatted = new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount.value);
-		return t(key, { amount: formatted });
+		const debt = amount.kind === "remaining" && amount.value < 0;
+		const formatted = new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(debt ? Math.abs(amount.value) : amount.value);
+		return t(debt ? "usage.limits.amountDebt" : key, { amount: formatted });
 	}
-	const count = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(amount.value);
+	const count = new Intl.NumberFormat(language, { maximumFractionDigits: amount.unit === "kwh" ? 4 : 2 }).format(amount.value);
 	if (amount.unit === "percent") return t(key, { amount: `${count}%` });
 	if (amount.unit === "unknown") return t(key, { amount: count });
 	const unit = TRANSLATED_UNITS.has(amount.unit) ? t(`usage.limits.unit.${amount.unit}` as "usage.limits.unit.credits") : amount.unit;

@@ -13,7 +13,7 @@
  */
 
 /** Unit of a {@link UsageAmount}. */
-export type UsageUnit = "percent" | "tokens" | "requests" | "credits" | "usd" | "minutes" | "bytes" | "unknown";
+export type UsageUnit = "percent" | "tokens" | "requests" | "credits" | "usd" | "kwh" | "minutes" | "bytes" | "unknown";
 
 /** Provider-reported health of a limit. */
 export type UsageStatus = "ok" | "warning" | "exhausted" | "unknown";

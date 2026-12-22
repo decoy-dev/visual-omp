@@ -124,15 +124,20 @@ it("recognizes omp 19.7.1 Wrapped and chipPreview roles/actions and locates wrap
 	expect(offer?.laterButton?.id).toBe("offer/later");
 });
 
-it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, and parses aside state", () => {
+it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates BtwAside from BtwToMain, and parses aside state", () => {
 	for (const role of [
 		"omp.btw.aside",
 		"omp.btw.aside.head",
+		"omp.btw.aside.folded",
+		"omp.btw.aside.tools",
+		"omp.btw.aside.tool",
 		"omp.btw.aside.question",
 		"omp.btw.aside.answer",
 		"omp.btw.aside.request",
 		"omp.btw.aside.error",
 		"omp.btw.aside.note",
+		"omp.app.live",
+		"omp.app.live.controls",
 	]) {
 		expect(isKnownRole(role), role).toBe(true);
 	}
@@ -177,6 +182,27 @@ it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, an
 		],
 	};
 
+	const foldedCard: TspNode = {
+		id: "aside-folded",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "xs" },
+		c: [
+			{
+				id: "aside-folded.bar",
+				k: "row",
+				p: { role: "omp.btw.aside.folded", gap: "sm", actions: { click: "aside-toggle" } },
+				c: [
+					{
+						id: "aside-folded.q",
+						k: "text",
+						p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  Check retry logic" }] },
+					},
+					{ id: "aside-folded.note", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "error", t: "Failed" }] } },
+				],
+			},
+		],
+	};
+
 	const toMainNode: TspNode = {
 		id: "btw-to-main",
 		k: "col",
@@ -189,17 +215,20 @@ it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, an
 
 	expect(isBtwAsideCard(runningCard)).toBe(true);
 	expect(isBtwToMainNode(runningCard)).toBe(false);
+	expect(isBtwAsideCard(foldedCard)).toBe(true);
+	expect(isBtwToMainNode(foldedCard)).toBe(false);
 	expect(isBtwAsideCard(toMainNode)).toBe(false);
 	expect(isBtwToMainNode(toMainNode)).toBe(true);
 
 	const surface = snap().surfaces[0]!;
 	expect(isClaimable(runningCard, surface)).toBe(true);
+	expect(isClaimable(foldedCard, surface)).toBe(true);
 	expect(isClaimable(toMainNode, surface)).toBe(false);
 
 	surface.document = {
 		id: "s:1",
 		k: "col",
-		c: [{ id: "main", k: "col", c: [runningCard, passedCard, toMainNode] }],
+		c: [{ id: "main", k: "col", c: [runningCard, passedCard, foldedCard, toMainNode] }],
 	};
 
 	expect(extractBtwAsides([surface])).toEqual([
@@ -213,6 +242,8 @@ it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, an
 			note: { text: "Passing to the agent…", tone: "muted" },
 			running: true,
 			passed: false,
+			folded: false,
+			toggleNodeId: null,
 		},
 		{
 			surfaceId: "s:1",
@@ -224,11 +255,75 @@ it("recognizes omp 19.8.2 btw.aside roles, separates BtwAside from BtwToMain, an
 			note: { text: "Not passed to the agent", tone: "warning" },
 			running: false,
 			passed: true,
+			folded: false,
+			toggleNodeId: null,
+		},
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-folded",
+			question: "Check retry logic",
+			answer: "",
+			request: null,
+			error: null,
+			note: { text: "Failed", tone: "error" },
+			running: false,
+			passed: false,
+			folded: true,
+			toggleNodeId: "aside-folded.bar",
 		},
 	]);
 
-	// Before claiming, BtwAside stays in unclaimed main while BtwToMain is dropped (collab shows btw-inject).
-	expect(unclaimed(surface, "main").map(node => node.id)).toEqual(["aside-running", "aside-passed"]);
+	// Before claiming, BtwAside (open or folded) stays in unclaimed main while BtwToMain is dropped (collab shows btw-inject).
+	expect(unclaimed(surface, "main").map(node => node.id)).toEqual(["aside-running", "aside-passed", "aside-folded"]);
 	// Once claimed natively, unclaimed main drops them cleanly.
-	expect(unclaimed(surface, "main", new Set(["aside-running", "aside-passed"]))).toEqual([]);
+	expect(unclaimed(surface, "main", new Set(["aside-running", "aside-passed", "aside-folded"]))).toEqual([]);
+
+	const hiddenToolsAndHeadCard: TspNode = {
+		id: "aside-hidden-parts",
+		k: "col",
+		p: { role: "omp.btw.aside" },
+		c: [
+			{
+				id: "aside-hidden-parts.head",
+				k: "row",
+				p: { role: "omp.btw.aside.head", hidden: true },
+				c: [{ id: "aside-hidden-parts.head.q", k: "text", p: { role: "omp.btw.aside.question", text: "Hidden head" } }],
+			},
+			{
+				id: "aside-hidden-parts.folded",
+				k: "row",
+				p: { role: "omp.btw.aside.folded" },
+				c: [
+					{ id: "aside-hidden-parts.q", k: "text", p: { role: "omp.btw.aside.question", text: "▸ aside  Visible folded" } },
+					{
+						id: "aside-hidden-parts.tools",
+						k: "row",
+						p: { role: "omp.btw.aside.tools", hidden: true },
+						c: [{ id: "aside-hidden-parts.toggle", k: "text", p: { role: "omp.btw.aside.tool", text: "-", actions: { click: "aside-toggle" } } }],
+					},
+					{ id: "aside-hidden-parts.btn", k: "button", p: { text: "Disabled", disabled: true, actions: { click: "aside-toggle" } } },
+				],
+			},
+		],
+	};
+	surface.document = {
+		id: "s:1",
+		k: "col",
+		c: [{ id: "main", k: "col", c: [hiddenToolsAndHeadCard] }],
+	};
+	expect(extractBtwAsides([surface])).toEqual([
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-hidden-parts",
+			question: "Visible folded",
+			answer: "",
+			request: null,
+			error: null,
+			note: null,
+			running: false,
+			passed: false,
+			folded: true,
+			toggleNodeId: null,
+		},
+	]);
 });

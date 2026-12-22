@@ -1088,3 +1088,107 @@ it("guards omp 19.7.0 close-tab, compaction.cancel, and hidden menu entries agai
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "src-menu", act: "source:secret" })).rejects.toThrow("no longer available");
 	expect(h.bodies()).toEqual([]);
 });
+
+it("guards omp 19.8.9 aside-toggle and live voice actions against stale, hidden, disabled, or unpaired targets", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [
+		["add", "aside-open", "s:1", null, {
+			id: "aside-open",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [{
+				id: "aside-open.head",
+				k: "row",
+				p: { role: TSP_ROLES.btwAsideHead },
+				c: [{
+					id: "aside-open.tools",
+					k: "row",
+					p: { role: TSP_ROLES.btwAsideTools },
+					c: [{ id: "aside-open.min", k: "text", p: { role: TSP_ROLES.btwAsideTool, text: "-", actions: { click: "aside-toggle" } } }],
+				}],
+			}],
+		}],
+		["add", "aside-folded", "s:1", null, {
+			id: "aside-folded",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [{
+				id: "aside-folded.bar",
+				k: "row",
+				p: { role: TSP_ROLES.btwAsideFolded, actions: { click: "aside-toggle" } },
+				c: [{ id: "aside-folded.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, text: "Status?" } }],
+			}],
+		}],
+		["add", "aside-hidden", "s:1", null, {
+			id: "aside-hidden",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside, hidden: true },
+			c: [{ id: "aside-hidden.bar", k: "row", p: { role: TSP_ROLES.btwAsideFolded, actions: { click: "aside-toggle" } } }],
+		}],
+		["add", "spoof-aside", "s:1", null, { id: "spoof-aside", k: "button", p: { text: "Fake", actions: { click: "aside-toggle" } } }],
+		["add", "btw-to-main", "s:1", null, {
+			id: "btw-to-main",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [{ id: "btw-to-main.btn", k: "button", p: { text: "Fake", actions: { click: "aside-toggle" } } }],
+		}],
+		["add", "live", "s:1", null, {
+			id: "live",
+			k: "col",
+			p: { role: TSP_ROLES.appLive },
+			c: [{
+				id: "live.controls",
+				k: "row",
+				p: { role: "omp.app.live.controls" },
+				c: [
+					{ id: "live.model", k: "button", p: { text: "Model", actions: { click: "model" } } },
+					{ id: "live.mic", k: "button", p: { text: "Mic", actions: { click: "mic" } } },
+					{ id: "live.speaker", k: "button", p: { text: "Speaker", actions: { click: "speaker" } } },
+					{ id: "live.mute", k: "button", p: { text: "Mute", actions: { click: "mute" } } },
+					{ id: "live.end", k: "button", p: { text: "End", actions: { click: "end" } } },
+					{ id: "live.disabled", k: "button", p: { text: "Muted", disabled: true, actions: { click: "mute" } } },
+				],
+			}],
+		}],
+		["add", "live-hidden", "s:1", null, {
+			id: "live-hidden",
+			k: "col",
+			p: { role: TSP_ROLES.appLive, hidden: true },
+			c: [{ id: "live-hidden.end", k: "button", p: { text: "End", actions: { click: "end" } } }],
+		}],
+		["add", "outside-end", "s:1", null, { id: "outside-end", k: "button", p: { text: "End", actions: { click: "end" } } }],
+		["add", "outside-wrong", "s:1", null, { id: "outside-wrong", k: "button", p: { text: "No action" } }],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "aside-open.min", act: "aside-toggle" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "aside-folded.bar", act: "aside-toggle" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "live.model", act: "model" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "live.mic", act: "mic" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "live.speaker", act: "speaker" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "live.mute", act: "mute" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "live.end", act: "end" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "aside-open.min", act: "aside-toggle" },
+		{ ev: "action", sf: "s:1", id: "aside-folded.bar", act: "aside-toggle" },
+		{ ev: "action", sf: "s:1", id: "live.model", act: "model" },
+		{ ev: "action", sf: "s:1", id: "live.mic", act: "mic" },
+		{ ev: "action", sf: "s:1", id: "live.speaker", act: "speaker" },
+		{ ev: "action", sf: "s:1", id: "live.mute", act: "mute" },
+		{ ev: "action", sf: "s:1", id: "live.end", act: "end" },
+	]);
+	h.messages.length = 0;
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "aside-hidden.bar", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "spoof-aside", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "btw-to-main.btn", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside-wrong", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "live.disabled", act: "mute" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "live-hidden.end", act: "end" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside-end", act: "end" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "live.mic", act: "end" })).rejects.toThrow("no longer available");
+	expect(h.bodies()).toEqual([]);
+});

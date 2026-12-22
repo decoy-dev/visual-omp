@@ -249,7 +249,10 @@
 	"btwAside": {
 		"title": "Side answer",
 		"answering": "Answering",
-		"requestLabel": "Sent to chat"
+		"requestLabel": "Sent to chat",
+		"minimize": "Minimize side answer",
+		"expand": "Show side answer",
+		"toggleFailed": "Couldn't toggle side answer"
 	},
 	"voiceTurn": {
 		"you": "You · voice",

@@ -197,4 +197,47 @@ describe("omp usage reset --json", () => {
 			}],
 		});
 	});
+
+	it("parses neuralwatt kWh energy quotas, negative USD balance, and limit/report notes", () => {
+		const snapshot = UsageLimitsSnapshotSchema.parse({
+			generatedAt: 1,
+			reports: [{
+				provider: "neuralwatt",
+				fetchedAt: 1,
+				notes: ["Metered this month: $4.20 · 0.375 kWh"],
+				limits: [
+					{
+						id: "neuralwatt:daily-free",
+						label: "Daily free",
+						scope: { provider: "neuralwatt" },
+						window: { id: "1d", label: "Daily free", durationMs: 86_400_000, resetsAt: 1791000000000 },
+						amount: { used: 0.0875, limit: 0.1, remaining: 0.0125, usedFraction: 0.875, unit: "kwh" },
+						status: "warning",
+						notes: ["Last 14 days (last seen): ·············▇█ (○ zero, · no data)"],
+					},
+					{
+						id: "neuralwatt:subscription",
+						label: "Subscription",
+						scope: { provider: "neuralwatt" },
+						window: { id: "plan", label: "Subscription", resetsAt: 1793000000000 },
+						amount: { used: 12.5, limit: 10, remaining: -2.5, unit: "kwh" },
+						status: "warning",
+					},
+					{
+						id: "neuralwatt:credits",
+						label: "API credits",
+						scope: { provider: "neuralwatt" },
+						amount: { used: 11.5, limit: 10, remaining: -1.5, unit: "usd" },
+						status: "exhausted",
+					},
+				],
+			}],
+			accountsWithoutUsage: [],
+			disabledCredentials: [],
+			capacity: {},
+		});
+		expect(snapshot.reports[0]?.limits.map(limit => limit.amount.unit)).toEqual(["kwh", "kwh", "usd"]);
+		expect(snapshot.reports[0]?.limits[2]?.amount.remaining).toBe(-1.5);
+		expect(snapshot.reports[0]?.notes).toEqual(["Metered this month: $4.20 · 0.375 kWh"]);
+	});
 });

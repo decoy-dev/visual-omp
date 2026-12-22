@@ -648,6 +648,12 @@ describe("providerSummary", () => {
 		expect(providerName("vllm")).toBe("vLLM");
 		expect(providerName("wafer-serverless")).toBe("Wafer Serverless");
 		expect(providerName("zai-coding-plan")).toBe("Z.AI Coding Plan");
+		expect(providerName("neuralwatt")).toBe("Neuralwatt");
+		expect(providerName("sarvam")).toBe("Sarvam Token Factory");
+		expect(providerName("subq")).toBe("SubQ");
+		expect(formatBarlessAmount({ kind: "remaining", value: 0.0125, unit: "kwh" }, "en-US", t)).toBe("0.0125 kWh remaining");
+		expect(formatBarlessAmount({ kind: "remaining", value: -1.5, unit: "usd" }, "en-US", t)).toBe("$1.50 debt");
+		expect(formatBarlessAmount({ kind: "remaining", value: 9.2, unit: "usd" }, "en-US", t)).toBe("$9.20 remaining");
 		expect(parseModelSelector("anthropic/claude-opus-5-5:persistent")).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5" });
 	});
 });

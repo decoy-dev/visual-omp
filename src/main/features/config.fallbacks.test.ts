@@ -69,6 +69,14 @@ describe("role fallback configuration", () => {
 		expect(chains("global").plan).toEqual(["global/model"]);
 		expect(chains("project")).not.toHaveProperty("plan");
 	});
+	it("treats modelRoleStorage: session as valid and writes fallback edits to global when no scope is given", async () => {
+		fake.storage = "session";
+		const roles = await fake.handlers.get("config:roles")!("/fixture/project") as { storage: string };
+		expect(roles.storage).toBe("session");
+		await call("default", ["global/session-fallback"]);
+		expect(chains("global").default).toEqual(["global/session-fallback"]);
+		expect(fake.writes).toEqual(["global"]);
+	});
 	it.each(["retry: malformed\n", "retry:\n  fallbackChains: [malformed]\n"])("refuses malformed parent records without replacing them: %s", async text => {
 		fake.global = text;
 		await expect(call("default", ["provider/model"])).rejects.toThrow("not a mapping");

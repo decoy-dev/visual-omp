@@ -56,13 +56,14 @@ export const TSP_ROLES = {
 	btwAside: "omp.btw.aside", btwAsideHead: "omp.btw.aside.head", btwAsideQuestion: "omp.btw.aside.question",
 	btwAsideAnswer: "omp.btw.aside.answer", btwAsideRequest: "omp.btw.aside.request",
 	btwAsideError: "omp.btw.aside.error", btwAsideNote: "omp.btw.aside.note",
+	btwAsideFolded: "omp.btw.aside.folded", btwAsideTools: "omp.btw.aside.tools", btwAsideTool: "omp.btw.aside.tool",
 	btwBody: "omp.btw.body", btwReader: "omp.btw.reader", btwHistoryList: "omp.btw.history",
 	btwEmpty: "omp.btw.empty", btwEmptyTitle: "omp.btw.empty.title", btwEmptyHint: "omp.btw.empty.hint",
 	overlayHints: "omp.overlay.hints", retryHint: "omp.hint.retry",
 	composerFact: "omp.composer.fact", composerCache: "omp.composer.cache", composerCacheCard: "omp.composer.cache.card",
 	report: "omp.overlay.report", reportBody: "omp.report.body", omfg: "omp.overlay.omfg", cleanse: "omp.overlay.cleanse", sheetHead: "omp.sheet.head",
 	pause: "omp.overlay.pause",
-	wrapped: "omp.overlay.wrapped", appScreen: "omp.app.screen", title: "omp.title",
+	wrapped: "omp.overlay.wrapped", appScreen: "omp.app.screen", appLive: "omp.app.live", title: "omp.title",
 } as const;
 const nativeHookRoles: ReadonlySet<string> = new Set([TSP_ROLES.hookSelect, TSP_ROLES.hookConfirm, TSP_ROLES.hookInput, TSP_ROLES.hookEditor]);
 export const TSP_ACTIONS = {
@@ -73,6 +74,7 @@ export const TSP_ACTIONS = {
 	thinkingCycle: "thinking.cycle", use: "use",
 	copyPlan: "copyPlan", externalEditor: "externalEditor", save: "save",
 	btwFollowUp: "follow-up", btwSend: "send", btwDiscard: "discard", btwStop: "stop", btwCopy: "copy-answer", btwInject: "inject",
+	asideToggle: "aside-toggle",
 	context: "status.context", cost: "status.cost", model: "status.model", path: "status.path", usage: "status.usage", tree: "status.tree",
 	unpin: "unpin", follow: "follow",
 	undo: "undo", skip: "skip", remove: "remove",
@@ -81,6 +83,7 @@ export const TSP_ACTIONS = {
 	closeTab: "close-tab",
 	compactionCancel: "compaction.cancel",
 	play: "play", later: "later",
+	liveMic: "mic", liveSpeaker: "speaker", liveModel: "model", liveMute: "mute", liveEnd: "end",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */
@@ -118,6 +121,13 @@ export function menuEntryActions(entries: readonly TspMenuEntry[] | undefined): 
 	}
 	return actions;
 }
+export function isLiveVoiceAction(action: string): boolean {
+	return action === TSP_ACTIONS.liveMic
+		|| action === TSP_ACTIONS.liveSpeaker
+		|| action === TSP_ACTIONS.liveModel
+		|| action === TSP_ACTIONS.liveMute
+		|| action === TSP_ACTIONS.liveEnd;
+}
 export function isKnownAction(action: string): boolean {
 	return knownActions.has(action) || isAskFormAction(action) || isAskCardAction(action) || isJobsSourceAction(action) || isPlanReviewChoiceAction(action) || isPlanTierAction(action) || isHookPickAction(action);
 }
@@ -125,7 +135,7 @@ export function isKnownAction(action: string): boolean {
 // The BTW note controls (omp 18.21.0) stay omp's own: the app opens the side-question history with `/btw` instead.
 export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = {
 	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-focus": true, "btw-stop": true,
-	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "agent.fold": true, "agent.steer": true,
+	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "tray.switchModel": true, "tray.batch.steer": true, "tray.batch.stop": true, "tray.batch.kill": true, "tray.batch.switchModel": true, "agent.fold": true, "agent.steer": true,
 	preview: true, "open-editor": true,
 };
 /**

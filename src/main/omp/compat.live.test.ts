@@ -35,6 +35,8 @@ const RPC_BUILTINS_19410 = ["perf"];
 const RPC_BUILTINS_1970 = ["refresh"];
 const RPC_BUILTINS_1971 = ["reload"] as const;
 const RPC_REMOVED_1971 = new Set(["reload-plugins", "refresh"]);
+const RPC_BUILTINS_1983 = ["plan"] as const;
+const RPC_BUILTINS_1987 = ["goal", "guided-goal", "loop"] as const;
 const CommandsSchema = z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), input: z.object({ hint: z.string() }).optional(), source: z.string() })) });
 const evidence: Record<string, unknown> = {};
 let root = "";
@@ -141,6 +143,8 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 			...(version && compareSemver(version, "19.4.10") >= 0 ? RPC_BUILTINS_19410 : []),
 			...(version && compareSemver(version, "19.7.0") >= 0 ? RPC_BUILTINS_1970 : []),
 			...(is1971OrNewer ? RPC_BUILTINS_1971 : []),
+			...(version && compareSemver(version, "19.8.3") >= 0 ? RPC_BUILTINS_1983 : []),
+			...(version && compareSemver(version, "19.8.7") >= 0 ? RPC_BUILTINS_1987 : []),
 		].filter(name => !is1971OrNewer || !RPC_REMOVED_1971.has(name));
 		const baseline = new Set(expected);
 		const added = builtin.filter(name => !baseline.has(name));

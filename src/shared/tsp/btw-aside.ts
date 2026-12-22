@@ -1,10 +1,10 @@
 import type { TspNode, TspText } from "../tsp";
-import { isReplicatedRole, TSP_ROLES } from "./constants";
-import { liveSurfaces, plainTspText, region, type TspSurfaces, walkNodes } from "./tree";
+import { isReplicatedRole, TSP_ACTIONS, TSP_ROLES } from "./constants";
+import { liveSurfaces, plainTspText, region, type TspSurfaces } from "./tree";
 
 export interface TspBtwAsideNote {
 	text: string;
-	tone: "muted" | "success" | "warning";
+	tone: "muted" | "success" | "warning" | "error";
 }
 
 export interface TspBtwAside {
@@ -17,10 +17,18 @@ export interface TspBtwAside {
 	note: TspBtwAsideNote | null;
 	running: boolean;
 	passed: boolean;
+	folded: boolean;
+	toggleNodeId: string | null;
+}
+
+function* walkVisibleNodes(node: TspNode): Generator<TspNode> {
+	if (node.p?.hidden) return;
+	yield node;
+	for (const child of node.c ?? []) yield* walkVisibleNodes(child);
 }
 
 function findRole(node: TspNode, role: string): TspNode | undefined {
-	for (const candidate of walkNodes(node)) {
+	for (const candidate of walkVisibleNodes(node)) {
 		if (candidate.p?.role === role) return candidate;
 	}
 	return undefined;
@@ -28,6 +36,15 @@ function findRole(node: TspNode, role: string): TspNode | undefined {
 
 function hasRole(node: TspNode, role: string): boolean {
 	return findRole(node, role) !== undefined;
+}
+
+function findToggleNodeId(node: TspNode): string | null {
+	for (const candidate of walkVisibleNodes(node)) {
+		if (candidate.k === "button" && (candidate.p?.disabled === true || typeof candidate.p?.disabled === "string" || candidate.p?.busy)) continue;
+		const actions = candidate.p?.actions;
+		if (!Array.isArray(actions) && actions?.click === TSP_ACTIONS.asideToggle) return candidate.id;
+	}
+	return null;
 }
 
 function textValue(node: TspNode | undefined): TspText | undefined {
@@ -49,34 +66,46 @@ function mutedSpanText(value: TspText | undefined): string | null {
 	return muted.length > 0 ? muted.trim() : null;
 }
 
-function noteTone(node: TspNode): "muted" | "success" | "warning" {
+function noteTone(node: TspNode): TspBtwAsideNote["tone"] {
 	const value = textValue(node);
 	if (Array.isArray(value)) {
 		for (const span of value) {
 			const tokens = span.s?.split(/\s+/) ?? [];
+			if (tokens.includes("error")) return "error";
 			if (tokens.includes("success")) return "success";
 			if (tokens.includes("warning")) return "warning";
 		}
 	}
+	if (node.p?.tone === "error") return "error";
 	if (node.p?.tone === "success") return "success";
 	if (node.p?.tone === "warning") return "warning";
 	return "muted";
 }
 
-/** True when `node` is a live `omp.btw.aside` card (carries an `omp.btw.aside.head` row). */
+/** True when `node` is a live `omp.btw.aside` card (carries `omp.btw.aside.head` or `omp.btw.aside.folded`). */
 export function isBtwAsideCard(node: TspNode): boolean {
-	return !node.p?.hidden && node.k === "col" && node.p?.role === TSP_ROLES.btwAside && hasRole(node, TSP_ROLES.btwAsideHead);
+	return !node.p?.hidden
+		&& node.k === "col"
+		&& node.p?.role === TSP_ROLES.btwAside
+		&& (hasRole(node, TSP_ROLES.btwAsideHead) || hasRole(node, TSP_ROLES.btwAsideFolded));
 }
 
-/** True when `node` is an `omp.btw.aside` `BtwToMain` transcript block (no `omp.btw.aside.head` row). */
+/** True when `node` is an `omp.btw.aside` `BtwToMain` transcript block (no `head` or `folded` row). */
 export function isBtwToMainNode(node: TspNode): boolean {
-	return !node.p?.hidden && node.k === "col" && node.p?.role === TSP_ROLES.btwAside && !hasRole(node, TSP_ROLES.btwAsideHead);
+	return !node.p?.hidden
+		&& node.k === "col"
+		&& node.p?.role === TSP_ROLES.btwAside
+		&& !hasRole(node, TSP_ROLES.btwAsideHead)
+		&& !hasRole(node, TSP_ROLES.btwAsideFolded);
 }
 
 /** Extract structured fields from an `omp.btw.aside` live card. Returns null for `BtwToMain` nodes. */
 export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | null {
 	if (!isBtwAsideCard(node)) return null;
-	const head = findRole(node, TSP_ROLES.btwAsideHead) ?? node;
+	const headRow = findRole(node, TSP_ROLES.btwAsideHead);
+	const foldedRow = findRole(node, TSP_ROLES.btwAsideFolded);
+	const folded = foldedRow !== undefined && headRow === undefined;
+	const head = headRow ?? foldedRow ?? node;
 	const questionNode = findRole(head, TSP_ROLES.btwAsideQuestion) ?? findRole(node, TSP_ROLES.btwAsideQuestion);
 	const rawQuestion = textValue(questionNode);
 	const question =
@@ -92,7 +121,7 @@ export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | n
 				: "";
 
 	let hasSpinner = false;
-	for (const child of walkNodes(head)) {
+	for (const child of walkVisibleNodes(head)) {
 		if (child.k === "spinner") {
 			hasSpinner = true;
 			break;
@@ -114,6 +143,7 @@ export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | n
 	const noteNode = findRole(node, TSP_ROLES.btwAsideNote);
 	const noteText = noteNode ? plainTspText(textValue(noteNode)).trim() : "";
 	const note: TspBtwAsideNote | null = noteNode && noteText ? { text: noteText, tone: noteTone(noteNode) } : null;
+	const toggleNodeId = findToggleNodeId(node);
 
 	return {
 		surfaceId,
@@ -125,6 +155,8 @@ export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | n
 		note,
 		running,
 		passed: node.p?.tone === "success",
+		folded,
+		toggleNodeId,
 	};
 }
 

@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.8.2 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.8.9 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -16,7 +16,8 @@
  * `/refresh` and `/reload-plugins` while keeping `/refresh` as an alias and adding `tree` and `keep`)
  * alongside `/wrapped` in omp 19.7.1, and `/live` updated its description for Codex or Stencil Cloud
  * in omp 19.8.2. omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`, added `[model]` to
- * `/model`, and added `:speed` to `/switch`, and omp 19.7.1 removed `/refresh` and `/reload-plugins`.
+ * `/model`, and added `:speed` to `/switch`, omp 19.7.1 removed `/refresh` and `/reload-plugins`, and
+ * omp 19.8.4 removed `/wrapped`.
  * `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and `usageSince` keep commands, aliases,
  * subcommands, hints and descriptions matched to the omp version (`builtinCommandsFor`).
  *
@@ -375,7 +376,7 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "reset", description: "Spend a saved provider rate-limit reset", usage: "[provider/credential-id|provider/active]" },
 		],
 	},
-	{ name: "wrapped", description: "Replay your year in omp, Wrapped-style", hint: "[year]", addedIn: "19.7.1" },
+	{ name: "wrapped", description: "Replay your year in omp, Wrapped-style", hint: "[year]", addedIn: "19.7.1", removedIn: "19.8.4" },
 	{ name: "stats", description: "Launch the local stats dashboard", hint: "[--port <port>] [--host <host>]" },
 	{ name: "perf", description: "Show the CPU sampling report: top CPU eaters and worst stalls", hint: "[days]", addedIn: "19.4.10" },
 	{

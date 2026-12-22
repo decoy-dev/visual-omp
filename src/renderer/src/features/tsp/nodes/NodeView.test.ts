@@ -850,3 +850,52 @@ it("renders omp 19.8.2 omp.btw.aside card cleanly without fallback warnings", as
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.8.9 omp.app.live card with live voice controls without fallback warnings", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const context: NodeContext = {
+		sf: "surface",
+		readOnly: false,
+		send: vi.fn(),
+		keys: vi.fn(),
+		render: child => createElement(NodeView, { key: child.id, node: child, context }),
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const doc: TspNode = {
+			id: "live-1",
+			k: "col",
+			p: { role: "omp.app.live", gap: "sm" },
+			c: [
+				{
+					id: "live-controls",
+					k: "row",
+					p: { role: "omp.app.live.controls", gap: "sm", align: "center" },
+					c: [
+						{ id: "live-model", k: "button", p: { text: "Model", actions: { click: "model" } } },
+						{ id: "live-mic", k: "button", p: { text: "Mic", actions: { click: "mic" } } },
+						{ id: "live-speaker", k: "button", p: { text: "Speaker", actions: { click: "speaker" } } },
+						{ id: "live-mute", k: "button", p: { text: "Mute", actions: { click: "mute" } } },
+						{ id: "live-end", k: "button", p: { text: "End", actions: { click: "end" } } },
+					],
+				},
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: doc, context })));
+		expect(container.textContent).toContain("Model");
+		expect(container.textContent).toContain("Mic");
+		expect(container.textContent).toContain("Speaker");
+		expect(container.textContent).toContain("Mute");
+		expect(container.textContent).toContain("End");
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

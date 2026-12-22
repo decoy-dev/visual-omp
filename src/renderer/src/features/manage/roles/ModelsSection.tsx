@@ -148,7 +148,7 @@ export function ModelsSection({ projectPath, scope, setScope }: SettingsSectionP
 					"config:roles:set",
 					role.id,
 					role.model === null ? null : { model: role.model, thinking: role.thinking },
-					{ cwd: arg, scope: before.storage },
+					{ cwd: arg, scope: before.storage === "project" ? "project" : "global" },
 				);
 			}
 			if (before.defaultThinkingLevel !== latest.defaultThinkingLevel) {

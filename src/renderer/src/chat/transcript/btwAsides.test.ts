@@ -6,7 +6,7 @@ import type { TspNode } from "@shared/tsp";
 import type { TspHostSnapshot } from "@shared/tsp-host";
 import { TspDocumentStore } from "@shared/tsp/document";
 import { tspHostPatch } from "@shared/tsp/patch";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import { presentationClaims } from "../../state/tsp/presentation-claims";
 import { BtwAsideRows } from "./BtwAsideRows";
@@ -59,6 +59,7 @@ function asideNode(
 		error?: string;
 		note?: { text: string; tone?: "dim" | "success" | "warning" };
 		passed?: boolean;
+		toggleId?: string;
 	},
 ): TspNode {
 	const children: TspNode[] = [
@@ -76,6 +77,16 @@ function asideNode(
 					},
 				},
 				...(options.running ? [{ id: `${id}.spin`, k: "spinner" as const }] : []),
+				...(options.toggleId ? [{
+					id: `${id}.tools`,
+					k: "row" as const,
+					p: { role: "omp.btw.aside.tools" },
+					c: [{
+						id: options.toggleId,
+						k: "text" as const,
+						p: { role: "omp.btw.aside.tool", text: "-", actions: { click: "aside-toggle" } },
+					}],
+				}] : []),
 			],
 		},
 	];
@@ -328,5 +339,122 @@ describe("BtwAsideRows presentation and styling", () => {
 			root.render(createElement(BtwAsideRows, { items: [], tabId: "tab-1", hidden: false }));
 		});
 		expect(presentationClaims.getSnapshot()).toEqual([]);
+	});
+
+	it("preserves settled anchors when a multi-line question folds with collapsed whitespace and toggles cleanly", async () => {
+		const invoke = vi.fn().mockResolvedValue(undefined);
+		const prevVomp = (window as unknown as { vomp?: unknown }).vomp;
+		(window as unknown as { vomp?: unknown }).vomp = { invoke };
+		try {
+			const u1 = userEntry("u1", "Build app");
+			const a1 = assistantEntry("a1", "u1", "Done");
+			const u2 = userEntry("u2", "Follow up");
+
+			const openNode = asideNode("slot-fold", {
+				question: "First line\n  second line",
+				answer: "Full answer body.",
+				request: "Keep checking logs",
+				toggleId: "slot-fold.min",
+			});
+
+			const foldedNode: TspNode = {
+				id: "slot-fold",
+				k: "col",
+				p: { role: "omp.btw.aside", gap: "xs" },
+				c: [
+					{
+						id: "slot-fold.bar",
+						k: "row",
+						p: { role: "omp.btw.aside.folded", actions: { click: "aside-toggle" } },
+						c: [
+							{
+								id: "slot-fold.q",
+								k: "text",
+								p: {
+									role: "omp.btw.aside.question",
+									spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  First line second line" }],
+								},
+							},
+							{ id: "slot-fold.note", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "error", t: "Failed" }] } },
+						],
+					},
+					{
+						id: "slot-fold.req",
+						k: "text",
+						p: { role: "omp.btw.aside.request", spans: [{ s: "accent", t: "→ " }, { s: "muted", t: "Keep checking logs" }] },
+					},
+				],
+			};
+
+			const openSlice = selectBtwAsideSlice(makeSnapshot(1, [openNode]), "aside-host", 1);
+			const openProj = projectBtwAsides(openSlice, [u1, a1]);
+			expect(openProj.items[0]?.card.folded).toBe(false);
+			expect(openProj.items[0]?.card.toggleNodeId).toBe("slot-fold.min");
+			expect(openProj.items[0]?.generation).toBe(1);
+			expect(openProj.items[0]?.anchorEntryId).toBe("a1");
+
+			const foldedSlice = selectBtwAsideSlice(makeSnapshot(2, [foldedNode]), "aside-host", 1);
+			expect(sameBtwAsideSlice(openSlice, foldedSlice)).toBe(false);
+			const foldedProj = projectBtwAsides(foldedSlice, [u1, a1, u2], openProj);
+			expect(foldedProj.items[0]?.card.folded).toBe(true);
+			expect(foldedProj.items[0]?.card.toggleNodeId).toBe("slot-fold.bar");
+			expect(foldedProj.items[0]?.card.note).toEqual({ text: "Failed", tone: "error" });
+			expect(foldedProj.items[0]?.anchorEntryId).toBe("a1");
+
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: openProj.items, tabId: "tab-1", hidden: false }));
+			});
+			const openRow = container.querySelector('[data-btw-aside="open"]')!;
+			expect(openRow).not.toBeNull();
+			const minBtn = openRow.querySelector('button[aria-label="Minimize side answer"]') as HTMLButtonElement;
+			expect(minBtn).not.toBeNull();
+			await act(async () => {
+				minBtn.click();
+			});
+			expect(invoke).toHaveBeenCalledWith(
+				"host:tsp-event",
+				"aside-host",
+				1,
+				{ ev: "action", sf: "s:1", id: "slot-fold.min", act: "aside-toggle" },
+				1,
+			);
+
+			invoke.mockClear();
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: foldedProj.items, tabId: "tab-1", hidden: false }));
+			});
+			const foldedRow = container.querySelector('[data-btw-aside="folded"]')!;
+			expect(foldedRow).not.toBeNull();
+			expect(foldedRow.textContent).not.toContain("Full answer body.");
+			expect(foldedRow.textContent).toContain("Keep checking logs");
+			expect(foldedRow.textContent).toContain("Failed");
+			const expandBtn = foldedRow.querySelector('button[aria-expanded="false"][title="Show side answer"]') as HTMLButtonElement;
+			expect(expandBtn).not.toBeNull();
+			expect(expandBtn.getAttribute("aria-label")).toBeNull();
+			expect(expandBtn.textContent).toContain("Side answer");
+			expect(expandBtn.textContent).toContain("First line second line");
+			expect(expandBtn.textContent).toContain("Failed");
+			await act(async () => {
+				expandBtn.click();
+			});
+			expect(invoke).toHaveBeenCalledWith(
+				"host:tsp-event",
+				"aside-host",
+				1,
+				{ ev: "action", sf: "s:1", id: "slot-fold.bar", act: "aside-toggle" },
+				1,
+			);
+
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: foldedProj.items, tabId: "tab-1", hidden: false, readOnly: true }));
+			});
+			expect(container.querySelector("button")).toBeNull();
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: openProj.items, tabId: "tab-1", hidden: false, readOnly: true }));
+			});
+			expect(container.querySelector("button")).toBeNull();
+		} finally {
+			(window as unknown as { vomp?: unknown }).vomp = prevVomp;
+		}
 	});
 });
