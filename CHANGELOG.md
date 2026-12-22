@@ -4,6 +4,30 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+visual-omp updates compatibility from omp 19.8.2 through omp 19.8.9, adds minimize and expand toggles on inline side-answer cards, accepts `session` model role storage, parses `kWh` and negative USD debt usage balances, and guards live voice call controls in the omp screen.
+
+### Highlights
+
+- **New:** **Minimizable inline side-answer cards.** On omp 19.8.9+, inline `omp.btw.aside` cards support minimize and expand toggles through the guarded `aside-toggle` action, display error-toned notes, and keep settled transcript anchors when multi-line questions fold.
+- **New:** **Guarded live voice controls and kWh/debt usage display.** The TSP layer registers `omp.app.live.controls` with guarded `model`, `mic`, `speaker`, `mute` and `end` actions, and Usage recognizes `neuralwatt`, `sarvam` and `subq` providers alongside `kWh` amounts (up to four decimal places) and negative USD debt balances.
+- **Changed:** Supported `omp` updates rise to `19.8.9`, `/wrapped` is marked removed in `19.8.4` (95 active builtins out of 99 catalog entries), live compatibility checks expect `plan` from `19.8.3` and `goal`, `guided-goal` and `loop` from `19.8.7`, and Settings accepts `modelRoleStorage: "session"` while writing file-based edits to `global` when no explicit scope is supplied.
+
+### Detailed changes
+
+#### Added
+
+- Guarded `aside-toggle` and live voice call actions (`mic`, `speaker`, `model`, `mute`, `end`) in [src/main/omp/tsp/session.ts](src/main/omp/tsp/session.ts) verify node visibility, declared click actions, enabled state and `omp.btw.aside` or `omp.app.live` ancestry before sending events to omp.
+- Registered `omp.btw.aside.folded`, `omp.btw.aside.tools`, `omp.btw.aside.tool` and `omp.app.live` in [src/shared/tsp/constants.ts](src/shared/tsp/constants.ts) and `omp.app.live.controls` in [src/shared/tsp/known-roles.ts](src/shared/tsp/known-roles.ts), added `batch`, `switchModel` and `links` wire fields in [src/shared/tsp.ts](src/shared/tsp.ts), and marked `tray.switchModel` and `tray.batch.*` as read-only actions.
+- Added `folded` and `toggleNodeId` fields and `"error"` note tone support in [src/shared/tsp/btw-aside.ts](src/shared/tsp/btw-aside.ts), whitespace-normalized question anchor matching and `generation` tracking in [src/renderer/src/chat/transcript/btwAsides.ts](src/renderer/src/chat/transcript/btwAsides.ts), folded/open toggle rendering and `readOnly` suppression in [src/renderer/src/chat/transcript/BtwAsideRows.tsx](src/renderer/src/chat/transcript/BtwAsideRows.tsx), [src/renderer/src/chat/transcript/Transcript.tsx](src/renderer/src/chat/transcript/Transcript.tsx) and [src/renderer/src/chat/transcript/TranscriptRow.tsx](src/renderer/src/chat/transcript/TranscriptRow.tsx), and toggle labels in [src/renderer/src/i18n/en/chat.json](src/renderer/src/i18n/en/chat.json).
+- Added `kwh` to `UsageUnit` in [src/shared/contracts/usage.ts](src/shared/contracts/usage.ts) and `UsageUnitSchema` in [src/main/features/usage/parse.ts](src/main/features/usage/parse.ts), display names for `neuralwatt`, `sarvam` and `subq` in [src/renderer/src/features/extensions/usage/planUsage.ts](src/renderer/src/features/extensions/usage/planUsage.ts), `usage.limits.amountDebt` and `usage.limits.unit.kwh` strings in [src/renderer/src/i18n/en/extensions.json](src/renderer/src/i18n/en/extensions.json), and negative USD debt and four-decimal `kWh` formatting in [src/renderer/src/features/extensions/usage/PlanLimits.tsx](src/renderer/src/features/extensions/usage/PlanLimits.tsx).
+
+#### Changed
+
+- Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.2"` to `"19.8.9"` in [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts) and updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/COMMANDS.md](docs/COMMANDS.md), [docs/SPEC.md](docs/SPEC.md), [docs/architecture/updates-and-diagnostics.md](docs/architecture/updates-and-diagnostics.md), [docs/architecture/process-boundaries-and-data.md](docs/architecture/process-boundaries-and-data.md) and [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
+- Marked `/wrapped` with `removedIn: "19.8.4"` in [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) (keeping `/wrapped` available for `19.7.1` through `19.8.3` and keeping `WrappedOfferBanner` intact) and added `RPC_BUILTINS_1983` (`plan`) and `RPC_BUILTINS_1987` (`goal`, `guided-goal`, `loop`) to [src/main/omp/compat.live.test.ts](src/main/omp/compat.live.test.ts).
+- Exported `ModelRoleStorage = SettingScope | "session"` in [src/shared/contracts/config.ts](src/shared/contracts/config.ts), accepted `"session"` in [src/main/features/config.ts](src/main/features/config.ts) with `roleWriteScope()` defaulting file edits to `"global"` when no explicit scope is given, and narrowed `undoPreset` in [src/renderer/src/features/manage/roles/ModelsSection.tsx](src/renderer/src/features/manage/roles/ModelsSection.tsx) to `"project"` or `"global"`.
+- Expanded tests across `ompUpdates.test.ts`, `omp-builtin-commands.test.ts`, `config.fallbacks.test.ts`, `usage/parse.test.ts`, `planUsage.test.ts`, `btwAsides.test.ts`, `view-state.test.ts`, `session.test.ts` and `NodeView.test.ts`.
+
 ## [1.0.3] - 2026-12-18
 
 visual-omp 1.0.3 switches Windows installs to one-click per-user packaging so updates, rollbacks and reinstalls run silently without a setup wizard, warns in Settings > About when an older all-users Windows copy remains installed, and updates compatibility through omp 19.8.2 with inline aside cards and btw-inject user-turn cards.

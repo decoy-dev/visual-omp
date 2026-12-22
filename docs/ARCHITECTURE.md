@@ -4,7 +4,7 @@
 
 visual-omp wraps the `omp` (oh-my-pi) coding agent in an Electron and React desktop application. All app-hosted sessions run through `omp`'s Tern Surface Protocol (TSP) on macOS, Linux and Windows (using `node-pty`'s bundled ConPTY on Windows) paired with the encrypted collab guest channel over a per-session loopback relay. Classic terminal-mirror adapters, `@xterm/headless`, `TuiDebugClient`, `classicPresentation` and `VOMP_TSP` overrides have been retired; historical migration records remain in [TSP-MIGRATION.md](TSP-MIGRATION.md).
 
-Supported binaries require `MIN_OMP_VERSION` (`"19.4.0"` in `src/main/omp/locate.ts`). In-app `omp` update checks and runs target up to `MAX_SUPPORTED_OMP_VERSION` (`"19.8.2"` in `src/shared/ompUpdates.ts`), while externally updated newer binaries continue to run.
+Supported binaries require `MIN_OMP_VERSION` (`"19.4.0"` in `src/main/omp/locate.ts`). In-app `omp` update checks and runs target up to `MAX_SUPPORTED_OMP_VERSION` (`"19.8.9"` in `src/shared/ompUpdates.ts`), while externally updated newer binaries continue to run.
 
 ```mermaid
 flowchart LR
