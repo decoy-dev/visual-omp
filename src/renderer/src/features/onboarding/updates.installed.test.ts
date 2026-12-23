@@ -104,14 +104,15 @@ describe("installed omp reconciliation", () => {
   useUpdates.setState({ omp: { currentVersion: "18.16.0", latestVersion: "18.17.2", updateAvailable: true, channel: "stable", packageMovedTo: null, checkedAt: 1, fromCache: false, error: null } });
   reconcileInstalledOmp("18.17.2"); expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "18.17.2", updateAvailable: false });
  });
- it("keeps unsupported omp updates disabled across reconciliation and clears requiresAppUpdate after an external upgrade", () => {
+ it("reconciles capped omp updates through the cap and clears requiresAppUpdate after an external upgrade", () => {
   useUpdates.setState({
    omp: {
-    currentVersion: "19.2.1",
-    latestVersion: "99.0.0",
-    updateAvailable: false,
+    currentVersion: "19.7.0",
+    latestVersion: "19.8.12",
+    updateAvailable: true,
+    targetVersion: "19.8.11",
     requiresAppUpdate: true,
-    maxSupportedVersion: "19.2.1",
+    maxSupportedVersion: "19.8.11",
     channel: "stable",
     packageMovedTo: null,
     checkedAt: 1,
@@ -119,10 +120,12 @@ describe("installed omp reconciliation", () => {
     error: null,
    },
   });
-  reconcileInstalledOmp("19.2.1");
-  expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "19.2.1", updateAvailable: false, requiresAppUpdate: true });
-  reconcileInstalledOmp("99.0.0");
-  expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "99.0.0", updateAvailable: false, requiresAppUpdate: false });
+  reconcileInstalledOmp("19.7.0");
+  expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "19.7.0", updateAvailable: true, targetVersion: "19.8.11", requiresAppUpdate: true });
+  reconcileInstalledOmp("19.8.11");
+  expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "19.8.11", updateAvailable: false, targetVersion: null, requiresAppUpdate: true });
+  reconcileInstalledOmp("19.8.12");
+  expect(useUpdates.getState().omp).toMatchObject({ currentVersion: "19.8.12", updateAvailable: false, targetVersion: null, requiresAppUpdate: false });
  });
  it("does not query update.auto or offer a turn-off switch on the engine notice", async () => {
   chat("stale", "18.16.0"); reconcileInstalledOmp("18.17.8"); await flush();

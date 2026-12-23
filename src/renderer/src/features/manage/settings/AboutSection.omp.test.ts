@@ -113,6 +113,7 @@ it("shows Update omp and opens the omp update sheet when a supported omp update 
 		currentVersion: "19.1.1",
 		latestVersion: "19.2.1",
 		updateAvailable: true,
+		targetVersion: "19.2.1",
 		requiresAppUpdate: false,
 		maxSupportedVersion: "19.2.1",
 		channel: "stable",
@@ -123,6 +124,28 @@ it("shows Update omp and opens the omp update sheet when a supported omp update 
 	};
 	await act(async () => root.render(e(AboutSection)));
 	expect(element.textContent).toContain("v19.2.1 is available");
+	const updateButton = [...element.querySelectorAll("button")].find(button => button.textContent === "Update omp")!;
+	expect(updateButton).toBeDefined();
+	await act(async () => updateButton.click());
+	expect(fake.openSheet).toHaveBeenCalledWith("ompUpdate");
+});
+
+it("offers Update omp targeting the supported ceiling when installed omp is older and upstream moved ahead", async () => {
+	fake.updates.omp = {
+		currentVersion: "19.7.0",
+		latestVersion: "19.8.12",
+		updateAvailable: true,
+		targetVersion: "19.8.11",
+		requiresAppUpdate: true,
+		maxSupportedVersion: "19.8.11",
+		channel: "stable",
+		packageMovedTo: null,
+		checkedAt: 1,
+		fromCache: false,
+		error: null,
+	};
+	await act(async () => root.render(e(AboutSection)));
+	expect(element.textContent).toContain("v19.8.11 is available for this version of visual-omp. omp v19.8.12 needs a newer version of visual-omp.");
 	const updateButton = [...element.querySelectorAll("button")].find(button => button.textContent === "Update omp")!;
 	expect(updateButton).toBeDefined();
 	await act(async () => updateButton.click());

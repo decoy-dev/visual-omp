@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import type { CliResult } from "@shared/ipc";
-import { MAX_SUPPORTED_OMP_VERSION, isOmpVersionSupportedForUpdate, ompUpdateEligibility } from "@shared/ompUpdates";
+import { MAX_SUPPORTED_OMP_VERSION, isOmpVersionSupportedForUpdate, ompUpdateEligibility, ompUpdateTargetVersion } from "@shared/ompUpdates";
 import type { OmpUpdateOptions, OmpUpdateRun, OmpUpdateStatus } from "@shared/contracts/updates";
 import { userEnv } from "../../env";
 import { broadcast, handle } from "../../ipc";
@@ -18,6 +18,7 @@ import { ompStartError } from "../../omp/refused";
 import { rpcRequest } from "../../omp/rpc";
 import { flushPrefs, getPrefs, setPrefs } from "../../prefs";
 import { parseOmpUpdateCheck } from "../../services/updates";
+import { planPinnedOmpUpdate, runPinnedBinaryInstall, type PinnedOmpPlan } from "./omp-pinned";
 import { CACHE_MS, devFeed, MAX_RUN_OUTPUT } from "./shared";
 
 let installedOmpStat: { override: string | null; path: string; mtimeMs: number; size: number; version: string } | null = null;
@@ -104,6 +105,7 @@ async function runOmpCheck(): Promise<OmpUpdateStatus> {
 			currentVersion: null,
 			latestVersion: null,
 			updateAvailable: false,
+			targetVersion: null,
 			requiresAppUpdate: false,
 			maxSupportedVersion: MAX_SUPPORTED_OMP_VERSION,
 			channel: "stable",
@@ -119,15 +121,20 @@ export async function checkOmp(force: boolean): Promise<OmpUpdateStatus> {
 	if (!force && ompCheck && ompCheck.error === null && Date.now() - ompCheck.checkedAt < CACHE_MS) {
 		return { ...ompCheck, fromCache: true };
 	}
-	ompCheckInFlight ??= runOmpCheck()
-		.then(status => {
-			ompCheck = status;
-			broadcast("updates:omp", status);
-			return status;
-		})
-		.finally(() => {
-			ompCheckInFlight = null;
-		});
+	if (!ompCheckInFlight) {
+		const task: Promise<OmpUpdateStatus> = runOmpCheck()
+			.then(status => {
+				if (ompCheckInFlight === task) {
+					ompCheck = status;
+					broadcast("updates:omp", status);
+				}
+				return status;
+			})
+			.finally(() => {
+				if (ompCheckInFlight === task) ompCheckInFlight = null;
+			});
+		ompCheckInFlight = task;
+	}
 	return ompCheckInFlight;
 }
 
@@ -139,7 +146,7 @@ export function triggerScheduledOmpCheck(): Promise<OmpUpdateStatus | null> {
 export async function runAutoOmpUpdateAfterAppUpgrade(): Promise<void> {
 	if ((lastRun && lastRun.finishedAt === null) || ompRunStarting) return;
 	const check = await checkOmp(true);
-	if (!check.updateAvailable || check.managedBy || check.requiresAppUpdate || check.error) return;
+	if (!check.updateAvailable || check.managedBy || check.error) return;
 	try {
 		await startOmpUpdate({}, { trigger: "app-update", verifiedCheck: check });
 	} catch {
@@ -166,7 +173,8 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 		if (check.managedBy) {
 			throw new Error(`omp is managed by ${check.managedBy}. Update it from ${check.managedBy}.`);
 		}
-		if (check.requiresAppUpdate) {
+		const targetVersion = ompUpdateTargetVersion(check);
+		if (check.requiresAppUpdate && !targetVersion) {
 			throw new Error(
 				check.latestVersion
 					? `omp ${check.latestVersion} is newer than this version of visual-omp supports (up to ${MAX_SUPPORTED_OMP_VERSION}). Update visual-omp first.`
@@ -184,11 +192,22 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 			throw new Error("omp is already up to date.");
 		}
 	}
+	const targetVersion = check ? ompUpdateTargetVersion(check) : null;
 	const args = ["update", ...(options.plugins ? ["--plugins"] : []), ...(options.force ? ["--force"] : [])];
 	const [bin, env, feed] = await Promise.all([ompPath({ allowUnsupported: true }), userEnv(), devFeed().catch(() => null)]);
+	const needsPinned = Boolean(!options.plugins && !feed?.ompUpdateCommand && check?.requiresAppUpdate && targetVersion);
+	let pinnedPlan: PinnedOmpPlan | null = null;
+	if (needsPinned && targetVersion) {
+		pinnedPlan = await planPinnedOmpUpdate({
+			ompBin: bin,
+			targetVersion,
+			latestVersion: check?.latestVersion ?? null,
+			env,
+		});
+	}
 	const run: OmpUpdateRun = {
 		runId: randomUUID(),
-		args,
+		args: pinnedPlan ? pinnedPlan.displayArgs : args,
 		startedAt: Date.now(),
 		finishedAt: null,
 		exitCode: null,
@@ -196,18 +215,63 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 		versionAfter: null,
 		trigger: meta.trigger ?? "manual",
 		versionBefore: check?.currentVersion ?? installedOmpVersion,
-		targetVersion: check?.updateAvailable ? check.latestVersion : null,
+		targetVersion,
 	};
-	const [file, argv]: [string, string[]] = feed?.ompUpdateCommand ? ["/bin/sh", ["-c", feed.ompUpdateCommand]] : [bin, args];
+	const emitOutput = (stream: "stdout" | "stderr", data: string) => {
+		if (run.output.length < MAX_RUN_OUTPUT) run.output += data;
+		broadcast("updates:omp:output", { runId: run.runId, stream, data });
+	};
+	let finished = false;
+	const finish = async (code: number, extra?: string) => {
+		if (finished || run.finishedAt !== null) return;
+		finished = true;
+		if (extra) emitOutput("stderr", extra);
+		installedOmpStat = null;
+		const status = await ompStatus(true);
+		ompCheck = null;
+		ompCheckInFlight = null;
+		run.exitCode = code;
+		run.installBusy = code !== 0 && /Another omp update is already running; try again once it finishes\./.test(run.output);
+		run.versionAfter = feed?.ompVersionAfter ?? status.version;
+		publishInstalledOmp(run.versionAfter);
+		run.finishedAt = Date.now();
+		broadcast("updates:omp:finished", { ...run });
+		void checkOmp(true);
+	};
+
+	if (pinnedPlan?.kind === "binary") {
+		lastRun = run;
+		broadcast("updates:omp:started", { ...run });
+		void runPinnedBinaryInstall({
+			targetPath: pinnedPlan.targetPath,
+			version: pinnedPlan.version,
+			removeBunShimMarker: pinnedPlan.removeBunShimMarker,
+			validateExistingTarget: pinnedPlan.validateExistingTarget,
+			env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+			onOutput: emitOutput,
+		}).then(
+			code => void finish(code),
+			error => void finish(1, `${error instanceof Error ? error.message : String(error)}\n`),
+		);
+		return { ...run };
+	}
+
+	const [file, argv]: [string, string[]] = feed?.ompUpdateCommand
+		? ["/bin/sh", ["-c", feed.ompUpdateCommand]]
+		: pinnedPlan?.kind === "command"
+			? [pinnedPlan.file, pinnedPlan.argv]
+			: [bin, args];
+	const spawnEnv = pinnedPlan?.kind === "command" ? { ...pinnedPlan.env, NO_COLOR: "1", FORCE_COLOR: "0" } : { ...env, NO_COLOR: "1", FORCE_COLOR: "0" };
 	let child: ChildProcessByStdio<null, Readable, Readable>;
 	try {
 		child = spawn(file, argv, {
-			env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+			cwd: pinnedPlan?.kind === "command" ? pinnedPlan.cwd : undefined,
+			env: spawnEnv,
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
 	} catch (error) {
-		const startError = await ompStartError(error, bin);
+		const startError = await ompStartError(error, pinnedPlan?.kind === "command" ? pinnedPlan.file : bin);
 		if (meta.trigger === "app-update") {
 			const message = startError instanceof Error ? startError.message : String(startError);
 			const failedRun: OmpUpdateRun = {
@@ -225,30 +289,9 @@ async function spawnOmpUpdate(options: OmpUpdateOptions, meta: OmpUpdateMeta = {
 	// Recorded after the spawn, so a refused start never leaves a run that looks unfinished forever.
 	lastRun = run;
 	broadcast("updates:omp:started", { ...run });
-	const onData = (stream: "stdout" | "stderr") => (chunk: Buffer) => {
-		const data = chunk.toString("utf8");
-		if (run.output.length < MAX_RUN_OUTPUT) run.output += data;
-		broadcast("updates:omp:output", { runId: run.runId, stream, data });
-	};
-	child.stdout.on("data", onData("stdout"));
-	child.stderr.on("data", onData("stderr"));
-	const finish = async (code: number, extra?: string) => {
-		if (run.finishedAt !== null) return;
-		if (extra) {
-			run.output += extra;
-			broadcast("updates:omp:output", { runId: run.runId, stream: "stderr", data: extra });
-		}
-		installedOmpStat = null;
-		const status = await ompStatus(true);
-		ompCheck = null;
-		run.exitCode = code;
-		run.installBusy = code !== 0 && /Another omp update is already running; try again once it finishes\./.test(run.output);
-		run.versionAfter = feed?.ompVersionAfter ?? status.version;
-		publishInstalledOmp(run.versionAfter);
-		run.finishedAt = Date.now();
-		broadcast("updates:omp:finished", { ...run });
-		void checkOmp(true);
-	};
+	if (pinnedPlan?.kind === "command") emitOutput("stdout", pinnedPlan.summary);
+	child.stdout.on("data", (chunk: Buffer) => emitOutput("stdout", chunk.toString("utf8")));
+	child.stderr.on("data", (chunk: Buffer) => emitOutput("stderr", chunk.toString("utf8")));
 	child.on("error", error => void finish(1, `${error.message}\n`));
 	child.on("close", code => void finish(code ?? 1));
 	return { ...run };

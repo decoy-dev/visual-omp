@@ -108,6 +108,8 @@
 			"body": "The installer is a single command, and its output appears in this window.",
 			"bodyWindows": "The installer is a single PowerShell command, and its output appears in this window.",
 			"updateBody": "visual-omp runs omp's own updater and shows its output in this window.",
+			"updatePinnedBody": "visual-omp installs omp v{{version}}, the newest release supported by this version of visual-omp, and shows its output in this window. omp v{{latest}} needs a newer version of visual-omp.",
+			"updatePinnedBodyGeneric": "visual-omp installs omp v{{version}}, the newest release supported by this version of visual-omp, and shows its output in this window.",
 			"managedUpdate": "{{app}} manages this omp installation. Update omp in {{app}}, then choose Check for omp.",
 			"unsupportedUpdate": "The latest omp ({{version}}) needs a newer version of visual-omp. Update visual-omp first, then choose Check for omp.",
 			"unsupportedUpdateGeneric": "The latest omp release needs a newer version of visual-omp. Update visual-omp first, then choose Check for omp.",

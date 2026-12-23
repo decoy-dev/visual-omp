@@ -13,9 +13,24 @@ export function isOmpVersionSupportedForUpdate(
 	return compareSemver(version, maxSupportedVersion) <= 0;
 }
 
+/** Version visual-omp will install for a status entry, or null when no update is available. */
+export function ompUpdateTargetVersion(
+	status: { updateAvailable: boolean; targetVersion?: string | null; latestVersion: string | null } | null | undefined,
+): string | null {
+	if (!status?.updateAvailable) return null;
+	return status.targetVersion !== undefined ? status.targetVersion : (status.latestVersion ?? null);
+}
+
+/** Manual pinned binary installer command for updating omp to an exact supported version. */
+export function pinnedOmpInstallCommand(version: string, platform: "darwin" | "win32" | "linux"): string {
+	return platform === "win32"
+		? `& ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary -Ref v${version}`
+		: `curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v${version}`;
+}
+
 /**
- * Decides whether `omp update --check` can offer an in-app omp upgrade, or whether the newest
- * upstream omp release requires a newer visual-omp release first.
+ * Decides whether `omp update --check` can offer an in-app omp upgrade, targeting
+ * `maxSupportedVersion` when installed omp is below the cap and upstream omp moved past it.
  */
 export function ompUpdateEligibility(input: {
 	currentVersion: string | null;
@@ -23,9 +38,9 @@ export function ompUpdateEligibility(input: {
 	maxSupportedVersion?: string | null;
 	managedBy?: string | null;
 	error?: string | null;
-}): { updateAvailable: boolean; requiresAppUpdate: boolean } {
+}): { updateAvailable: boolean; targetVersion: string | null; requiresAppUpdate: boolean } {
 	if (input.error || input.managedBy || !input.latestVersion) {
-		return { updateAvailable: false, requiresAppUpdate: false };
+		return { updateAvailable: false, targetVersion: null, requiresAppUpdate: false };
 	}
 	if (
 		input.currentVersion &&
@@ -33,13 +48,22 @@ export function ompUpdateEligibility(input: {
 		parseSemver(input.latestVersion) &&
 		compareSemver(input.latestVersion, input.currentVersion) <= 0
 	) {
-		return { updateAvailable: false, requiresAppUpdate: false };
+		return { updateAvailable: false, targetVersion: null, requiresAppUpdate: false };
 	}
 	const cap = input.maxSupportedVersion ?? MAX_SUPPORTED_OMP_VERSION;
 	if (isOmpVersionSupportedForUpdate(input.latestVersion, cap)) {
-		return { updateAvailable: true, requiresAppUpdate: false };
+		return { updateAvailable: true, targetVersion: input.latestVersion, requiresAppUpdate: false };
 	}
-	return { updateAvailable: false, requiresAppUpdate: true };
+	if (
+		input.currentVersion &&
+		parseSemver(input.currentVersion) &&
+		parseSemver(input.latestVersion) &&
+		parseSemver(cap) &&
+		compareSemver(input.currentVersion, cap) < 0
+	) {
+		return { updateAvailable: true, targetVersion: cap, requiresAppUpdate: true };
+	}
+	return { updateAvailable: false, targetVersion: null, requiresAppUpdate: true };
 }
 
 export type OmpUpdateOutcomeState = "running" | "busy" | "failed" | "unsupported" | "unchanged" | "unverified" | "done";

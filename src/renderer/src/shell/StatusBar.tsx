@@ -1,6 +1,7 @@
 import { ArrowCounterClockwise, Copy, DownloadSimple, TerminalWindow } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { DEFAULT_STATUS_BAR, OPTIONAL_STATUS_ITEMS } from "@shared/statusBar";
+import { ompUpdateTargetVersion } from "@shared/ompUpdates";
 import { useTranslation } from "react-i18next";
 import { shallow } from "zustand/shallow";
 import { OMP_UPDATE_SHEET, useOmpUpdateStatus, useOmpUpdating, useUpdates } from "../features/onboarding/updates";
@@ -64,6 +65,7 @@ function OmpItem(): ReactNode {
 	const omp = useApp(state => state.omp);
 	const tabId = useApp(focusedTabId);
 	const update = useOmpUpdateStatus();
+	const targetVersion = ompUpdateTargetVersion(update);
 	const ompUpdating = useOmpUpdating();
 	const controller = focusedController();
 	const { hasView, mode } = useSessionSelection(controller, selectOmpItem, shallow);
@@ -101,7 +103,7 @@ function OmpItem(): ReactNode {
 					{update?.updateAvailable && (
 						<span className="inline-flex">
 							<span aria-hidden className="size-1.5 rounded-full bg-accent" />
-							<span className="sr-only">{tUpdate("update.statusBar.omp", { version: update.latestVersion ?? "" })}</span>
+							<span className="sr-only">{tUpdate("update.statusBar.omp", { version: targetVersion ?? "" })}</span>
 						</span>
 					)}
 				</button>
@@ -119,7 +121,7 @@ function OmpItem(): ReactNode {
 					</MenuItem>
 				) : update?.updateAvailable && (
 					<MenuItem icon={<DownloadSimple />} onSelect={() => useApp.getState().openSheet(OMP_UPDATE_SHEET)}>
-						{t("status.ompUpdateAvailable", { version: update.latestVersion ?? "latest" })}
+						{t("status.ompUpdateAvailable", { version: targetVersion ?? "latest" })}
 					</MenuItem>
 				)}
 				<MenuItem icon={<Copy />} onSelect={() => void copyDiagnostics()}>

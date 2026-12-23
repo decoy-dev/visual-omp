@@ -3,6 +3,7 @@ import { ArrowClockwise, ArrowRight, Check, Copy, Play, Square } from "@phosphor
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OmpStatus } from "@shared/ipc";
+import { ompUpdateTargetVersion, pinnedOmpInstallCommand } from "@shared/ompUpdates";
 import { deferOmpRecovery, useApp } from "../../state/app";
 import { Button, cn, Expand, PresenceSwap, toast } from "../../ui";
 import { focusRing } from "../../ui/styles";
@@ -35,6 +36,7 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 	const autoRecheckedRunId = useRef<string | null>(null);
 	const [managedBy, setManagedBy] = useState<string | null>(null);
 	const [updateBlocked, setUpdateBlocked] = useState(false);
+	const [pinnedTarget, setPinnedTarget] = useState<string | null>(null);
 	const [unsupportedLatest, setUnsupportedLatest] = useState<string | null>(null);
 	const [checkingUpdate, setCheckingUpdate] = useState(false);
 	const ready = useRef(onReady);
@@ -68,19 +70,22 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 	const done = check === "done";
 	const installing = install.state === "running";
 	const updateUnavailable = Boolean(managedBy) || updateBlocked;
+	const manualUpdateCommand = pinnedTarget ? pinnedOmpInstallCommand(pinnedTarget, window.vomp.platform) : "omp update";
 
 	useEffect(() => {
 		if (!tooOld) return;
 		let active = true;
 		setManagedBy(null);
 		setUpdateBlocked(false);
+		setPinnedTarget(null);
 		setUnsupportedLatest(null);
 		setCheckingUpdate(true);
 		void window.vomp.invoke("updates:omp:check", true)
 			.then(status => {
 				if (!active) return;
 				setManagedBy(status.managedBy ?? null);
-				setUpdateBlocked(Boolean(status.requiresAppUpdate));
+				setUpdateBlocked(Boolean(status.requiresAppUpdate && !status.updateAvailable));
+				setPinnedTarget(status.updateAvailable && status.requiresAppUpdate ? ompUpdateTargetVersion(status) : null);
 				setUnsupportedLatest(status.requiresAppUpdate ? (status.latestVersion ?? null) : null);
 			})
 			.catch(reason => { if (active) setError(String(reason)); })
@@ -178,7 +183,7 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 
 	const copy = async () => {
 		if (!omp) return;
-		await navigator.clipboard.writeText(tooOld ? "omp update" : omp.installCommand);
+		await navigator.clipboard.writeText(tooOld ? manualUpdateCommand : omp.installCommand);
 		setCopied(true);
 		toast({ tone: "ok", message: t("setup.step1.copied"), description: t("setup.step1.copiedBody") });
 	};
@@ -251,13 +256,17 @@ export function SetupScreen({ onReady, embedded = false, progress, onStatus }: {
 								? t("setup.step1.managedUpdate", { app: managedBy })
 								: updateBlocked
 									? (unsupportedLatest ? t("setup.step1.unsupportedUpdate", { version: unsupportedLatest }) : t("setup.step1.unsupportedUpdateGeneric"))
-									: t("setup.step1.updateBody")
+									: pinnedTarget
+										? (unsupportedLatest
+											? t("setup.step1.updatePinnedBody", { version: pinnedTarget, latest: unsupportedLatest })
+											: t("setup.step1.updatePinnedBodyGeneric", { version: pinnedTarget }))
+										: t("setup.step1.updateBody")
 							: windows ? t("setup.step1.bodyWindows") : t("setup.step1.body")}
 					>
 						{omp && !(tooOld && updateUnavailable) && (
 							<code className="mt-3 block select-all break-all rounded-md border border-border bg-inset px-3 py-2 font-mono text-sm text-fg">
-								{windows && !tooOld && <span className="mr-2 text-fg-faint">PS&gt;</span>}
-								{tooOld ? "omp update" : omp.installCommand}
+								{windows && (!tooOld || Boolean(pinnedTarget)) && <span className="mr-2 text-fg-faint">PS&gt;</span>}
+								{tooOld ? manualUpdateCommand : omp.installCommand}
 							</code>
 						)}
 						<Expand open={install.state !== "idle"} className="pt-3">

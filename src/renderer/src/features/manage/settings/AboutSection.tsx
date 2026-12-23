@@ -2,6 +2,7 @@ import { ArrowsClockwise, ArrowSquareOut, Bug, Copy } from "@phosphor-icons/reac
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { eligibleRollbackReleases } from "@shared/rollback";
+import { ompUpdateTargetVersion } from "@shared/ompUpdates";
 import {
 	APP_UPDATE_SHEET,
 	checkForUpdates,
@@ -109,8 +110,11 @@ export function AboutSection() {
 		if (status.error) return { text: t("about.checkFailed", { reason: status.error }), tone: "err" };
 		if (status.managedBy) return { text: t("about.ompManaged", { app: status.managedBy }), tone: "ok" };
 		if (status.updateAvailable) {
+			const target = ompUpdateTargetVersion(status);
 			return {
-				text: t("about.ompUpdate", { version: status.latestVersion }),
+				text: status.requiresAppUpdate && status.latestVersion
+					? t("about.ompUpdateCapped", { version: target, latest: status.latestVersion })
+					: t("about.ompUpdate", { version: target }),
 				tone: "accent",
 				action: { label: t("about.updateOmp"), primary: true, run: () => openSheet(OMP_UPDATE_SHEET) },
 			};

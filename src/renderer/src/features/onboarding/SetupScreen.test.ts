@@ -127,6 +127,42 @@ it("disables updating omp when the latest omp release requires a newer visual-om
 	expect(button("Check for omp").disabled).toBe(false);
 });
 
+it("keeps updating omp enabled with the pinned installer command when tooOld and upstream exceeds the cap", async () => {
+	const writeText = vi.fn(async () => {});
+	const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+	Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+	try {
+		useApp.setState({ omp: { ...ready, supported: false, version: "19.0.0" } });
+		fake.invoke.mockImplementation(async (channel: string) => {
+			if (channel === "app:info") return { homeDir: "/mock" };
+			if (channel === "omp:status") return ready;
+			if (channel === "updates:omp:check") {
+				return {
+					currentVersion: "19.0.0",
+					latestVersion: "19.8.12",
+					updateAvailable: true,
+					targetVersion: "19.8.11",
+					requiresAppUpdate: true,
+					maxSupportedVersion: "19.8.11",
+					managedBy: null,
+				};
+			}
+		});
+		await render();
+		await act(async () => {});
+		expect(element.textContent).toContain("visual-omp installs omp v19.8.11");
+		expect(element.textContent).toContain("omp v19.8.12 needs a newer version of visual-omp.");
+		expect(element.querySelector("code")?.textContent).toBe("curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.8.11");
+		expect(button("Update omp").disabled).toBe(false);
+		expect(button("Copy command").disabled).toBe(false);
+		await act(async () => button("Copy command").click());
+		expect(writeText).toHaveBeenCalledWith("curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.8.11");
+	} finally {
+		if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
+		else delete (navigator as { clipboard?: Clipboard }).clipboard;
+	}
+});
+
 it("shows an installer startup error without leaving the step", async () => {
 	fake.start.mockRejectedValueOnce(new Error("Shell unavailable"));
 	await render(); await act(async () => button("Run installer").click());

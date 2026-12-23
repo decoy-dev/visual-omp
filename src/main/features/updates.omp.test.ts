@@ -19,6 +19,8 @@ const fake = vi.hoisted(() => ({
 	status: vi.fn(),
 	cli: vi.fn(),
 	rpc: vi.fn(),
+	planPinned: vi.fn(),
+	runPinnedBinary: vi.fn(),
 }));
 vi.mock("electron", () => ({
 	app: {
@@ -58,6 +60,10 @@ vi.mock("../omp/refused", () => ({ ompStartError: async (error: unknown) => erro
 vi.mock("../omp/cli", () => ({ runOmp: fake.cli }));
 vi.mock("../omp/rpc", () => ({ rpcRequest: fake.rpc }));
 vi.mock("./updates/install-switch", () => ({ registerInstallSwitch: vi.fn() }));
+vi.mock("./updates/omp-pinned", () => ({
+	planPinnedOmpUpdate: fake.planPinned,
+	runPinnedBinaryInstall: fake.runPinnedBinary,
+}));
 beforeEach(async () => {
 	vi.resetModules(); vi.useFakeTimers(); fake.handlers.clear(); fake.events.length = 0; fake.files.clear(); fake.spawn.mockReset();
 	fake.isPackaged = true;
@@ -65,6 +71,8 @@ beforeEach(async () => {
 	fake.prefs = {};
 	fake.status.mockReset().mockResolvedValue({ version: "18.17.0" });
 	fake.cli.mockReset().mockResolvedValue({ code: 0, stdout: "Current version: 18.17.0\nAlready up to date", stderr: "" });
+	fake.planPinned.mockReset();
+	fake.runPinnedBinary.mockReset();
 	vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
 	// Reset updater module state for each lifecycle; a static import would retain the previous run.
 	(await import("./updates")).register();
@@ -117,7 +125,7 @@ describe("omp updater ownership", () => {
 });
 
 describe("omp update support ceiling", () => {
-	it("offers updates at or below MAX_SUPPORTED_OMP_VERSION and suppresses newer ones", async () => {
+	it("offers updates at or below MAX_SUPPORTED_OMP_VERSION, caps older installs to MAX_SUPPORTED_OMP_VERSION, and suppresses newer ones at the cap", async () => {
 		fake.status.mockResolvedValueOnce({ version: "19.1.1" });
 		fake.cli.mockResolvedValueOnce({
 			code: 0,
@@ -129,7 +137,24 @@ describe("omp update support ceiling", () => {
 			currentVersion: "19.1.1",
 			latestVersion: MAX_SUPPORTED_OMP_VERSION,
 			updateAvailable: true,
+			targetVersion: MAX_SUPPORTED_OMP_VERSION,
 			requiresAppUpdate: false,
+			maxSupportedVersion: MAX_SUPPORTED_OMP_VERSION,
+		});
+
+		fake.status.mockResolvedValueOnce({ version: "19.7.0" });
+		fake.cli.mockResolvedValueOnce({
+			code: 0,
+			stdout: "Current version: 19.7.0\nNew version available: 99.0.0\n",
+			stderr: "",
+		});
+		const capped = await invoke("check", true) as OmpUpdateStatus;
+		expect(capped).toMatchObject({
+			currentVersion: "19.7.0",
+			latestVersion: "99.0.0",
+			updateAvailable: true,
+			targetVersion: MAX_SUPPORTED_OMP_VERSION,
+			requiresAppUpdate: true,
 			maxSupportedVersion: MAX_SUPPORTED_OMP_VERSION,
 		});
 
@@ -144,12 +169,93 @@ describe("omp update support ceiling", () => {
 			currentVersion: MAX_SUPPORTED_OMP_VERSION,
 			latestVersion: "99.0.0",
 			updateAvailable: false,
+			targetVersion: null,
 			requiresAppUpdate: true,
 			maxSupportedVersion: MAX_SUPPORTED_OMP_VERSION,
 		});
 	});
 
-	it("refuses omp update when the latest upstream release exceeds MAX_SUPPORTED_OMP_VERSION", async () => {
+	it("runs a pinned package-manager command when current is below MAX_SUPPORTED_OMP_VERSION and latest exceeds it", async () => {
+		fake.status.mockResolvedValueOnce({ version: "19.7.0" });
+		fake.cli.mockResolvedValueOnce({
+			code: 0,
+			stdout: "Current version: 19.7.0\nNew version available: 99.0.0\n",
+			stderr: "",
+		});
+		fake.planPinned.mockResolvedValueOnce({
+			kind: "command",
+			method: "bun",
+			file: "/fixture/bun",
+			argv: ["install", "-g", `@oh-my-pi/pi-coding-agent@${MAX_SUPPORTED_OMP_VERSION}`],
+			env: {},
+			cwd: "/fixture/tmp",
+			displayArgs: ["bun", "install", "-g", `@oh-my-pi/pi-coding-agent@${MAX_SUPPORTED_OMP_VERSION}`],
+			summary: `Installing omp ${MAX_SUPPORTED_OMP_VERSION} with bun.\n`,
+		});
+		const proc = child();
+		fake.spawn.mockReturnValueOnce(proc);
+
+		const started = await invoke("run") as OmpUpdateRun;
+		expect(started.targetVersion).toBe(MAX_SUPPORTED_OMP_VERSION);
+		expect(fake.planPinned).toHaveBeenCalledWith(expect.objectContaining({ targetVersion: MAX_SUPPORTED_OMP_VERSION, latestVersion: "99.0.0" }));
+		expect(fake.spawn).toHaveBeenCalledWith(
+			"/fixture/bun",
+			["install", "-g", `@oh-my-pi/pi-coding-agent@${MAX_SUPPORTED_OMP_VERSION}`],
+			expect.objectContaining({ cwd: "/fixture/tmp", windowsHide: true }),
+		);
+		fake.status.mockResolvedValueOnce({ version: MAX_SUPPORTED_OMP_VERSION });
+		proc.emit("close", 0);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(await invoke("lastRun")).toMatchObject({ exitCode: 0, versionAfter: MAX_SUPPORTED_OMP_VERSION, targetVersion: MAX_SUPPORTED_OMP_VERSION });
+	});
+
+	it("runs the pinned signed binary installer when the install target is standalone", async () => {
+		fake.status.mockResolvedValueOnce({ version: "19.7.0" });
+		fake.cli.mockResolvedValueOnce({
+			code: 0,
+			stdout: "Current version: 19.7.0\nNew version available: 99.0.0\n",
+			stderr: "",
+		});
+		fake.planPinned.mockResolvedValueOnce({
+			kind: "binary",
+			method: "binary",
+			targetPath: "/fixture/omp",
+			version: MAX_SUPPORTED_OMP_VERSION,
+			removeBunShimMarker: false,
+			displayArgs: ["install", "--binary", "--ref", `v${MAX_SUPPORTED_OMP_VERSION}`],
+		});
+		fake.runPinnedBinary.mockImplementationOnce(async ({ onOutput }: { onOutput: (stream: "stdout" | "stderr", data: string) => void }) => {
+			onOutput("stdout", `Installed omp ${MAX_SUPPORTED_OMP_VERSION}.\n`);
+			return 0;
+		});
+		fake.status.mockResolvedValueOnce({ version: MAX_SUPPORTED_OMP_VERSION });
+
+		const started = await invoke("run") as OmpUpdateRun;
+		expect(started.targetVersion).toBe(MAX_SUPPORTED_OMP_VERSION);
+		expect(fake.spawn).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fake.runPinnedBinary).toHaveBeenCalledWith(expect.objectContaining({ targetPath: "/fixture/omp", version: MAX_SUPPORTED_OMP_VERSION }));
+		expect(await invoke("lastRun")).toMatchObject({
+			exitCode: 0,
+			versionAfter: MAX_SUPPORTED_OMP_VERSION,
+			output: expect.stringContaining(`Installed omp ${MAX_SUPPORTED_OMP_VERSION}.`),
+		});
+	});
+
+	it("rejects without leaving an unfinished lastRun when the pinned planner refuses", async () => {
+		fake.status.mockResolvedValueOnce({ version: "19.7.0" });
+		fake.cli.mockResolvedValueOnce({
+			code: 0,
+			stdout: "Current version: 19.7.0\nNew version available: 99.0.0\n",
+			stderr: "",
+		});
+		fake.planPinned.mockRejectedValueOnce(new Error("Homebrew only installs the newest omp release"));
+		await expect(invoke("run")).rejects.toThrow(/Homebrew only installs/);
+		expect(await invoke("lastRun")).toBeNull();
+		expect(fake.spawn).not.toHaveBeenCalled();
+	});
+
+	it("refuses omp update when installed is already at MAX_SUPPORTED_OMP_VERSION and latest exceeds it", async () => {
 		fake.status.mockResolvedValueOnce({ version: MAX_SUPPORTED_OMP_VERSION });
 		fake.cli.mockResolvedValueOnce({
 			code: 0,
@@ -325,19 +431,46 @@ describe("automatic omp update after forward visual-omp upgrade", () => {
 		await flush();
 	});
 
+	it("automatically updates omp to MAX_SUPPORTED_OMP_VERSION after a forward visual-omp upgrade even when upstream exceeds the cap", async () => {
+		fake.appVersion = "1.0.5";
+		fake.prefs.lastAppVersion = "1.0.4";
+		fake.status.mockResolvedValue({ version: "19.7.0" });
+		fake.cli.mockResolvedValueOnce({
+			code: 0,
+			stdout: "Current version: 19.7.0\nNew version available: 99.0.0\n",
+			stderr: "",
+		});
+		fake.planPinned.mockResolvedValueOnce({
+			kind: "binary",
+			method: "binary",
+			targetPath: "/fixture/omp",
+			version: MAX_SUPPORTED_OMP_VERSION,
+			removeBunShimMarker: false,
+			displayArgs: ["install", "--binary", "--ref", `v${MAX_SUPPORTED_OMP_VERSION}`],
+		});
+		fake.runPinnedBinary.mockResolvedValueOnce(0);
+
+		await outcome();
+		await flush();
+		expect(fake.planPinned).toHaveBeenCalledWith(expect.objectContaining({ targetVersion: MAX_SUPPORTED_OMP_VERSION, latestVersion: "99.0.0" }));
+		expect(fake.runPinnedBinary).toHaveBeenCalledWith(expect.objectContaining({ targetPath: "/fixture/omp", version: MAX_SUPPORTED_OMP_VERSION }));
+		expect(fake.spawn).not.toHaveBeenCalled();
+	});
+
 	it.each([
-		{ label: "unsupported upstream", res: { code: 0, stdout: `Current version: 19.2.1\nNew version available: 99.0.0\n`, stderr: "" } },
-		{ label: "managed install", res: { code: 0, stdout: "/Applications/Tern.app/omp is installed and kept up to date by Tern; update it from Tern.\n", stderr: "" } },
-		{ label: "up to date", res: { code: 0, stdout: `Current version: ${MAX_SUPPORTED_OMP_VERSION}\nAlready up to date\n`, stderr: "" } },
-		{ label: "offline error", res: { code: 1, stdout: "", stderr: "Failed to check for updates: offline" } },
-	])("does not spawn omp update after upgrade when check is $label", async ({ res }) => {
+		{ label: "unsupported upstream at cap", current: MAX_SUPPORTED_OMP_VERSION, res: { code: 0, stdout: `Current version: ${MAX_SUPPORTED_OMP_VERSION}\nNew version available: 99.0.0\n`, stderr: "" } },
+		{ label: "managed install", current: "19.2.1", res: { code: 0, stdout: "/Applications/Tern.app/omp is installed and kept up to date by Tern; update it from Tern.\n", stderr: "" } },
+		{ label: "up to date", current: MAX_SUPPORTED_OMP_VERSION, res: { code: 0, stdout: `Current version: ${MAX_SUPPORTED_OMP_VERSION}\nAlready up to date\n`, stderr: "" } },
+		{ label: "offline error", current: "19.2.1", res: { code: 1, stdout: "", stderr: "Failed to check for updates: offline" } },
+	])("does not spawn omp update after upgrade when check is $label", async ({ current, res }) => {
 		fake.appVersion = "0.8.11";
 		fake.prefs.lastAppVersion = "0.8.10";
-		fake.status.mockResolvedValue({ version: "19.2.1" });
+		fake.status.mockResolvedValue({ version: current });
 		fake.cli.mockResolvedValueOnce(res);
 		await outcome();
 		await flush();
 		expect(fake.cli).toHaveBeenCalledTimes(1);
+		expect(fake.planPinned).not.toHaveBeenCalled();
 		expect(fake.spawn).not.toHaveBeenCalled();
 	});
 

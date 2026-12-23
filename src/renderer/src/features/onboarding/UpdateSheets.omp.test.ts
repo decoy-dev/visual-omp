@@ -169,6 +169,33 @@ it("inspects a finished failed run with inspectLastRun without re-spawning, and 
 	expect(fake.invoke).toHaveBeenCalledWith("updates:omp:run");
 });
 
+it("uses targetVersion instead of unsupported latestVersion in OmpUpdateSheet title", async () => {
+	Object.assign(fake.updatesState.omp, {
+		currentVersion: "19.7.0",
+		latestVersion: "19.8.12",
+		targetVersion: "19.8.11",
+		updateAvailable: true,
+		requiresAppUpdate: true,
+	});
+	const pendingRun: OmpUpdateRun = {
+		runId: "pinned-1",
+		args: ["install", "--binary", "--ref", "v19.8.11"],
+		startedAt: 1,
+		finishedAt: null,
+		exitCode: null,
+		output: "",
+		versionAfter: null,
+		trigger: "manual",
+		targetVersion: null,
+	};
+	fake.invoke.mockImplementation(async (channel: string) => {
+		if (channel === "updates:omp:lastRun") return pendingRun;
+		return null;
+	});
+	await act(async () => root.render(createElement(OmpUpdateSheet, { props: undefined, close: () => {} })));
+	expect(element.querySelector("h2")?.textContent).toBe("Update omp to 19.8.11");
+});
+
 it.each([
 	{
 		label: "unchanged zero-exit run",

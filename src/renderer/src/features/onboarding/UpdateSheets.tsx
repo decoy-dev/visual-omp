@@ -7,6 +7,7 @@ import { CheckCircle, Copy, WarningCircle } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppDownload, AppInstallInfo, OmpUpdateRun } from "@shared/contracts/updates";
+import { ompUpdateTargetVersion } from "@shared/ompUpdates";
 import { lazyView } from "../../registry/lazy";
 import { useSheetPresence } from "../../registry/sheetPresence";
 import type { SheetProps } from "../../registry/slots";
@@ -331,7 +332,7 @@ export function OmpUpdateSheet({ close, props }: SheetProps<{ inspectLastRun?: b
 	const unchanged = state === "unchanged";
 	const unverified = state === "unverified";
 	const retryable = busy || failed || unchanged || unverified;
-	const availableLatest = useUpdates(state => state.omp?.updateAvailable ? state.omp.latestVersion : null);
+	const availableLatest = useUpdates(state => ompUpdateTargetVersion(state.omp));
 	const latest = run?.targetVersion ?? availableLatest;
 
 	return (

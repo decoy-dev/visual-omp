@@ -152,8 +152,10 @@ export interface OmpUpdateStatus {
 	currentVersion: string | null;
 	/** Newer version omp offers; null when up to date or unknown. */
 	latestVersion: string | null;
-	/** True when a newer omp release is both available and supported by this visual-omp release. */
+	/** True when an in-app update is available (either latestVersion or the supported ceiling). */
 	updateAvailable: boolean;
+	/** Version visual-omp will install for the current update (latestVersion or maxSupportedVersion); null when none. */
+	targetVersion?: string | null;
 	/** Newest omp version this visual-omp release supports updating to in-app. */
 	maxSupportedVersion?: string;
 	/** True when `latestVersion` is newer than this visual-omp release supports updating to. */
@@ -199,7 +201,7 @@ export interface OmpUpdateRun {
 	trigger?: "manual" | "app-update";
 	/** Installed omp version before the run started, when known. */
 	versionBefore?: string | null;
-	/** Newer supported omp version reported by `omp update --check`, when known. */
+	/** Version visual-omp targeted for this run (latestVersion or maxSupportedVersion), when known. */
 	targetVersion?: string | null;
 }
 
@@ -266,11 +268,14 @@ declare module "../ipc" {
 		/** `omp update --check`, cached 30 minutes; `force` bypasses the cache. Never rejects. */
 		"updates:omp:check": { args: [force?: boolean]; result: OmpUpdateStatus };
 		/**
-		 * Start `omp update` (omp picks brew/bun/npm/mise/binary itself). Refuses full omp upgrades
-		 * when the latest upstream release exceeds `MAX_SUPPORTED_OMP_VERSION`. Also started automatically
-		 * after a forward visual-omp upgrade when a supported update is available. Returns immediately with
-		 * the run snapshot; launch is announced via `updates:omp:started`, output streams via
-		 * `updates:omp:output`, completion via `updates:omp:finished`.
+		 * Start an omp update. Uses `omp update` when the latest upstream release is within
+		 * `MAX_SUPPORTED_OMP_VERSION`. When installed omp is older than `MAX_SUPPORTED_OMP_VERSION`
+		 * and upstream omp moved past it, installs `MAX_SUPPORTED_OMP_VERSION` directly via bun, npm,
+		 * mise, or the signed standalone binary without upgrading past the ceiling. Refuses updates
+		 * when installed omp is already at or above `MAX_SUPPORTED_OMP_VERSION` and upstream is newer.
+		 * Also started automatically after a forward visual-omp upgrade when an update is available.
+		 * Returns immediately with the run snapshot; launch is announced via `updates:omp:started`,
+		 * output streams via `updates:omp:output`, completion via `updates:omp:finished`.
 		 * If a run is already in progress, returns that run instead of starting another. Running chat
 		 * sessions keep the old engine until they are restarted.
 		 */
