@@ -504,7 +504,7 @@ export const IPC_INVOKE_SCHEMAS = {
 	"usage:history": z.tuple([posInt.optional(), z.object({ provider: str.optional(), redact: bool.optional() }).optional()]),
 	"usage:limits": z.tuple([z.object({ provider: str.optional(), redact: bool.optional(), refresh: bool.optional() }).optional()]),
 	"usage:resetAccounts": emptyArgs,
-	"usage:spendReset": z.tuple([z.object({ provider: nonEmptyStr, credentialId: nonNegInt })]),
+	"usage:spendReset": z.tuple([z.object({ provider: nonEmptyStr, credentialId: nonNegInt, creditId: nonEmptyStr.optional() })]),
 	"usage:stats": emptyArgs,
 
 	"window:healthActed": emptyArgs,

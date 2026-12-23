@@ -457,4 +457,104 @@ describe("BtwAsideRows presentation and styling", () => {
 			(window as unknown as { vomp?: unknown }).vomp = prevVomp;
 		}
 	});
+
+	it("preserves mono spans and inline steer summary on folded omp 19.8.11 aside cards while ignoring BtwNote", async () => {
+		const u1 = userEntry("u1", "Build");
+		const a1 = assistantEntry("a1", "u1", "Working");
+		const u2 = userEntry("u2", "Continue");
+
+		const openCard: TspNode = {
+			id: "slot-code",
+			k: "col",
+			p: { role: "omp.btw.aside", gap: "sm" },
+			c: [
+				{
+					id: "slot-code.head",
+					k: "row",
+					p: { role: "omp.btw.aside.head" },
+					c: [{
+						id: "slot-code.q",
+						k: "text",
+						p: {
+							role: "omp.btw.aside.question",
+							spans: [
+								{ s: "accent", t: "◆ aside" },
+								{ s: "muted", t: "  Check " },
+								{ s: "muted mono", t: "foo.ts" },
+							],
+						},
+					}],
+				},
+				{ id: "slot-code.ans", k: "md", p: { role: "omp.btw.aside.answer", text: "Looks fine." } },
+			],
+		};
+
+		const foldedCard: TspNode = {
+			id: "slot-code",
+			k: "col",
+			p: { role: "omp.btw.aside", tone: "success", gap: "none" },
+			c: [{
+				id: "slot-code.folded",
+				k: "row",
+				p: { role: "omp.btw.aside.folded", actions: { click: "aside-toggle" } },
+				c: [{
+					id: "slot-code.q",
+					k: "text",
+					p: {
+						role: "omp.btw.aside.question",
+						spans: [
+							{ s: "accent", t: "◆ aside" },
+							{ s: "muted", t: "  Check " },
+							{ s: "muted mono", t: "foo.ts" },
+							{ s: "accent", t: "  → " },
+							{ s: "muted", t: "Keep foo.ts strict" },
+						],
+					},
+				}],
+			}],
+		};
+
+		const btwNote: TspNode = {
+			id: "note-1",
+			k: "col",
+			p: { role: "omp.btw.aside" },
+			c: [
+				{
+					id: "note-1.head",
+					k: "row",
+					p: { role: "omp.btw.aside.head", actions: { click: "btw-focus" } },
+					c: [{
+						id: "note-1.q",
+						k: "text",
+						p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Side question" }] },
+					}],
+				},
+				{ id: "note-1.turn", k: "col", p: { role: "omp.btw.aside.turn" } },
+			],
+		};
+
+		const openSlice = selectBtwAsideSlice(makeSnapshot(1, [openCard, btwNote]), "aside-host", 1);
+		expect(openSlice.cards).toHaveLength(1);
+		expect(openSlice.cards[0]?.question).toBe("Check foo.ts");
+		const openProj = projectBtwAsides(openSlice, [u1, a1]);
+		expect(openProj.items[0]?.anchorEntryId).toBe("a1");
+
+		const foldedSlice = selectBtwAsideSlice(makeSnapshot(2, [foldedCard, btwNote]), "aside-host", 1);
+		expect(foldedSlice.cards).toHaveLength(1);
+		expect(foldedSlice.cards[0]).toMatchObject({
+			question: "Check foo.ts",
+			request: "Keep foo.ts strict",
+			passed: true,
+			folded: true,
+		});
+		const foldedProj = projectBtwAsides(foldedSlice, [u1, a1, u2], openProj);
+		expect(foldedProj.items[0]?.anchorEntryId).toBe("a1");
+
+		await act(async () => {
+			root.render(createElement(BtwAsideRows, { items: foldedProj.items, tabId: "tab-1", hidden: false }));
+		});
+		const foldedRow = container.querySelector('[data-btw-aside="folded"]')!;
+		expect(foldedRow.textContent).toContain("Check foo.ts");
+		expect(foldedRow.textContent).toContain("Keep foo.ts strict");
+	});
 });

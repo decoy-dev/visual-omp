@@ -6,8 +6,8 @@ import { TspStream } from "./stream";
 import type { TspHostSnapshot, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import type { TspFrame, TspNode, TspOpen } from "../../../shared/tsp";
 import { composer, isEditorSuggestion, openOverlay, screenSurface, unclaimed } from "../../../shared/tsp/view-state";
-import { isClaimable, isClaimed, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
-import { extractBtwAsides, isBtwAsideCard, isBtwToMainNode } from "../../../shared/tsp/btw-aside";
+import { isClaimable, isClaimed, isConsoleAction, isKnownAction, isKnownRole, isReadOnlyAction, TSP_ROLES } from "../../../shared/tsp/roles";
+import { extractBtwAsides, isBtwAsideCard, isBtwNoteCard, isBtwToMainNode } from "../../../shared/tsp/btw-aside";
 import { wrappedOfferOverlay } from "../../../shared/tsp/wrapped";
 
 function snap(revision = 1): TspHostSnapshot {
@@ -324,6 +324,129 @@ it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates Btw
 			passed: false,
 			folded: true,
 			toggleNodeId: null,
+		},
+	]);
+});
+
+it("recognizes omp 19.8.10-19.8.11 roles and actions, separates BtwNote from BtwAside, and parses mono/steer spans", () => {
+	for (const role of [
+		"omp.btw.aside.turn",
+		"omp.btw.inject.action",
+		"omp.overlay.console",
+		"omp.console.head",
+		"omp.console.command",
+	]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+	for (const act of ["minimize", "kill"]) {
+		expect(isKnownAction(act), act).toBe(true);
+		expect(isConsoleAction(act), act).toBe(true);
+	}
+	expect(isConsoleAction("close")).toBe(false);
+	for (const act of ["btw-expand", "btw-reply", "btw-steer", "btw-inject", "btw-copy-conversation"]) {
+		expect(isReadOnlyAction(act), act).toBe(true);
+	}
+
+	const btwNoteOpen: TspNode = {
+		id: "note-open",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "sm" },
+		c: [
+			{
+				id: "note-open.head",
+				k: "row",
+				p: { role: "omp.btw.aside.head", actions: { click: "btw-focus" } },
+				c: [{ id: "note-open.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Explain " }, { s: "muted mono", t: "x.ts" }] } }],
+			},
+			{ id: "note-open.t0", k: "col", p: { role: "omp.btw.aside.turn" } },
+		],
+	};
+	const btwNoteFolded: TspNode = {
+		id: "note-folded",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "none" },
+		c: [{
+			id: "note-folded.bar",
+			k: "row",
+			p: { role: "omp.btw.aside.folded", actions: { click: "btw-expand" } },
+			c: [{ id: "note-folded.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Quick note" }] } }],
+		}],
+	};
+	const asideStartsWithBtw: TspNode = {
+		id: "aside-btw-word",
+		k: "col",
+		p: { role: "omp.btw.aside", tone: "success", gap: "none" },
+		c: [{
+			id: "aside-btw-word.bar",
+			k: "row",
+			p: { role: "omp.btw.aside.folded", actions: { click: "aside-toggle" } },
+			c: [{
+				id: "aside-btw-word.q",
+				k: "text",
+				p: {
+					role: "omp.btw.aside.question",
+					spans: [
+						{ s: "accent", t: "◆ aside" },
+						{ s: "muted", t: "  btw check " },
+						{ s: "muted mono", t: "index.ts" },
+						{ s: "accent", t: "  → " },
+						{ s: "muted", t: "Add a unit test" },
+					],
+				},
+			}],
+		}],
+	};
+	const btwToMain: TspNode = {
+		id: "to-main",
+		k: "col",
+		p: { role: "omp.btw.aside", tone: "success" },
+		c: [{ id: "to-main.head", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "btw → main" }] } }],
+	};
+
+	const plainTextAsideStartsWithBtw: TspNode = {
+		id: "aside-plain-btw",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "none" },
+		c: [{
+			id: "aside-plain-btw.bar",
+			k: "row",
+			p: { role: "omp.btw.aside.folded", actions: { click: "aside-toggle" } },
+			c: [{ id: "aside-plain-btw.q", k: "text", p: { role: "omp.btw.aside.question", text: "aside btw check index.ts" } }],
+		}],
+	};
+	const surface = snap().surfaces[0]!;
+	expect(isBtwNoteCard(btwNoteOpen)).toBe(true);
+	expect(isBtwAsideCard(btwNoteOpen)).toBe(false);
+	expect(isBtwToMainNode(btwNoteOpen)).toBe(false);
+	expect(isClaimable(btwNoteOpen, surface)).toBe(false);
+	expect(isBtwNoteCard(btwNoteFolded)).toBe(true);
+	expect(isBtwAsideCard(btwNoteFolded)).toBe(false);
+	expect(isBtwNoteCard(asideStartsWithBtw)).toBe(false);
+	expect(isBtwAsideCard(asideStartsWithBtw)).toBe(true);
+	expect(isClaimable(asideStartsWithBtw, surface)).toBe(true);
+	expect(isBtwNoteCard(plainTextAsideStartsWithBtw)).toBe(false);
+	expect(isBtwAsideCard(plainTextAsideStartsWithBtw)).toBe(true);
+	expect(isBtwNoteCard(btwToMain)).toBe(false);
+	expect(isBtwToMainNode(btwToMain)).toBe(true);
+
+	surface.document = {
+		id: "s:1",
+		k: "col",
+		c: [{ id: "main", k: "col", c: [btwNoteOpen, btwNoteFolded, asideStartsWithBtw, btwToMain] }],
+	};
+	expect(extractBtwAsides([surface])).toEqual([
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-btw-word",
+			question: "btw check index.ts",
+			answer: "",
+			request: "Add a unit test",
+			error: null,
+			note: null,
+			running: false,
+			passed: true,
+			folded: true,
+			toggleNodeId: "aside-btw-word.bar",
 		},
 	]);
 });

@@ -4,6 +4,20 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+### Added
+
+- Saved reset spending now supports omp 19.8.10+ multi-credit listings (`nextCreditId` and `credits`) with radio selection in `ResetDialog`, `:credit-id` targeting and credit-id validation in `usage:spendReset`, account-level spend locking in `src/main/features/usage/resets.ts`, and eligibility checks in `ResetFlow.spend()`.
+- Registered `omp.btw.aside.turn`, `omp.btw.inject.action` and `omp.overlay.console` in `TSP_ROLES`, added `omp.console.head` and `omp.console.command` to `known-roles.ts`, added guarded `minimize` and `kill` console actions in `TspSession.send()`, marked `btw-copy-conversation`, `btw-expand`, `btw-reply`, `btw-steer` and `btw-inject` as read-only actions, mapped `mono` spans to `font-mono`, and added `TerminalWindow` and `Minus` icon mappings in `NodeView.tsx` and `PushButton.tsx`.
+- Added the `fireworks-nexus` (`Fireworks Nexus`) provider label and over-100% usage styling in `PlanLimits.tsx`, plus ten `usage.limits.resets.*` strings in `src/renderer/src/i18n/en/extensions.json`.
+
+### Changed
+
+- Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.9"` to `"19.8.11"` in `src/shared/ompUpdates.ts` and updated the reviewed omp version in `README.md`, `docs/ARCHITECTURE.md`, `docs/COMMANDS.md`, `docs/SPEC.md`, `docs/architecture/updates-and-diagnostics.md`, `docs/architecture/process-boundaries-and-data.md` and `docs/architecture/upstream-omp-prs.md`.
+- Updated `/usage` in `src/main/services/omp-builtin-commands.ts` with `hintSince` and `usageSince` entries for `[:credit-id]` starting in `19.8.10`.
+- Updated `src/shared/tsp/btw-aside.ts`, `src/shared/tsp/btw.ts` and `src/renderer/src/state/sessionDelivery.ts` to keep omp 19.8.10+ `BtwNote` cards distinct from mid-turn asides, parse `mono` spans and inline `"→"` steer summaries from omp 19.8.11 folded aside headers, and strip balanced inline backticks when matching aside questions.
+- Updated `providerWindows()` in `src/renderer/src/features/extensions/usage/planUsage.ts` to pool clamped per-account free fractions when computing fallback aggregate usage, and updated `planLimits()` to read `meta.subscriptionPlan` when `meta.planType` is absent.
+- Updated unit tests across `ompUpdates.test.ts`, `omp-builtin-commands.test.ts`, `view-state.test.ts`, `btw.test.ts`, `tsp/session.test.ts`, `btwAsides.test.ts`, `state/session.test.ts`, `NodeView.test.ts`, `usage/parse.test.ts`, `usage/resets.test.ts`, `planUsage.test.ts` and `extensions/usage/resets.test.ts`.
+
 ## [1.0.4] - 2026-12-22
 
 visual-omp 1.0.4 updates compatibility from omp 19.8.2 through omp 19.8.9, adds minimize and expand toggles on inline side-answer cards, accepts `session` model role storage, parses `kWh` and negative USD debt usage balances, and guards live voice call controls in the omp screen.

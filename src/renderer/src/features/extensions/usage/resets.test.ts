@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { UsageResetAccount, UsageResetListing, UsageResetOutcome } from "@shared/contracts/usage";
-import { matchResetAccount, ResetFlow, type ResetFlowDeps } from "./resets";
+import { creditUnavailableReason, matchResetAccount, resetCreditChoices, ResetFlow, type ResetFlowDeps } from "./resets";
 
 const entry = (provider: string, credentialId: number, label: string): UsageResetAccount => {
 	const [email, orgName] = label.split(" · ");
@@ -153,5 +153,99 @@ describe("ResetFlow", () => {
 			outcome: { output: "Reset applied.", confirmed: true },
 			refresh: { kind: "done" },
 		});
+	});
+});
+
+describe("multi-credit saved resets", () => {
+	const now = Date.parse("2026-12-23T12:00:00Z");
+
+	it("returns spendable credits only when they clear different limits", () => {
+		const sameClears: UsageResetAccount = {
+			...entry("anthropic", 5, "me@example.com"),
+			nextCreditId: "c1",
+			credits: [
+				{ id: "c1", clears: ["anthropic:5h"], status: "available", usable: true },
+				{ id: "c2", clears: ["anthropic:5h"], status: "available", usable: false },
+			],
+		};
+		expect(resetCreditChoices(sameClears, now)).toBeNull();
+
+		const mixedWithExpired: UsageResetAccount = {
+			...entry("anthropic", 5, "me@example.com"),
+			nextCreditId: "c1",
+			credits: [
+				{ id: "c1", clears: ["anthropic:5h"], status: "available", usable: true },
+				{ id: "c2", clears: ["anthropic:7d"], status: "expired", expiresAt: "2026-12-01T00:00:00Z" },
+				{ id: "c3", clears: ["anthropic:7d"], status: "redeemed" },
+				{ id: "c4", clears: ["anthropic:7d"], status: "available", remainingCount: 0 },
+				{ id: "c5", clears: ["anthropic:7d"], status: "available", remainingCount: -1 },
+			],
+		};
+		expect(resetCreditChoices(mixedWithExpired, now)).toBeNull();
+
+		const differentClears: UsageResetAccount = {
+			...entry("anthropic", 5, "me@example.com"),
+			nextCreditId: "c1",
+			credits: [
+				{ id: "c1", clears: ["anthropic:5h"], status: "available", usable: true },
+				{ id: "c2", clears: ["anthropic:7d", "anthropic:5h"], status: "available", usable: false },
+				{ id: "c3", clears: ["anthropic:7d"], status: "expired" },
+			],
+		};
+		expect(resetCreditChoices(differentClears, now)?.map(credit => credit.id)).toEqual(["c1", "c2"]);
+	});
+
+	it("reports Claude next-offered and general unavailability reasons", () => {
+		const claude: UsageResetAccount = {
+			...entry("anthropic", 5, "me@example.com"),
+			nextCreditId: "c1",
+			credits: [
+				{ id: "c1", clears: ["anthropic:5h"], status: "available", usable: true },
+				{ id: "c2", clears: ["anthropic:7d"], status: "available", usable: true },
+			],
+		};
+		expect(creditUnavailableReason(claude, claude.credits![0]!)).toBeNull();
+		expect(creditUnavailableReason(claude, claude.credits![1]!)).toEqual({ kind: "notOfferedNext", nextId: "c1" });
+
+		const noneOffered: UsageResetAccount = { ...claude, nextCreditId: undefined };
+		expect(creditUnavailableReason(noneOffered, noneOffered.credits![0]!)).toEqual({ kind: "noneOffered" });
+
+		const blocked: UsageResetAccount = { ...entry("openai-codex", 4, "me@example.com"), usableCount: 0, unavailable: "cooldown" };
+		expect(creditUnavailableReason(blocked, { id: "x", status: "available", usable: true })).toEqual({ kind: "unavailable", reason: "cooldown" });
+
+		const availableFlaggedUnusable: UsageResetAccount = { ...entry("openai-codex", 4, "me@example.com"), usableCount: 1, unavailable: null };
+		expect(creditUnavailableReason(availableFlaggedUnusable, { id: "x", status: "available", usable: false })).toEqual({ kind: "unavailable", reason: null });
+		expect(creditUnavailableReason(availableFlaggedUnusable, { id: "", status: "available", usable: true })).toEqual({ kind: "unavailable", reason: null });
+		expect(creditUnavailableReason(availableFlaggedUnusable, { id: "bad id", status: "available", usable: true })).toEqual({ kind: "unavailable", reason: null });
+		expect(creditUnavailableReason(availableFlaggedUnusable, { status: "available", usable: true })).toEqual({ kind: "unavailable", reason: null });
+	});
+
+	it("refuses ambiguous or non-offered spends and forwards an explicit valid creditId", async () => {
+		const multi: UsageResetAccount = {
+			...entry("anthropic", 5, "me@example.com · Org 1"),
+			nextCreditId: "c1",
+			credits: [
+				{ id: "c1", title: "5h reset", clears: ["anthropic:5h"], status: "available", usable: true },
+				{ id: "c2", title: "7d reset", clears: ["anthropic:7d"], status: "available", usable: false },
+			],
+		};
+		const spend = vi.fn(async (): Promise<UsageResetOutcome> => ({ output: "Reset applied.", confirmed: true }));
+		const flow = new ResetFlow({
+			list: vi.fn(async () => ({ readable: true, accounts: [multi] })),
+			spend,
+			refresh: vi.fn(async () => null),
+		});
+		flow.check("anthropic", { email: "me@example.com", orgName: "Org 1" });
+		await vi.waitFor(() => expect(flow.snapshot().kind).toBe("ready"));
+
+		await flow.spend();
+		await flow.spend("unknown");
+		await flow.spend("c2");
+		expect(spend).not.toHaveBeenCalled();
+		expect(flow.snapshot().kind).toBe("ready");
+
+		await flow.spend("c1");
+		expect(spend).toHaveBeenCalledExactlyOnceWith({ provider: "anthropic", credentialId: 5, creditId: "c1" });
+		expect(flow.snapshot()).toMatchObject({ kind: "spent", outcome: { confirmed: true } });
 	});
 });

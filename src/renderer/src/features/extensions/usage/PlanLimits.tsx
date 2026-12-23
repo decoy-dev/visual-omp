@@ -292,9 +292,13 @@ function Account({ account, providerId, provider, named, now }: { account: Accou
 	const showIdentity = account.name !== null || named;
 	// The dialog stays mounted with the account, so spending the last reset doesn't close it mid-answer.
 	const [resetOpen, setResetOpen] = useState(false);
+	const limitLabels = useMemo(
+		() => new Map(account.rows.map(row => [row.id, row.qualifier ? `${rowName(row, t)} (${row.qualifier})` : rowName(row, t)])),
+		[account.rows, t],
+	);
 	const clears = (account.resets?.clears ?? []).flatMap(id => {
-		const row = account.rows.find(entry => entry.id === id);
-		return row ? [row.qualifier ? `${rowName(row, t)} (${row.qualifier})` : rowName(row, t)] : [];
+		const label = limitLabels.get(id);
+		return label ? [label] : [];
 	});
 	return (
 		<div className="flex flex-col gap-3 py-4 first:pt-1 last:pb-0">
@@ -307,6 +311,7 @@ function Account({ account, providerId, provider, named, now }: { account: Accou
 					account={account}
 					accountName={account.detail ? `${accountName(account, t)} · ${account.detail}` : accountName(account, t)}
 					clears={clears}
+					limitLabels={limitLabels}
 				/>
 			)}
 			{(showIdentity || account.fetchedAt !== null) && (
@@ -449,7 +454,11 @@ function LimitRowView({ row, provider, now }: { row: LimitRow; provider: string;
 			</div>
 			{(used || reset) && (
 				<p className="text-sm tabular-nums text-fg-muted">
-					{used}
+					{used && (
+						<span className={cn(row.fraction !== null && row.fraction > 1 && "font-medium text-err")}>
+							{used}
+						</span>
+					)}
 					{used && reset && " · "}
 					{reset && exact && (
 						<Tooltip content={t(passed ? "usage.limits.resetWasDue" : "usage.limits.resetsAt", { date: exact })}>

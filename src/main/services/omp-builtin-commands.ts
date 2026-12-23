@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.8.9 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.8.11 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -14,8 +14,9 @@
  * in omp 19.5.0 (`/handoff` wording also changed in omp 19.0.0), `/precise` and `/effort persistent` in omp
  * 19.6.0, `/modelpreset clear` in omp 19.6.1, `/refresh` in omp 19.7.0, `/reload` (replacing
  * `/refresh` and `/reload-plugins` while keeping `/refresh` as an alias and adding `tree` and `keep`)
- * alongside `/wrapped` in omp 19.7.1, and `/live` updated its description for Codex or Stencil Cloud
- * in omp 19.8.2. omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`, added `[model]` to
+ * alongside `/wrapped` in omp 19.7.1, `/live` updated its description for Codex or Stencil Cloud
+ * in omp 19.8.2, and `/usage` added `[:credit-id]` to its reset hint and subcommand usage in omp 19.8.10.
+ * omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`, added `[model]` to
  * `/model`, and added `:speed` to `/switch`, omp 19.7.1 removed `/refresh` and `/reload-plugins`, and
  * omp 19.8.4 removed `/wrapped`.
  * `addedIn`, `removedIn`, `hintSince`, `descriptionSince` and `usageSince` keep commands, aliases,
@@ -371,9 +372,15 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		name: "usage",
 		description: "Show provider usage and limits",
 		hint: "[show|reset [provider/credential-id|provider/active]]",
+		hintSince: [{ version: "19.8.10", hint: "[show|reset [provider/credential-id|provider/active][:credit-id]]" }],
 		subcommands: [
 			{ name: "show", description: "Show provider usage and limits" },
-			{ name: "reset", description: "Spend a saved provider rate-limit reset", usage: "[provider/credential-id|provider/active]" },
+			{
+				name: "reset",
+				description: "Spend a saved provider rate-limit reset",
+				usage: "[provider/credential-id|provider/active]",
+				usageSince: [{ version: "19.8.10", usage: "[provider/credential-id|provider/active][:credit-id]" }],
+			},
 		],
 	},
 	{ name: "wrapped", description: "Replay your year in omp, Wrapped-style", hint: "[year]", addedIn: "19.7.1", removedIn: "19.8.4" },

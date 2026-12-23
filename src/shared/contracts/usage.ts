@@ -422,6 +422,10 @@ export interface UsageResetAccount {
 	expiresAt: string | null;
 	/** omp's reason none can be spent now (`0 usable now (…)`), or why it couldn't read them (`unavailable (…)`). */
 	unavailable: string | null;
+	/** Credit id omp says the provider offers next, when reported. */
+	nextCreditId?: string;
+	/** Banked credits listed by `omp usage reset --json` (omp 19.8.10+). */
+	credits?: UsageResetCreditDetail[];
 }
 
 /** omp's `omp usage reset --json` listing as visual-omp read it. */
@@ -435,10 +439,11 @@ export interface UsageResetListing {
 	accounts: UsageResetAccount[];
 }
 
-/** `provider/credentialId`, the `omp usage reset` target. */
+/** `provider/credentialId[:creditId]`, the `omp usage reset` target. */
 export interface UsageResetTarget {
 	provider: string;
 	credentialId: number;
+	creditId?: string;
 }
 
 /** What omp printed after `omp usage reset <target>`. */

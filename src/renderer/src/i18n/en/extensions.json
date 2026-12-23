@@ -124,7 +124,17 @@
 				"refreshing": "Refreshing limits",
 				"refreshed": "Limits refreshed.",
 				"refreshFailed": "Couldn't refresh limits.",
-				"refreshAction": "Refresh limits"
+				"refreshAction": "Refresh limits",
+				"chooseCredit": "Choose which saved reset to spend",
+				"offeredNext": "Offered next",
+				"creditNotOfferedNext": "Not offered next. {{next}} is offered first.",
+				"creditNoneOffered": "Not offered for spending right now.",
+				"creditUnavailable": "Not usable now ({{reason}}).",
+				"creditUnavailableGeneric": "Not usable right now.",
+				"creditClears": "Clears {{limits}}",
+				"creditRemaining": "{{count}} left",
+				"creditExpires": "Expires {{date}}",
+				"selectCreditPrompt": "Select a usable reset before confirming."
 			},
 			"technical": "Technical details",
 			"id": {

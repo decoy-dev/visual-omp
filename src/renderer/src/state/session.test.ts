@@ -3203,4 +3203,46 @@ describe("visible Send now pending messages", () => {
 		expect(session.getSnapshot().sendingNow).toEqual([]);
 		await session.dispose();
 	});
+
+	it("acks aside submissions when omp 19.8.11 strips balanced backticks and collapses whitespace", async () => {
+		const session = new SessionController({ tabId: "send-now-aside-backticks", projectPath: "/p", sessionFile: null });
+		const composer = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "ed", surfaceId: "s1", blockedBy: null as null, queued: [], queuedItems: [] as { text: string; kind: "steer" }[] };
+		const publishAside = (asideItems: { id: string; question: string }[]) => {
+			for (const listener of hostListeners) {
+				listener(liveHost({
+					transport: "tsp",
+					tspComposer: { ...composer, ...(asideItems.length > 0 ? { asideItems } : {}) },
+				}));
+			}
+		};
+		submissionAcks.length = 0;
+		session.attach(liveHost({ transport: "tsp", tspComposer: composer }));
+		fakes.guests.at(-1)!.emit("live", [], true);
+
+		await session.steer("Check `foo.ts`\n  exports");
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "Check `foo.ts`\n  exports" }]);
+		publishAside([{ id: "s:1\0slot", question: "Check foo.ts exports" }]);
+		await flush();
+		expect(session.getSnapshot().sendingNow).toEqual([]);
+		expect(submissionAcks.some(call => call[0] === "host:ack-submission")).toBe(true);
+		await session.dispose();
+	});
+
+	it("does not match an all-backtick prompt against an empty aside question", async () => {
+		const session = new SessionController({ tabId: "send-now-aside-empty-backticks", projectPath: "/p", sessionFile: null });
+		const composer = { sendable: true, text: "", cursor: 0, ghost: "", editorId: "ed", surfaceId: "s1", blockedBy: null as null, queued: [], queuedItems: [] as { text: string; kind: "steer" }[] };
+		session.attach(liveHost({ transport: "tsp", tspComposer: composer }));
+		fakes.guests.at(-1)!.emit("live", [], true);
+
+		await session.steer("``");
+		for (const listener of hostListeners) {
+			listener(liveHost({
+				transport: "tsp",
+				tspComposer: { ...composer, asideItems: [{ id: "s:1\0empty", question: "" }] },
+			}));
+		}
+		await flush();
+		expect(session.getSnapshot().sendingNow).toMatchObject([{ text: "``" }]);
+		await session.dispose();
+	});
 });

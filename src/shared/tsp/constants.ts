@@ -51,18 +51,19 @@ export const TSP_ROLES = {
 	btwThread: "omp.btw.thread", btwTurn: "omp.btw.turn", btwQuestion: "omp.btw.question", btwFollowup: "omp.btw.followup",
 	btwAnswer: "omp.btw.answer", btwMeta: "omp.btw.meta", btwError: "omp.btw.error", btwPending: "omp.btw.pending",
 	btwList: "omp.btw.list", btwListIdle: "omp.btw.list.idle", btwComposer: "omp.btw.composer",
-	btwInject: "omp.btw.inject",
+	btwInject: "omp.btw.inject", btwInjectAction: "omp.btw.inject.action",
 	btwNote: "omp.btw.note", btwNoteQuestion: "omp.btw.note.question", btwNotice: "omp.btw.notice", btwCopied: "omp.btw.copied",
 	btwAside: "omp.btw.aside", btwAsideHead: "omp.btw.aside.head", btwAsideQuestion: "omp.btw.aside.question",
 	btwAsideAnswer: "omp.btw.aside.answer", btwAsideRequest: "omp.btw.aside.request",
 	btwAsideError: "omp.btw.aside.error", btwAsideNote: "omp.btw.aside.note",
 	btwAsideFolded: "omp.btw.aside.folded", btwAsideTools: "omp.btw.aside.tools", btwAsideTool: "omp.btw.aside.tool",
+	btwAsideTurn: "omp.btw.aside.turn",
 	btwBody: "omp.btw.body", btwReader: "omp.btw.reader", btwHistoryList: "omp.btw.history",
 	btwEmpty: "omp.btw.empty", btwEmptyTitle: "omp.btw.empty.title", btwEmptyHint: "omp.btw.empty.hint",
 	overlayHints: "omp.overlay.hints", retryHint: "omp.hint.retry",
 	composerFact: "omp.composer.fact", composerCache: "omp.composer.cache", composerCacheCard: "omp.composer.cache.card",
 	report: "omp.overlay.report", reportBody: "omp.report.body", omfg: "omp.overlay.omfg", cleanse: "omp.overlay.cleanse", sheetHead: "omp.sheet.head",
-	pause: "omp.overlay.pause",
+	pause: "omp.overlay.pause", consoleOverlay: "omp.overlay.console",
 	wrapped: "omp.overlay.wrapped", appScreen: "omp.app.screen", appLive: "omp.app.live", title: "omp.title",
 } as const;
 const nativeHookRoles: ReadonlySet<string> = new Set([TSP_ROLES.hookSelect, TSP_ROLES.hookConfirm, TSP_ROLES.hookInput, TSP_ROLES.hookEditor]);
@@ -84,6 +85,7 @@ export const TSP_ACTIONS = {
 	compactionCancel: "compaction.cancel",
 	play: "play", later: "later",
 	liveMic: "mic", liveSpeaker: "speaker", liveModel: "model", liveMute: "mute", liveEnd: "end",
+	consoleMinimize: "minimize", consoleKill: "kill",
 } as const;
 const knownActions: ReadonlySet<string> = new Set([...Object.values(TSP_ACTIONS), "toggle", "select", "activate", "open", "zoom"]);
 /** Form controls are enabled only for declared targets inside a current ask root. */
@@ -128,13 +130,16 @@ export function isLiveVoiceAction(action: string): boolean {
 		|| action === TSP_ACTIONS.liveMute
 		|| action === TSP_ACTIONS.liveEnd;
 }
+export function isConsoleAction(action: string): boolean {
+	return action === TSP_ACTIONS.consoleMinimize || action === TSP_ACTIONS.consoleKill;
+}
 export function isKnownAction(action: string): boolean {
 	return knownActions.has(action) || isAskFormAction(action) || isAskCardAction(action) || isJobsSourceAction(action) || isPlanReviewChoiceAction(action) || isPlanTierAction(action) || isHookPickAction(action);
 }
 /** Recorded actions without an app interaction path stay display-only. */
-// The BTW note controls (omp 18.21.0) stay omp's own: the app opens the side-question history with `/btw` instead.
+// The BTW note controls (omp 18.21.0+) stay omp's own: the app opens the side-question history with `/btw` instead.
 export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = {
-	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-focus": true, "btw-stop": true,
+	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-copy-conversation": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-expand": true, "btw-focus": true, "btw-reply": true, "btw-steer": true, "btw-inject": true, "btw-stop": true,
 	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "tray.switchModel": true, "tray.batch.steer": true, "tray.batch.stop": true, "tray.batch.kill": true, "tray.batch.switchModel": true, "agent.fold": true, "agent.steer": true,
 	preview: true, "open-editor": true,
 };

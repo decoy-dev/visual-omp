@@ -104,6 +104,8 @@ function roleSet(): ReadonlySet<string> {
 		// omp 19.8.2 additions (via TSP_ROLES): omp.btw.aside, omp.btw.aside.head, omp.btw.aside.question, omp.btw.aside.answer, omp.btw.aside.request, omp.btw.aside.error, omp.btw.aside.note.
 		// omp 19.8.9 additions: omp.app.live.controls (omp.app.live, omp.btw.aside.folded, omp.btw.aside.tools, omp.btw.aside.tool come from TSP_ROLES; omp.thinking.live and omp.thinking.spin match isReplicatedRole).
 		"omp.app.live.controls",
+		// omp 19.8.10-19.8.11 additions: floating PTY console roles (omp.overlay.console, omp.btw.aside.turn and omp.btw.inject.action come from TSP_ROLES).
+		"omp.console.head", "omp.console.command",
 	]));
 }
 

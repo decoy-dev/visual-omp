@@ -2,6 +2,7 @@ import type { BtwTopic, BtwTopicRef, BtwTurn } from "../contracts/btw";
 import type { TspNode, TspText } from "../tsp";
 import type { TspSurfaceSnapshot } from "../tsp-host";
 import { TSP_ACTIONS, TSP_BTW_STATUS, TSP_ROLES } from "./constants";
+import { isBtwNoteCard } from "./btw-aside";
 import { openOverlay } from "./view-state";
 const btwRoles: Readonly<Record<string, true>> = Object.fromEntries([...Object.entries(TSP_ROLES).filter(([key]) => key.startsWith("btw")).map(([, role]) => role), "omp.actions", "omp.btn"].map(role => [role, true]));
 export const BTW_SEND_BLOCKED_REASON = "Put away the side question to send a message.";
@@ -70,11 +71,13 @@ export function projectBtw(surfaces: readonly TspSurfaceSnapshot[]): BtwProjecti
 
 /**
  * omp 18.21.0 and later answer `/btw <question>` in Tern as a note in the transcript (`omp.btw.note` with a question
- * row) instead of opening the history overlay. The ids of the live notes, to tell a new one apart.
+ * row, or `SideAnswerShell` with `isBtwNoteCard` from omp 19.8.10+) instead of opening the history overlay.
  */
 export function btwNoteIds(surfaces: readonly TspSurfaceSnapshot[]): Set<string> {
 	return new Set(surfaces.filter(surface => !surface.closed && !surface.suspended).flatMap(surface => descendants(surface.document)
-		.filter(node => node.p?.role === TSP_ROLES.btwNote && descendants(node).some(child => child.p?.role === TSP_ROLES.btwNoteQuestion))
+		.filter(node =>
+			(node.p?.role === TSP_ROLES.btwNote && descendants(node).some(child => child.p?.role === TSP_ROLES.btwNoteQuestion))
+			|| isBtwNoteCard(node))
 		.map(node => `${surface.open.id}\0${node.id}`)));
 }
 

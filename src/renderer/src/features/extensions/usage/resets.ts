@@ -1,6 +1,61 @@
-import type { UsageResetAccount, UsageResetListing, UsageResetOutcome, UsageResetTarget } from "@shared/contracts/usage";
+import type { UsageResetAccount, UsageResetCreditDetail, UsageResetListing, UsageResetOutcome, UsageResetTarget } from "@shared/contracts/usage";
 import { errorText } from "../format";
 import type { AccountIdentity } from "./planUsage";
+
+const CLAUDE_PROVIDER_ID = "anthropic";
+const CREDIT_ID = /^[^\s\u0000-\u001f\u007f]+$/;
+
+export type ResetCreditUnavailableReason =
+	| { kind: "notOfferedNext"; nextId: string }
+	| { kind: "noneOffered" }
+	| { kind: "unavailable"; reason: string | null };
+
+/** True when a banked reset credit is still unspent and unexpired at `nowMs`. */
+export function isSpendableResetCredit(credit: UsageResetCreditDetail, nowMs = Date.now()): boolean {
+	if (credit.status === "expired" || credit.status === "redeemed" || (credit.remainingCount !== undefined && credit.remainingCount <= 0)) return false;
+	const expiresAtMs = credit.expiresAt === undefined ? undefined : Date.parse(credit.expiresAt);
+	return expiresAtMs === undefined || !Number.isFinite(expiresAtMs) || expiresAtMs > nowMs;
+}
+
+/**
+ * Spendable banked credits in listing order when they clear different limits, or null when a bare
+ * account target is unambiguous. Matches omp's `resetCreditChoice` rule.
+ */
+export function resetCreditChoices(entry: UsageResetAccount, nowMs = Date.now()): UsageResetCreditDetail[] | null {
+	const credits = entry.credits ?? [];
+	const groups = new Set<string>();
+	const spendable: UsageResetCreditDetail[] = [];
+	for (const credit of credits) {
+		if (!isSpendableResetCredit(credit, nowMs)) continue;
+		const key = [...new Set(credit.clears ?? [])].sort().join(",");
+		groups.add(key);
+		spendable.push(credit);
+	}
+	return groups.size > 1 ? spendable : null;
+}
+
+/** Why `credit` cannot be spent right now, or null when it is usable now. */
+export function creditUnavailableReason(entry: UsageResetAccount, credit: UsageResetCreditDetail): ResetCreditUnavailableReason | null {
+	if (credit.status === "redeemed" || credit.status === "expired") {
+		return { kind: "unavailable", reason: credit.status };
+	}
+	if (!credit.id || !CREDIT_ID.test(credit.id)) {
+		return { kind: "unavailable", reason: null };
+	}
+	if (entry.provider === CLAUDE_PROVIDER_ID && credit.id !== entry.nextCreditId) {
+		return entry.nextCreditId ? { kind: "notOfferedNext", nextId: entry.nextCreditId } : { kind: "noneOffered" };
+	}
+	if (
+		(entry.usableCount ?? 0) <= 0
+		|| entry.unavailable !== null
+		|| credit.usable === false
+		|| (credit.status !== undefined && credit.status !== "available")
+	) {
+		const statusReason = credit.status !== undefined && credit.status !== "available" ? credit.status : null;
+		return { kind: "unavailable", reason: entry.unavailable ?? statusReason };
+	}
+	return null;
+}
 
 /**
  * The entry of omp's JSON listing for the account a usage report describes, or null unless exactly
@@ -94,16 +149,26 @@ export class ResetFlow {
 	}
 
 	/** Spends one reset of the entry the dialog confirmed, then refreshes the limits. Never retries. */
-	async spend(): Promise<void> {
+	async spend(creditId?: string): Promise<void> {
 		const phase = this.#phase;
 		if (phase.kind !== "ready") return;
 		const { entry } = phase;
+		const choices = resetCreditChoices(entry);
+		if (choices !== null) {
+			const chosen = creditId ? choices.find(credit => credit.id === creditId) : undefined;
+			if (!chosen || creditUnavailableReason(entry, chosen) !== null) return;
+		}
 		this.#generation++;
 		this.#set({ kind: "spending", entry });
 		let outcome: UsageResetOutcome | null = null;
 		let error: string | null = null;
 		try {
-			outcome = await this.#deps.spend({ provider: entry.provider, credentialId: entry.credentialId });
+			const target: UsageResetTarget = {
+				provider: entry.provider,
+				credentialId: entry.credentialId,
+				...(creditId ? { creditId } : {}),
+			};
+			outcome = await this.#deps.spend(target);
 		} catch (err) {
 			error = errorText(err);
 		}

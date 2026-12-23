@@ -82,12 +82,84 @@ function noteTone(node: TspNode): TspBtwAsideNote["tone"] {
 	return "muted";
 }
 
-/** True when `node` is a live `omp.btw.aside` card (carries `omp.btw.aside.head` or `omp.btw.aside.folded`). */
-export function isBtwAsideCard(node: TspNode): boolean {
+const BTW_NOTE_CLICK_ACTIONS: ReadonlySet<string> = new Set([
+	"btw-focus",
+	"btw-expand",
+	"btw-fold",
+	"btw-reply",
+	"btw-steer",
+	"btw-copy",
+	"btw-copy-conversation",
+	"btw-inject",
+	"btw-branch",
+	"btw-stop",
+	"btw-history",
+]);
+
+function hasAsideShell(node: TspNode): boolean {
 	return !node.p?.hidden
 		&& node.k === "col"
 		&& node.p?.role === TSP_ROLES.btwAside
 		&& (hasRole(node, TSP_ROLES.btwAsideHead) || hasRole(node, TSP_ROLES.btwAsideFolded));
+}
+
+function parseAsideQuestion(value: TspText | undefined): { question: string; inlineRequest: string | null } {
+	if (Array.isArray(value)) {
+		const visible = value.filter(span => {
+			const tokens = span.s?.split(/\s+/) ?? [];
+			return !tokens.includes("hide") && !tokens.includes("icon");
+		});
+		const firstTokens = visible[0]?.s?.split(/\s+/) ?? [];
+		const rest = firstTokens.includes("accent") ? visible.slice(1) : visible;
+		const arrowIndex = rest.findIndex(span => {
+			const tokens = span.s?.split(/\s+/) ?? [];
+			return tokens.includes("accent") && span.t.trim() === "→";
+		});
+		const questionSpans = arrowIndex >= 0 ? rest.slice(0, arrowIndex) : rest;
+		const question = questionSpans.map(span => span.t).join("").trim();
+		const inlineRequest = arrowIndex >= 0
+			? (rest.slice(arrowIndex + 1).map(span => span.t).join("").trim() || null)
+			: null;
+		return { question, inlineRequest };
+	}
+	return {
+		question: plainTspText(value).replace(/^(?:\S+\s+)?aside\s*/i, "").trim(),
+		inlineRequest: null,
+	};
+}
+
+function isBtwQuestionLabel(value: TspText | undefined): boolean {
+	if (Array.isArray(value)) {
+		const first = value.find(span => {
+			const tokens = span.s?.split(/\s+/) ?? [];
+			return !tokens.includes("hide") && !tokens.includes("icon");
+		});
+		if (first) {
+			const tokens = first.s?.split(/\s+/) ?? [];
+			if (tokens.includes("accent")) return /(?:^|\s)btw$/i.test(first.t.trim());
+		}
+	}
+	return /^(?:(?!aside\s)\S+\s+)?btw(?:\s|$)/i.test(plainTspText(value).trim());
+}
+
+/** True when `node` is an omp 19.8.10+ `BtwNote` rendered inside `SideAnswerShell` (`omp.btw.aside`). */
+export function isBtwNoteCard(node: TspNode): boolean {
+	if (!hasAsideShell(node)) return false;
+	for (const candidate of walkVisibleNodes(node)) {
+		if (candidate.p?.role === TSP_ROLES.btwAsideTurn) return true;
+		const actions = candidate.p?.actions;
+		if (!Array.isArray(actions) && actions?.click && BTW_NOTE_CLICK_ACTIONS.has(actions.click)) return true;
+	}
+	const headRow = findRole(node, TSP_ROLES.btwAsideHead);
+	const foldedRow = findRole(node, TSP_ROLES.btwAsideFolded);
+	const head = headRow ?? foldedRow ?? node;
+	const questionNode = findRole(head, TSP_ROLES.btwAsideQuestion) ?? findRole(node, TSP_ROLES.btwAsideQuestion);
+	return isBtwQuestionLabel(textValue(questionNode));
+}
+
+/** True when `node` is a live mid-turn `omp.btw.aside` card (excluding `BtwNote` and `BtwToMain`). */
+export function isBtwAsideCard(node: TspNode): boolean {
+	return hasAsideShell(node) && !isBtwNoteCard(node);
 }
 
 /** True when `node` is an `omp.btw.aside` `BtwToMain` transcript block (no `head` or `folded` row). */
@@ -99,7 +171,7 @@ export function isBtwToMainNode(node: TspNode): boolean {
 		&& !hasRole(node, TSP_ROLES.btwAsideFolded);
 }
 
-/** Extract structured fields from an `omp.btw.aside` live card. Returns null for `BtwToMain` nodes. */
+/** Extract structured fields from an `omp.btw.aside` live card. Returns null for `BtwNote` and `BtwToMain` nodes. */
 export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | null {
 	if (!isBtwAsideCard(node)) return null;
 	const headRow = findRole(node, TSP_ROLES.btwAsideHead);
@@ -107,10 +179,7 @@ export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | n
 	const folded = foldedRow !== undefined && headRow === undefined;
 	const head = headRow ?? foldedRow ?? node;
 	const questionNode = findRole(head, TSP_ROLES.btwAsideQuestion) ?? findRole(node, TSP_ROLES.btwAsideQuestion);
-	const rawQuestion = textValue(questionNode);
-	const question =
-		mutedSpanText(rawQuestion)
-		?? plainTspText(rawQuestion).replace(/^(?:\S+\s+)?aside\s*/i, "").trim();
+	const { question, inlineRequest } = parseAsideQuestion(textValue(questionNode));
 
 	const answerNode = findRole(node, TSP_ROLES.btwAsideAnswer);
 	const answer =
@@ -134,7 +203,7 @@ export function parseBtwAside(surfaceId: string, node: TspNode): TspBtwAside | n
 	const requestText =
 		mutedSpanText(rawRequest)
 		?? plainTspText(rawRequest).replace(/^→\s*/, "").trim();
-	const request = requestText || null;
+	const request = requestText || inlineRequest || null;
 
 	const errorNode = findRole(node, TSP_ROLES.btwAsideError);
 	const errorText = plainTspText(textValue(errorNode)).trim();

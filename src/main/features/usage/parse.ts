@@ -290,7 +290,7 @@ export function usageArgv(base: string[], options: { provider?: string; redact?:
 	return argv;
 }
 
-/** Structured reset listing from omp 18.14. Reject the entire listing if any target is malformed. */
+/** Structured reset listing from omp 18.14+, with per-credit metadata from omp 19.8.10+. Reject the entire listing if any target is malformed. */
 const ResetListingSchema = z.object({
 	generatedAt: z.number(),
 	accounts: z.array(z.object({
@@ -302,9 +302,11 @@ const ResetListingSchema = z.object({
 		orgName: z.string().optional(),
 		availableCount: z.number().int().nonnegative(),
 		redeemableCount: z.number().int().nonnegative(),
+		nextCreditId: z.string().optional(),
 		soonestExpiry: z.string().optional(),
 		unavailableReason: z.string().optional(),
 		error: z.string().optional(),
+		credits: z.array(UsageResetCreditDetailSchema).optional(),
 	})),
 });
 
@@ -325,6 +327,8 @@ export function parseResetListing(value: unknown): UsageResetListing {
 			usableCount: account.error ? null : account.redeemableCount,
 			expiresAt: account.soonestExpiry ?? null,
 			unavailable: account.error ?? account.unavailableReason ?? null,
+			...(account.nextCreditId !== undefined ? { nextCreditId: account.nextCreditId } : {}),
+			...(account.credits !== undefined ? { credits: account.credits } : {}),
 		})),
 	};
 }

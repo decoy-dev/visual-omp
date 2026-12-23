@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BtwState, BtwTopic, BtwTopicRef, BtwTurn } from "../../../shared/contracts/btw";
 import type { TspNode } from "../../../shared/tsp";
 import type { TspHostSnapshot, TspSurfaceSnapshot } from "../../../shared/tsp-host";
-import { mergeBtwTopics, projectBtw, resolveBtwTopic, sameBtwTopic, type BtwProjection } from "../../../shared/tsp/btw";
+import { btwNoteIds, mergeBtwTopics, projectBtw, resolveBtwTopic, sameBtwTopic, type BtwProjection } from "../../../shared/tsp/btw";
 import { TSP_ACTIONS, TSP_ROLES } from "../../../shared/tsp/roles";
 import { unclaimed } from "../../../shared/tsp/view-state";
 import { listBtwHistory } from "../btw-history";
@@ -361,5 +361,82 @@ describe("BTW resume reconciliation", () => {
 		expect(state.state?.topics[0]?.turns[0]?.status).toBe("running");
 		expect(state.state?.topics[0]?.turns[0]?.answer).toBe("Side answer continues ");
 		expect(await readFile(file, "utf8")).toBe(record.text);
+	});
+
+	it("supports omp 19.8.11 col inject action in history and detects SideAnswerShell BtwNote in btwNoteIds", () => {
+		const stage = structuredClone(evidence("btw-ask").stages[0]!);
+		const visit = (node: TspNode): TspNode | undefined => node.p?.role === TSP_ROLES.btwAnswer ? node : node.c?.map(visit).find(Boolean);
+		const answer = visit(stage.overlay!)!;
+		answer.c = [{
+			id: "inject-answer",
+			k: "col",
+			c: [
+				{ id: "prose", k: "md", p: { text: "A useful answer." } },
+				{
+					id: "inject",
+					k: "col",
+					p: { role: TSP_ROLES.btwInject, tone: "user", gap: "xs" },
+					c: [
+						{ id: "prompt", k: "text", p: { text: "Send the smaller fix." } },
+						{ id: "inject-act", k: "text", p: { role: TSP_ROLES.btwInjectAction, actions: { click: TSP_ACTIONS.btwInject }, spans: [{ s: "customMessageLabel", t: "Send as steer" }] } },
+					],
+				},
+			],
+		}];
+		const view = projectBtw([surfaceFor(stage.overlay)])!;
+		expect(view.supported).toBe(true);
+		expect(view.actions[TSP_ACTIONS.btwInject]).toBe("inject-act");
+		expect(view.turns[0]?.inject).toEqual({ text: "Send the smaller fix.", sent: false });
+
+		const surface: TspSurfaceSnapshot = {
+			open: { id: "s:1", mode: "inline", role: TSP_ROLES.session },
+			sequence: 1,
+			closed: false,
+			suspended: false,
+			focus: null,
+			settled: [],
+			document: {
+				id: "s:1",
+				k: "col",
+				c: [{
+					id: "main",
+					k: "col",
+					c: [
+						{
+							id: "legacy-note",
+							k: "col",
+							p: { role: TSP_ROLES.btwNote },
+							c: [{ id: "legacy-q", k: "text", p: { role: TSP_ROLES.btwNoteQuestion, text: "Old" } }],
+						},
+						{
+							id: "shell-note",
+							k: "col",
+							p: { role: TSP_ROLES.btwAside },
+							c: [
+								{
+									id: "shell-note.head",
+									k: "row",
+									p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+									c: [{ id: "shell-note.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  New" }] } }],
+								},
+								{ id: "shell-note.t0", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+							],
+						},
+						{
+							id: "mid-aside",
+							k: "col",
+							p: { role: TSP_ROLES.btwAside },
+							c: [{
+								id: "mid-aside.head",
+								k: "row",
+								p: { role: TSP_ROLES.btwAsideHead },
+								c: [{ id: "mid-aside.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  Status" }] } }],
+							}],
+						},
+					],
+				}],
+			},
+		};
+		expect([...btwNoteIds([surface])]).toEqual(["s:1\0legacy-note", "s:1\0shell-note"]);
 	});
 });

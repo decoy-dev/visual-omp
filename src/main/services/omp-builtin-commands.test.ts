@@ -77,6 +77,8 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor("19.8.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
 		expect(builtinCommandsFor("19.8.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
 		expect(builtinCommandsFor("19.8.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.8.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.8.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -268,6 +270,16 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor(null).find(entry => entry.name === "live")?.description).toBe(
 			"Start realtime voice mode (Codex or Stencil Cloud)",
 		);
+		expect(findIn("19.8.9", "usage").hint).toBe("[show|reset [provider/credential-id|provider/active]]");
+		expect(findIn("19.8.9", "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
+			"[provider/credential-id|provider/active]",
+		);
+		for (const version of ["19.8.10", "19.8.11", null] as const) {
+			expect(findIn(version, "usage").hint).toBe("[show|reset [provider/credential-id|provider/active][:credit-id]]");
+			expect(findIn(version, "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
+				"[provider/credential-id|provider/active][:credit-id]",
+			);
+		}
 	});
 	it("reflects omp 19.3+ fast/ultrafast/computer/skills/reload-plugins and retains upstream jobs and compact syntax", () => {
 		const fast = OMP_BUILTIN_COMMANDS.find(entry => entry.name === "fast")!;

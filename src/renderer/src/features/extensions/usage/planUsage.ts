@@ -65,6 +65,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 	cursor: "Cursor",
 	"devin-cli": "Devin CLI",
 	firepass: "Fire Pass",
+	"fireworks-nexus": "Fireworks Nexus",
 	"llama.cpp": "llama.cpp",
 	"lm-studio": "LM Studio",
 	moonshot: "Moonshot",
@@ -317,8 +318,18 @@ function providerWindows(reports: readonly UsageReport[], modelIds: readonly str
 	return entries.map(({ rows, limits, first }, index): RankedWindow => {
 		const stat = reports.length > 1 ? capacityStat(stats, first) : undefined;
 		const known = limits.map(usedFraction).filter((fraction): fraction is number => fraction !== null);
-		const fraction =
-			stat && stat.accounts > 0 ? stat.usedAccounts / stat.accounts : known.length > 0 ? known.reduce((sum, value) => sum + value, 0) / known.length : null;
+		let fraction: number | null = null;
+		if (stat && stat.accounts > 0) {
+			fraction = stat.usedAccounts / stat.accounts;
+		} else if (known.length > 0) {
+			const single = known[0];
+			if (known.length === 1 && single !== undefined) {
+				fraction = single;
+			} else {
+				const avgFree = known.reduce((sum, value) => sum + Math.max(0, 1 - value), 0) / known.length;
+				fraction = avgFree > 0 ? 1 - avgFree : known.reduce((sum, value) => sum + value, 0) / known.length;
+			}
+		}
 		const status = pooledStatus(rows.map(row => row?.status));
 		const resets = limits.map(limit => limit.window?.resetsAt).filter((at): at is number => at !== undefined);
 		const name = names[index] ?? first.label;
@@ -599,7 +610,7 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 			policy: report.policy,
 			disabled: [],
 			notes: report.notes ?? [],
-			ids: [...ids(report.provider, identity, metaText(meta.planType)), ...report.limits.map(limit => ({ key: "limit" as const, value: limit.id }))],
+			ids: [...ids(report.provider, identity, metaText(meta.planType) ?? metaText(meta.subscriptionPlan)), ...report.limits.map(limit => ({ key: "limit" as const, value: limit.id }))],
 		});
 	}
 	for (const [index, account] of snapshot.accountsWithoutUsage.entries()) {

@@ -240,4 +240,69 @@ describe("omp usage reset --json", () => {
 		expect(snapshot.reports[0]?.limits[2]?.amount.remaining).toBe(-1.5);
 		expect(snapshot.reports[0]?.notes).toEqual(["Metered this month: $4.20 · 0.375 kWh"]);
 	});
+
+	it("parses fireworks-nexus reports, over-100% usedFraction, and reset credits with nextCreditId", () => {
+		const snapshot = UsageLimitsSnapshotSchema.parse({
+			generatedAt: 1,
+			reports: [{
+				provider: "fireworks-nexus",
+				fetchedAt: 1,
+				metadata: { accountId: "accounts/acme/users/dev", email: "dev@example.com", subscriptionPlan: "Ultra" },
+				limits: [
+					{
+						id: "fireworks-nexus:5h",
+						label: "5-hour window",
+						scope: { provider: "fireworks-nexus", windowId: "5h", shared: true },
+						window: { id: "5h", label: "5 Hour", durationMs: 18_000_000, resetsAt: 1791000000000 },
+						amount: { used: 107, limit: 100, remaining: 0, usedFraction: 1.07, unit: "percent" },
+						status: "exhausted",
+					},
+					{
+						id: "fireworks-nexus:monthly",
+						label: "Monthly limit",
+						scope: { provider: "fireworks-nexus", windowId: "monthly", shared: true },
+						window: { id: "monthly", label: "Monthly", durationMs: 2_592_000_000, resetsAt: 1793000000000 },
+						amount: { used: 40, limit: 100, remaining: 60, usedFraction: 0.4, unit: "percent" },
+						status: "ok",
+					},
+				],
+			}],
+			accountsWithoutUsage: [],
+			disabledCredentials: [],
+			capacity: {},
+		});
+		expect(snapshot.reports[0]).toMatchObject({
+			provider: "fireworks-nexus",
+			metadata: { subscriptionPlan: "Ultra" },
+			limits: [{ amount: { usedFraction: 1.07 } }, { amount: { usedFraction: 0.4 } }],
+		});
+
+		const reset = parseResetListing({
+			generatedAt: 1,
+			accounts: [{
+				provider: "anthropic",
+				credentialId: 5,
+				email: "dev@example.com",
+				availableCount: 2,
+				redeemableCount: 1,
+				nextCreditId: "grant-5h",
+				credits: [
+					{ id: "grant-5h", title: "5h reset", clears: ["anthropic:5h"], usable: true, status: "available", remainingCount: 1 },
+					{ id: "grant-7d", title: "7d reset", clears: ["anthropic:7d"], usable: false, status: "available", remainingCount: 1 },
+				],
+			}],
+		});
+		expect(reset).toMatchObject({
+			readable: true,
+			accounts: [{
+				provider: "anthropic",
+				credentialId: 5,
+				nextCreditId: "grant-5h",
+				credits: [
+					{ id: "grant-5h", clears: ["anthropic:5h"], usable: true },
+					{ id: "grant-7d", clears: ["anthropic:7d"], usable: false },
+				],
+			}],
+		});
+	});
 });

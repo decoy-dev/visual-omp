@@ -3,7 +3,7 @@ import { TSP_DEFAULT_APC_LIMIT, TSP_DEFAULT_CREDITS, TSP_KINDS, TSP_VERSION, typ
 import type { TspAvailability, TspSurfaceSnapshot } from "../../../shared/tsp-host";
 import { TspRendererEvent } from "../../../shared/tsp-host.schema";
 import { liveSurfaces, openOverlay, screenSurface, walkNodes } from "../../../shared/tsp/view-state";
-import { isAskCardAction, isAskFormAction, isHookNode, isHookPickAction, isJobsSourceAction, isKnownAction, isLiveVoiceAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_NOTICE_ROLES, TSP_ROLES } from "../../../shared/tsp/roles";
+import { isAskCardAction, isAskFormAction, isConsoleAction, isHookNode, isHookPickAction, isJobsSourceAction, isKnownAction, isLiveVoiceAction, isPlanReviewChoiceAction, isPlanTierAction, TSP_ACTIONS, TSP_NOTICE_ROLES, TSP_ROLES } from "../../../shared/tsp/roles";
 import { hookAnswerEvents } from "../../../shared/tsp/dialogs";
 import { TspHookAnswer } from "../../../shared/tsp/dialogs.schema";
 import { planReview } from "../../../shared/tsp/plan-review";
@@ -410,6 +410,13 @@ export class TspSession {
 					const validLive = [...walkNodes(doc)].some(root => root.p?.role === TSP_ROLES.appLive && !root.p?.hidden && visibleDescendant(root, node.id));
 					if (!validLive || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
 						throw new TspInputStateError("omp screen: That voice call control is no longer available.");
+					}
+				}
+				if (event.ev === "action" && isConsoleAction(event.act)) {
+					const doc = surface.doc.snapshot();
+					const validConsole = [...walkNodes(doc)].some(root => root.p?.role === TSP_ROLES.consoleOverlay && !root.p?.hidden && visibleDescendant(root, node.id));
+					if (!validConsole || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
+						throw new TspInputStateError("omp screen: That console control is no longer available.");
 					}
 				}
 				if (event.ev === "action" && isJobsSourceAction(event.act)) {

@@ -1192,3 +1192,68 @@ it("guards omp 19.8.9 aside-toggle and live voice actions against stale, hidden,
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "live.mic", act: "end" })).rejects.toThrow("no longer available");
 	expect(h.bodies()).toEqual([]);
 });
+
+it("guards omp 19.8.10-19.8.11 console controls and rejects aside-toggle on BtwNote cards", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [
+		["add", "console", "s:1", null, {
+			id: "console",
+			k: "col",
+			p: { role: TSP_ROLES.consoleOverlay },
+			c: [{
+				id: "console.head",
+				k: "row",
+				p: { role: "omp.console.head" },
+				c: [
+					{ id: "console.cmd", k: "text", p: { role: "omp.console.command", text: "npm test" } },
+					{ id: "console.min", k: "button", p: { icon: "minus", actions: { click: "minimize" } } },
+					{ id: "console.kill", k: "button", p: { icon: "x", actions: { click: "kill" } } },
+					{ id: "console.disabled", k: "button", p: { icon: "x", disabled: true, actions: { click: "kill" } } },
+				],
+			}],
+		}],
+		["add", "console-hidden", "s:1", null, {
+			id: "console-hidden",
+			k: "col",
+			p: { role: TSP_ROLES.consoleOverlay, hidden: true },
+			c: [{ id: "console-hidden.kill", k: "button", p: { icon: "x", actions: { click: "kill" } } }],
+		}],
+		["add", "outside-kill", "s:1", null, { id: "outside-kill", k: "button", p: { icon: "x", actions: { click: "kill" } } }],
+		["add", "btw-note", "s:1", null, {
+			id: "btw-note",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [
+				{
+					id: "btw-note.head",
+					k: "row",
+					p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+					c: [
+						{ id: "btw-note.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Why?" }] } },
+						{ id: "btw-note.fake", k: "text", p: { role: TSP_ROLES.btwAsideTool, text: "-", actions: { click: "aside-toggle" } } },
+					],
+				},
+				{ id: "btw-note.turn", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+			],
+		}],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "console.min", act: "minimize" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "console.kill", act: "kill" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "console.min", act: "minimize" },
+		{ ev: "action", sf: "s:1", id: "console.kill", act: "kill" },
+	]);
+	h.messages.length = 0;
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "console.disabled", act: "kill" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "console-hidden.kill", act: "kill" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside-kill", act: "kill" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "console.min", act: "kill" })).rejects.toThrow("no longer available");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "btw-note.fake", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
+	expect(h.bodies()).toEqual([]);
+});

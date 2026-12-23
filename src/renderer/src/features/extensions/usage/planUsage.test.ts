@@ -656,4 +656,29 @@ describe("providerSummary", () => {
 		expect(formatBarlessAmount({ kind: "remaining", value: 9.2, unit: "usd" }, "en-US", t)).toBe("$9.20 remaining");
 		expect(parseModelSelector("anthropic/claude-opus-5-5:persistent")).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5" });
 	});
+
+	it("names fireworks-nexus, records subscriptionPlan, and isolates over-100% accounts in pooled fallback", () => {
+		expect(providerName("fireworks-nexus")).toBe("Fireworks Nexus");
+		const nexus = snapshot([
+			{
+				...report("fireworks-nexus", [limit("fireworks-nexus:5h", 1.2, { window: { id: "5h", label: "5 Hour", durationMs: 18_000_000 } })]),
+				metadata: { accountId: "accounts/acme/users/a", email: "a@example.com", subscriptionPlan: "Ultra" },
+			},
+			{
+				...report("fireworks-nexus", [limit("fireworks-nexus:5h", 0.5, { window: { id: "5h", label: "5 Hour", durationMs: 18_000_000 } })]),
+				metadata: { accountId: "accounts/acme/users/b", email: "b@example.com" },
+			},
+		]);
+		const [usage] = planUsage(nexus, [{ provider: "fireworks-nexus", modelId: "auto" }]);
+		expect(usage?.top.fraction).toBeCloseTo(0.75);
+		const [limits] = planLimits(nexus);
+		expect(limits?.accounts.some(account => account.ids.some(id => id.key === "plan" && id.value === "Ultra"))).toBe(true);
+
+		const allOver = snapshot([
+			report("fireworks-nexus", [limit("fireworks-nexus:5h", 1.2, { status: "exhausted" })]),
+			report("fireworks-nexus", [limit("fireworks-nexus:5h", 1.07, { status: "exhausted" })]),
+		]);
+		const [overUsage] = planUsage(allOver, [{ provider: "fireworks-nexus", modelId: "auto" }]);
+		expect(overUsage?.top.fraction).toBeCloseTo(1.135);
+	});
 });

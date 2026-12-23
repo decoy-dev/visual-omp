@@ -46,10 +46,27 @@ describe("spendReset", () => {
 	});
 
 	it("rejects malformed targets without running omp", async () => {
-		for (const target of [{ provider: "openai-codex reset", credentialId: 4 }, { provider: "anthropic", credentialId: 1.5 }, { provider: "anthropic", credentialId: -1 }]) {
+		for (const target of [
+			{ provider: "openai-codex reset", credentialId: 4 },
+			{ provider: "anthropic", credentialId: 1.5 },
+			{ provider: "anthropic", credentialId: -1 },
+		]) {
 			await expect(spendReset(target)).rejects.toThrow("can't be identified");
 		}
+		for (const creditId of ["", "bad id", "bad\nid", "bad\x00id"]) {
+			await expect(spendReset({ provider: "anthropic", credentialId: 4, creditId })).rejects.toThrow("This saved reset can't be identified");
+		}
 		expect(fake.run).not.toHaveBeenCalled();
+	});
+
+	it("passes provider/credentialId:creditId and fences concurrent spends on the same account", async () => {
+		const { promise, resolve } = Promise.withResolvers<CliResult>();
+		fake.run.mockReturnValueOnce(promise);
+		const first = spendReset({ provider: "anthropic", credentialId: 5, creditId: "launch-2610-fable" });
+		await expect(spendReset({ provider: "anthropic", credentialId: 5, creditId: "other-grant" })).rejects.toThrow("already spending");
+		resolve(result(0, "Spent."));
+		await expect(first).resolves.toEqual({ output: "Spent.", confirmed: true, exitCode: 0 });
+		expect(fake.run).toHaveBeenCalledWith(["usage", "reset", "anthropic/5:launch-2610-fable"], expect.objectContaining({ timeoutMs: 90_000 }));
 	});
 });
 

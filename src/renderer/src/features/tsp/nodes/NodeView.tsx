@@ -4,7 +4,7 @@ import { readTerminalTheme, type TerminalColors } from "@shared/contracts/native
 import { isHookNode, isKnownAction, menuEntryActions, TSP_ACTIONS, TSP_ROLES } from "@shared/tsp/roles";
 import { isKnownRole } from "@shared/tsp/known-roles";
 import { HookDialog } from "../interactive/HookDialog";
-import { CaretDown, CheckCircle, Circle, Clock, CodeSimple, DotsThree, File, Globe, Image, Info, Newspaper, Robot, StopCircle, TerminalWindow, Warning, Wrench, X, XCircle } from "@phosphor-icons/react";
+import { CaretDown, CheckCircle, Circle, Clock, CodeSimple, DotsThree, File, Globe, Image, Info, Minus, Newspaper, Robot, StopCircle, TerminalWindow, Warning, Wrench, X, XCircle } from "@phosphor-icons/react";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
@@ -173,6 +173,7 @@ const spanClasses: Readonly<Record<string, string>> = {
 	warning: "text-warn",
 	error: "text-err",
 	info: "text-info",
+	mono: "font-mono",
 };
 function StyledText({ value }: { value: TspText | undefined }) {
 	if (value === undefined) return null;
@@ -198,7 +199,7 @@ function Body({ node, context }: NodeProps) {
 		const endChild = node.p?.end ? node.c?.find(child => child.id === node.p?.end && !child.p?.hidden) : undefined;
 		const bodyChildren = (endChild ? node.c?.filter(child => child.id !== endChild.id) : node.c)?.map(child => context.render(child));
 		return (
-			<section role="dialog" aria-label={head || t("tsp.title")} className="space-y-stack">
+			<section role="dialog" aria-label={head || node.p?.aria || t("tsp.title")} className="space-y-stack">
 				{(meta || endChild) && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
 						{head && <h3 className="m-0 text-md font-semibold">{head}</h3>}
@@ -242,7 +243,7 @@ function Body({ node, context }: NodeProps) {
 		case "math": return <Markdown text={`$$\n${node.p?.text ?? ""}\n$$`} />;
 		case "kbd": return node.p?.keys.length ? <KeyCombinations value={[{ t: node.p.keys.join("+"), s: "key" }]} /> : null;
 		case "badge": return <span className="rounded-sm bg-inset px-2 py-1 text-xs">{node.p?.text}</span>;
-		case "icon": { const name = node.p?.name ?? ""; const Icon = /warn|error/.test(name) ? Warning : /check|done|success/.test(name) ? CheckCircle : /file/.test(name) ? File : Info; return <Icon className="size-4 shrink-0" aria-label={node.p?.aria ?? name} />; }
+		case "icon": { const name = node.p?.name ?? ""; const Icon = /warn|error/.test(name) ? Warning : /check|done|success/.test(name) ? CheckCircle : /file/.test(name) ? File : /term|console/.test(name) ? TerminalWindow : /minus|minimize/.test(name) ? Minus : Info; return <Icon className="size-4 shrink-0" aria-label={node.p?.aria ?? name} />; }
 		case "status": return <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-fg-muted">{children}</div>;
 		case "list": case "picker": case "tree": return <Choice node={node} context={context} />;
 		case "item": return <div className="py-2"><p>{plain(node.p?.label)}</p>{node.p?.detail && <p className="text-sm text-fg-muted">{plain(node.p.detail)}</p>}{children}</div>;

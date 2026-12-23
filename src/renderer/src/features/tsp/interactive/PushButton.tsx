@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { TspButtonProps, TspNode } from "@shared/tsp";
 import { isKnownAction } from "@shared/tsp/roles";
-import { ArrowClockwise, ArrowSquareOut, ArrowUp, ArrowUUpLeft, Check, Copy, Info, Play, Plus, Trash, Warning, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowSquareOut, ArrowUp, ArrowUUpLeft, Check, Copy, Info, Minus, Play, Plus, Trash, Warning, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { Button, IconButton, type ButtonVariant } from "../../../ui/Button";
 import { Spinner } from "../../../ui/Spinner";
@@ -20,7 +20,7 @@ const swipeActions: Readonly<Record<string, { variant: ButtonVariant; icon: (dis
 	undo: { variant: "ghost", icon: () => <ArrowUUpLeft aria-hidden className="size-4 shrink-0" /> },
 };
 function buttonIcon(name: string) {
-	const Icon = /close|cancel|^x$/.test(name) ? X : /refresh|reload/.test(name) ? ArrowClockwise : /copy/.test(name) ? Copy
+	const Icon = /close|cancel|^x$/.test(name) ? X : /minus|minimize/.test(name) ? Minus : /refresh|reload/.test(name) ? ArrowClockwise : /copy/.test(name) ? Copy
 		: /trash|delete/.test(name) ? Trash : /play|run/.test(name) ? Play : /check|done/.test(name) ? Check
 		: /plus|add/.test(name) ? Plus : /open|external/.test(name) ? ArrowSquareOut : /warn|error/.test(name) ? Warning : Info;
 	return <Icon aria-hidden className="size-4 shrink-0" />;

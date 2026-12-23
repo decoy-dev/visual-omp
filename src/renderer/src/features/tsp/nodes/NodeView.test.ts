@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import type { TspNode } from "@shared/tsp";
 import type { NodeContext } from "./context";
 import { NodeView } from "./NodeView";
+import { TooltipProvider } from "../../../ui/Tooltip";
 import "../../../i18n";
 
 it("keeps the pills of omp 19's folded question out of the fold's button, so each click sends one action", async () => {
@@ -890,6 +891,99 @@ it("renders omp 19.8.9 omp.app.live card with live voice controls without fallba
 		expect(container.textContent).toContain("Speaker");
 		expect(container.textContent).toContain("Mute");
 		expect(container.textContent).toContain("End");
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("renders omp 19.8.10 console overlay and omp 19.8.11 BtwNote without fallback warnings", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const context: NodeContext = {
+		sf: "surface",
+		readOnly: false,
+		send: vi.fn(),
+		keys: vi.fn(),
+		render: child => createElement(NodeView, { key: child.id, node: child, context }),
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const doc: TspNode = {
+			id: "root-col",
+			k: "col",
+			c: [
+				{
+					id: "console-1",
+					k: "col",
+					p: { role: "omp.overlay.console", gap: "sm" },
+					c: [
+						{
+							id: "console-head",
+							k: "row",
+							p: { role: "omp.console.head", gap: "sm", align: "center" },
+							c: [
+								{ id: "console-icon", k: "icon", p: { name: "terminal" } },
+								{ id: "console-cmd", k: "text", p: { role: "omp.console.command", text: "npm test" } },
+								{ id: "console-min", k: "button", p: { icon: "minus", title: "Minimize", actions: { click: "minimize" } } },
+								{ id: "console-kill", k: "button", p: { icon: "x", title: "Force kill", actions: { click: "kill" } } },
+							],
+						},
+					],
+				},
+				{
+					id: "btw-note-1",
+					k: "col",
+					p: { role: "omp.btw.aside", gap: "sm" },
+					c: [
+						{
+							id: "btw-note-head",
+							k: "row",
+							p: { role: "omp.btw.aside.head", gap: "sm" },
+							c: [
+								{
+									id: "btw-note-q",
+									k: "text",
+									p: {
+										role: "omp.btw.aside.question",
+										spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Check " }, { s: "muted mono", t: "foo.ts" }],
+									},
+								},
+							],
+						},
+						{
+							id: "btw-note-turn",
+							k: "col",
+							p: { role: "omp.btw.aside.turn", gap: "sm" },
+							c: [
+								{
+									id: "btw-inject",
+									k: "col",
+									p: { role: "omp.btw.inject", tone: "user", gap: "xs" },
+									c: [
+										{ id: "btw-inject-text", k: "text", p: { text: "Fix foo.ts" } },
+										{ id: "btw-inject-action", k: "text", p: { role: "omp.btw.inject.action", spans: [{ s: "customMessageLabel", t: "Send as steer" }] } },
+									],
+								},
+							],
+						},
+					],
+				},
+			],
+		};
+		await act(async () => root.render(createElement(TooltipProvider, { children: createElement(NodeView, { node: doc, context }) })));
+		expect(container.textContent).toContain("npm test");
+		expect(container.textContent).toContain("foo.ts");
+		expect(container.textContent).toContain("Send as steer");
+		expect(container.querySelector(".font-mono")?.textContent).toBe("foo.ts");
+		expect(container.querySelector('button[aria-label="Minimize"]')).not.toBeNull();
+		expect(container.querySelector('button[aria-label="Force kill"]')).not.toBeNull();
 		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
 		expect(tspWarnings).toEqual([]);
 	} finally {

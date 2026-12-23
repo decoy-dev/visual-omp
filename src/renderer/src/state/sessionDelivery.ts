@@ -486,11 +486,20 @@ export class SessionDeliveryManager {
 		this.#consumedAsideCounts.set(key, count);
 	}
 
+	#normalizeAsideQuestion(text: string): string {
+		const collapsed = text.replace(/\s+/g, " ").trim();
+		const parts = collapsed.split("`");
+		return parts.length % 2 === 1 ? parts.join("") : collapsed;
+	}
+
 	#matchingAsideCount(asideItems: readonly { question: string }[], trimmedPrompt: string, images: number): number {
 		if (trimmedPrompt === "" && images === 0) return 0;
+		const normalizedPrompt = this.#normalizeAsideQuestion(trimmedPrompt);
 		return asideItems.filter(aside => {
 			const q = aside.question.trim();
-			return q === trimmedPrompt || expandedPromptTextMatches(q, trimmedPrompt, images);
+			return q === trimmedPrompt
+				|| (normalizedPrompt !== "" && this.#normalizeAsideQuestion(q) === normalizedPrompt)
+				|| expandedPromptTextMatches(q, trimmedPrompt, images);
 		}).length;
 	}
 
