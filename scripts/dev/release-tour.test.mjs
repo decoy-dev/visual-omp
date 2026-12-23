@@ -32,13 +32,14 @@ import release101 from "./tours/1.0.1.mjs";
 import release102 from "./tours/1.0.2.mjs";
 import release103 from "./tours/1.0.3.mjs";
 import release104 from "./tours/1.0.4.mjs";
+import release105 from "./tours/1.0.5.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.4");
+  assert.equal(parseArguments([]).release, "1.0.5");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -548,8 +549,8 @@ test("1.0.3 remains available and covers silent Windows NSIS updates, legacy HKL
   assert.equal(feed.legacyMachineInstallDir, "C:\\Program Files\\visual-omp");
 });
 
-test("1.0.4 is the default and covers omp 19.8.9 commands, folded asides, live voice guards, session role storage, and kWh/debt usage", () => {
-  assert.equal(defaultRelease, "1.0.4");
+test("1.0.4 remains available and covers omp 19.8.9 commands, folded asides, live voice guards, session role storage, and kWh/debt usage", () => {
+  assert.notEqual(defaultRelease, "1.0.4");
   assert.equal(release104.version, "1.0.4");
   assert.deepEqual(release104.updateFixture, { ompUpdate: false });
   assert.deepEqual(release104.chats.map(chat => chat.id), [
@@ -575,6 +576,35 @@ test("1.0.4 is the default and covers omp 19.8.9 commands, folded asides, live v
   assert.equal(layout.tabs.length, 2);
   assert.equal(layout.docks["tour-omp-19-8-9-asides-commands"].pane, "diff");
   assert.equal(layout.docks["tour-role-storage-kwh-usage"].pane, "files");
+});
+
+test("1.0.5 is the default and covers omp 19.8.11 commands, BtwNote separation, console guards, multi-credit resets, and Fireworks Nexus usage", () => {
+  assert.equal(defaultRelease, "1.0.5");
+  assert.equal(release105.version, "1.0.5");
+  assert.deepEqual(release105.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release105.chats.map(chat => chat.id), [
+    "omp-19-8-11-asides-console",
+    "usage-multi-credit-fireworks",
+  ]);
+  const [compat, usage] = release105.chats;
+  assert.equal(compat.pane, "diff");
+  assert.deepEqual(compat.files, ["README.md", "src/compat.ts"]);
+  assert.deepEqual(compat.recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(compat.prompts[0], /Settings > About.*v1\.0\.5.*omp 19\.8\.11.*19\.4\.0.*\/usage.*\[:credit-id\].*BtwNote.*SideAnswerShell.*omp\.btw\.aside\.turn.*mono.*omp\.overlay\.console.*minimize.*kill.*TerminalWindow.*Minus.*omp\.btw\.inject\.action.*btw-copy-conversation.*btw-inject.*tsp\/session\.test\.ts.*NodeView\.test\.ts/s);
+  assert.equal(usage.pane, "files");
+  assert.deepEqual(usage.files, ["docs/omp-19811-checks.md"]);
+  assert.deepEqual(usage.recordedTools.map(tool => tool.name), ["read"]);
+  assert.match(usage.prompts[0], /nextCreditId.*credits.*ResetDialog.*usage:spendReset.*:credit-id.*ResetFlow\.spend\(\).*Fireworks Nexus.*fireworks-nexus.*meta\.subscriptionPlan.*planUsage\.test\.ts.*over-100%.*PlanLimits\.tsx.*Read release notes.*v1\.0\.5.*releaseHighlights\.test\.ts/s);
+  for (const chat of release105.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
+  const layout = tourLayout(release105.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 2);
+  assert.equal(layout.docks["tour-omp-19-8-11-asides-console"].pane, "diff");
+  assert.equal(layout.docks["tour-usage-multi-credit-fireworks"].pane, "files");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
