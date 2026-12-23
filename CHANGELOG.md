@@ -4,16 +4,24 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-23
+
+visual-omp 1.0.6 updates omp to this version's supported ceiling when upstream omp has already published a newer release.
+
 ### Highlights
 
-- **Fixed:** When installed `omp` is older than the version supported by your copy of visual-omp and upstream `omp` has already released a newer version, Settings > About, Setup and post-upgrade automatic updates still offer and install the supported `omp` ceiling instead of stopping with an "Up to date for this version of visual-omp" message.
+- **Fixed:** **Update omp to the supported ceiling.** When installed `omp` is older than this copy's supported version and upstream `omp` has already released a newer version, Settings > About, Setup and post-upgrade automatic updates offer and install the supported `omp` version instead of stopping with an "Up to date for this version of visual-omp" message.
 
 ### Detailed changes
+
+#### Changed
+
+- The default release tour moves to `1.0.6` ([scripts/dev/tours/1.0.6.mjs](scripts/dev/tours/1.0.6.mjs)) with a chat covering capped `omp` update eligibility, pinned bun, npm, mise and signed Stencil binary installs, Homebrew and Nix pre-flight refusal, and `v1.0.6` release notes, alongside updated [docs/RELEASING.md](docs/RELEASING.md), [scripts/dev/README.md](scripts/dev/README.md), [scripts/dev/release-tour.mjs](scripts/dev/release-tour.mjs) and [scripts/dev/release-tour.test.mjs](scripts/dev/release-tour.test.mjs).
 
 #### Fixed
 
 - Updated `ompUpdateEligibility` in [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts) and `OmpUpdateStatus` in [src/shared/contracts/updates.ts](src/shared/contracts/updates.ts) to compute `targetVersion` as `maxSupportedVersion` when `currentVersion` is below the cap and `latestVersion` exceeds it, while keeping `requiresAppUpdate: true` so the UI notes that newer upstream releases require a newer visual-omp.
-- Added [src/main/services/omp-pinned.ts](src/main/services/omp-pinned.ts) and [src/main/features/updates/omp-pinned.ts](src/main/features/updates/omp-pinned.ts) to install the exact supported `omp` version without overshooting to upstream latest, supporting bun global packages (including Windows `omp.bunx` shims), npm global packages (spawning `node.exe` and `npm-cli.js` without a shell on Windows), mise tools and Stencil's RSA-signed standalone binaries with SHA-256 verification, atomic rename replacement, `--version` verification and rollback on failure. Homebrew and Nix installs report that they cannot be pinned automatically before modifying the install.
+- Added [src/main/services/omp-pinned.ts](src/main/services/omp-pinned.ts) and [src/main/features/updates/omp-pinned.ts](src/main/features/updates/omp-pinned.ts) to install the exact supported `omp` version without overshooting to upstream latest. The updater handles bun global packages (including Windows `omp.bunx` shims), npm global packages (spawning `node.exe` and `npm-cli.js` without a shell on Windows), mise tools and Stencil's RSA-signed standalone binaries with SHA-256 verification, atomic rename replacement, `--version` verification and rollback on failure. Homebrew and Nix installs report that they cannot be pinned automatically before modifying the install.
 - Updated [src/main/features/updates/omp.ts](src/main/features/updates/omp.ts) so manual updates and post-upgrade automatic updates run the pinned update when `currentVersion` is below `MAX_SUPPORTED_OMP_VERSION` and upstream moved past it.
 - Updated [src/renderer/src/features/manage/settings/AboutSection.tsx](src/renderer/src/features/manage/settings/AboutSection.tsx), [src/renderer/src/features/onboarding/SetupScreen.tsx](src/renderer/src/features/onboarding/SetupScreen.tsx), [src/renderer/src/features/onboarding/UpdateSheets.tsx](src/renderer/src/features/onboarding/UpdateSheets.tsx), [src/renderer/src/shell/StatusBar.tsx](src/renderer/src/shell/StatusBar.tsx), [src/renderer/src/i18n/en/settings.json](src/renderer/src/i18n/en/settings.json) and [src/renderer/src/i18n/en/onboarding.json](src/renderer/src/i18n/en/onboarding.json) to display `targetVersion`, keep **Update omp** enabled when a supported update exists and show the pinned installer command during Setup.
 
