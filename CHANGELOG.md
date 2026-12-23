@@ -4,18 +4,31 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
-### Added
+## [1.0.5] - 2026-12-23
 
-- Saved reset spending now supports omp 19.8.10+ multi-credit listings (`nextCreditId` and `credits`) with radio selection in `ResetDialog`, `:credit-id` targeting and credit-id validation in `usage:spendReset`, account-level spend locking in `src/main/features/usage/resets.ts`, and eligibility checks in `ResetFlow.spend()`.
-- Registered `omp.btw.aside.turn`, `omp.btw.inject.action` and `omp.overlay.console` in `TSP_ROLES`, added `omp.console.head` and `omp.console.command` to `known-roles.ts`, added guarded `minimize` and `kill` console actions in `TspSession.send()`, marked `btw-copy-conversation`, `btw-expand`, `btw-reply`, `btw-steer` and `btw-inject` as read-only actions, mapped `mono` spans to `font-mono`, and added `TerminalWindow` and `Minus` icon mappings in `NodeView.tsx` and `PushButton.tsx`.
-- Added the `fireworks-nexus` (`Fireworks Nexus`) provider label and over-100% usage styling in `PlanLimits.tsx`, plus ten `usage.limits.resets.*` strings in `src/renderer/src/i18n/en/extensions.json`.
+visual-omp 1.0.5 updates compatibility from omp 19.8.9 through omp 19.8.11, adds multi-credit saved reset selection, guards floating PTY console actions, and keeps `BtwNote` replies separate from mid-turn side answers.
 
-### Changed
+### Highlights
 
-- Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.9"` to `"19.8.11"` in `src/shared/ompUpdates.ts` and updated the reviewed omp version in `README.md`, `docs/ARCHITECTURE.md`, `docs/COMMANDS.md`, `docs/SPEC.md`, `docs/architecture/updates-and-diagnostics.md`, `docs/architecture/process-boundaries-and-data.md` and `docs/architecture/upstream-omp-prs.md`.
-- Updated `/usage` in `src/main/services/omp-builtin-commands.ts` with `hintSince` and `usageSince` entries for `[:credit-id]` starting in `19.8.10`.
-- Updated `src/shared/tsp/btw-aside.ts`, `src/shared/tsp/btw.ts` and `src/renderer/src/state/sessionDelivery.ts` to keep omp 19.8.10+ `BtwNote` cards distinct from mid-turn asides, parse `mono` spans and inline `"→"` steer summaries from omp 19.8.11 folded aside headers, and strip balanced inline backticks when matching aside questions.
-- Updated `providerWindows()` in `src/renderer/src/features/extensions/usage/planUsage.ts` to pool clamped per-account free fractions when computing fallback aggregate usage, and updated `planLimits()` to read `meta.subscriptionPlan` when `meta.planType` is absent.
+- **New:** **Multi-credit saved reset selection.** On omp 19.8.10+, when an account holds banked resets that clear different limits, Usage lists each reset in a radio selector, checks eligibility before spending, and sends `provider/credentialId:creditId` to `omp usage reset`.
+- **New:** **Floating PTY console guards and BtwNote separation.** The TSP layer registers omp's floating console overlay with guarded `minimize` and `kill` actions, keeps `BtwNote` replies wrapped in `SideAnswerShell` separate from mid-turn asides, and parses inline steer summaries on folded aside headers.
+- **Changed:** Supported `omp` updates rise to `19.8.11`, `/usage` hints add `[:credit-id]` from `19.8.10`, and Usage adds the Fireworks Nexus provider name, `subscriptionPlan` fallback, clamped multi-account free-fraction pooling and over-100% styling.
+
+### Detailed changes
+
+#### Added
+
+- Saved reset spending supports omp 19.8.10+ multi-credit listings (`nextCreditId` and `credits` in [src/shared/contracts/usage.ts](src/shared/contracts/usage.ts) and [src/main/features/usage/parse.ts](src/main/features/usage/parse.ts)) with radio selection in [src/renderer/src/features/extensions/usage/ResetDialog.tsx](src/renderer/src/features/extensions/usage/ResetDialog.tsx), optional `creditId` validation on `usage:spendReset` in [src/main/ipc-schemas.ts](src/main/ipc-schemas.ts), `CREDIT_ID` validation, `provider/credentialId:creditId` targeting and account-level spend locking in [src/main/features/usage/resets.ts](src/main/features/usage/resets.ts), and eligibility checks in `ResetFlow.spend()` ([src/renderer/src/features/extensions/usage/resets.ts](src/renderer/src/features/extensions/usage/resets.ts)).
+- Registered `omp.btw.aside.turn`, `omp.btw.inject.action` and `omp.overlay.console` in [src/shared/tsp/constants.ts](src/shared/tsp/constants.ts), added `omp.console.head` and `omp.console.command` in [src/shared/tsp/known-roles.ts](src/shared/tsp/known-roles.ts), added guarded `minimize` and `kill` console actions in [`TspSession.send()`](src/main/omp/tsp/session.ts), marked `btw-copy-conversation`, `btw-expand`, `btw-reply`, `btw-steer` and `btw-inject` as read-only actions, mapped `mono` spans to `font-mono`, added `node.p?.aria` fallback on dialog overlays and `TerminalWindow`/`Minus` icon mappings in [src/renderer/src/features/tsp/nodes/NodeView.tsx](src/renderer/src/features/tsp/nodes/NodeView.tsx), and added `Minus` icon mapping in [src/renderer/src/features/tsp/interactive/PushButton.tsx](src/renderer/src/features/tsp/interactive/PushButton.tsx).
+- Added the `fireworks-nexus` (`Fireworks Nexus`) provider label in [src/renderer/src/features/extensions/usage/planUsage.ts](src/renderer/src/features/extensions/usage/planUsage.ts), over-100% usage styling and `limitLabels` forwarding in [src/renderer/src/features/extensions/usage/PlanLimits.tsx](src/renderer/src/features/extensions/usage/PlanLimits.tsx), and ten `usage.limits.resets.*` strings in [src/renderer/src/i18n/en/extensions.json](src/renderer/src/i18n/en/extensions.json).
+
+#### Changed
+
+- Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.9"` to `"19.8.11"` in [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts) and updated the reviewed omp version in [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/COMMANDS.md](docs/COMMANDS.md), [docs/SPEC.md](docs/SPEC.md), [docs/architecture/updates-and-diagnostics.md](docs/architecture/updates-and-diagnostics.md), [docs/architecture/process-boundaries-and-data.md](docs/architecture/process-boundaries-and-data.md) and [docs/architecture/upstream-omp-prs.md](docs/architecture/upstream-omp-prs.md).
+- Updated `/usage` in [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) with `hintSince` and `usageSince` entries for `[:credit-id]` starting in `19.8.10`.
+- Updated [src/shared/tsp/btw-aside.ts](src/shared/tsp/btw-aside.ts), [src/shared/tsp/btw.ts](src/shared/tsp/btw.ts) and [src/renderer/src/state/sessionDelivery.ts](src/renderer/src/state/sessionDelivery.ts) to keep omp 19.8.10+ `BtwNote` cards distinct from mid-turn asides, keep visible non-`muted` spans and parse inline `"→"` steer summaries from omp 19.8.11 folded aside headers, and strip balanced inline backticks when matching aside questions.
+- Updated `providerWindows()` in [src/renderer/src/features/extensions/usage/planUsage.ts](src/renderer/src/features/extensions/usage/planUsage.ts) to pool clamped per-account free fractions when computing fallback aggregate usage (leaving single-account fractions unchanged), and updated `planLimits()` to read `meta.subscriptionPlan` when `meta.planType` is absent.
+- The default release tour moves to `1.0.5` ([scripts/dev/tours/1.0.5.mjs](scripts/dev/tours/1.0.5.mjs)) with two chats covering `omp 19.8.11` commands, `BtwNote` separation, floating PTY console guards, multi-credit saved resets and Fireworks Nexus usage, alongside updated [docs/RELEASING.md](docs/RELEASING.md), [scripts/dev/README.md](scripts/dev/README.md), [scripts/dev/release-tour.mjs](scripts/dev/release-tour.mjs) and [scripts/dev/release-tour.test.mjs](scripts/dev/release-tour.test.mjs).
 - Updated unit tests across `ompUpdates.test.ts`, `omp-builtin-commands.test.ts`, `view-state.test.ts`, `btw.test.ts`, `tsp/session.test.ts`, `btwAsides.test.ts`, `state/session.test.ts`, `NodeView.test.ts`, `usage/parse.test.ts`, `usage/resets.test.ts`, `planUsage.test.ts` and `extensions/usage/resets.test.ts`.
 
 ## [1.0.4] - 2026-12-22
