@@ -33,13 +33,14 @@ import release102 from "./tours/1.0.2.mjs";
 import release103 from "./tours/1.0.3.mjs";
 import release104 from "./tours/1.0.4.mjs";
 import release105 from "./tours/1.0.5.mjs";
+import release106 from "./tours/1.0.6.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.5");
+  assert.equal(parseArguments([]).release, "1.0.6");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -578,8 +579,8 @@ test("1.0.4 remains available and covers omp 19.8.9 commands, folded asides, liv
   assert.equal(layout.docks["tour-role-storage-kwh-usage"].pane, "files");
 });
 
-test("1.0.5 is the default and covers omp 19.8.11 commands, BtwNote separation, console guards, multi-credit resets, and Fireworks Nexus usage", () => {
-  assert.equal(defaultRelease, "1.0.5");
+test("1.0.5 remains available and covers omp 19.8.11 commands, BtwNote separation, console guards, multi-credit resets, and Fireworks Nexus usage", () => {
+  assert.notEqual(defaultRelease, "1.0.5");
   assert.equal(release105.version, "1.0.5");
   assert.deepEqual(release105.updateFixture, { ompUpdate: false });
   assert.deepEqual(release105.chats.map(chat => chat.id), [
@@ -605,6 +606,27 @@ test("1.0.5 is the default and covers omp 19.8.11 commands, BtwNote separation, 
   assert.equal(layout.tabs.length, 2);
   assert.equal(layout.docks["tour-omp-19-8-11-asides-console"].pane, "diff");
   assert.equal(layout.docks["tour-usage-multi-credit-fireworks"].pane, "files");
+});
+
+test("1.0.6 is the default and covers pinned omp updates when upstream exceeds the supported ceiling", () => {
+  assert.equal(defaultRelease, "1.0.6");
+  assert.equal(release106.version, "1.0.6");
+  assert.deepEqual(release106.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release106.chats.map(chat => chat.id), ["omp-capped-update"]);
+  const [capped] = release106.chats;
+  assert.equal(capped.pane, "diff");
+  assert.deepEqual(capped.files, ["README.md", "src/omp-update.ts"]);
+  assert.deepEqual(capped.recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(capped.prompts[0], /Settings > About.*v1\.0\.6.*omp 19\.8\.11.*19\.4\.0.*MAX_SUPPORTED_OMP_VERSION.*19\.8\.12.*v19\.8\.11 is available for this version of visual-omp\. omp v19\.8\.12 needs a newer version of visual-omp\..*Update omp.*SetupScreen\.test\.ts.*pinnedOmpInstallCommand.*updates\.omp\.test\.ts.*src\/main\/services\/omp-pinned\.test\.ts.*src\/main\/features\/updates\/omp-pinned\.test\.ts.*omp\.bunx.*npm-cli\.js.*mise.*Stencil.*SHA-256.*--version.*rollback.*Homebrew.*Nix.*Read release notes.*v1\.0\.6.*releaseHighlights\.test\.ts/s);
+  for (const chat of release106.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
+  const layout = tourLayout(release106.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 1);
+  assert.equal(layout.docks["tour-omp-capped-update"].pane, "diff");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
