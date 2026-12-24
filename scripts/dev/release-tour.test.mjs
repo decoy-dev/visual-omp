@@ -34,13 +34,14 @@ import release103 from "./tours/1.0.3.mjs";
 import release104 from "./tours/1.0.4.mjs";
 import release105 from "./tours/1.0.5.mjs";
 import release106 from "./tours/1.0.6.mjs";
+import release107 from "./tours/1.0.7.mjs";
 import previous from "./tours/0.7.8.mjs";
 import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.6");
+  assert.equal(parseArguments([]).release, "1.0.7");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -608,8 +609,8 @@ test("1.0.5 remains available and covers omp 19.8.11 commands, BtwNote separatio
   assert.equal(layout.docks["tour-usage-multi-credit-fireworks"].pane, "files");
 });
 
-test("1.0.6 is the default and covers pinned omp updates when upstream exceeds the supported ceiling", () => {
-  assert.equal(defaultRelease, "1.0.6");
+test("1.0.6 remains available and covers pinned omp updates when upstream exceeds the supported ceiling", () => {
+  assert.notEqual(defaultRelease, "1.0.6");
   assert.equal(release106.version, "1.0.6");
   assert.deepEqual(release106.updateFixture, { ompUpdate: false });
   assert.deepEqual(release106.chats.map(chat => chat.id), ["omp-capped-update"]);
@@ -627,6 +628,27 @@ test("1.0.6 is the default and covers pinned omp updates when upstream exceeds t
   const layout = tourLayout(release106.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
   assert.equal(layout.tabs.length, 1);
   assert.equal(layout.docks["tour-omp-capped-update"].pane, "diff");
+});
+
+test("1.0.7 is the default and covers TSP stream verb filtering and bounded in-place recovery", () => {
+  assert.equal(defaultRelease, "1.0.7");
+  assert.equal(release107.version, "1.0.7");
+  assert.deepEqual(release107.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release107.chats.map(chat => chat.id), ["tsp-stream-recovery"]);
+  const [tsp] = release107.chats;
+  assert.equal(tsp.pane, "diff");
+  assert.deepEqual(tsp.files, ["README.md", "src/tsp-stream.ts"]);
+  assert.deepEqual(tsp.recordedTools.map(tool => tool.name), ["edit"]);
+  assert.match(tsp.prompts[0], /Settings > About.*v1\.0\.7.*omp 19\.8\.11.*19\.4\.0.*stream\.test\.ts.*acceptVerbs: TSP_ACCEPTED_VERB_SET.*MAX_TSP_CHUNKED_BYTES.*16 MiB.*MAX_TSP_DISCARDED_CHUNKS = 64.*DEFAULT_TSP_CHUNK_TIMEOUT_MS.*resetChunks\(\).*Windows ConPTY.*session\.test\.ts.*host\.test\.ts.*reportTransportError.*suppressOpErrors.*tspFailed.*Read release notes.*v1\.0\.7.*releaseHighlights\.test\.ts/s);
+  for (const chat of release107.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
+  const layout = tourLayout(release107.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 1);
+  assert.equal(layout.docks["tour-tsp-stream-recovery"].pane, "diff");
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
