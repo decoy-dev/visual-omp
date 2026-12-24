@@ -4,11 +4,19 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-23
+
+visual-omp 1.0.7 skips ignored image blobs before buffering in the TSP stream and recovers from transient stream errors in place.
+
 ### Highlights
 
 - **Fixed:** **Prevent TSP stream errors on large images.** Hosted chats skip ignored `b` image-blob messages before buffering, raise the chunked UI frame cap to 16 MiB, discard stale or truncated chunk tails cleanly and ask `omp` to refresh its semantic screen in place after transient stream errors instead of locking the chat until you restart `omp`.
 
 ### Detailed changes
+
+#### Changed
+
+- The default release tour moves to `1.0.7` ([scripts/dev/tours/1.0.7.mjs](scripts/dev/tours/1.0.7.mjs)) with a chat covering early TSP verb filtering, the 16 MiB chunked payload limit, stale and truncated chunk recovery, bounded in-place semantic screen refresh, and `v1.0.7` release notes, alongside updated [docs/RELEASING.md](docs/RELEASING.md), [scripts/dev/README.md](scripts/dev/README.md), [scripts/dev/release-tour.mjs](scripts/dev/release-tour.mjs) and [scripts/dev/release-tour.test.mjs](scripts/dev/release-tour.test.mjs).
 
 #### Fixed
 
