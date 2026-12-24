@@ -20,10 +20,13 @@ import { StartupDiagnosticCapture, type StartupDiagnostic } from "./startup-diag
 import { BtwDriver, type BtwOperation } from "./tsp/btw-driver";
 import { BtwHistoryState } from "./tsp/btw-state";
 import { composerFacts as readComposerFacts } from "./tsp/composer";
-import { TspSession } from "./tsp/session";
+import { TSP_ACCEPTED_VERB_SET, TspSession } from "./tsp/session";
 import { TspStream } from "./tsp/stream";
 
 export const TSP_NEGOTIATION_MS = 10_000;
+export const TSP_TRANSPORT_RECOVERY_MS = 5_000;
+export const TSP_TRANSPORT_RECOVERY_WINDOW_MS = 15_000;
+export const TSP_TRANSPORT_RECOVERY_MAX_ATTEMPTS = 2;
 /** One screen refresh: frame publishes within this window reach the renderer as one patch. */
 const TSP_PUBLISH_MS = 16;
 
@@ -70,6 +73,9 @@ export class HostTspController {
 	#tspFailure: string | null = null;
 	#tspHandshakeTimer: NodeJS.Timeout | null = null;
 	#tspRecovery: { generation: number; epoch: number; sessionId: string } | null = null;
+	#tspTransportRecovery: { epoch: number; errorSent: boolean; reason: string } | null = null;
+	#tspTransportRecoveryTimer: NodeJS.Timeout | null = null;
+	#tspTransportErrorTimes: number[] = [];
 	#tspFirstBytes = Buffer.alloc(0);
 	#tspQuestions = new QuestionArbitrator();
 	#surfaceHookCache = new Map<string, { sequence: number; closed: boolean; suspended: boolean; questions: ReturnType<typeof hookQuestions> }>();
@@ -110,9 +116,11 @@ export class HostTspController {
 		const appearance = this.#appearance();
 		this.#tsp = new TspSession({
 			write: data => this.#ctx.writeInput(data),
-			onUpdate: (reason, surface) => {
+			onUpdate: (reason, surface, detail) => {
 				if (reason === "hello") {
 					this.cancelRecovery();
+					this.#clearTransportRecovery(true);
+					this.#tspStream?.resetChunks();
 					this.#ctx.scope.clearSurfaces();
 					this.#tspFailure = null;
 					this.#ctx.updateState({ tspFailed: false });
@@ -136,23 +144,35 @@ export class HostTspController {
 				}
 				this.#ctx.onShutdownTspUpdate(reason, surface, this.closingNotice());
 				const state = this.#ctx.state();
-				if (reason === "frame" && surface && (state.phase === "live" || !this.#ctx.hadCollabRoom())) {
-					this.#ctx.scope.setSurfaceGeneration(surface, state.generation);
-					if (this.#tspRecovery) this.cancelRecovery();
+				let transportRecovered = false;
+				if (reason === "frame") {
+					if (this.#tspTransportRecovery?.errorSent && detail?.rootAdded && (detail.nonDelOpErrors ?? 0) === 0) {
+						this.#clearTransportRecovery(false);
+						transportRecovered = true;
+					}
+					if (surface && (state.phase === "live" || !this.#ctx.hadCollabRoom())) {
+						this.#ctx.scope.setSurfaceGeneration(surface, state.generation);
+						if (this.#tspRecovery && !this.#tspTransportRecovery) this.cancelRecovery();
+					}
 				}
 				// omp sends a frame per streamed token; other updates publish at once.
-				if (reason === "frame") this.schedulePublish();
+				if (reason === "frame" && !transportRecovered) this.schedulePublish();
 				else this.publish();
 				this.#ctx.onPromptRevisionTick();
 			},
-			onError: error => this.handleError(error),
+			onError: (error, detail) => {
+				if (this.#tspTransportRecovery && detail?.op !== undefined) return;
+				this.handleError(error);
+			},
+			suppressOpErrors: () => this.#tspTransportRecovery !== null,
 			cols,
 			...appearance,
 		});
 		this.#tspStream = new TspStream({
+			acceptVerbs: TSP_ACCEPTED_VERB_SET,
 			onMessage: message => this.#tsp?.receive(message),
 			onData: data => this.#terminalOutput(data),
-			onError: error => this.handleError(error),
+			onError: error => this.handleTransportError(error),
 		});
 		nativeTheme.on("updated", this.#tspAppearanceChanged);
 	}
@@ -212,6 +232,7 @@ export class HostTspController {
 	}
 
 	refreshRoom(sessionId: string, epoch: number, roomCurrent: () => boolean): void {
+		this.#clearTransportRecovery(false);
 		const scope = { generation: this.#ctx.state().generation, epoch, sessionId };
 		this.#tspRecovery = scope;
 		clearTimeout(this.#tspHandshakeTimer ?? undefined);
@@ -246,9 +267,49 @@ export class HostTspController {
 		);
 	}
 
+	#clearTransportRecovery(resetBudget: boolean): void {
+		clearTimeout(this.#tspTransportRecoveryTimer ?? undefined);
+		this.#tspTransportRecoveryTimer = null;
+		this.#tspTransportRecovery = null;
+		if (resetBudget) this.#tspTransportErrorTimes = [];
+	}
+
+	handleTransportError(error: Error): void {
+		if (this.#ctx.state().phase === "exited" || this.#tspFailure !== null) return;
+		const tsp = this.#tsp;
+		if (!tsp?.snapshot().negotiated) {
+			this.handleError(error);
+			return;
+		}
+		const now = Date.now();
+		this.#tspTransportErrorTimes = this.#tspTransportErrorTimes.filter(at => at >= now - TSP_TRANSPORT_RECOVERY_WINDOW_MS);
+		if (this.#tspTransportErrorTimes.length >= TSP_TRANSPORT_RECOVERY_MAX_ATTEMPTS) {
+			this.handleError(error);
+			return;
+		}
+		this.#tspTransportErrorTimes.push(now);
+		const scope = { epoch: tsp.snapshot().epoch, errorSent: false, reason: error.message };
+		this.#tspTransportRecovery = scope;
+		clearTimeout(this.#tspTransportRecoveryTimer ?? undefined);
+		this.#tspTransportRecoveryTimer = setTimeout(() => {
+			this.#tspTransportRecoveryTimer = null;
+			if (this.#tspTransportRecovery !== scope || this.#ctx.state().phase === "exited" || this.#tspFailure) return;
+			this.#clearTransportRecovery(true);
+			this.#tspFailure = "omp did not refresh its semantic screen. Restart omp to try again.";
+			console.warn("[visual-omp] omp did not refresh its semantic screen after TSP transport error:", scope.reason);
+			this.publish();
+		}, TSP_TRANSPORT_RECOVERY_MS);
+		this.#tspTransportRecoveryTimer.unref();
+		this.publish();
+		void tsp.reportTransportError(error.message).then(sent => {
+			if (sent && this.#tspTransportRecovery === scope) scope.errorSent = true;
+		});
+	}
+
 	handleError(error: Error): void {
 		if (this.#ctx.state().phase === "exited") return;
 		this.cancelRecovery();
+		this.#clearTransportRecovery(true);
 		this.#tspFailure = `omp screen: ${error.message}. Restart omp to try again.`;
 		this.publish();
 	}
@@ -329,10 +390,22 @@ export class HostTspController {
 		const state = this.#ctx.state();
 		// Non-hook startup menus can precede the first collab room. Once any room
 		// opens, link resolution and later rotations keep the normal authority gate.
-		const lifecycle = state.phase === "exited" ? "exited" : this.#tspFailure ? "failed" : facts.current && (state.phase === "live" || !this.#ctx.hadCollabRoom()) ? "live" : "transitioning";
+		const lifecycle = state.phase === "exited"
+			? "exited"
+			: this.#tspFailure
+				? "failed"
+				: this.#tspTransportRecovery
+					? "transitioning"
+					: facts.current && (state.phase === "live" || !this.#ctx.hadCollabRoom())
+						? "live"
+						: "transitioning";
 		const reason = this.#ctx.isClosing()
 			? "This chat is closing."
-			: (this.#tspFailure ?? (lifecycle !== "live" ? "Waiting for omp to open its semantic screen." : this.#ctx.scope.editorTransferBlocked));
+			: (this.#tspFailure ?? (this.#tspTransportRecovery
+				? "Waiting for omp to refresh its semantic screen."
+				: lifecycle !== "live"
+					? "Waiting for omp to open its semantic screen."
+					: this.#ctx.scope.editorTransferBlocked));
 		const questionMatches = this.#tspQuestions.matches(
 			{ hostId: this.#ctx.hostId, generation: state.generation, epoch: protocol.epoch },
 			facts.currentQuestions,
@@ -472,6 +545,7 @@ export class HostTspController {
 	onExitCleanup(): void {
 		clearTimeout(this.#tspHandshakeTimer ?? undefined);
 		this.#tspHandshakeTimer = null;
+		this.#clearTransportRecovery(true);
 		this.#ctx.scope.clearSurfaces();
 		this.#tspStream?.end();
 		this.#tspStartup?.end();
@@ -482,6 +556,7 @@ export class HostTspController {
 		this.#tspHandshakeTimer = null;
 		clearTimeout(this.#tspPublishTimer ?? undefined);
 		this.#tspPublishTimer = null;
+		this.#clearTransportRecovery(true);
 		this.#surfaceHookCache.clear();
 		this.#tspFactCache = null;
 		this.#btwHistory?.close();

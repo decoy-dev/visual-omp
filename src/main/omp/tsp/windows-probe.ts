@@ -10,7 +10,7 @@ import type { TspEvent } from "../../../shared/tsp";
 import { walkNodes } from "../../../shared/tsp/view-state";
 import { composerFacts } from "./composer";
 import { encodeTspJson } from "./encode";
-import { TspSession } from "./session";
+import { TSP_ACCEPTED_VERB_SET, TspSession } from "./session";
 import { TspStream } from "./stream";
 
 export type WindowsFraming = "apc" | "osc877";
@@ -125,7 +125,7 @@ export async function runWindowsProbe(bin: string, useConptyDll: boolean, framin
 	const session = new TspSession({ cols: 110, dark: false, reduceMotion: true, write,
 		onError: error => { result.error ??= diagnostic(error); } });
 	let queries = "";
-	const stream = new TspStream({ onMessage: message => {
+	const stream = new TspStream({ acceptVerbs: TSP_ACCEPTED_VERB_SET, onMessage: message => {
 		if (message.verb === "q") result.hello = true;
 		if (message.verb === "f") result.frames++;
 		session.receive(message);

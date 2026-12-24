@@ -121,7 +121,21 @@ function askCardWaits(surfaces: readonly TspSurfaceSnapshot[]): boolean {
 	return main[0]!.focus === null || cardNodes.some(node => node.id === main[0]!.focus);
 }
 
+export const TSP_ACCEPTED_VERBS = ["q", "o", "f", "x"] as const;
+export const TSP_ACCEPTED_VERB_SET: ReadonlySet<string> = new Set(TSP_ACCEPTED_VERBS);
+
 export type TspUpdate = "hello" | "open" | "frame" | "close";
+
+export interface TspUpdateDetail {
+	readonly rootAdded?: boolean;
+	readonly nonDelOpErrors?: number;
+}
+
+export interface TspErrorDetail {
+	readonly sf?: string;
+	readonly s?: number;
+	readonly op?: number;
+}
 
 /** A document or protocol transition refused input before any application bytes were written. */
 export class TspInputStateError extends Error {}
@@ -141,8 +155,9 @@ export class TspImageSubmissionError extends TspInputStateError {
  */
 export class TspSession {
 	readonly #write: (data: string) => Promise<void> | void;
-	readonly #onUpdate: (reason: TspUpdate, surface?: string) => void;
-	readonly #onError: (error: Error) => void;
+	readonly #onUpdate: (reason: TspUpdate, surface?: string, detail?: TspUpdateDetail) => void;
+	readonly #onError: (error: Error, detail?: TspErrorDetail) => void;
+	readonly #suppressOpErrors: () => boolean;
 	#surfaces = new Map<string, Surface>();
 	#pendingAcks = new Map<string, number>();
 	#tail: Promise<void> = Promise.resolve();
@@ -158,8 +173,9 @@ export class TspSession {
 
 	constructor(options: {
 		write: (data: string) => Promise<void> | void;
-		onUpdate?: (reason: TspUpdate, surface?: string) => void;
-		onError?: (error: Error) => void;
+		onUpdate?: (reason: TspUpdate, surface?: string, detail?: TspUpdateDetail) => void;
+		onError?: (error: Error, detail?: TspErrorDetail) => void;
+		suppressOpErrors?: () => boolean;
 		cols: number;
 		dark: boolean;
 		reduceMotion: boolean;
@@ -167,6 +183,7 @@ export class TspSession {
 		this.#write = options.write;
 		this.#onUpdate = options.onUpdate ?? (() => {});
 		this.#onError = options.onError ?? (() => {});
+		this.#suppressOpErrors = options.suppressOpErrors ?? (() => false);
 		this.#cols = options.cols;
 		this.#dark = options.dark;
 		this.#reduceMotion = options.reduceMotion;
@@ -243,8 +260,8 @@ export class TspSession {
 		return result.promise;
 	}
 
-	#updated(reason: TspUpdate, surface?: string): void {
-		this.#onUpdate(reason, surface);
+	#updated(reason: TspUpdate, surface?: string, detail?: TspUpdateDetail): void {
+		this.#onUpdate(reason, surface, detail);
 		for (const check of this.#waiters) check();
 	}
 
@@ -276,7 +293,7 @@ export class TspSession {
 
 	receive(message: TspMessage): void {
 		// Unknown verbs (including blobs and stylesheets, which we do not advertise) are deliberately ignored.
-		if (!["q", "o", "f", "x"].includes(message.verb)) return;
+		if (!TSP_ACCEPTED_VERB_SET.has(message.verb)) return;
 		let body: unknown;
 		try { body = JSON.parse(message.body); }
 		catch { this.#report("Invalid TSP JSON"); return; }
@@ -331,10 +348,20 @@ export class TspSession {
 				if (!surface || surface.closed) { this.#report("Frame for an unavailable TSP surface", frame.data.sf, frame.data.s); return; }
 				if (frame.data.s > surface.sequence) {
 					const errors = surface.doc.applyFrame(frame.data as TspFrame);
-					for (const [index, op] of frame.data.ops.entries()) if (op[0] === "add" && !errors.some(error => error.op === index)) this.#registerInputNodes(surface, op[4]);
+					const failedOps = new Set(errors.map(error => error.op));
+					let rootAdded = false;
+					for (const [index, op] of frame.data.ops.entries()) {
+						if (op[0] === "add" && !failedOps.has(index)) {
+							this.#registerInputNodes(surface, op[4]);
+							if (op[2] === frame.data.sf) rootAdded = true;
+						}
+					}
+					const nonDelOpErrors = errors.filter(error => frame.data.ops[error.op]?.[0] !== "del").length;
 					surface.sequence = frame.data.s;
-					for (const error of errors) this.#report(error.msg, frame.data.sf, error.s, error.op);
-					this.#updated("frame", frame.data.sf);
+					if (!this.#suppressOpErrors()) {
+						for (const error of errors) this.#report(error.msg, frame.data.sf, error.s, error.op);
+					}
+					this.#updated("frame", frame.data.sf, { rootAdded, nonDelOpErrors });
 				}
 				this.#ack(frame.data.sf);
 				return;
@@ -790,14 +817,27 @@ export class TspSession {
 		}));
 	}
 
-	#report(msg: string, sf?: string, s?: number, op?: number): void {
-		if (this.#negotiated) this.#internal(this.#enqueue(() => this.#write(encodeTspJson("e", { ev: "error", sf, s, op, msg }))));
-		this.#onError(new Error(msg));
+	/** Reports a surface-less transport failure so omp can resync its semantic surfaces in place. */
+	reportTransportError(msg: string): Promise<boolean> {
+		if (!this.#negotiated) return Promise.resolve(false);
+		const epoch = this.#epoch;
+		const pending = this.#enqueue(async () => {
+			if (!this.#negotiated || epoch !== this.#epoch) return false;
+			await this.#write(encodeTspJson("e", { ev: "error", msg }));
+			return true;
+		});
+		this.#internal(pending.then(() => undefined));
+		return pending.catch(() => false);
 	}
 
-	#enqueue(work: () => Promise<void> | void): Promise<void> {
+	#report(msg: string, sf?: string, s?: number, op?: number): void {
+		if (this.#negotiated) this.#internal(this.#enqueue(() => this.#write(encodeTspJson("e", { ev: "error", sf, s, op, msg }))));
+		this.#onError(new Error(msg), { sf, s, op });
+	}
+
+	#enqueue<T = void>(work: () => Promise<T> | T): Promise<T> {
 		const pending = this.#tail.then(work);
-		this.#tail = pending.catch(() => {});
+		this.#tail = pending.then(() => undefined, () => undefined);
 		return pending;
 	}
 

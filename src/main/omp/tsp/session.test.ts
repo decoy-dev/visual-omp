@@ -1257,3 +1257,91 @@ it("guards omp 19.8.10-19.8.11 console controls and rejects aside-toggle on BtwN
 	await expect(h.session.send({ ev: "action", sf: "s:1", id: "btw-note.fake", act: "aside-toggle" })).rejects.toThrow("no longer be toggled");
 	expect(h.bodies()).toEqual([]);
 });
+
+it("sends surface-less transport errors for in-place resync and reports frame root/op details", async () => {
+	const updates: Array<{ reason: string; surface?: string; detail?: { rootAdded?: boolean; nonDelOpErrors?: number } }> = [];
+	const errors: Array<{ msg: string; detail?: { sf?: string; s?: number; op?: number } }> = [];
+	const messages: TspMessage[] = [];
+	const output = new TspStream({ onMessage: message => messages.push(message), onData: () => {} });
+	let failWrites = false;
+	const session = new TspSession({
+		cols: 100,
+		dark: false,
+		reduceMotion: false,
+		write: data => {
+			if (failWrites) throw new Error("write failed");
+			output.push(Buffer.from(data));
+		},
+		onUpdate: (reason, surface, detail) => updates.push({ reason, surface, detail }),
+		onError: (error, detail) => errors.push({ msg: error.message, detail }),
+	});
+	const receive = (verb: string, body: unknown) => session.receive({ verb, body: JSON.stringify(body), params: {} });
+
+	// Before hello negotiation, reportTransportError returns false without writing.
+	expect(await session.reportTransportError("before hello")).toBe(false);
+	expect(messages).toEqual([]);
+
+	receive("q", { q: "hello", v: [1], features: ["send"] });
+	receive("o", { id: "s:1", mode: "inline", role: "omp.session" });
+	await session.drain();
+	messages.length = 0;
+
+	expect(await session.reportTransportError("chunk overflow")).toBe(true);
+	expect(errors).toEqual([]);
+	expect(messages.map(message => JSON.parse(message.body))).toEqual([{ ev: "error", msg: "chunk overflow" }]);
+
+	// Epoch rotation while queued skips the stale transport error write.
+	const gate = Promise.withResolvers<void>();
+	let blockNext = true;
+	const gatedWrites: string[] = [];
+	const gated = new TspSession({
+		cols: 100,
+		dark: false,
+		reduceMotion: false,
+		write: async data => {
+			if (blockNext) {
+				blockNext = false;
+				await gate.promise;
+			}
+			gatedWrites.push(data);
+		},
+	});
+	gated.receive({ verb: "q", params: {}, body: JSON.stringify({ q: "hello", v: [1] }) });
+	const queued = gated.reportTransportError("stale epoch");
+	gated.receive({ verb: "q", params: {}, body: JSON.stringify({ q: "hello", v: [1] }) });
+	gate.resolve();
+	expect(await queued).toBe(false);
+	await gated.drain();
+	expect(gatedWrites.some(entry => entry.includes("stale epoch"))).toBe(false);
+
+	// Resync frame with failing del of missing region + valid root add reports rootAdded=true, nonDelOpErrors=0.
+	updates.length = 0;
+	errors.length = 0;
+	receive("f", {
+		sf: "s:1",
+		s: 1,
+		ops: [
+			["del", "main"],
+			["add", "main", "s:1", null, { id: "main", k: "col" }],
+		],
+	});
+	expect(errors).toEqual([{ msg: "unknown id main", detail: { sf: "s:1", s: 1, op: 0 } }]);
+	expect(updates).toEqual([{ reason: "frame", surface: "s:1", detail: { rootAdded: true, nonDelOpErrors: 0 } }]);
+
+	// Frame with non-del op error reports nonDelOpErrors=1.
+	updates.length = 0;
+	receive("f", {
+		sf: "s:1",
+		s: 2,
+		ops: [["set", "missing-node", { text: "x" }]],
+	});
+	expect(updates).toEqual([{ reason: "frame", surface: "s:1", detail: { rootAdded: false, nonDelOpErrors: 1 } }]);
+
+	// Write failure on reportTransportError returns false and forwards to onError with detail undefined.
+	await session.drain();
+	errors.length = 0;
+	failWrites = true;
+	expect(await session.reportTransportError("broken pty")).toBe(false);
+	await session.drain();
+	expect(errors).toEqual([{ msg: "write failed", detail: undefined }]);
+});

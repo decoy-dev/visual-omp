@@ -4,6 +4,19 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+### Highlights
+
+- **Fixed:** **Prevent TSP stream errors on large images.** Hosted chats skip ignored `b` image-blob messages before buffering, raise the chunked UI frame cap to 16 MiB, discard stale or truncated chunk tails cleanly and ask `omp` to refresh its semantic screen in place after transient stream errors instead of locking the chat until you restart `omp`.
+
+### Detailed changes
+
+#### Fixed
+
+- Updated `TspStream` in [src/main/omp/tsp/stream.ts](src/main/omp/tsp/stream.ts) with an optional `acceptVerbs` allowlist so disallowed verbs (`b`, `s`, `t` and unknown verbs) enter silent discard as soon as `<verb>;` arrives, before single-frame or chunked byte limits apply. Raised `MAX_TSP_CHUNKED_BYTES` from 4 MiB to 16 MiB, added bounded LRU tombstones (`MAX_TSP_DISCARDED_CHUNKS = 64`) for overflowing or evicted chunk streams, added 30-second idle eviction (`DEFAULT_TSP_CHUNK_TIMEOUT_MS`) with `resetChunks()` on fresh `hello` epochs, and added embedded `ESC` truncation recovery so a dropped `ESC \` terminator on Windows ConPTY does not discard the following frame.
+- Exported `TSP_ACCEPTED_VERBS` and `TSP_ACCEPTED_VERB_SET` (`q`, `o`, `f`, `x`) from [src/main/omp/tsp/session.ts](src/main/omp/tsp/session.ts), added `reportTransportError(msg)` to send `{ ev: "error", msg }` without a surface id so `omp` can rebuild its semantic screen in place, reported `rootAdded` and `nonDelOpErrors` on frame updates, and added `suppressOpErrors` so op-level errors during recovery do not write redundant error events back to `omp`.
+- Updated `HostTspController` in [src/main/omp/host-tsp.ts](src/main/omp/host-tsp.ts) and [src/main/omp/tsp/windows-probe.ts](src/main/omp/tsp/windows-probe.ts) to pass `TSP_ACCEPTED_VERB_SET` to incoming `TspStream` instances, and routed `TspStream` errors through bounded in-place recovery (up to 2 attempts in a 15-second window with a 5-second unref'd deadline timer) before latching `tspFailed`, while keeping immediate failure latching for malformed JSON and schema errors.
+- Added unit and host regression tests in [src/main/omp/tsp/stream.test.ts](src/main/omp/tsp/stream.test.ts), [src/main/omp/tsp/session.test.ts](src/main/omp/tsp/session.test.ts) and [src/main/omp/host.test.ts](src/main/omp/host.test.ts).
+
 ## [1.0.6] - 2026-12-23
 
 visual-omp 1.0.6 updates omp to this version's supported ceiling when upstream omp has already published a newer release.

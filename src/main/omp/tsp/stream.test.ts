@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { encodeTspJson, encodeTspMessage } from "./encode";
-import { TspStream, type TspMessage } from "./stream";
+import { TSP_ACCEPTED_VERB_SET } from "./session";
+import { MAX_TSP_CHUNKED_BYTES, TspStream, type TspMessage } from "./stream";
 
 function collect() {
 	const messages: TspMessage[] = [];
@@ -156,5 +157,203 @@ describe("TSP byte stream", () => {
 		stream.push(Buffer.from("\x1b_tsp;f;c=c;m=1;cc\x1b\\")); // 3rd active stream exceeds limit 2
 		expect(errors).toHaveLength(2);
 		expect(errors[1]!.message).toMatch(/chunked stream count exceeded 2 limit/);
+	});
+
+	it("ignores chunked and unchunked disallowed verbs without buffering or erroring", () => {
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const data: Buffer[] = [];
+		const stream = new TspStream({
+			acceptVerbs: TSP_ACCEPTED_VERB_SET,
+			onMessage: message => messages.push(message),
+			onData: bytes => data.push(bytes),
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 64, maxChunkedBytes: 128 },
+		});
+
+		// Chunked blob far larger than maxChunkedBytes.
+		for (let i = 0; i < 10; i++) {
+			const more = i < 9 ? ";m=1" : "";
+			stream.push(Buffer.from(`\x1b_tsp;b;id=img;c=blob1${more};${"A".repeat(40)}\x1b\\`));
+		}
+		// Unchunked blob larger than maxMessageBytes.
+		stream.push(Buffer.from(`\x1b_tsp;b;id=img2;${"B".repeat(200)}\x1b\\`));
+		// Subsequent accepted message still arrives cleanly.
+		stream.push(Buffer.from(`ok${encodeTspJson("q", { q: "hello" })}`));
+		stream.end();
+
+		expect(errors).toEqual([]);
+		expect(messages).toEqual([{ verb: "q", params: {}, body: JSON.stringify({ q: "hello" }) }]);
+		expect(Buffer.concat(data).toString()).toBe("ok");
+	});
+
+	it("preserves empty-verb and missing-semicolon passthrough and 1-byte splits with acceptVerbs", () => {
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const data: Buffer[] = [];
+		const stream = new TspStream({
+			acceptVerbs: TSP_ACCEPTED_VERB_SET,
+			onMessage: message => messages.push(message),
+			onData: bytes => data.push(bytes),
+			onError: error => errors.push(error),
+		});
+
+		const raw = Buffer.from(
+			`pre\x1b_tsp;;bad\x1b\\\x1b_tsp;nosemi\x1b\\\x1b_tsp;b;id=1;AAAA\x1b\\${encodeTspJson("f", { sf: "s:1", s: 1, ops: [] })}post`,
+		);
+		for (const byte of raw) stream.push(Buffer.from([byte]));
+		stream.end();
+
+		expect(errors).toEqual([]);
+		expect(messages).toEqual([{ verb: "f", params: {}, body: JSON.stringify({ sf: "s:1", s: 1, ops: [] }) }]);
+		expect(Buffer.concat(data).toString()).toBe("pre\x1b_tsp;;bad\x1b\\\x1b_tsp;nosemi\x1b\\post");
+	});
+
+	it("discards trailing chunks of overflowing or rejected streams and allows chunk id reuse after completion or reset", () => {
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const stream = new TspStream({
+			onMessage: message => messages.push(message),
+			onData: () => {},
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 1024, maxChunkedBytes: 20, maxActiveChunks: 2 },
+		});
+
+		// Overflow maxChunkedBytes mid-stream; trailing chunks must not re-error or emit truncated tail.
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;0123456789\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;012345678901\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;tail-middle\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;tail-end\x1b\\"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toMatch(/chunked payload exceeded 20 byte limit/);
+		expect(messages).toEqual([]);
+
+		// Same chunk id can be reused cleanly after the final discarded chunk cleared the tombstone.
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;{\"ok\":\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;true}\x1b\\"));
+		expect(errors).toHaveLength(1);
+		expect(messages).toEqual([{ verb: "f", params: {}, body: '{"ok":true}' }]);
+
+		// Overflow maxActiveChunks; trailing chunks of stream c=3 are silently dropped even after a slot frees.
+		stream.push(Buffer.from("\x1b_tsp;f;c=a;m=1;aa\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=b;m=1;bb\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=3;m=1;part1\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=a;AA\x1b\\")); // frees a slot
+		stream.push(Buffer.from("\x1b_tsp;f;c=3;part2\x1b\\")); // must still be dropped
+		expect(errors).toHaveLength(2);
+		expect(errors[1]!.message).toMatch(/chunked stream count exceeded 2 limit/);
+		expect(messages).toEqual([
+			{ verb: "f", params: {}, body: '{"ok":true}' },
+			{ verb: "f", params: {}, body: "aaAA" },
+		]);
+
+		// resetChunks clears active chunks and tombstones silently.
+		stream.push(Buffer.from("\x1b_tsp;f;c=z;m=1;0123456789012345678901\x1b\\")); // overflows and poisons f;z
+		expect(errors).toHaveLength(3);
+		stream.resetChunks();
+		stream.push(Buffer.from("\x1b_tsp;f;c=z;{\"ok\":1}\x1b\\"));
+		expect(errors).toHaveLength(3);
+		expect(messages.at(-1)).toEqual({ verb: "f", params: {}, body: '{"ok":1}' });
+	});
+
+	it("evicts stale incomplete chunks by idle time, poisons late tails, and keeps actively streaming chunks alive", () => {
+		let now = 1_000;
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const stream = new TspStream({
+			now: () => now,
+			onMessage: message => messages.push(message),
+			onData: () => {},
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 1024, maxChunkedBytes: 24, maxActiveChunks: 2, chunkTimeoutMs: 1_000, maxDiscardedChunks: 2 },
+		});
+
+		// Active stream refreshing updatedAt survives past chunkTimeoutMs total elapsed time.
+		stream.push(Buffer.from("\x1b_tsp;f;c=live;m=1;{\"a\":\x1b\\"));
+		now += 600;
+		stream.push(Buffer.from("\x1b_tsp;f;c=live;m=1;1,\"b\":\x1b\\"));
+		now += 600;
+		stream.push(Buffer.from("\x1b_tsp;f;c=live;2}\x1b\\"));
+		expect(errors).toEqual([]);
+		expect(messages).toEqual([{ verb: "f", params: {}, body: '{"a":1,"b":2}' }]);
+
+		// Two stalled streams occupy all slots and budget.
+		stream.push(Buffer.from("\x1b_tsp;f;c=stale1;m=1;0123456789\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=stale2;m=1;0123456789\x1b\\"));
+		now += 1_500;
+		// New stream triggers one sweep error for both stale entries, frees capacity, and succeeds.
+		stream.push(Buffer.from("\x1b_tsp;f;c=fresh;{\"ok\":true}\x1b\\"));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toMatch(/expired before completion/);
+		expect(messages.at(-1)).toEqual({ verb: "f", params: {}, body: '{"ok":true}' });
+
+		// Late-arriving final chunk for evicted stale1 is discarded without emitting half-JSON.
+		stream.push(Buffer.from("\x1b_tsp;f;c=stale1;late-tail}\x1b\\"));
+		expect(errors).toHaveLength(1);
+		expect(messages).toHaveLength(2);
+	});
+
+	it("bounds discarded chunk tombstones with LRU eviction", () => {
+		let now = 100;
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const stream = new TspStream({
+			now: () => now,
+			onMessage: message => messages.push(message),
+			onData: () => {},
+			onError: error => errors.push(error),
+			limits: { maxChunkedBytes: 5, maxDiscardedChunks: 2, chunkTimeoutMs: 10_000 },
+		});
+
+		// Overflow three distinct streams so c=1 is evicted from the 2-entry tombstone map.
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;m=1;123456\x1b\\"));
+		now += 10;
+		stream.push(Buffer.from("\x1b_tsp;f;c=2;m=1;123456\x1b\\"));
+		now += 10;
+		stream.push(Buffer.from("\x1b_tsp;f;c=3;m=1;123456\x1b\\"));
+		expect(errors).toHaveLength(3);
+		// c=2 and c=3 remain tombstoned.
+		stream.push(Buffer.from("\x1b_tsp;f;c=2;end\x1b\\"));
+		stream.push(Buffer.from("\x1b_tsp;f;c=3;end\x1b\\"));
+		expect(messages).toEqual([]);
+		// c=1 was evicted from tombstones, so a new small message with c=1 is accepted.
+		stream.push(Buffer.from("\x1b_tsp;f;c=1;ok\x1b\\"));
+		expect(messages).toEqual([{ verb: "f", params: {}, body: "ok" }]);
+	});
+
+	it("recovers from dropped ESC \\ terminators on ignored blobs, oversized frames, and accepted frames", () => {
+		const errors: Error[] = [];
+		const messages: TspMessage[] = [];
+		const data: Buffer[] = [];
+		const stream = new TspStream({
+			acceptVerbs: TSP_ACCEPTED_VERB_SET,
+			onMessage: message => messages.push(message),
+			onData: bytes => data.push(bytes),
+			onError: error => errors.push(error),
+			limits: { maxMessageBytes: 64 },
+		});
+
+		// Ignored blob chunk drops ESC \ immediately before an f frame: f must arrive intact with 0 errors.
+		stream.push(Buffer.from(`\x1b_tsp;b;id=img;c=b1;AAAA${encodeTspJson("f", { sf: "s:1", s: 1, ops: [] })}`));
+		expect(errors).toEqual([]);
+		expect(messages).toEqual([{ verb: "f", params: {}, body: JSON.stringify({ sf: "s:1", s: 1, ops: [] }) }]);
+
+		// Oversized frame enters discard state and drops ESC \ immediately before q: q must arrive intact after 1 oversized error.
+		stream.push(Buffer.from(`\x1b_tsp;f;${"x".repeat(80)}`));
+		stream.push(Buffer.from(encodeTspJson("q", { q: "ok" })));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]!.message).toMatch(/exceeded 64 byte limit/);
+		expect(messages).toHaveLength(2);
+		expect(messages[1]).toEqual({ verb: "q", params: {}, body: JSON.stringify({ q: "ok" }) });
+
+		// Accepted chunked f frame drops ESC \ mid-stream right before a new f frame:
+		// truncated chunk poisons c=bad, reports once, and the next frame arrives intact.
+		stream.push(Buffer.from("\x1b_tsp;f;c=bad;m=1;{\"partial\":"));
+		stream.push(Buffer.from(`${encodeTspJson("f", { sf: "s:1", s: 2, ops: [] })}\x1b_tsp;f;c=bad;tail}\x1b\\`));
+		expect(errors).toHaveLength(2);
+		expect(errors[1]!.message).toMatch(/interrupted before terminator/);
+		expect(messages).toHaveLength(3);
+		expect(messages[2]).toEqual({ verb: "f", params: {}, body: JSON.stringify({ sf: "s:1", s: 2, ops: [] }) });
+		expect(MAX_TSP_CHUNKED_BYTES).toBe(16 * 1024 * 1024);
 	});
 });

@@ -2638,3 +2638,111 @@ it("unrefs the focus polling interval so it cannot keep Node alive on quit", asy
 		spy.mockRestore();
 	}
 });
+
+describe("TSP stream filtering and bounded in-place transport recovery", () => {
+	it("ignores chunked b blobs larger than 16 MiB without failing the semantic screen", async () => {
+		await launchTsp();
+		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
+		tspComposer();
+		await connect();
+		expect(host.tspSnapshot()?.lifecycle).toBe("live");
+
+		// Stream 17 MiB of base64 b chunks (170 x 100 KiB).
+		const chunkBody = "A".repeat(100 * 1024);
+		for (let i = 0; i < 170; i++) {
+			const more = i < 169 ? ";m=1" : "";
+			pty.data?.(Buffer.from(`\x1b_tsp;b;id=big;c=blob${more};${chunkBody}\x1b\\`));
+		}
+		expect(host.state.tspFailed).toBe(false);
+		expect(host.tspSnapshot()?.lifecycle).toBe("live");
+		expect(host.state.tspAvailability?.available).toBe(true);
+	});
+
+	it("recovers in place from a transport error when omp resyncs the surface", async () => {
+		await launchTsp();
+		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
+		tspComposer();
+		await connect();
+		pty.writes.mockClear();
+
+		// Trigger a TspStream transport error via an interrupted accepted f frame.
+		pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1","s":2\x1b[0m'));
+		expect(host.state.tspFailed).toBe(false);
+		expect(host.tspSnapshot()).toMatchObject({
+			lifecycle: "transitioning",
+			availability: { available: false, reason: "Waiting for omp to refresh its semantic screen." },
+		});
+		await vi.waitFor(() =>
+			expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"ev":"error","msg":"TSP frame interrupted before terminator"')),
+		);
+		const errorWrite = pty.writes.mock.calls.map(([bytes]) => String(bytes)).find(bytes => bytes.includes('"ev":"error"'))!;
+		expect(errorWrite).not.toContain('"sf"');
+		pty.writes.mockClear();
+
+		// In-flight op-level error and non-root frame during recovery do not fail, clear recovery, or bounce ev: "error" back to omp.
+		tspMessage("f", { sf: "s:1", s: 2, ops: [["set", "missing-node", { text: "stale" }]] });
+		expect(host.state.tspFailed).toBe(false);
+		expect(host.tspSnapshot()?.lifecycle).toBe("transitioning");
+
+		// Resync frame deleting missing region + re-adding top-level regions under s:1 restores live state without writing ev: "error".
+		tspMessage("f", {
+			sf: "s:1",
+			s: 3,
+			ops: [
+				["del", "nonexistent"],
+				["del", "main"],
+				["del", "dock"],
+				["add", "main", "s:1", null, { id: "main", k: "col" }],
+				["add", "dock", "s:1", null, { id: "dock", k: "col", p: { role: "omp.editor" }, c: [{ id: "editor", k: "editor", p: { text: "", sendable: true } }] }],
+				["focus", "editor"],
+			],
+		});
+		expect(host.state.tspFailed).toBe(false);
+		expect(host.tspSnapshot()?.lifecycle).toBe("live");
+		expect(host.state.tspAvailability?.available).toBe(true);
+		await vi.waitFor(() => expect(pty.writes).toHaveBeenCalledWith(expect.stringContaining('"ev":"ack","sf":"s:1","s":3')));
+		expect(pty.writes.mock.calls.some(([bytes]) => String(bytes).includes('"ev":"error"'))).toBe(false);
+	});
+
+	it("latches tspFailed when transport errors repeat beyond the recovery attempt budget", async () => {
+		await launchTsp();
+		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
+		tspComposer();
+		await connect();
+
+		// 1st and 2nd errors enter transport recovery; 3rd within the 15s window latches tspFailed.
+		pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1"\x1b[0m'));
+		expect(host.state.tspFailed).toBe(false);
+		pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1"\x1b[0m'));
+		expect(host.state.tspFailed).toBe(false);
+		pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1"\x1b[0m'));
+		expect(host.state.tspFailed).toBe(true);
+		expect(host.tspSnapshot()).toMatchObject({
+			lifecycle: "failed",
+			failure: "omp screen: TSP frame interrupted before terminator. Restart omp to try again.",
+		});
+	});
+
+	it("latches tspFailed when omp does not resync within five seconds of a transport error", async () => {
+		await launchTsp("darwin", true);
+		tspMessage("q", { q: "hello", v: [1], features: ["send"] });
+		tspComposer();
+		await connect();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			pty.data?.(Buffer.from('\x1b_tsp;f;{"sf":"s:1"\x1b[0m'));
+			expect(host.state.tspFailed).toBe(false);
+			expect(host.tspSnapshot()?.lifecycle).toBe("transitioning");
+			await vi.advanceTimersByTimeAsync(4999);
+			expect(host.state.tspFailed).toBe(false);
+			await vi.advanceTimersByTimeAsync(2);
+			expect(host.state.tspFailed).toBe(true);
+			expect(host.tspSnapshot()).toMatchObject({
+				lifecycle: "failed",
+				failure: "omp did not refresh its semantic screen. Restart omp to try again.",
+			});
+		} finally {
+			warn.mockRestore();
+		}
+	});
+});
