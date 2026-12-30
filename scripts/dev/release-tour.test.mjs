@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, stat, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { defaultRelease, generateChat, parseArguments, readTourSession, tourEnvironment, tourLayout } from "./release-tour.mjs";
@@ -35,13 +35,14 @@ import release104 from "./tours/1.0.4.mjs";
 import release105 from "./tours/1.0.5.mjs";
 import release106 from "./tours/1.0.6.mjs";
 import release107 from "./tours/1.0.7.mjs";
+import release110 from "./tours/1.1.0.mjs";
 import previous from "./tours/0.7.8.mjs";
-import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
+import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, resolveRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 import { fixtureEnvironment, initializeFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
 
 test("tour flags reject unknown options and traversal releases", () => {
-  assert.equal(parseArguments([]).release, "1.0.7");
+  assert.equal(parseArguments([]).release, "1.1.0");
   assert.equal(parseArguments(["--release", "0.7.9", "--omp", "/bin/omp"]).binary, "/bin/omp");
   assert.throws(() => parseArguments(["--release", "../server"]));
   assert.throws(() => parseArguments(["--release"]));
@@ -630,8 +631,7 @@ test("1.0.6 remains available and covers pinned omp updates when upstream exceed
   assert.equal(layout.docks["tour-omp-capped-update"].pane, "diff");
 });
 
-test("1.0.7 is the default and covers TSP stream verb filtering and bounded in-place recovery", () => {
-  assert.equal(defaultRelease, "1.0.7");
+test("1.0.7 remains available and covers TSP stream verb filtering and bounded in-place recovery", () => {
   assert.equal(release107.version, "1.0.7");
   assert.deepEqual(release107.updateFixture, { ompUpdate: false });
   assert.deepEqual(release107.chats.map(chat => chat.id), ["tsp-stream-recovery"]);
@@ -649,6 +649,48 @@ test("1.0.7 is the default and covers TSP stream verb filtering and bounded in-p
   const layout = tourLayout(release107.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
   assert.equal(layout.tabs.length, 1);
   assert.equal(layout.docks["tour-tsp-stream-recovery"].pane, "diff");
+});
+
+test("1.1.0 is the default and covers omp 19.9.0 compatibility, media/3D previews, UI parity, and usage updates", () => {
+  assert.equal(defaultRelease, "1.1.0");
+  assert.equal(release110.version, "1.1.0");
+  assert.deepEqual(release110.updateFixture, { ompUpdate: false });
+  assert.deepEqual(release110.chats.map(chat => chat.id), ["omp-1990-compat-presets", "media-3d-permissions", "ui-parity-usage-notes"]);
+  assert.deepEqual(release110.chats[1].files, ["README.md", "assets/tetra.obj", "assets/triangle.stl"]);
+  assert.deepEqual(release110.chats[1].recordedTools.map(tool => tool.name), ["generate_media", "read", "eval"]);
+  assert.match(release110.chats[0].prompts[0], /v1\.1\.0.*omp 19\.9\.0.*19\.4\.0.*\/text-tools.*\/dose.*\/extended-context.*\/reload.*97 active.*101 catalog.*\/modelpreset switch.*\/modelpreset clear.*ContextCategoryBreakdown.*aria-describedby.*paste\.autoFileThreshold.*text-tool-call-consent/s);
+  assert.match(release110.chats[1].prompts[0], /generate_media.*generate_image.*MeshPreview.*tetra\.obj.*triangle\.stl.*UnsupportedMeshCard.*preload="metadata".*vomp-preview:.*relatedPaths.*Settings > Permissions.*19\.9\.0.*32 MiB/s);
+  assert.match(release110.chats[2].prompts[0], /ThinkingBlock\.test\.tsx.*ShellView.*480px.*BtwCard.*btw-expand.*btw-fold.*omp\.ask\.card.*omp\.swipe-deck.*changed-default.*purchased credits.*tier: "media".*StepFun.*ACU.*Spend \(USD\).*Read release notes.*v1\.1\.0/s);
+  for (const chat of release110.chats) {
+    assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
+    assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
+    assert.ok(!/[\u2013\u2014]/.test(chat.prompts.join("")));
+    assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(chat.recordedTools ?? [])));
+  }
+  const layout = tourLayout(release110.chats.map(entry => ({ ...entry, projectPath: `/scratch/${entry.id}`, sessionFile: `/scratch/${entry.id}.jsonl` })));
+  assert.equal(layout.tabs.length, 3);
+  assert.equal(layout.docks["tour-omp-1990-compat-presets"].pane, "files");
+  assert.equal(layout.docks["tour-media-3d-permissions"].pane, "outputs");
+  assert.equal(layout.docks["tour-ui-parity-usage-notes"].pane, "files");
+});
+
+test("resolveRecordedTools resolves relative resolvedPath, mediaPath, and mediaPaths against cwd", () => {
+  const cwd = resolve(tmpdir(), "tour-chat-cwd");
+  const resolved = resolveRecordedTools([
+    {
+      name: "read",
+      args: { path: "assets/tetra.obj" },
+      result: { content: [], details: { resolvedPath: "assets/tetra.obj", mediaPath: "assets/tetra.obj" } },
+    },
+    {
+      name: "eval",
+      args: { code: "print()" },
+      result: { content: [], details: { mediaPaths: ["assets/triangle.stl", resolve(cwd, "already.png")] } },
+    },
+  ], cwd);
+  assert.equal(resolved[0].result.details.resolvedPath, resolve(cwd, "assets/tetra.obj"));
+  assert.equal(resolved[0].result.details.mediaPath, resolve(cwd, "assets/tetra.obj"));
+  assert.deepEqual(resolved[1].result.details.mediaPaths, [resolve(cwd, "assets/triangle.stl"), resolve(cwd, "already.png")]);
 });
 
 test("1.0.0 covers the v1.0.0 redesign, frosted settings, attached dock, sidebar flow, and test notes", () => {
