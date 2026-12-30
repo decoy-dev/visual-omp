@@ -4,6 +4,48 @@ Each release's section below becomes its GitHub release notes (see [docs/RELEASI
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+visual-omp 1.1.0 adds compatibility with omp 19.4.0 through 19.9.0, model presets, inline audio/video/3D media previews, expanded context and usage views, flowing thinking headlines, and left-aligned shell activity rows.
+
+### Highlights
+
+- **New:** **Inline 3D, audio, and video previews.** Tool results from `generate_media`, `read`, and `eval` display playable audio and video controls and a lazy-loaded 3D mesh viewer for STL, OBJ, PLY, GLB, and embedded glTF files.
+- **New:** **Model presets and compaction boundaries.** Switch or clear saved model presets from the composer model picker, inspect the 10-category context breakdown, and view live compaction threshold marks on the context meter.
+- **Improved:** Headline-only thinking summaries flow as one paragraph with consecutive blocks merged, and `ShellView` aligns activity rows to the left with trailing metadata, annotations, and narrow-width wrapping.
+- **Changed:** Supported `omp` updates rise to `19.9.0`, Settings > Permissions gates `media` on `omp >= 19.9.0` while keeping `generate_image` for older binaries and preserving saved rules, and Usage separates purchased credits from saved resets and media-only budgets.
+- **Fixed:** Unified `BtwCard` mid-turn asides classify by header accent badge first with multi-turn parsing and toggle actions, `omp.ask.card` and `omp.swipe-deck` stay out of unclaimed dock panels, and `changed-default` card keyboard shortcuts stay scoped to changed-default cards.
+
+### Detailed changes
+
+#### New
+
+- Added `ModelPresetsState` and `SessionState.modelPresets` in [src/shared/wire/index.ts](src/shared/wire/index.ts), with active preset display and `/modelpreset switch` and `/modelpreset clear` actions in [src/renderer/src/features/session-tools/selection.ts](src/renderer/src/features/session-tools/selection.ts) and [src/renderer/src/features/session-tools/pickers.tsx](src/renderer/src/features/session-tools/pickers.tsx).
+- Added a lazy-loaded, zero-dependency 3D mesh viewer in [src/renderer/src/features/panes/MeshPreview.tsx](src/renderer/src/features/panes/MeshPreview.tsx) supporting binary and ASCII STL, OBJ, ASCII and binary-little-endian PLY, GLB, and embedded glTF files, bounded gzip decompression (64 MiB cap with stream cancellation and `MeshSizeLimitError`), aggregate vertex and triangle limits, WebGL2 rendering with Canvas2D fallback, single active context on expand, reduced-motion handling, and wrapping fallback cards for non-native formats.
+- Extracted [src/renderer/src/tool-render/ResultMediaList.tsx](src/renderer/src/tool-render/ResultMediaList.tsx) from eager `parts.tsx` to render `read` (`details.mediaPath`) and `eval` (`details.mediaPaths`) previews using scoped `vomp-preview:` grants and `<video>`/`<audio preload="metadata">` controls while keeping entry bundle growth under the 20,000-byte limit.
+- Added `MEDIA_USAGE_TIER`, `UsageCreditFunding`, and `UsageCredits` in [src/shared/contracts/usage.ts](src/shared/contracts/usage.ts) with `.optional().catch(undefined)` parsing in [src/main/features/usage/parse.ts](src/main/features/usage/parse.ts), plus `summarizeUsageCredits`, StepFun provider labels (`stepfun`, `stepfun-cn`, `stepfun-plan`, `stepfun-plan-cn`), Stencil `tier: "media"` exclusion from chat status-bar binding, and Devin `ACU` and `Spend (USD)` qualifiers in [src/renderer/src/features/extensions/usage/planUsage.ts](src/renderer/src/features/extensions/usage/planUsage.ts), [src/renderer/src/features/extensions/usage/PlanLimits.tsx](src/renderer/src/features/extensions/usage/PlanLimits.tsx), and [src/renderer/src/features/extensions/usage/PlanUsageStatus.tsx](src/renderer/src/features/extensions/usage/PlanUsageStatus.tsx).
+- Added `thinkingHeadlines` parsing and consecutive headline-block merging in [src/renderer/src/chat/transcript/ThinkingBlock.tsx](src/renderer/src/chat/transcript/ThinkingBlock.tsx) and [src/renderer/src/chat/transcript/AssistantBlocks.tsx](src/renderer/src/chat/transcript/AssistantBlocks.tsx), highlighting the trailing headline while streaming.
+- Added `1.1.0` release tour manifest [scripts/dev/tours/1.1.0.mjs](scripts/dev/tours/1.1.0.mjs) covering `omp 19.9.0` commands, model presets, context breakdowns, default TSP prompts (`paste.autoFileThreshold` and `text-tool-call-consent`), `generate_media` and local 3D mesh fixtures, permission gating, thinking headlines, `ShellView`, unified `BtwCard` asides, usage credits, and `v1.1.0` release notes.
+
+#### Changed
+
+- Raised `MAX_SUPPORTED_OMP_VERSION` from `"19.8.11"` to `"19.9.0"` in [src/shared/ompUpdates.ts](src/shared/ompUpdates.ts), keeping `MIN_OMP_VERSION` at `"19.4.0"`.
+- Updated [src/main/services/omp-builtin-commands.ts](src/main/services/omp-builtin-commands.ts) with `/text-tools` (`19.8.12`), `/dose` (`19.8.13`), and `19.8.15` descriptions for `/extended-context`, `/reload`, and `/reload keep` (101 catalog entries, 97 active on `19.9.0`), and added version-gated assertions in [src/main/omp/compat.live.test.ts](src/main/omp/compat.live.test.ts).
+- Synced [src/renderer/src/ui/charts/vendor/omp/chart-svg.ts](src/renderer/src/ui/charts/vendor/omp/chart-svg.ts) and [scripts/vendor-manifest.json](scripts/vendor-manifest.json) to `can1357/oh-my-pi` `v19.9.0`.
+- Updated [src/renderer/src/tool-render/tools/generate-image.tsx](src/renderer/src/tool-render/tools/generate-image.tsx) and [src/renderer/src/tool-render/registry.ts](src/renderer/src/tool-render/registry.ts) for `generate_media` parity (registered for both `generate_media` and `generate_image`).
+- Gated the common media row in [src/renderer/src/features/manage/settings/PermissionsSection.tsx](src/renderer/src/features/manage/settings/PermissionsSection.tsx) on installed `omp >= 19.9.0` (or unknown version) for `media`, retaining `generate_image` on `omp < 19.9.0` while keeping saved rules for either tool editable.
+- Added 32 MiB bounded 3D mesh MIME types and an explicit inner-extension `.gz` allowlist in [src/main/services/preview-protocol.ts](src/main/services/preview-protocol.ts) while keeping preview document `connect-src 'none'`, and added `vomp-preview:` only to renderer `connect-src` in [src/renderer/index.html](src/renderer/index.html).
+- Expanded [src/renderer/src/features/compaction/ContextControls.tsx](src/renderer/src/features/compaction/ContextControls.tsx) to support both 10-category `ContextCategoryBreakdown` and legacy 6-category payloads (mapping `systemTools` to tools and displaying `freeTokens`, `autoCompactBufferTokens`, and `thresholdTokens`), and added live TSP `compactionBoundaries` ticks with `aria-describedby` in [src/renderer/src/chat/composer/tools.tsx](src/renderer/src/chat/composer/tools.tsx).
+- Aligned [src/renderer/src/features/shell-visualization/ShellView.tsx](src/renderer/src/features/shell-visualization/ShellView.tsx) and [src/renderer/src/features/shell-visualization/shell.css](src/renderer/src/features/shell-visualization/shell.css) to left-aligned rows with trailing metadata, `‹ ... ›` variable annotations, dimmed effect glyphs, right-side status markers (`▶`, `×`, `◀`), and container-query wrapping below `480px`.
+- Moved the default release tour to `1.1.0` in [scripts/dev/release-tour.mjs](scripts/dev/release-tour.mjs), [scripts/dev/release-tour.test.mjs](scripts/dev/release-tour.test.mjs), [scripts/dev/README.md](scripts/dev/README.md), and [docs/RELEASING.md](docs/RELEASING.md), and updated `README.md` and `docs/`.
+
+#### Fixed
+
+- Registered `omp.btw.figure`, `omp.embed`, `omp.pause.unsettled-turn-count`, `omp.pause.unfinished-job-count`, and `omp.setup.changed-default*` roles plus `pick`, `btw-expand`, `btw-fold`, and read-only `composer.back` actions in [src/shared/tsp/constants.ts](src/shared/tsp/constants.ts), [src/shared/tsp/known-roles.ts](src/shared/tsp/known-roles.ts), and [src/main/omp/tsp/session.ts](src/main/omp/tsp/session.ts).
+- Fixed `19.8.15+` unified `BtwCard` mid-turn aside classification in [src/shared/tsp/btw-aside.ts](src/shared/tsp/btw-aside.ts), [src/renderer/src/chat/transcript/btwAsides.ts](src/renderer/src/chat/transcript/btwAsides.ts), and [src/renderer/src/chat/transcript/BtwAsideRows.tsx](src/renderer/src/chat/transcript/BtwAsideRows.tsx) by checking header accent badges first, parsing multi-turn threads, and dispatching the declared toggle action (`btw-expand`, `btw-fold`, or legacy `aside-toggle`).
+- Excluded `omp.ask.card` and `omp.swipe-deck` from `unclaimedDockPanels` in [src/shared/tsp/dock-panels.ts](src/shared/tsp/dock-panels.ts) so dock-hosted questions handled by collab do not appear as unclaimed panels.
+- Styled `omp.setup.changed-default*` cards with narrow-width stacking and `:focus-visible` outlines in [src/renderer/src/features/tsp/nodes/NodeView.tsx](src/renderer/src/features/tsp/nodes/NodeView.tsx) and [src/renderer/src/features/tsp/screen.css](src/renderer/src/features/tsp/screen.css), scoping `Enter`, `Space`, and `Escape` keyboard handlers strictly to changed-default cards without changing generic clickable containers.
+
 ## [1.0.7] - 2026-12-23
 
 visual-omp 1.0.7 skips ignored image blobs before buffering in the TSP stream and recovers from transient stream errors in place.
