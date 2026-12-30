@@ -432,11 +432,17 @@ export class TspSession {
 						throw new TspInputStateError("omp screen: That side answer can no longer be toggled.");
 					}
 				}
-				if (event.ev === "action" && event.act === TSP_ACTIONS.pick) {
+				if (event.ev === "action" && (event.act === TSP_ACTIONS.pick || event.act === TSP_ACTIONS.confirm)) {
 					const doc = surface.doc.snapshot();
-					const validPick = [...walkNodes(doc)].some(root => root.p?.role === TSP_ROLES.setupChangedDefault && !root.p?.hidden && visibleDescendant(root, node.id));
-					if (!validPick || !visibleDescendant(doc, node.id) || node.p?.role !== TSP_ROLES.setupChangedDefaultCard || Array.isArray(node.p?.actions) || node.p?.actions?.click !== TSP_ACTIONS.pick || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
+					const validCard = [...walkNodes(doc)].some(root => root.p?.role === TSP_ROLES.setupChangedDefault && !root.p?.hidden && visibleDescendant(root, node.id));
+					const allowedAction = event.act === TSP_ACTIONS.pick ? node.p?.actions?.click === TSP_ACTIONS.pick : node.p?.actions?.dblclick === TSP_ACTIONS.confirm;
+					const props = node.p;
+					const disabled = Boolean(props && (("disabled" in props && (props.disabled === true || typeof props.disabled === "string")) || ("busy" in props && props.busy)));
+					if (event.act === TSP_ACTIONS.pick && (!validCard || !visibleDescendant(doc, node.id) || node.p?.role !== TSP_ROLES.setupChangedDefaultCard || Array.isArray(node.p?.actions) || !allowedAction || disabled)) {
 						throw new TspInputStateError("omp screen: That choice can no longer be picked.");
+					}
+					if (event.act === TSP_ACTIONS.confirm && node.p?.role === TSP_ROLES.setupChangedDefaultCard && (!validCard || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || !allowedAction || disabled)) {
+						throw new TspInputStateError("omp screen: That choice can no longer be confirmed.");
 					}
 				}
 				if (event.ev === "action" && isLiveVoiceAction(event.act)) {

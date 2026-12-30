@@ -260,6 +260,81 @@ end_header
 		expect(() => parseGltf(asciiBytes(JSON.stringify(external)))).toThrow(UnsupportedMeshError);
 	});
 
+	it("rejects exponential glTF DAGs, aggregate POSITION overflow, oversized indices, and malformed PLY counts", () => {
+		// Depth-14 binary DAG visits 2^15 - 1 = 32767 nodes (> 4096 cap) without cycling.
+		const dagNodes = Array.from({ length: 15 }, (_, i) => (i < 14 ? { children: [i + 1, i + 1] } : {}));
+		const dagDoc = { asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: dagNodes };
+		expect(() => parseGltf(asciiBytes(JSON.stringify(dagDoc)))).toThrow(MeshSizeLimitError);
+
+		// Two distinct POSITION accessors of 3 vertices each exceed maxVertices: 5 in aggregate.
+		const posBytes = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+		const b64 = btoa(String.fromCharCode(...posBytes));
+		const multiPrim = {
+			asset: { version: "2.0" },
+			buffers: [{ uri: `data:application/octet-stream;base64,${b64}`, byteLength: posBytes.byteLength }],
+			bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength }],
+			accessors: [
+				{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+				{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+			],
+			meshes: [{ primitives: [{ attributes: { POSITION: 0 } }, { attributes: { POSITION: 1 } }] }],
+		};
+		expect(() => parseGltf(asciiBytes(JSON.stringify(multiPrim)), { maxVertices: 5 })).toThrow(MeshSizeLimitError);
+
+		// Indices accessor count > maxTriangles * 3 rejected before decoding.
+		const idxBytes = new Uint8Array(new Uint16Array([0, 1, 2, 0, 1, 2]).buffer);
+		const combined = new Uint8Array(posBytes.byteLength + idxBytes.byteLength);
+		combined.set(posBytes, 0);
+		combined.set(idxBytes, posBytes.byteLength);
+		const idxDoc = {
+			asset: { version: "2.0" },
+			buffers: [{ uri: `data:application/octet-stream;base64,${btoa(String.fromCharCode(...combined))}`, byteLength: combined.byteLength }],
+			bufferViews: [
+				{ buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+				{ buffer: 0, byteOffset: posBytes.byteLength, byteLength: idxBytes.byteLength },
+			],
+			accessors: [
+				{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+				{ bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
+			],
+			meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+		};
+		expect(() => parseGltf(asciiBytes(JSON.stringify(idxDoc)), { maxTriangles: 1 })).toThrow(MeshSizeLimitError);
+
+		// ASCII PLY face list length exceeding remaining tokens.
+		const badAsciiPly = `ply
+format ascii 1.0
+element vertex 3
+property float x
+property float y
+property float z
+element face 1
+property list uchar int vertex_indices
+end_header
+0 0 0
+1 0 0
+0 1 0
+999999 0 1 2
+`;
+		expect(() => parsePly(asciiBytes(badAsciiPly))).toThrow();
+
+		// Binary PLY zero-property element with excessive count.
+		const zeroPropPly = `ply
+format binary_little_endian 1.0
+element vertex 3
+property float x
+property float y
+property float z
+element face 1
+property list uchar int vertex_indices
+element comment_blob 100000000
+end_header
+`;
+		const zeroBuf = new Uint8Array(asciiBytes(zeroPropPly).byteLength + 36 + 13);
+		zeroBuf.set(asciiBytes(zeroPropPly), 0);
+		expect(() => parsePly(zeroBuf, { maxVertices: 100 })).toThrow(MeshSizeLimitError);
+	});
+
 	it("decompresses gzipped meshes within bounds and cancels the reader on overflow", async () => {
 		const stl = makeBinaryStl([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]]);
 		const gz = await gzipBytes(stl);
