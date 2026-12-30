@@ -16,6 +16,7 @@ export const MAX_DECOMPRESSED_MESH_BYTES = 64 * 1024 * 1024;
 export const MAX_MESH_TRIANGLES = 250_000;
 export const MAX_MESH_VERTICES = 750_000;
 const MAX_GLTF_NODE_DEPTH = 64;
+const MAX_GLTF_NODE_VISITS = 4096;
 const MAX_PLY_HEADER_BYTES = 64 * 1024;
 const MAX_CANVAS2D_TRIANGLES = 8_000;
 const DEFAULT_YAW = 0.65;
@@ -613,6 +614,12 @@ export function parsePly(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 						const prop = el.properties[p]!;
 						if (prop.kind === "list") {
 							const len = Number.parseInt(tokens[t++] ?? "0", 10);
+							if (!Number.isSafeInteger(len) || len < 0 || t + len > tokens.length) {
+								throw new MeshParseError("Invalid ASCII PLY list length.");
+							}
+							if (p === faceListIdx && len > maxTriangles + 2) {
+								throw new MeshSizeLimitError(`Mesh exceeds the ${maxTriangles.toLocaleString()} triangle limit.`);
+							}
 							if (p === faceListIdx) {
 								const idxs: number[] = [];
 								for (let k = 0; k < len; k++) idxs.push(Number.parseInt(tokens[t++] ?? "-1", 10));
@@ -634,6 +641,10 @@ export function parsePly(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 			if (offset + n > bytes.byteLength) throw new MeshParseError("Unexpected end of binary PLY body.");
 		};
 		for (const el of elements) {
+			if (el.properties.length === 0) {
+				if (el.count > maxVertices) throw new MeshSizeLimitError("PLY element count exceeds inline preview limit.");
+				continue;
+			}
 			for (let r = 0; r < el.count; r++) {
 				for (let p = 0; p < el.properties.length; p++) {
 					const prop = el.properties[p]!;
@@ -852,8 +863,10 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 
 	const accessorCache = new Map<number, DecodedAccessor>();
 	const stats: MeshStats = { accessorDecodes: 0 };
+	let totalDecodedBytes = 0;
+	let totalPositionVertices = 0;
 
-	const decodeAccessor = (index: number, asIndices: boolean): DecodedAccessor => {
+	const decodeAccessor = (index: number, asIndices: boolean, role: "position" | "indices" | "other" = "other"): DecodedAccessor => {
 		const cached = accessorCache.get(index);
 		if (cached) return cached;
 		const accessor = doc.accessors?.[index];
@@ -868,8 +881,26 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 		const compBytes = GLTF_COMPONENT_BYTES[accessor.componentType];
 		if (!components || !compBytes) throw new UnsupportedMeshError(`Unsupported glTF accessor type: ${accessor.type}`);
 		if (!Number.isSafeInteger(accessor.count) || accessor.count < 0) throw new MeshParseError("Invalid glTF accessor count.");
-		if (accessor.count > maxVertices && !asIndices) {
-			throw new MeshSizeLimitError(`Mesh exceeds the ${maxVertices.toLocaleString()} vertex limit.`);
+		if (asIndices) {
+			if (components !== 1) throw new MeshParseError("glTF indices accessor must be SCALAR.");
+			if (accessor.count > maxTriangles * 3) {
+				throw new MeshSizeLimitError(`Mesh exceeds the ${maxTriangles.toLocaleString()} triangle limit.`);
+			}
+		} else {
+			if (accessor.count > maxVertices) {
+				throw new MeshSizeLimitError(`Mesh exceeds the ${maxVertices.toLocaleString()} vertex limit.`);
+			}
+			if (role === "position") {
+				totalPositionVertices += accessor.count;
+				if (totalPositionVertices > maxVertices) {
+					throw new MeshSizeLimitError(`Mesh exceeds the ${maxVertices.toLocaleString()} vertex limit.`);
+				}
+			}
+		}
+		const decodedBytes = accessor.count * components * 4;
+		totalDecodedBytes += decodedBytes;
+		if (totalDecodedBytes > maxDecompressedBytes) {
+			throw new MeshSizeLimitError("Decoded glTF accessors exceed the inline preview size limit.");
 		}
 		const elemBytes = compBytes * components;
 		const stride = viewDef.byteStride ?? elemBytes;
@@ -902,6 +933,7 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 	const colors: number[] = [];
 	let hasAnyColor = false;
 	let totalTriangles = 0;
+	let nodeVisits = 0;
 	const visited = new Set<number>();
 
 	const emitMesh = (meshIndex: number, world: Float32Array) => {
@@ -913,14 +945,14 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 			if (mode !== 4 && mode !== 5 && mode !== 6) continue;
 			const posIdx = prim.attributes?.POSITION;
 			if (posIdx === undefined) continue;
-			const pos = decodeAccessor(posIdx, false);
+			const pos = decodeAccessor(posIdx, false, "position");
 			if (pos.components !== 3) throw new MeshParseError("glTF POSITION accessor must be VEC3.");
 			const normIdx = prim.attributes?.NORMAL;
-			const norm = normIdx !== undefined ? decodeAccessor(normIdx, false) : null;
+			const norm = normIdx !== undefined ? decodeAccessor(normIdx, false, "other") : null;
 			const colIdx = prim.attributes?.COLOR_0;
-			const col = colIdx !== undefined ? decodeAccessor(colIdx, false) : null;
+			const col = colIdx !== undefined ? decodeAccessor(colIdx, false, "other") : null;
 			if (col) hasAnyColor = true;
-			const indices = prim.indices !== undefined ? decodeAccessor(prim.indices, true) : null;
+			const indices = prim.indices !== undefined ? decodeAccessor(prim.indices, true, "indices") : null;
 			const indexCount = indices ? indices.count : pos.count;
 			const primTriangles = mode === 4 ? Math.floor(indexCount / 3) : Math.max(0, indexCount - 2);
 			checkTriangleBudget(totalTriangles + primTriangles, maxTriangles, maxVertices);
@@ -970,6 +1002,7 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 	};
 
 	const walkNode = (nodeIndex: number, parent: Float32Array, depth: number) => {
+		if (++nodeVisits > MAX_GLTF_NODE_VISITS) throw new MeshSizeLimitError("glTF scene exceeds node visit limit.");
 		if (depth > MAX_GLTF_NODE_DEPTH) throw new MeshParseError("glTF node hierarchy exceeds depth limit.");
 		if (visited.has(nodeIndex)) throw new MeshParseError("Cyclic glTF node hierarchy.");
 		const node = doc.nodes?.[nodeIndex];
@@ -1066,7 +1099,11 @@ function orbitCameraMatrix(center: [number, number, number], radius: number, orb
 	eye: [number, number, number];
 } {
 	const fov = Math.PI / 4;
-	const dist = Math.max(radius * 0.4, (radius * 2.55) / Math.min(8, Math.max(0.25, orbit.zoom)));
+	const safeAspect = Math.max(aspect, 0.2);
+	const halfV = fov * 0.5;
+	const halfH = Math.atan(Math.tan(halfV) * safeAspect);
+	const fitDist = Math.max(radius / Math.sin(halfV), radius / Math.sin(halfH)) * 1.15;
+	const dist = Math.max(radius * 0.4, fitDist / Math.min(8, Math.max(0.25, orbit.zoom)));
 	const cp = Math.cos(orbit.pitch);
 	const eye: [number, number, number] = [
 		center[0] + dist * cp * Math.sin(orbit.yaw),
@@ -1281,7 +1318,10 @@ function MeshCanvas({
 	const dragRef = useRef<{ id: number; x: number; y: number; yaw: number; pitch: number } | null>(null);
 	const interactedRef = useRef(false);
 	const drawRef = useRef<() => void>(() => {});
+	const syncLoopRef = useRef<() => void>(() => {});
 	const reducedMotion = useReducedMotionPreference();
+	const wireframeRef = useRef(wireframe);
+	const reducedMotionRef = useRef(reducedMotion);
 	const [forceCanvas2d, setForceCanvas2d] = useState(false);
 
 	useLayoutEffect(() => {
@@ -1302,11 +1342,22 @@ function MeshCanvas({
 		const observer = new ResizeObserver(syncSize);
 		observer.observe(canvas);
 		return () => observer.disconnect();
-	}, []);
+	}, [forceCanvas2d]);
 
 	useEffect(() => {
 		if (resetCount > 0) drawRef.current();
 	}, [resetCount]);
+
+	useEffect(() => {
+		wireframeRef.current = wireframe;
+		drawRef.current();
+	}, [wireframe]);
+
+	useEffect(() => {
+		reducedMotionRef.current = reducedMotion;
+		syncLoopRef.current();
+		drawRef.current();
+	}, [reducedMotion]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current;
@@ -1326,27 +1377,39 @@ function MeshCanvas({
 			const ctx2d = canvas.getContext("2d");
 			if (!ctx2d) {
 				drawRef.current = () => {};
+				syncLoopRef.current = () => {};
 				return;
 			}
 			let raf = 0;
 			let last = performance.now();
 			const paint2d = () => {
-				drawCanvas2dFallback(ctx2d, canvas.width, canvas.height, geometry, orbitRef.current, wireframe);
+				drawCanvas2dFallback(ctx2d, canvas.width, canvas.height, geometry, orbitRef.current, wireframeRef.current);
 			};
 			drawRef.current = paint2d;
 			const frame2d = (now: number) => {
+				raf = 0;
 				const dt = Math.min(0.05, (now - last) / 1000);
 				last = now;
-				if (!reducedMotion && !interactedRef.current && !dragRef.current) {
+				if (!reducedMotionRef.current && !interactedRef.current && !dragRef.current) {
 					orbitRef.current.yaw += dt * 0.25;
 				}
 				paint2d();
-				if (!reducedMotion && !interactedRef.current) raf = requestAnimationFrame(frame2d);
+				if (!reducedMotionRef.current && !interactedRef.current) raf = requestAnimationFrame(frame2d);
 			};
+			const syncLoop = () => {
+				if (reducedMotionRef.current || interactedRef.current) {
+					if (raf) { cancelAnimationFrame(raf); raf = 0; }
+				} else if (!raf) {
+					last = performance.now();
+					raf = requestAnimationFrame(frame2d);
+				}
+			};
+			syncLoopRef.current = syncLoop;
 			frame2d(last);
 			return () => {
-				cancelAnimationFrame(raf);
+				if (raf) cancelAnimationFrame(raf);
 				drawRef.current = () => {};
+				syncLoopRef.current = () => {};
 			};
 		}
 
@@ -1405,7 +1468,8 @@ function MeshCanvas({
 		let wireVao: WebGLVertexArrayObject | null = null;
 		let wireBuffer: WebGLBuffer | null = null;
 		let wireCount = 0;
-		if (wireframe && geometry.triangleCount <= 100_000) {
+		const ensureWireframe = () => {
+			if (wireVao || geometry.triangleCount > 100_000 || !gl) return;
 			const wireEdges = buildWireframeEdges(geometry.positions);
 			wireCount = wireEdges.length / 3;
 			wireVao = gl.createVertexArray();
@@ -1417,7 +1481,7 @@ function MeshCanvas({
 			gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 			gl.disableVertexAttribArray(1);
 			gl.disableVertexAttribArray(2);
-		}
+		};
 
 		const uMvp = gl.getUniformLocation(program, "uMvp");
 		const uEye = gl.getUniformLocation(program, "uEye");
@@ -1446,7 +1510,8 @@ function MeshCanvas({
 			gl.uniformMatrix4fv(uMvp, false, mvp);
 			gl.uniform3f(uEye, eye[0], eye[1], eye[2]);
 			gl.uniform1f(uUseColor, geometry.colors ? 1 : 0);
-			if (wireframe && wireVao && wireCount > 0) {
+			if (wireframeRef.current) ensureWireframe();
+			if (wireframeRef.current && wireVao && wireCount > 0) {
 				gl.uniform1f(uWireframe, 1);
 				gl.bindVertexArray(wireVao);
 				gl.drawArrays(gl.LINES, 0, wireCount);
@@ -1461,20 +1526,31 @@ function MeshCanvas({
 		let raf = 0;
 		let last = performance.now();
 		const render = (now: number) => {
+			raf = 0;
 			if (lost || !gl) return;
 			const dt = Math.min(0.05, (now - last) / 1000);
 			last = now;
-			if (!reducedMotion && !interactedRef.current && !dragRef.current) {
+			if (!reducedMotionRef.current && !interactedRef.current && !dragRef.current) {
 				orbitRef.current.yaw += dt * 0.28;
 			}
 			paint();
-			if (!reducedMotion && !interactedRef.current) raf = requestAnimationFrame(render);
+			if (!reducedMotionRef.current && !interactedRef.current) raf = requestAnimationFrame(render);
 		};
+		const syncLoop = () => {
+			if (lost || reducedMotionRef.current || interactedRef.current) {
+				if (raf) { cancelAnimationFrame(raf); raf = 0; }
+			} else if (!raf) {
+				last = performance.now();
+				raf = requestAnimationFrame(render);
+			}
+		};
+		syncLoopRef.current = syncLoop;
 		render(last);
 
 		return () => {
-			cancelAnimationFrame(raf);
+			if (raf) cancelAnimationFrame(raf);
 			drawRef.current = () => {};
+			syncLoopRef.current = () => {};
 			canvas.removeEventListener("webglcontextlost", handleLost);
 			if (wireVao) gl.deleteVertexArray(wireVao);
 			if (wireBuffer) gl.deleteBuffer(wireBuffer);
@@ -1485,7 +1561,7 @@ function MeshCanvas({
 			gl.deleteProgram(program);
 			gl.getExtension("WEBGL_lose_context")?.loseContext();
 		};
-	}, [geometry, wireframe, orbitRef, reducedMotion, forceCanvas2d, onFallback]);
+	}, [geometry, orbitRef, forceCanvas2d, onFallback]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current;
@@ -1501,12 +1577,13 @@ function MeshCanvas({
 		};
 		canvas.addEventListener("wheel", onWheel, { passive: false });
 		return () => canvas.removeEventListener("wheel", onWheel);
-	}, [orbitRef, onInteract]);
+	}, [orbitRef, onInteract, forceCanvas2d]);
 
 	return (
 		<>
 			<span id={hintId} className="sr-only">{t("files.mesh.controlsHint")}</span>
 			<canvas
+				key={forceCanvas2d ? "2d" : "gl"}
 				ref={canvasRef}
 				tabIndex={0}
 				role="img"
@@ -1652,6 +1729,9 @@ export function MeshPreview({
 		const run = async () => {
 			let bytes: Uint8Array;
 			if (data) {
+				if (data.byteLength > MAX_COMPRESSED_MESH_BYTES) {
+					throw new MeshSizeLimitError("Mesh exceeds the 32 MiB inline preview limit.");
+				}
 				bytes = data;
 			} else if (path && typeof window !== "undefined" && typeof window.vomp?.invoke === "function") {
 				source = await grantFileSource(path, revision);
@@ -1723,7 +1803,7 @@ export function MeshPreview({
 	const toolbar = (
 		<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border px-2.5 py-1.5 text-xs text-fg-muted">
 			<span className="min-w-0 truncate font-mono" title={path ?? displayName}>{displayName}</span>
-			<div className="flex shrink-0 flex-wrap items-center gap-1.5">
+			<div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
 				<span>{t("files.mesh.stats", { triangles: state.geometry.triangleCount.toLocaleString() })}</span>
 				{usedFallback && <span>{t("files.mesh.fallbackCanvas")}</span>}
 				<Button size="sm" variant="ghost" aria-pressed={wireframe} onClick={() => setWireframe(prev => !prev)}>

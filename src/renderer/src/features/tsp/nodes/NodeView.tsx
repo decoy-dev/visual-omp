@@ -229,6 +229,7 @@ function Body({ node, context }: NodeProps) {
 						className="tsp-changed-default"
 						onKeyDown={event => {
 							if (context.readOnly || event.defaultPrevented || event.repeat || event.key !== "Escape" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+							if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
 							event.preventDefault();
 							event.stopPropagation();
 							context.keys("\x1b");
@@ -523,6 +524,7 @@ function ChangedDefaultCard({
 			onKeyDown={event => {
 				if (readOnly || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && !event.repeat && !event.shiftKey) {
+					if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
 					event.preventDefault();
 					event.stopPropagation();
 					context.keys("\x1b");

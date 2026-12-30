@@ -306,6 +306,10 @@ export function ModelList({ projectPath, current, presets, onPick, onDone, sessi
 
 	const switchPreset = async (name: string) => {
 		if (picking.current || !session || session.getSnapshot().readOnly) return;
+		if (/[\r\n\0]/.test(name)) {
+			toast({ tone: "err", message: t("model.presets.failed") });
+			return;
+		}
 		if (presets?.active === name) {
 			onDone();
 			return;
@@ -313,7 +317,8 @@ export function ModelList({ projectPath, current, presets, onPick, onDone, sessi
 		picking.current = true;
 		setPresetBusy(name);
 		try {
-			await session.command(`/modelpreset switch ${name}`, () => {});
+			const arg = /[\s"\\]/.test(name) ? `"${name.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : name;
+			await session.command(`/modelpreset switch ${arg}`, () => {});
 			if (mounted.current) {
 				toast({ tone: "ok", message: t("model.presets.switched", { name }) });
 				completion.current();
@@ -491,7 +496,7 @@ export function ModelList({ projectPath, current, presets, onPick, onDone, sessi
 											"inline-flex h-6 max-w-full items-center gap-1 rounded-sm border px-2 text-xs font-medium transition-colors duration-(--dur-fast)",
 											focusRing,
 											isActive
-												? "border-accent/40 bg-accent-muted text-accent"
+												? "border-accent/40 bg-accent-muted text-accent-active"
 												: "border-border bg-inset text-fg-muted hover:bg-hover hover:text-fg",
 										)}
 									>

@@ -1113,6 +1113,15 @@ it("renders omp 19.9.0 changed-default cards with scoped Enter/Space/Escape hand
 		expect(keys).toHaveBeenCalledWith("\x1b");
 		keys.mockClear();
 
+		// Escape inside a nested input control does NOT trigger changed-default dismissal.
+		const nestedInput = document.createElement("input");
+		newCard.appendChild(nestedInput);
+		const inputEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		await act(async () => nestedInput.dispatchEvent(inputEsc));
+		nestedInput.remove();
+		expect(inputEsc.defaultPrevented).toBe(false);
+		expect(keys).not.toHaveBeenCalled();
+
 		// Read-only disables changed-default interaction and Escape.
 		await act(async () => root.render(createElement(NodeView, { node: scene, context: { ...context, readOnly: true } })));
 		const roCard = container.querySelector<HTMLElement>('[data-tsp-id="cd.new"]')!;

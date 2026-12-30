@@ -94,12 +94,13 @@ function ResultAvMedia({ path, kind }: { path: string; kind: "video" | "audio" }
 function ResultPathImage({ path }: { path: string }): ReactNode {
 	const { src, failed } = useScopedMediaSrc(path);
 	const [open, setOpen] = useState(false);
+	const [imgError, setImgError] = useState(false);
 	const name = imageDisplayName(path, 0);
-	if (failed || !src) return <Row k="image"><PathText path={path} literal /></Row>;
+	if (failed || imgError || !src) return <Row k="image"><PathText path={path} literal /></Row>;
 	return (
 		<>
 			<button type="button" className="tv-img-btn" data-context-path={path} onClick={() => setOpen(true)} aria-label={`Open ${name}`}>
-				<img className="tv-img" src={src} crossOrigin="anonymous" alt={name} />
+				<img className="tv-img" src={src} crossOrigin="anonymous" alt={name} onError={() => setImgError(true)} />
 			</button>
 			{open && (
 				<Suspense fallback={null}>
