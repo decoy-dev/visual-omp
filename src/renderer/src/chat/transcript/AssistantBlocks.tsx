@@ -19,7 +19,7 @@ import { LinkedMarkdown, useFileRefs } from "./FileLinks";
 import type { FindRevealTarget } from "./find";
 import { ModelFallbackNotice } from "./ModelFallbackNotice";
 import { type Playout, type PlayoutBlock, revealedPrefix, usePlayout, useRevealed } from "./pace";
-import { GroupThought, ThinkingBlock, useThoughtChoices } from "./ThinkingBlock";
+import { GroupThought, ThinkingBlock, type ThinkingHeadlinePart, type ThinkingHeadlines, thinkingHeadlines, useThoughtChoices } from "./ThinkingBlock";
 import { thoughtKey, type ThoughtChoices, thoughtOpen, writingThought } from "./thoughtChoices";
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
@@ -365,11 +365,113 @@ export function AssistantBlocks({
 		if (isReplyWrite(block.name, args)) return isRecord(args) && typeof args.content === "string" ? args.content : "";
 		return null;
 	});
+	type RenderItem =
+		| { kind: "block"; index: number }
+		| {
+				kind: "headlineRun";
+				first: number;
+				last: number;
+				parts: readonly ThinkingHeadlinePart[];
+				text: string;
+				headlines: ThinkingHeadlines;
+				duration: number | undefined;
+				keys: readonly string[];
+				hasInlineActions: boolean;
+		  };
+	const renderItems: RenderItem[] = [];
+	const runOpenByIndex = new Map<number, boolean>();
+	let pendingRun: {
+		first: number;
+		last: number;
+		parts: ThinkingHeadlinePart[];
+		texts: string[];
+		titles: string[];
+		open: boolean;
+		duration: number | undefined;
+		keys: string[];
+		hasInlineActions: boolean;
+	} | null = null;
+	const flushHeadlineRun = () => {
+		if (!pendingRun) return;
+		const run = pendingRun;
+		pendingRun = null;
+		const firstKey = thoughtKey(message.timestamp, run.first);
+		const runOpen = thoughtOpen(mode, choices.get(firstKey), run.last === writing);
+		for (const part of run.parts) runOpenByIndex.set(part.index, runOpen);
+		renderItems.push({
+			kind: "headlineRun",
+			first: run.first,
+			last: run.last,
+			parts: run.parts,
+			text: run.texts.join("\n\n"),
+			headlines: { titles: run.titles, open: run.open },
+			duration: run.duration,
+			keys: run.keys,
+			hasInlineActions: run.hasInlineActions,
+		});
+	};
+	for (let index = 0; index < message.content.length; index++) {
+		if (layout?.hidden.has(index)) continue;
+		const block = message.content[index];
+		if (!block) continue;
+		const text = blockTexts[index] ?? null;
+		if (text !== null) {
+			if (pendingRun && block.type === "text" && text.trim().length === 0) continue;
+			flushHeadlineRun();
+			renderItems.push({ kind: "block", index });
+			continue;
+		}
+		if (block.type === "thinking") {
+			const headlines = thinkingHeadlines(block.thinking);
+			if (headlines) {
+				const took = typeof block.duration === "number" && Number.isFinite(block.duration) && block.duration >= 0 ? block.duration : undefined;
+				const key = thoughtKey(message.timestamp, index);
+				const inline = index === inlineActionsIndex;
+				if (pendingRun) {
+					pendingRun.last = index;
+					pendingRun.parts.push({ index, text: block.thinking, headlines });
+					pendingRun.texts.push(block.thinking);
+					pendingRun.titles.push(...headlines.titles);
+					pendingRun.open = headlines.open;
+					if (took !== undefined) pendingRun.duration = (pendingRun.duration ?? 0) + took;
+					pendingRun.keys.push(key);
+					pendingRun.hasInlineActions = pendingRun.hasInlineActions || inline;
+				} else {
+					pendingRun = {
+						first: index,
+						last: index,
+						parts: [{ index, text: block.thinking, headlines }],
+						texts: [block.thinking],
+						titles: [...headlines.titles],
+						open: headlines.open,
+						duration: took,
+						keys: [key],
+						hasInlineActions: inline,
+					};
+				}
+				continue;
+			}
+		}
+		flushHeadlineRun();
+		renderItems.push({ kind: "block", index });
+	}
+	flushHeadlineRun();
+	let tailVisibleIndex = -1;
+	for (let index = message.content.length - 1; index >= 0; index--) {
+		if (layout?.hidden.has(index)) continue;
+		const block = message.content[index];
+		if (!block) continue;
+		const text = blockTexts[index] ?? null;
+		if (text !== null && text.trim().length === 0) continue;
+		if (block.type === "fallback" && !providerFallback(block)) continue;
+		tailVisibleIndex = index;
+		break;
+	}
 	// Visible text and open thoughts take time to reveal; collapsed thoughts and tool calls show when reached.
 	const timeline: PlayoutBlock[] = message.content.map((block, index) => {
 		const text = blockTexts[index] ?? null;
 		if (text !== null) return { length: text.length, timed: true };
-		if (block.type === "thinking") return { length: block.thinking.length, timed: isOpen(index) };
+		if (block.type === "thinking") return { length: block.thinking.length, timed: runOpenByIndex.get(index) ?? isOpen(index) };
 		return { length: 0, timed: false };
 	});
 	const playout = usePlayout(message.timestamp, timeline, { pending, showExisting: !revealFromStart, synchronized });
@@ -388,8 +490,39 @@ export function AssistantBlocks({
 	const failed = !revealing && stoppedVisibly(message);
 	return (
 		<div className="flex flex-col">
-			{message.content.map((block, index) => {
-				if (layout?.hidden.has(index)) return null;
+			{renderItems.map(item => {
+				if (item.kind === "headlineRun") {
+					const firstPart = item.parts[0];
+					if (!firstPart || shownLength(playout, item.first, firstPart.text.length) < 0) return null;
+					const firstKey = thoughtKey(message.timestamp, item.first);
+					const targeted = findTarget?.thoughtKey !== undefined && item.keys.includes(findTarget.thoughtKey);
+					const thoughtId = targeted && findTarget?.thoughtKey ? findTarget.thoughtKey : firstKey;
+					const runOpen = runOpenByIndex.get(item.first) ?? isOpen(item.first);
+					return (
+						<ThinkingBlock
+							key={item.first}
+							thoughtId={thoughtId}
+							text={item.text}
+							headlines={item.headlines}
+							headlineParts={item.parts.length > 1 ? item.parts : undefined}
+							streaming={pending && item.last === tailVisibleIndex}
+							duration={item.duration}
+							playout={playout}
+							index={item.first}
+							timestamp={message.timestamp}
+							open={runOpen}
+							localToggle={mode !== "normal"}
+							forceOpen={targeted}
+							forceOpenNonce={findTarget?.revealNonce}
+							findActive={targeted}
+							onToggle={() => work?.thoughts.toggle(mode, firstKey, runOpen)}
+							inlineActions={item.hasInlineActions ? inlineActions : undefined}
+						/>
+					);
+				}
+				const index = item.index;
+				const block = message.content[index];
+				if (!block) return null;
 				const text = blockTexts[index] ?? null;
 				if (text !== null) {
 					if (shownLength(playout, index, text.length) <= 0 && playout) return null;

@@ -447,3 +447,38 @@ describe("tool_execution_start startedAt fallback", () => {
 	});
 });
 
+describe("mediaPath and mediaPaths in relatedPaths", () => {
+	it("includes eval details.mediaPaths and read details.mediaPath in relatedPaths without adding Live Preview subjects", () => {
+		const entries: SessionEntry[] = [
+			user(100),
+			entry(assistant("ev", "eval", { language: "python", code: "export()" }, 200), "a1"),
+			entry({
+				role: "toolResult",
+				toolCallId: "ev",
+				toolName: "eval",
+				isError: false,
+				content: [],
+				details: { mediaPaths: ["/tmp/voice.wav", "out/scene.glb"] },
+				timestamp: 300,
+			}, "r1"),
+			entry(assistant("rd", "read", { path: "clip.mp4" }, 350), "a2"),
+			entry({
+				role: "toolResult",
+				toolCallId: "rd",
+				toolName: "read",
+				isError: false,
+				content: [],
+				details: { mediaPath: "/tmp/ref.stl.gz" },
+				timestamp: 400,
+			}, "r2"),
+		];
+		const related = relatedPaths(input({ stream: null, entries, working: false }));
+		expect(related).toContain("/tmp/voice.wav");
+		expect(related).toContain("/project/work/out/scene.glb");
+		expect(related).toContain("/tmp/ref.stl.gz");
+		const subjects = deriveSubjects(input({ stream: null, entries, working: false }), []);
+		expect(subjects.some(s => s.path?.endsWith("voice.wav") || s.path?.endsWith("scene.glb") || s.path?.endsWith("ref.stl.gz"))).toBe(false);
+	});
+});
+
+

@@ -106,6 +106,7 @@ function roleSet(): ReadonlySet<string> {
 		"omp.app.live.controls",
 		// omp 19.8.10-19.8.11 additions: floating PTY console roles (omp.overlay.console, omp.btw.aside.turn and omp.btw.inject.action come from TSP_ROLES).
 		"omp.console.head", "omp.console.command",
+		// omp 19.8.12-19.9.0 additions (via TSP_ROLES): omp.btw.figure, omp.embed, omp.pause.unsettled-turn-count, omp.pause.unfinished-job-count, omp.setup.changed-default*.
 	]));
 }
 

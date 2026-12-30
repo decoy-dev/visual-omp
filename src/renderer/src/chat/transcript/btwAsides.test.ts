@@ -557,4 +557,132 @@ describe("BtwAsideRows presentation and styling", () => {
 		expect(foldedRow.textContent).toContain("Check foo.ts");
 		expect(foldedRow.textContent).toContain("Keep foo.ts strict");
 	});
+
+	it("renders unified 19.8.15+ multi-turn aside threads and dispatches btw-fold and btw-expand actions", async () => {
+		const invoke = vi.fn().mockResolvedValue(undefined);
+		const prevVomp = (window as unknown as { vomp?: unknown }).vomp;
+		(window as unknown as { vomp?: unknown }).vomp = { invoke };
+		try {
+			const u1 = userEntry("u1", "Main prompt");
+			const openUnified: TspNode = {
+				id: "unified-1",
+				k: "col",
+				p: { role: "omp.btw.aside", tone: "success", gap: "sm" },
+				c: [
+					{
+						id: "unified-1.head",
+						k: "row",
+						p: { role: "omp.btw.aside.head", actions: { click: "btw-focus" } },
+						c: [
+							{ id: "unified-1.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  First check" }] } },
+							{ id: "unified-1.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+						],
+					},
+					{
+						id: "unified-1.t0",
+						k: "col",
+						p: { role: "omp.btw.aside.turn" },
+						c: [{ id: "unified-1.t0.a", k: "md", p: { role: "omp.btw.aside.answer", text: "First answer." } }],
+					},
+					{
+						id: "unified-1.t1",
+						k: "col",
+						p: { role: "omp.btw.aside.turn" },
+						c: [
+							{
+								id: "unified-1.t1.q",
+								k: "text",
+								p: {
+									role: "omp.btw.aside.question",
+									spans: [
+										{ s: "muted", t: "Follow up on tests" },
+										{ s: "dim", t: "  " },
+										{ s: "success", t: "Passed to the agent" },
+									],
+								},
+							},
+							{ id: "unified-1.t1.a", k: "md", p: { role: "omp.btw.aside.answer", text: "Second answer." } },
+							{ id: "unified-1.t1.req", k: "text", p: { role: "omp.btw.aside.request", spans: [{ s: "accent", t: "→ " }, { s: "muted", t: "Run vitest" }] } },
+						],
+					},
+					{ id: "unified-1.active", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "dim", t: "Your next message goes to this side chat" }] } },
+				],
+			};
+
+			const openUnifiedChangedTurn: TspNode = {
+				...openUnified,
+				c: openUnified.c!.map((child, idx) =>
+					idx !== 2 ? child : {
+						...child,
+						c: child.c!.map((inner, innerIdx) =>
+							innerIdx !== 1 ? inner : { id: "unified-1.t1.a", k: "md", p: { role: "omp.btw.aside.answer", text: "Updated second answer." } },
+						),
+					},
+				),
+			};
+
+			const foldedUnified: TspNode = {
+				id: "unified-1",
+				k: "col",
+				p: { role: "omp.btw.aside", gap: "none" },
+				c: [{
+					id: "unified-1.bar",
+					k: "row",
+					p: { role: "omp.btw.aside.folded", actions: { click: "btw-expand" } },
+					c: [{ id: "unified-1.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  First check" }] } }],
+				}],
+			};
+
+			const openSlice = selectBtwAsideSlice(makeSnapshot(1, [openUnified]), "aside-host", 1);
+			const updatedTurnSlice = selectBtwAsideSlice(makeSnapshot(2, [openUnifiedChangedTurn]), "aside-host", 1);
+			const foldedSlice = selectBtwAsideSlice(makeSnapshot(3, [foldedUnified]), "aside-host", 1);
+			expect(sameBtwAsideSlice(openSlice, updatedTurnSlice)).toBe(false);
+			expect(sameBtwAsideSlice(openSlice, foldedSlice)).toBe(false);
+			expect(openSlice.cards[0]?.toggleAction).toBe("btw-fold");
+			expect(foldedSlice.cards[0]?.toggleAction).toBe("btw-expand");
+
+			const openProj = projectBtwAsides(openSlice, [u1]);
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: openProj.items, tabId: "tab-1", hidden: false }));
+			});
+			const openRow = container.querySelector('[data-btw-aside="open"]')!;
+			expect(openRow.textContent).toContain("First answer.");
+			expect(openRow.textContent).toContain("Follow up on tests");
+			expect(openRow.textContent).toContain("Passed to the agent");
+			expect(openRow.textContent).toContain("Second answer.");
+			expect(openRow.textContent).toContain("Run vitest");
+			expect(openRow.textContent).toContain("Your next message goes to this side chat");
+
+			const minBtn = openRow.querySelector('button[aria-label="Minimize side answer"]') as HTMLButtonElement;
+			await act(async () => {
+				minBtn.click();
+			});
+			expect(invoke).toHaveBeenCalledWith(
+				"host:tsp-event",
+				"aside-host",
+				1,
+				{ ev: "action", sf: "s:1", id: "unified-1.chev", act: "btw-fold" },
+				1,
+			);
+
+			invoke.mockClear();
+			const foldedProj = projectBtwAsides(foldedSlice, [u1], openProj);
+			await act(async () => {
+				root.render(createElement(BtwAsideRows, { items: foldedProj.items, tabId: "tab-1", hidden: false }));
+			});
+			const expandBtn = container.querySelector('button[aria-expanded="false"]') as HTMLButtonElement;
+			await act(async () => {
+				expandBtn.click();
+			});
+			expect(invoke).toHaveBeenCalledWith(
+				"host:tsp-event",
+				"aside-host",
+				1,
+				{ ev: "action", sf: "s:1", id: "unified-1.bar", act: "btw-expand" },
+				1,
+			);
+		} finally {
+			(window as unknown as { vomp?: unknown }).vomp = prevVomp;
+		}
+	});
 });

@@ -29,19 +29,33 @@
 .shell-view > .shell-meta { margin: 8px 0; }
 .shell-pane-label { margin: 8px 0; font-weight: 500; }
 .shell-panes { display: grid; min-width: 0; gap: 12px; }
-.shell-pane { min-width: 0; }
+.shell-pane { min-width: 0; container-type: inline-size; }
 .shell-row {
-	display: grid;
-	grid-template-columns: 18px minmax(0, 1fr);
-	align-items: start;
-	padding: 3px 2px;
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+	padding: 3px 4px;
 	border-radius: var(--radius-sm);
 	cursor: text;
 }
 .shell-row[aria-disabled="false"] { cursor: pointer; }
 .shell-row[data-selected] { background: var(--selected); }
 .shell-row[data-inactive] code { color: var(--fg-muted); }
-.shell-row-body { min-width: 0; padding-inline-start: min(calc(var(--shell-depth) * 1ch), 25%); }
+.shell-row-main { flex: 1 1 auto; min-width: 0; padding-inline-start: min(calc(var(--shell-depth) * 2ch), 25%); }
+.shell-row-trailing {
+	display: inline-flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 4px 8px;
+	min-width: 0;
+	max-width: 55%;
+	margin-inline-start: auto;
+	text-align: end;
+}
 .shell-row code, .shell-value, .shell-output pre, .shell-unavailable pre, .shell-detail-content dd {
 	font-family: var(--font-mono);
 	font-size: var(--text-code);
@@ -53,11 +67,12 @@
 .shell-row code { user-select: text; }
 .shell-row:focus-visible [data-keyboard-target] { text-decoration: underline; text-underline-offset: 3px; }
 .shell-status { display: inline-flex; width: 16px; height: 20px; align-items: center; color: var(--fg-muted); }
-.shell-status svg, .shell-segment-failure svg { width: 14px; height: 14px; flex-shrink: 0; }
+.shell-status svg { width: 14px; height: 14px; flex-shrink: 0; }
 .shell-status[data-state="running"] { color: var(--accent); }
 .shell-status[data-state="ok"] { color: var(--ok); }
-.shell-status[data-state="fail"], .shell-segment-failure { color: var(--err); }
-.shell-segment-failure { display: inline-flex; vertical-align: middle; margin-inline-end: 3px; }
+.shell-status[data-state="fail"], .shell-segment-failure, .shell-row-meta[data-state="fail"] { color: var(--err); }
+.shell-segment-failure { display: inline; font-weight: 600; }
+.shell-segment-failure[data-muted] { opacity: 0.6; }
 .shell-row [data-active] { font-weight: 600; }
 .shell-row [role="button"] { cursor: pointer; border-radius: var(--radius-sm); }
 .shell-row [data-step-hover] { background: var(--hover); }
@@ -72,12 +87,21 @@
 .shell-row [data-syntax="accent"] { color: var(--accent); }
 .shell-row[data-inactive] [data-syntax] { color: var(--fg-muted); }
 .shell-row code [data-inactive] { color: var(--fg-muted); }
-.shell-annotation { margin-top: 3px; color: var(--fg-muted); }
+.shell-row-meta { min-width: 0; max-width: 100%; font-variant-numeric: tabular-nums; }
+.shell-row-meta[data-muted] { opacity: 0.6; }
+.shell-annotations { min-width: 0; max-width: 100%; color: var(--fg-muted); overflow-wrap: anywhere; }
+.shell-annotations[data-muted] { opacity: 0.6; }
+.shell-annotation { display: inline; min-width: 0; }
+.shell-annotation-delim, .shell-annotation-sep { color: var(--fg-muted); }
 .shell-view .shell-meta { overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .shell-view [role="listbox"] { min-width: 0; }
-.shell-effects { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; color: var(--warn); }
-.shell-effects > span { display: inline-flex; align-items: center; gap: 4px; }
-.shell-effects svg { width: 14px; height: 14px; flex-shrink: 0; }
+.shell-effects { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; max-width: 100%; color: var(--fg-muted); font-family: var(--font-mono); font-size: var(--text-code); line-height: var(--text-code--line-height); }
+.shell-effects[data-muted] { opacity: 0.55; }
+.shell-effect-glyph { display: inline-flex; align-items: center; }
+.shell-marker { display: inline-flex; flex-shrink: 0; align-items: center; font-family: var(--font-mono); font-size: var(--text-code); line-height: var(--text-code--line-height); }
+.shell-marker[data-marker="running"], .shell-marker[data-marker="selected"] { color: var(--accent); }
+.shell-marker[data-marker="fail"] { color: var(--err); }
+.shell-marker[data-muted] { opacity: 0.6; }
 .shell-details, .shell-replay, .shell-output { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
 .shell-details summary { width: fit-content; max-width: 100%; cursor: pointer; color: var(--fg-muted); }
 .shell-detail-content { padding-top: 8px; }
@@ -96,6 +120,9 @@
 .shell-view ::selection { background: var(--ring-soft); }
 .shell-replay-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @container (max-width: 480px) {
+	.shell-row { flex-wrap: wrap; gap: 2px 6px; }
+	.shell-row-main { flex: 1 1 12rem; padding-inline-start: min(calc(var(--shell-depth) * 1ch), 18%); }
+	.shell-row-trailing { flex: 0 1 auto; max-width: 100%; justify-content: flex-start; margin-inline-start: auto; text-align: start; }
 	.shell-replay .shell-replay-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.shell-replay .shell-replay-buttons > button { min-width: 0; min-height: 2rem; padding: 0.25rem 0.5rem; }
 	.shell-replay .shell-replay-buttons > button > span { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

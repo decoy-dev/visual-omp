@@ -12,6 +12,7 @@ import type {
 	ProviderWindowStat,
 	TimeSeriesPoint,
 	UsageAccountIdentity,
+	UsageCredits,
 	UsageHistory,
 	UsageHistoryEntry,
 	UsageLimit,
@@ -90,6 +91,19 @@ const UsageResetCreditsSchema = z.object({
 	credits: z.array(UsageResetCreditDetailSchema).optional(),
 }) satisfies z.ZodType<UsageResetCredits>;
 
+const UsageCreditFundingSchema = z.enum(["included", "credits", "blocked", "unknown"]);
+
+const UsageCreditsSchema = z.object({
+	balance: z.string().nullable(),
+	unit: z.literal("credits"),
+	hasCredits: z.boolean().optional(),
+	unlimited: z.boolean().optional(),
+	overageLimitReached: z.boolean().optional(),
+	spendCapReached: z.boolean().optional(),
+	includedUsageAllowed: z.boolean().optional(),
+	funding: UsageCreditFundingSchema,
+}) satisfies z.ZodType<UsageCredits>;
+
 const UsagePolicySchema = z.object({
 	priority: z.number(),
 	reservePct: z.number(),
@@ -104,6 +118,7 @@ const UsageReportSchema = z.object({
 	fetchedAt: z.number(),
 	limits: z.array(UsageLimitSchema),
 	resetCredits: UsageResetCreditsSchema.optional(),
+	credits: UsageCreditsSchema.optional().catch(undefined),
 	policy: UsagePolicySchema.optional(),
 	notes: z.array(z.string()).optional(),
 	metadata: z.record(z.string(), z.unknown()).optional(),

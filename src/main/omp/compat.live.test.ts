@@ -37,7 +37,17 @@ const RPC_BUILTINS_1971 = ["reload"] as const;
 const RPC_REMOVED_1971 = new Set(["reload-plugins", "refresh"]);
 const RPC_BUILTINS_1983 = ["plan"] as const;
 const RPC_BUILTINS_1987 = ["goal", "guided-goal", "loop"] as const;
-const CommandsSchema = z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), input: z.object({ hint: z.string() }).optional(), source: z.string() })) });
+const RPC_BUILTINS_19812 = ["text-tools"] as const;
+const RPC_BUILTINS_19813 = ["dose"] as const;
+const CommandsSchema = z.object({
+	commands: z.array(z.object({
+		name: z.string(),
+		description: z.string(),
+		input: z.object({ hint: z.string() }).optional(),
+		subcommands: z.array(z.object({ name: z.string(), description: z.string(), usage: z.string().optional() })).optional(),
+		source: z.string(),
+	})),
+});
 const evidence: Record<string, unknown> = {};
 let root = "";
 let version: string | undefined;
@@ -145,6 +155,8 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 			...(is1971OrNewer ? RPC_BUILTINS_1971 : []),
 			...(version && compareSemver(version, "19.8.3") >= 0 ? RPC_BUILTINS_1983 : []),
 			...(version && compareSemver(version, "19.8.7") >= 0 ? RPC_BUILTINS_1987 : []),
+			...(version && compareSemver(version, "19.8.12") >= 0 ? RPC_BUILTINS_19812 : []),
+			...(version && compareSemver(version, "19.8.13") >= 0 ? RPC_BUILTINS_19813 : []),
 		].filter(name => !is1971OrNewer || !RPC_REMOVED_1971.has(name));
 		const baseline = new Set(expected);
 		const added = builtin.filter(name => !baseline.has(name));
@@ -154,12 +166,45 @@ describe.skipIf(!process.env.OMP_BIN)("live omp compatibility (no sign-in or mod
 		const ready = frames.find(frame => typeof frame === "object" && frame !== null && "type" in frame && frame.type === "ready");
 		expect(ready, "The app expects RPC protocol 1 JSON lines").toMatchObject({ protocolVersion: 1 });
 		expect({ added, removed, missingFromApp }, "Review new, removed or uncatalogued RPC commands").toEqual({ added: [], removed: [], missingFromApp: [] });
+		const catalog = builtinCommandsFor(version ?? null);
 		// omp gives /handoff no separate RPC wording on any supported version, so its RPC text must equal the
 		// catalog entry gated to this version (19.0.0 and 19.5.0 changed it).
 		const rpcHandoff = listed.find(command => command.name === "handoff");
-		const appHandoff = builtinCommandsFor(version ?? null).find(command => command.name === "handoff");
+		const appHandoff = catalog.find(command => command.name === "handoff");
 		evidence.handoffText = { rpc: rpcHandoff, app: appHandoff && { description: appHandoff.description, hint: appHandoff.hint } };
 		expect({ description: rpcHandoff?.description, hint: rpcHandoff?.input?.hint ?? null }).toEqual({ description: appHandoff?.description, hint: appHandoff?.hint });
+		if (version && compareSemver(version, "19.8.12") >= 0) {
+			const rpcTextTools = listed.find(command => command.name === "text-tools");
+			const appTextTools = catalog.find(command => command.name === "text-tools");
+			expect({
+				description: rpcTextTools?.description,
+				hint: rpcTextTools?.input?.hint ?? null,
+				subcommands: rpcTextTools?.subcommands?.map(sub => ({ name: sub.name, description: sub.description })) ?? [],
+			}).toEqual({
+				description: "Allow tool calls written as text (dangerous)",
+				hint: appTextTools?.hint ?? null,
+				subcommands: appTextTools?.subcommands.map(sub => ({ name: sub.name, description: sub.description })) ?? [],
+			});
+		}
+		if (version && compareSemver(version, "19.8.13") >= 0) {
+			// /dose has no separate RPC wording, so its RPC text must match the catalog entry.
+			const rpcDose = listed.find(command => command.name === "dose");
+			const appDose = catalog.find(command => command.name === "dose");
+			expect({ description: rpcDose?.description, hint: rpcDose?.input?.hint ?? null }).toEqual({
+				description: appDose?.description,
+				hint: appDose?.hint,
+			});
+		}
+		if (version && compareSemver(version, "19.8.15") >= 0) {
+			const rpcExtended = listed.find(command => command.name === "extended-context");
+			const rpcReload = listed.find(command => command.name === "reload");
+			const appReload = catalog.find(command => command.name === "reload");
+			expect(rpcExtended?.description).toBe("Toggle extended context");
+			expect(rpcReload?.description).toBe("Reload extensions and context sources and apply them now (`keep` keeps the prompt cache)");
+			expect(rpcReload?.subcommands?.find(sub => sub.name === "keep")?.description).toBe(
+				appReload?.subcommands.find(sub => sub.name === "keep")?.description,
+			);
+		}
 		return { commands: builtin.length, ready };
 	});
 

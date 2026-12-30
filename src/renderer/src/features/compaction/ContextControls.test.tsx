@@ -72,6 +72,88 @@ describe("ContextControls (A-52)", () => {
 			["system", 5_000],
 			["messages", 15_000],
 		]);
+		expect(fromFlat?.freeTokens).toBeNull();
+		expect(fromFlat?.autoCompactBufferTokens).toBeNull();
+		expect(fromFlat?.thresholdTokens).toBeNull();
+	});
+
+	it("normalizes omp 19.9.0 10-category ContextCategoryBreakdown with compaction metadata", () => {
+		const normalized = normalizeContextBreakdown({
+			contextWindow: 200_000,
+			usedTokens: 120_000,
+			autoCompactBufferTokens: 30_000,
+			freeTokens: 50_000,
+			thresholdTokens: 170_000,
+			categories: [
+				{ id: "system-prompt", label: "System Prompt", tokens: 5_000 },
+				{ id: "instruction-files", label: "Instruction Files", tokens: 3_000 },
+				{ id: "skills", label: "Skills", tokens: 2_000 },
+				{ id: "built-in-tools", label: "Built-in Tools", tokens: 10_000 },
+				{ id: "custom-tools", label: "Custom Tools", tokens: 4_000 },
+				{ id: "user-messages", label: "User / Developer Messages", tokens: 16_000 },
+				{ id: "assistant-messages", label: "Assistant Messages", tokens: 25_000 },
+				{ id: "assistant-thinking", label: "Assistant Thinking", tokens: 15_000 },
+				{ id: "tool-calls", label: "Tool Calls", tokens: 10_000 },
+				{ id: "tool-output", label: "Tool Output", tokens: 30_000 },
+			],
+		});
+		expect(normalized?.totalTokens).toBe(120_000);
+		expect(normalized?.contextWindow).toBe(200_000);
+		expect(normalized?.freeTokens).toBe(50_000);
+		expect(normalized?.autoCompactBufferTokens).toBe(30_000);
+		expect(normalized?.thresholdTokens).toBe(170_000);
+		expect(normalized?.segments.map(s => [s.id, s.tokens])).toEqual([
+			["system", 5_000],
+			["instruction-files", 3_000],
+			["skills", 2_000],
+			["built-in-tools", 10_000],
+			["custom-tools", 4_000],
+			["user-messages", 16_000],
+			["assistant-messages", 25_000],
+			["thinking", 15_000],
+			["tool-calls", 10_000],
+			["tool-output", 30_000],
+		]);
+	});
+
+	it("classifies legacy 6-category payloads including systemTools and skills without misclassifying", () => {
+		const fromArray = normalizeContextBreakdown({
+			contextWindow: 200_000,
+			usedTokens: 76_000,
+			categories: [
+				{ id: "systemPrompt", label: "System Prompt", tokens: 5_000 },
+				{ id: "systemContext", label: "System Context", tokens: 3_000 },
+				{ id: "systemTools", label: "System Tools", tokens: 12_000 },
+				{ id: "instructionFiles", label: "Instruction Files", tokens: 4_000 },
+				{ id: "skills", label: "Skills", tokens: 2_000 },
+				{ id: "messages", label: "Messages", tokens: 50_000 },
+			],
+		});
+		expect(fromArray?.segments.map(s => [s.id, s.tokens])).toEqual([
+			["system", 8_000],
+			["instruction-files", 4_000],
+			["skills", 2_000],
+			["tools", 12_000],
+			["messages", 50_000],
+		]);
+
+		const fromObject = normalizeContextBreakdown({
+			systemPrompt: 5_000,
+			systemContext: 3_000,
+			systemTools: 12_000,
+			instructionFiles: 4_000,
+			skills: 2_000,
+			messages: 50_000,
+			freeTokens: 0,
+		});
+		expect(fromObject?.freeTokens).toBe(0);
+		expect(fromObject?.segments.map(s => [s.id, s.tokens])).toEqual([
+			["system", 8_000],
+			["instruction-files", 4_000],
+			["skills", 2_000],
+			["tools", 12_000],
+			["messages", 50_000],
+		]);
 	});
 
 	it("hides breakdown, /shake, and smolscan/spotlight on omp 19.4.9", async () => {
@@ -480,5 +562,74 @@ describe("ContextControls (A-52)", () => {
 		});
 		expect(command).toHaveBeenCalledWith("/reload", expect.any(Function));
 		expect(isSlashCommandsFresh("/reload-app-version")).toBe(true);
+	});
+
+	it("renders all 10 omp 19.9.0 categories and compaction metadata when reported", async () => {
+		const invoke = vi.fn(async (channel: string) => {
+			if (channel === "native:contextBreakdown") {
+				return {
+					ok: true,
+					breakdown: {
+						contextWindow: 200_000,
+						usedTokens: 120_000,
+						autoCompactBufferTokens: 30_000,
+						freeTokens: 50_000,
+						thresholdTokens: 170_000,
+						categories: [
+							{ id: "system-prompt", label: "System Prompt", tokens: 5_000 },
+							{ id: "instruction-files", label: "Instruction Files", tokens: 3_000 },
+							{ id: "skills", label: "Skills", tokens: 2_000 },
+							{ id: "built-in-tools", label: "Built-in Tools", tokens: 10_000 },
+							{ id: "custom-tools", label: "Custom Tools", tokens: 4_000 },
+							{ id: "user-messages", label: "User / Developer Messages", tokens: 16_000 },
+							{ id: "assistant-messages", label: "Assistant Messages", tokens: 25_000 },
+							{ id: "assistant-thinking", label: "Assistant Thinking", tokens: 15_000 },
+							{ id: "tool-calls", label: "Tool Calls", tokens: 10_000 },
+							{ id: "tool-output", label: "Tool Output", tokens: 30_000 },
+						],
+					},
+				};
+			}
+			return null;
+		});
+		Object.defineProperty(window, "vomp", { configurable: true, value: { platform: "darwin", invoke, on: () => () => {} } });
+		const session = { tabId: "t1", getSnapshot: () => ({ host: { hostId: "h1", generation: 1 } as HostState } as unknown as SessionView), command: vi.fn() } as unknown as SessionController;
+
+		await act(async () => {
+			root.render(
+				createElement(MotionProvider, null,
+					createElement(TooltipProvider, null,
+						createElement(ContextControls, {
+							session,
+							hostId: "h1",
+							generation: 1,
+							ompVersion: "19.9.0",
+							contextTokens: 120_000,
+							contextWindow: 200_000,
+							readOnly: false,
+							working: false,
+						}),
+					),
+				),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(container.textContent).toContain("Instruction files");
+			expect(container.textContent).toContain("Built-in tools");
+			expect(container.textContent).toContain("Custom tools");
+			expect(container.textContent).toContain("User and developer messages");
+			expect(container.textContent).toContain("Assistant messages");
+			expect(container.textContent).toContain("Tool calls");
+			expect(container.textContent).toContain("Tool output");
+		});
+		const meta = container.querySelector("[data-breakdown-meta]");
+		expect(meta).not.toBeNull();
+		expect(meta?.textContent).toContain("Free");
+		expect(meta?.textContent).toContain("50k");
+		expect(meta?.textContent).toContain("Auto-compact buffer");
+		expect(meta?.textContent).toContain("30k");
+		expect(meta?.textContent).toContain("Compact at");
+		expect(meta?.textContent).toContain("170k");
 	});
 });

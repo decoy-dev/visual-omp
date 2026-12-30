@@ -8,8 +8,9 @@ export function unclaimedDockPanels(surfaces: TspSurfaces, consumers: TspPresent
 	const panels: TspNodeTarget[] = [];
 	const visit = (node: TspNode, surface: TspNodeTarget["surface"]): void => {
 		const role = node.p?.role;
-		// Ask questions stay in the chat, with an explicit action for unsupported forms.
+		// Ask questions and swipe decks stay out of dock panels; visual-omp handles them via collab.
 		if (node.p?.hidden || role === TSP_ROLES.editorAsk || role === TSP_ROLES.editorAskHidden || role === TSP_ROLES.askForm
+			|| role === TSP_ROLES.askCard || role === TSP_ROLES.swipeDeck
 			|| role === TSP_ROLES.activity || role === TSP_ROLES.loader || role === TSP_ROLES.working
 			|| role?.startsWith("omp.hud") || role?.startsWith(TSP_ROLES.editor) || role?.startsWith("omp.composer") || role?.startsWith(TSP_ROLES.queue)) return;
 		if (node.k === "rows" || node.k === "ansi" || role?.startsWith("omp.overlay.") || role === TSP_ROLES.sheetHead

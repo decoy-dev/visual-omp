@@ -993,3 +993,180 @@ it("renders omp 19.8.10 console overlay and omp 19.8.11 BtwNote without fallback
 		vi.unstubAllGlobals();
 	}
 });
+
+it("renders omp 19.9.0 changed-default cards with scoped Enter/Space/Escape handling and keeps generic clickable containers unchanged", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const send = vi.fn();
+	const keys = vi.fn();
+	const context: NodeContext = {
+		sf: "surface",
+		readOnly: false,
+		send,
+		keys,
+		render: child => createElement(NodeView, { key: child.id, node: child, context }),
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const scene: TspNode = {
+			id: "cd",
+			k: "col",
+			p: { role: "omp.setup.changed-default" },
+			c: [
+				{
+					id: "cd.intro",
+					k: "col",
+					p: { role: "omp.setup.changed-default.intro" },
+					c: [{ id: "cd.title", k: "text", p: { role: "omp.setup.changed-default.title", spans: [{ s: "strong", t: "Compact mode has a new default" }] } }],
+				},
+				{ id: "cd.why", k: "text", p: { role: "omp.setup.changed-default.why", text: "Why try it? More lines fit on screen." } },
+				{
+					id: "cd.cards",
+					k: "row",
+					p: { role: "omp.setup.changed-default.cards" },
+					c: [
+						{
+							id: "cd.keep",
+							k: "col",
+							p: { role: "omp.setup.changed-default.card", tone: "accent", actions: { click: "pick", dblclick: "confirm" } },
+							c: [
+								{ id: "cd.keep.tag", k: "text", p: { role: "omp.setup.changed-default.tag", text: "Your setting" } },
+								{ id: "cd.keep.val", k: "text", p: { role: "omp.setup.changed-default.value", text: "Standard" } },
+							],
+						},
+						{
+							id: "cd.new",
+							k: "col",
+							p: { role: "omp.setup.changed-default.card", actions: { click: "pick", dblclick: "confirm" } },
+							c: [
+								{ id: "cd.new.tag", k: "text", p: { role: "omp.setup.changed-default.tag", text: "New default" } },
+								{ id: "cd.new.val", k: "text", p: { role: "omp.setup.changed-default.value", text: "Compact" } },
+							],
+						},
+					],
+				},
+				{
+					id: "cd.foot",
+					k: "row",
+					p: { role: "omp.setup.changed-default.foot" },
+					c: [{ id: "cd.confirm", k: "button", p: { text: "Keep my setting", actions: { click: "confirm" } } }],
+				},
+			],
+		};
+
+		await act(async () => root.render(createElement(NodeView, { node: scene, context })));
+		expect(container.querySelector(".tsp-changed-default")).not.toBeNull();
+		expect(container.querySelector(".tsp-changed-default-cards")).not.toBeNull();
+		const keepCard = container.querySelector<HTMLElement>('[data-tsp-id="cd.keep"]')!;
+		const newCard = container.querySelector<HTMLElement>('[data-tsp-id="cd.new"]')!;
+		const confirmBtn = [...container.querySelectorAll("button")].find(btn => btn.textContent?.trim() === "Keep my setting")!;
+		expect(keepCard.getAttribute("role")).toBe("button");
+		expect(keepCard.getAttribute("aria-pressed")).toBe("true");
+		expect(keepCard.getAttribute("data-tone")).toBe("accent");
+		expect(newCard.getAttribute("aria-pressed")).toBe("false");
+		expect(newCard.tabIndex).toBe(0);
+
+		await act(async () => newCard.click());
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "cd.new", act: "pick" });
+		send.mockClear();
+
+		await act(async () => newCard.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "cd.new", act: "confirm" });
+		send.mockClear();
+
+		// Enter on unpicked card picks; Enter on picked card confirms.
+		await act(async () => newCard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "cd.new", act: "pick" });
+		send.mockClear();
+		await act(async () => keepCard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "cd.keep", act: "confirm" });
+		send.mockClear();
+
+		// Space prevents scroll on keydown and activates pick on keyup only after keydown.
+		const orphanUp = new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true });
+		await act(async () => newCard.dispatchEvent(orphanUp));
+		expect(send).not.toHaveBeenCalled();
+
+		const spaceDown = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+		await act(async () => newCard.dispatchEvent(spaceDown));
+		expect(spaceDown.defaultPrevented).toBe(true);
+		expect(send).not.toHaveBeenCalled();
+		const spaceUp = new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true });
+		await act(async () => newCard.dispatchEvent(spaceUp));
+		expect(send).toHaveBeenCalledWith({ ev: "action", sf: "surface", id: "cd.new", act: "pick" });
+		send.mockClear();
+
+		// Escape sends \x1b once from either card or footer button inside changed-default.
+		const cardEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		await act(async () => newCard.dispatchEvent(cardEsc));
+		expect(cardEsc.defaultPrevented).toBe(true);
+		expect(keys).toHaveBeenCalledTimes(1);
+		expect(keys).toHaveBeenCalledWith("\x1b");
+		keys.mockClear();
+
+		const btnEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		await act(async () => confirmBtn.dispatchEvent(btnEsc));
+		expect(btnEsc.defaultPrevented).toBe(true);
+		expect(keys).toHaveBeenCalledTimes(1);
+		expect(keys).toHaveBeenCalledWith("\x1b");
+		keys.mockClear();
+
+		// Read-only disables changed-default interaction and Escape.
+		await act(async () => root.render(createElement(NodeView, { node: scene, context: { ...context, readOnly: true } })));
+		const roCard = container.querySelector<HTMLElement>('[data-tsp-id="cd.new"]')!;
+		expect(roCard.tabIndex).toBe(-1);
+		expect(roCard.getAttribute("aria-disabled")).toBe("true");
+		await act(async () => roCard.click());
+		await act(async () => roCard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+		await act(async () => roCard.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+		expect(send).not.toHaveBeenCalled();
+		expect(keys).not.toHaveBeenCalled();
+
+		// Generic clickable container MUST NOT gain changed-default keyboard hijacking.
+		const generic: TspNode = {
+			id: "generic-click",
+			k: "col",
+			p: { actions: { click: "open", dblclick: "confirm" } },
+			c: [{ id: "generic-text", k: "text", p: { text: "Unrelated container" } }],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: generic, context })));
+		expect(container.querySelector(".tsp-changed-default-card")).toBeNull();
+		const genericRoot = container.querySelector<HTMLElement>('[data-tsp-id="generic-click"]')!;
+		const genericEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+		const genericSpace = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+		const genericEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		await act(async () => {
+			genericRoot.dispatchEvent(genericEnter);
+			genericRoot.dispatchEvent(genericSpace);
+			genericRoot.dispatchEvent(genericEsc);
+		});
+		expect(genericEnter.defaultPrevented).toBe(false);
+		expect(genericSpace.defaultPrevented).toBe(false);
+		expect(genericEsc.defaultPrevented).toBe(false);
+		expect(send).not.toHaveBeenCalled();
+		expect(keys).not.toHaveBeenCalled();
+
+		// New omp 19.8.12-19.9.0 pause settlement, btw.figure, and embed roles produce zero fallback warnings.
+		const extraRoles: TspNode = {
+			id: "extra-roles",
+			k: "col",
+			c: [
+				{ id: "pause-turns", k: "text", p: { role: "omp.pause.unsettled-turn-count", text: "Unsettled turns: 1" } },
+				{ id: "pause-jobs", k: "text", p: { role: "omp.pause.unfinished-job-count", text: "Unfinished jobs: 2" } },
+				{ id: "btw-fig", k: "col", p: { role: "omp.btw.figure" }, c: [{ id: "embed-img", k: "image", p: { role: "omp.embed", alt: "Diagram" } }] },
+			],
+		};
+		await act(async () => root.render(createElement(NodeView, { node: extraRoles, context })));
+		expect(container.textContent).toContain("Unsettled turns: 1");
+		expect(container.textContent).toContain("Unfinished jobs: 2");
+		const tspWarnings = warning.mock.calls.filter(([msg]) => typeof msg === "string" && msg.startsWith("TSP screen fallback:"));
+		expect(tspWarnings).toEqual([]);
+	} finally {
+		warning.mockRestore();
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});

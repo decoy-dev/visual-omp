@@ -221,6 +221,22 @@ function parsePaths(call: Call, input: SubjectInput): string[] {
 	if (render?.path) paths.push(render.path);
 	if (render) paths.push(...render.sequences.map(pattern => pattern.folder));
 	if (render?.inputSequence) paths.push(render.inputSequence.folder);
+	const detailSources = [call.result?.details, isRecord(call.partial) ? call.partial.details : null];
+	for (const details of detailSources) {
+		if (!isRecord(details)) continue;
+		const mediaPath = str(details.mediaPath);
+		if (mediaPath) {
+			const resolved = resolveOutputPath(mediaPath, context);
+			if (resolved) paths.push(resolved);
+		}
+		if (Array.isArray(details.mediaPaths)) {
+			for (const raw of details.mediaPaths) {
+				const entry = str(raw);
+				const resolved = entry ? resolveOutputPath(entry, context) : null;
+				if (resolved) paths.push(resolved);
+			}
+		}
+	}
 	const direct = str(call.args.path ?? call.args.file_path);
 	const path = direct ? resolveOutputPath(direct, context) : null;
 	return uniquePaths(path ? [path, ...paths] : paths, input);

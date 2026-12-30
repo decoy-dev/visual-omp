@@ -19,8 +19,8 @@
     {
       "localPath": "src/renderer/src/ui/charts/vendor/omp/chart-svg.ts",
       "upstreamPath": "packages/coding-agent/src/auto-graph/chart-svg.ts",
-      "upstreamRef": "v19.6.1",
-      "sha256": "8f344fd07f53cb51059e74d5f251410f269b05e717e76e8bf27684d731834665"
+      "upstreamRef": "v19.9.0",
+      "sha256": "b2d7007d8acb93e1505026e7e44182176c0c380d5a15f34732f0229f3b0b68ee"
     },
     {
       "localPath": "src/renderer/src/ui/charts/vendor/omp/svg-source.ts",

@@ -1477,3 +1477,62 @@ it("waits for aborted PDF preparation cleanup and retains only the newest pendin
 	await expect(first).resolves.toEqual({ ok: false, reason: "revoked" });
 	await expect(newest).resolves.toMatchObject({ ok: true, pdf: { assetRoot: false } });
 });
+
+describe("3D mesh preview types and gzip allowlist", () => {
+	it.each([
+		["model.stl", "model/stl"],
+		["model.obj", "model/obj"],
+		["model.ply", "application/octet-stream"],
+		["model.glb", "model/gltf-binary"],
+		["model.gltf", "model/gltf+json"],
+		["model.fbx", "application/octet-stream"],
+		["model.usd", "application/octet-stream"],
+		["model.usda", "application/octet-stream"],
+		["model.usdc", "application/octet-stream"],
+		["model.usdz", "model/vnd.usdz+zip"],
+		["model.wrl", "model/vrml"],
+		["model.vrml", "model/vrml"],
+		["model.wrz", "application/octet-stream"],
+		["model.x3dv", "model/x3d+vrml"],
+		["model.x3dvz", "model/x3d+vrml"],
+		["model.3ds", "application/octet-stream"],
+	])("serves %s as %s with CORS enabled", async (name, expectedType) => {
+		const path = join(folder, name);
+		await writeFile(path, "mesh bytes");
+		const grant = await grantPreview({ path, root: null, related: [], fileOnly: true });
+		const response = await get(grant.url);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toBe(expectedType);
+		expect(response.headers.get("access-control-allow-origin")).toBe("*");
+		expect(response.headers.get("content-security-policy")).toContain("connect-src 'none'");
+	});
+
+	it.each(["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds"])("allows .%s.gz with application/gzip and CORS", async inner => {
+		const path = join(folder, `scene.${inner}.gz`);
+		await writeFile(path, "gz bytes");
+		const grant = await grantPreview({ path, root: null, related: [], fileOnly: true });
+		const response = await get(grant.url);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toBe("application/gzip");
+		expect(response.headers.get("access-control-allow-origin")).toBe("*");
+	});
+
+	it.each(["archive.tar.gz", "notes.txt.gz", "plain.gz", "model.usdz.gz", ".obj.gz"])("rejects disallowed gzip filename %s with 415", async name => {
+		const path = join(folder, name);
+		await writeFile(path, "blocked");
+		const grant = await grantPreview({ path, root: null, related: [], fileOnly: true });
+		expect((await get(grant.url)).status).toBe(415);
+	});
+
+	it("enforces the 32 MiB byte cap on 3D meshes and allowlisted .gz files", async () => {
+		for (const name of ["huge.stl", "huge.obj.gz"]) {
+			const path = join(folder, name);
+			const file = await open(path, "w");
+			await file.truncate(32 * 1024 * 1024 + 1);
+			await file.close();
+			const grant = await grantPreview({ path, root: null, related: [], fileOnly: true });
+			expect((await get(grant.url)).status).toBe(413);
+		}
+	});
+});
+

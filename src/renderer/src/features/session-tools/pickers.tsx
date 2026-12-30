@@ -5,6 +5,7 @@
  * truncates at the button's max width, and the permission text wraps inside its button.
  */
 import type { ApprovalMode, ModelInfo } from "@shared/contracts/config";
+import type { ModelPresetsState } from "@oh-my-pi/pi-wire";
 import { Brain, CaretDown, CaretRight, Check, Eye, ShieldCheck, ShieldWarning, Warning } from "@phosphor-icons/react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -231,6 +232,8 @@ export interface ModelListProps {
 	projectPath: string;
 	/** The model in use or chosen, checked in the list. */
 	current: { provider: string; id: string } | null;
+	/** Saved model presets for a live chat's composer picker; omitted on Home and secondary pickers. */
+	presets?: ModelPresetsState | null;
 	/** Apply a choice; resolves true once it took effect, so the list closes. */
 	onPick(model: ModelInfo): Promise<boolean>;
 	onDone(): void;
@@ -239,7 +242,7 @@ export interface ModelListProps {
 }
 
 /** Searchable provider → model family → version tree shared by chat and Home. */
-export function ModelList({ projectPath, current, onPick, onDone, session }: ModelListProps) {
+export function ModelList({ projectPath, current, presets, onPick, onDone, session }: ModelListProps) {
 	const { t } = useTranslation("session");
 	const { models, error } = useChatModels(projectPath);
 	const [query, setQuery] = useState("");
@@ -247,6 +250,7 @@ export function ModelList({ projectPath, current, onPick, onDone, session }: Mod
 	const [expansion, setExpansion] = useState<Record<string, boolean>>({});
 	const [searchExpansion, setSearchExpansion] = useState<Record<string, boolean>>({});
 	const [busy, setBusy] = useState<string | null>(null);
+	const [presetBusy, setPresetBusy] = useState<string | null>(null);
 	const picking = useRef(false);
 	const completion = useRef(onDone);
 	completion.current = onDone;
@@ -297,6 +301,46 @@ export function ModelList({ projectPath, current, onPick, onDone, session }: Mod
 		} finally {
 			picking.current = false;
 			if (mounted.current) setBusy(null);
+		}
+	};
+
+	const switchPreset = async (name: string) => {
+		if (picking.current || !session || session.getSnapshot().readOnly) return;
+		if (presets?.active === name) {
+			onDone();
+			return;
+		}
+		picking.current = true;
+		setPresetBusy(name);
+		try {
+			await session.command(`/modelpreset switch ${name}`, () => {});
+			if (mounted.current) {
+				toast({ tone: "ok", message: t("model.presets.switched", { name }) });
+				completion.current();
+			}
+		} catch (error) {
+			if (mounted.current) toast({ tone: "err", message: t("model.presets.failed"), description: error instanceof Error ? error.message : String(error) });
+		} finally {
+			picking.current = false;
+			if (mounted.current) setPresetBusy(null);
+		}
+	};
+
+	const clearPreset = async () => {
+		if (picking.current || !session || session.getSnapshot().readOnly) return;
+		picking.current = true;
+		setPresetBusy("__clear__");
+		try {
+			await session.command("/modelpreset clear", () => {});
+			if (mounted.current) {
+				toast({ tone: "ok", message: t("model.presets.cleared") });
+				completion.current();
+			}
+		} catch (error) {
+			if (mounted.current) toast({ tone: "err", message: t("model.presets.failed"), description: error instanceof Error ? error.message : String(error) });
+		} finally {
+			picking.current = false;
+			if (mounted.current) setPresetBusy(null);
 		}
 	};
 
@@ -389,6 +433,8 @@ export function ModelList({ projectPath, current, onPick, onDone, session }: Mod
 		);
 	};
 
+	const showPresets = Boolean(session && presets && presets.names.length > 0 && !searching);
+
 	return (
 		<div className="flex min-h-0 max-h-[min(30rem,calc(var(--radix-popover-content-available-height,100dvh)-2*var(--spacing-menu)))] flex-col">
 			<SearchInput
@@ -410,7 +456,57 @@ export function ModelList({ projectPath, current, onPick, onDone, session }: Mod
 				aria-activedescendant={active ? rowId(active.node.key) : undefined}
 			/>
 			<p id={helpId} className="sr-only">{t("model.treeHelp")}</p>
-			<div id={listId} role="tree" aria-label={t("model.title")} aria-busy={busy !== null} className="mt-menu min-h-0 max-h-80 overflow-y-auto">
+			{showPresets && presets && (
+				<>
+					<div role="group" aria-label={t("model.presets.title")} data-model-presets="" className="mt-1.5 shrink-0 pb-1 pt-0.5">
+						<div className="flex items-center justify-between gap-2 px-row pb-1.5">
+							<span className="text-xs font-semibold text-fg-faint">{t("model.presets.title")}</span>
+							{presets.active && (
+								<Button
+									size="sm"
+									variant="ghost"
+									disabled={presetBusy !== null || busy !== null}
+									loading={presetBusy === "__clear__"}
+									aria-label={t("model.presets.clearAria")}
+									onClick={() => void clearPreset()}
+									className="h-6 px-1.5 text-xs"
+								>
+									{t("model.presets.clear")}
+								</Button>
+							)}
+						</div>
+						<div className="flex flex-wrap gap-1.5 px-row">
+							{presets.names.map(name => {
+								const isActive = presets.active === name;
+								return (
+									<button
+										key={name}
+										type="button"
+										data-preset-name={name}
+										aria-pressed={isActive}
+										aria-label={t(isActive ? "model.presets.activeAria" : "model.presets.switchAria", { name })}
+										disabled={presetBusy !== null || busy !== null}
+										onClick={() => void switchPreset(name)}
+										className={cn(
+											"inline-flex h-6 max-w-full items-center gap-1 rounded-sm border px-2 text-xs font-medium transition-colors duration-(--dur-fast)",
+											focusRing,
+											isActive
+												? "border-accent/40 bg-accent-muted text-accent"
+												: "border-border bg-inset text-fg-muted hover:bg-hover hover:text-fg",
+										)}
+									>
+										{presetBusy === name ? <Spinner size={11} tone="current" /> : isActive ? <Check className="size-3 shrink-0" aria-hidden /> : null}
+										<span className="truncate">{name}</span>
+										{isActive && <span className="sr-only"> ({t("model.presets.active")})</span>}
+									</button>
+								);
+							})}
+						</div>
+					</div>
+					<div role="separator" className={menuSeparator} />
+				</>
+			)}
+			<div id={listId} role="tree" aria-label={t("model.title")} aria-busy={busy !== null || presetBusy !== null} className={cn("min-h-0 max-h-80 overflow-y-auto", !showPresets && "mt-menu")}>
 				{models === null && !error && (
 					<div className="flex items-center gap-2 px-row py-3 text-sm text-fg-muted">
 						<Spinner size={12} /> {t("model.loading")}
@@ -496,6 +592,7 @@ export function ModelButton({ session }: ChatSlotProps) {
 				<ModelList
 					projectPath={session.projectPath}
 					current={selectedModel}
+					presets={view.modelPresets}
 					session={session}
 					onDone={() => setOpen(false)}
 					onPick={async picked => {

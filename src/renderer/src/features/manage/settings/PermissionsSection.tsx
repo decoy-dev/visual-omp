@@ -1,9 +1,12 @@
 import type { ApprovalPolicy } from "@shared/contracts/config";
+import { compareSemver, parseSemver } from "@shared/semver";
 import { CursorClick, Desktop, FilePlus, FileText, Folder, Globe, type Icon, ImageIcon, MagnifyingGlass, PencilSimpleLine, Plus, Robot, Terminal, TerminalWindow, Trash, Wrench } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { type FormEvent, useMemo, useRef, useState } from "react";
+import { useUpdates } from "@/features/onboarding/updates";
 import { useDeferredTranslation } from "@/i18n";
 import type { SettingsSectionProps } from "@/registry/slots";
+import { useApp } from "@/state/app";
 import { Button, Dialog, DialogContent, IconButton, Input, Notice, PageHeader, SectionHeader, Segmented, Skeleton } from "@/ui";
 import { listRowMotion } from "../listMotion";
 import { beginOmpSync, endOmpSync, useCachedResource } from "../swrCache";
@@ -13,7 +16,7 @@ import type { OmpSettings } from "./useOmpSettings";
 import { restrictedFoldersForEdit } from "./permissionsModel";
 
 /** Tools people most often want to gate, in the order a newcomer thinks about them. */
-const COMMON_TOOLS: readonly { tool: string; icon: Icon }[] = [
+const BASE_COMMON_TOOLS: readonly { tool: string; icon: Icon }[] = [
 	{ tool: "read", icon: FileText },
 	{ tool: "edit", icon: PencilSimpleLine },
 	{ tool: "write", icon: FilePlus },
@@ -24,7 +27,6 @@ const COMMON_TOOLS: readonly { tool: string; icon: Icon }[] = [
 	{ tool: "browser", icon: CursorClick },
 	{ tool: "computer.control", icon: Desktop },
 	{ tool: "task", icon: Robot },
-	{ tool: "generate_image", icon: ImageIcon },
 ];
 
 type PolicyChoice = ApprovalPolicy | "default";
@@ -36,6 +38,10 @@ const FORGET_PLACEHOLDER_WIDTH = 195;
 export function PermissionsSection({ projectPath, scope, setScope }: SettingsSectionProps) {
 	const { t } = useDeferredTranslation("settings");
 	const omp = useOmpSettings(projectPath, scope);
+	const installedOmp = useApp(state => state.omp);
+	const updates = useUpdates();
+	const ompVersion = installedOmp?.version ?? updates.omp?.currentVersion;
+	const usesMediaTool = !ompVersion || !parseSemver(ompVersion) || compareSemver(ompVersion, "19.9.0") >= 0;
 	const approval = useCachedResource(`omp:config:approval:${projectPath ?? ""}`, () => window.vomp.invoke("config:approval", projectPath ?? undefined), [projectPath]);
 	const policySeq = useRef(new Map<string, number>());
 	const [added, setAdded] = useState<string[]>([]);
@@ -46,11 +52,15 @@ export function PermissionsSection({ projectPath, scope, setScope }: SettingsSec
 	const state = approval.data;
 	const approvalPending = !state && !approval.error;
 
+	const commonTools = useMemo(
+		() => [...BASE_COMMON_TOOLS, { tool: usesMediaTool ? "media" : "generate_image", icon: ImageIcon }],
+		[usesMediaTool],
+	);
 	const rows = useMemo(() => {
-		const known = new Set(COMMON_TOOLS.map(entry => entry.tool));
+		const known = new Set(commonTools.map(entry => entry.tool));
 		const extra = [...(state?.policies.map(policy => policy.tool) ?? []), ...added].filter(tool => !known.has(tool));
-		return [...COMMON_TOOLS, ...[...new Set(extra)].sort().map(tool => ({ tool, icon: Wrench }))];
-	}, [state, added]);
+		return [...commonTools, ...[...new Set(extra)].sort().map(tool => ({ tool, icon: Wrench }))];
+	}, [commonTools, state, added]);
 
 	const setPolicy = async (tool: string, choice: PolicyChoice) => {
 		const nextSeq = (policySeq.current.get(tool) ?? 0) + 1;

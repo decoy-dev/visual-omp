@@ -190,4 +190,91 @@ describe("PlanUsageStatus narrow structural model selector", () => {
 		});
 		expect(commits).toBeGreaterThan(afterSubagentCommits);
 	});
+
+	it("excludes Stencil media budgets from the status bar and surfaces active purchased credits on single-account meters", async () => {
+		const original = fake.snapshot;
+		fake.snapshot = {
+			generatedAt: Date.now(),
+			reports: [
+				{
+					provider: "stencil",
+					fetchedAt: Date.now(),
+					limits: [
+						{
+							id: "stencil:30d",
+							label: "omp pass media",
+							scope: { provider: "stencil", windowId: "30d", tier: "media" },
+							window: { id: "30d", label: "30 Day", durationMs: 30 * 86_400_000, resetsAt: Date.now() + 86_400_000 },
+							amount: { used: 100, limit: 100, remaining: 0, usedFraction: 1, unit: "percent" },
+							status: "exhausted",
+						},
+					],
+				},
+				{
+					provider: "openai-codex",
+					fetchedAt: Date.now(),
+					limits: [
+						{
+							id: "openai-codex:7d",
+							label: "7 days",
+							scope: { provider: "openai-codex", windowId: "7d", shared: true },
+							window: { id: "7d", label: "7 days", durationMs: 7 * 86_400_000, resetsAt: Date.now() + 3_600_000 },
+							amount: { used: 100, limit: 100, remaining: 0, usedFraction: 1, unit: "percent" },
+							status: "exhausted",
+						},
+					],
+					credits: { balance: "500", unit: "credits", hasCredits: true, funding: "credits" },
+				},
+			],
+			accountsWithoutUsage: [],
+			disabledCredentials: [],
+			capacity: {},
+		} as unknown as typeof fake.snapshot;
+
+		try {
+			const makeSession = (provider: string, id: string) =>
+				({
+					tabId: `tab-${provider}`,
+					projectPath: "/project",
+					subscribe: () => () => {},
+					getSnapshot: () =>
+						({
+							mode: "live",
+							readOnly: false,
+							history: null,
+							guest: {
+								phase: "live",
+								state: { model: { provider, id, name: id } },
+								progress: new Map(),
+							},
+						}) as unknown as SessionView,
+				}) as unknown as SessionController;
+
+			await act(async () => {
+				root.render(
+					createElement(
+						TooltipProvider,
+						null,
+						createElement(PlanUsageStatus, { session: makeSession("stencil", "pass-model"), projectPath: "/project" }),
+					),
+				);
+			});
+			expect(container.querySelectorAll('[role="meter"]')).toHaveLength(0);
+
+			await act(async () => {
+				root.render(
+					createElement(
+						TooltipProvider,
+						null,
+						createElement(PlanUsageStatus, { session: makeSession("openai-codex", "gpt-5.6-luna"), projectPath: "/project" }),
+					),
+				);
+			});
+			const meters = container.querySelectorAll('[role="meter"]');
+			expect(meters).toHaveLength(1);
+			expect(meters[0]?.getAttribute("aria-valuetext")).toContain("500 credits · paying for requests");
+		} finally {
+			fake.snapshot = original;
+		}
+	});
 });

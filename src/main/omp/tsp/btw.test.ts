@@ -439,4 +439,71 @@ describe("BTW resume reconciliation", () => {
 		};
 		expect([...btwNoteIds([surface])]).toEqual(["s:1\0legacy-note", "s:1\0shell-note"]);
 	});
+
+	it("excludes unified omp 19.8.15+ mid-turn aside cards with turn and btw-fold/btw-expand actions from btwNoteIds", () => {
+		const surface: TspSurfaceSnapshot = {
+			open: { id: "s:1", mode: "inline", role: TSP_ROLES.session },
+			sequence: 1,
+			closed: false,
+			suspended: false,
+			focus: null,
+			settled: [],
+			document: {
+				id: "s:1",
+				k: "col",
+				c: [{
+					id: "main",
+					k: "col",
+					c: [
+						{
+							id: "aside-unified-open",
+							k: "col",
+							p: { role: TSP_ROLES.btwAside },
+							c: [
+								{
+									id: "aside-unified-open.head",
+									k: "row",
+									p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+									c: [
+										{ id: "aside-unified-open.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  Check build" }] } },
+										{ id: "aside-unified-open.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+									],
+								},
+								{ id: "aside-unified-open.t0", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+							],
+						},
+						{
+							id: "aside-unified-folded",
+							k: "col",
+							p: { role: TSP_ROLES.btwAside },
+							c: [{
+								id: "aside-unified-folded.bar",
+								k: "row",
+								p: { role: TSP_ROLES.btwAsideFolded, actions: { click: "btw-expand" } },
+								c: [{ id: "aside-unified-folded.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  Folded aside" }] } }],
+							}],
+						},
+						{
+							id: "btw-unified-open",
+							k: "col",
+							p: { role: TSP_ROLES.btwAside },
+							c: [
+								{
+									id: "btw-unified-open.head",
+									k: "row",
+									p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+									c: [
+										{ id: "btw-unified-open.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  aside in question" }] } },
+										{ id: "btw-unified-open.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+									],
+								},
+								{ id: "btw-unified-open.t0", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+							],
+						},
+					],
+				}],
+			},
+		};
+		expect([...btwNoteIds([surface])]).toEqual(["s:1\0btw-unified-open"]);
+	});
 });

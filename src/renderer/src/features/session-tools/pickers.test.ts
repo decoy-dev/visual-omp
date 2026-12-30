@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import type { ModelInfo } from "@shared/contracts/config";
-import type { AssistantMessage, SessionEntry } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, ModelPresetsState, SessionEntry } from "@oh-my-pi/pi-wire";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
-import type { SessionController, SessionView } from "../../state/session";
+import type { SessionController, SessionMode, SessionView } from "../../state/session";
 import { TooltipProvider } from "../../ui/Tooltip";
 import { ModelButton, ModelList, PermissionMenu, type ModelListProps } from "./pickers";
 
@@ -13,7 +13,9 @@ const fake = vi.hoisted(() => {
 	Object.assign(window, { vomp: { platform: "darwin", on: () => () => {}, invoke: async () => null } });
 	return {
 		models: [] as ModelInfo[] | null, error: null as string | null,
+		mode: "live" as SessionMode,
 		entries: [] as SessionEntry[], model: null as ModelInfo | null, stream: null as AssistantMessage | null,
+		modelPresets: undefined as ModelPresetsState | undefined,
 		readOnly: false, switch: vi.fn(), toast: vi.fn(), command: vi.fn(),
 	};
 });
@@ -40,7 +42,17 @@ const opus46 = model("claude-opus-4-6", "Claude Opus 4.6");
 const sonnet = model("claude-sonnet-5", "Claude Sonnet 5");
 const sonnet46 = model("claude-sonnet-4-6", "Claude Sonnet 4.6");
 const custom = model("workhorse-42", "Workhorse 42", "local");
-const session = { tabId: "chat", projectPath: "/project", subscribe: () => () => {}, getSnapshot: () => ({ mode: "live", readOnly: fake.readOnly, guest: { phase: "live", entries: fake.entries, state: { model: fake.model }, stream: fake.stream } } as unknown as SessionView) } as unknown as SessionController;
+const session = {
+	tabId: "chat",
+	projectPath: "/project",
+	subscribe: () => () => {},
+	command: (...args: unknown[]) => fake.command(...args),
+	getSnapshot: () => ({
+		mode: fake.mode,
+		readOnly: fake.readOnly,
+		guest: { phase: "live", entries: fake.entries, state: { model: fake.model, modelPresets: fake.modelPresets }, stream: fake.stream },
+	} as unknown as SessionView),
+} as unknown as SessionController;
 let root: Root;
 let element: HTMLDivElement;
 let props: ModelListProps;
@@ -48,8 +60,9 @@ beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	Element.prototype.scrollIntoView = vi.fn();
 	fake.models = [opus55, opus5, opus46, sonnet, sonnet46, custom];
+	fake.mode = "live"; fake.modelPresets = undefined;
 	fake.error = null; fake.entries = []; fake.model = opus55; fake.stream = null; fake.readOnly = false;
-	fake.switch.mockReset().mockResolvedValue(true); fake.toast.mockReset();
+	fake.switch.mockReset().mockResolvedValue(true); fake.toast.mockReset(); fake.command.mockReset().mockResolvedValue(undefined);
 	props = { projectPath: "/project", current: opus55, session: null, onPick: vi.fn().mockResolvedValue(true), onDone: vi.fn() };
 	element = document.createElement("div"); document.body.append(element); root = createRoot(element);
 });
@@ -304,3 +317,74 @@ it("lets real Radix close the parent on Escape while the model search has a quer
 	expect(document.querySelector('[role="tree"]')).toBeNull();
 	expect(fake.switch).not.toHaveBeenCalled();
 });
+
+describe("composer model presets", () => {
+	it("hides the Presets section when names are empty, absent, or the chat is not live", async () => {
+		fake.modelPresets = { names: [], active: null };
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(ModelButton, { session }))));
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+		expect(document.querySelector("[data-model-presets]")).toBeNull();
+		await key("Escape");
+
+		fake.mode = "history";
+		fake.modelPresets = { names: ["fast", "thorough"], active: "fast" };
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(ModelButton, { session }))));
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+		expect(document.querySelector("[data-model-presets]")).toBeNull();
+	});
+
+	it("shows saved presets with active state, hides them while searching, switches via /modelpreset switch, and clears via /modelpreset clear", async () => {
+		fake.mode = "live";
+		fake.modelPresets = { names: ["fast", "thorough"], active: "fast" };
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(ModelButton, { session }))));
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+
+		const group = document.querySelector<HTMLElement>("[data-model-presets]")!;
+		expect(group).not.toBeNull();
+		const fastBtn = group.querySelector<HTMLButtonElement>('[data-preset-name="fast"]')!;
+		const thoroughBtn = group.querySelector<HTMLButtonElement>('[data-preset-name="thorough"]')!;
+		expect(fastBtn.getAttribute("aria-pressed")).toBe("true");
+		expect(thoroughBtn.getAttribute("aria-pressed")).toBe("false");
+
+		await search("opus");
+		expect(document.querySelector("[data-model-presets]")).toBeNull();
+		await search("");
+		expect(document.querySelector("[data-model-presets]")).not.toBeNull();
+
+		await act(async () => document.querySelector<HTMLButtonElement>('[data-preset-name="fast"]')!.click());
+		expect(fake.command).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="tree"]')).toBeNull();
+
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+		await act(async () => document.querySelector<HTMLButtonElement>('[data-preset-name="thorough"]')!.click());
+		expect(fake.command).toHaveBeenCalledExactlyOnceWith("/modelpreset switch thorough", expect.any(Function));
+		expect(fake.toast).toHaveBeenCalledWith({ tone: "ok", message: "Switched to preset thorough." });
+		expect(document.querySelector('[role="tree"]')).toBeNull();
+
+		fake.command.mockClear();
+		fake.toast.mockClear();
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+		const clearBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Clear active preset"]')!;
+		await act(async () => clearBtn.click());
+		expect(fake.command).toHaveBeenCalledExactlyOnceWith("/modelpreset clear", expect.any(Function));
+		expect(fake.toast).toHaveBeenCalledWith({ tone: "ok", message: "Cleared the active preset." });
+		expect(document.querySelector('[role="tree"]')).toBeNull();
+	});
+
+	it("keeps the picker open and toasts an error when switching a preset fails", async () => {
+		fake.modelPresets = { names: ["fast", "thorough"], active: null };
+		fake.command.mockRejectedValueOnce(new Error("Preset unavailable"));
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(ModelButton, { session }))));
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Choose model."]')!.click());
+		expect(document.querySelector('button[aria-label="Clear active preset"]')).toBeNull();
+
+		await act(async () => document.querySelector<HTMLButtonElement>('[data-preset-name="fast"]')!.click());
+		expect(fake.toast).toHaveBeenCalledWith({
+			tone: "err",
+			message: "Couldn't change the model preset.",
+			description: "Preset unavailable",
+		});
+		expect(document.querySelector('[role="tree"]')).not.toBeNull();
+	});
+});
+

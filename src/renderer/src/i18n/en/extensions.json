@@ -136,6 +136,24 @@
 				"creditExpires": "Expires {{date}}",
 				"selectCreditPrompt": "Select a usable reset before confirming."
 			},
+			"credits": {
+				"label": "Purchased credits",
+				"balance": "{{amount}} credits",
+				"lessThan": "<0.01 credits",
+				"greaterThanNeg": ">-0.01 credits",
+				"unlimited": "unlimited credits",
+				"available": "credits available",
+				"none": "no credits",
+				"unknown": "credit balance unknown",
+				"paying": "{{balance}} · paying for requests",
+				"payingShort": "{{balance}} · paying",
+				"overageCap": "{{balance}} · overage cap reached",
+				"spendCap": "{{balance}} · spend cap reached",
+				"cappedShort": "{{balance}} · capped",
+				"accountsWithCredits_one": "{{count}} account with credits",
+				"accountsWithCredits_other": "{{count}} accounts with credits",
+				"alert": "{{account}}: {{summary}}"
+			},
 			"technical": "Technical details",
 			"id": {
 				"provider": "Provider id",
@@ -300,7 +318,8 @@
 			"pooled": "({{count}} accounts, pooled)",
 			"unknown": "no figure",
 			"checked": "omp last checked these limits {{age}}.",
-			"hint": "Click for usage and limits."
+			"hint": "Click for usage and limits.",
+			"purchasedCredits": "Purchased credits: {{summary}}"
 		},
 		"toast": {
 			"exported": "Chats exported",

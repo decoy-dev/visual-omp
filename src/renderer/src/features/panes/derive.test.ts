@@ -2076,3 +2076,51 @@ describe("WeakMap derivation caches and startedAt fallback", () => {
 	});
 });
 
+describe("omp 19.9.0 media outputs", () => {
+	const ctx = { cwd: "/project", home: "/Users/test" };
+
+	it("tracks generate_media outputs as generated images", () => {
+		const entries: SessionEntry[] = [
+			call("gm1", "generate_media", { op: "image", subject: "Lighthouse" }),
+			result("gm1", "generate_media", "Saved", {
+				images: [{ type: "image", mimeType: "image/png", data: "AAAA" }],
+				imagePaths: ["/tmp/lighthouse.png"],
+			}),
+		];
+		const outputs = chatOutputs(entries, ctx);
+		expect(outputs).toHaveLength(1);
+		expect(outputs[0]).toMatchObject({ path: "/tmp/lighthouse.png", tool: "generate_media", action: "generated", kind: "image" });
+	});
+
+	it("tracks eval details.mediaPaths and read details.mediaPath without duplicating paired images", () => {
+		const entries: SessionEntry[] = [
+			call("ev1", "eval", { language: "python", code: "render()" }),
+			result("ev1", "eval", "Done", {
+				mediaPaths: ["/tmp/voice.wav", "/tmp/scene.glb"],
+			}),
+			call("rd1", "read", { path: "/tmp/clip.mp4" }),
+			result("rd1", "read", "Video", { mediaPath: "/tmp/clip.mp4" }),
+			call("rd2", "read", { path: "/tmp/photo.png" }),
+			{
+				...base(),
+				type: "message",
+				message: {
+					role: "toolResult",
+					toolCallId: "rd2",
+					toolName: "read",
+					content: [{ type: "image", mimeType: "image/png", data: "BBBB" }],
+					details: { mediaPath: "/tmp/photo.png" },
+					isError: false,
+					timestamp: 0,
+				},
+			},
+		];
+		const outputs = chatOutputs(entries, ctx);
+		expect(outputs.filter(o => o.path === "/tmp/voice.wav")).toMatchObject([{ tool: "eval", action: "made", kind: "file" }]);
+		expect(outputs.filter(o => o.path === "/tmp/scene.glb")).toMatchObject([{ tool: "eval", action: "made", kind: "file" }]);
+		expect(outputs.filter(o => o.path === "/tmp/clip.mp4")).toMatchObject([{ tool: "read", action: "viewed", kind: "file" }]);
+		expect(outputs.filter(o => o.path === "/tmp/photo.png")).toHaveLength(1);
+	});
+});
+
+

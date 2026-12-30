@@ -5,7 +5,7 @@
  */
 import { ArrowSquareOut, ArrowsOut, FilePdf, FolderSimpleDashed, ImageBroken, MagnifyingGlassPlus } from "@phosphor-icons/react";
 import { type AnimationPlaybackControlsWithThen, animate } from "motion/react";
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn, Dialog, DialogContent, DialogTrigger, IconButton, Spinner, spring, useMotionReduced } from "../../ui";
 import { focusRingInset } from "../../ui/styles";
@@ -449,9 +449,21 @@ export function MediaPlayer({ path, revision, name, kind }: { path: string; revi
 	return <div className="flex min-h-0 flex-1 items-center justify-center bg-inset p-3">
 		{error || (src && failed === src) ? <Unavailable message={t("files.mediaUnavailable")} explain />
 			: !src ? <Spinner />
-			: kind === "video" ? <video src={src} controls preload="metadata" aria-label={name} className="max-h-full w-full rounded-md" onError={() => setFailed(src)} />
+			: kind === "video" ? <video src={src} controls preload="metadata" width={640} height={360} aria-label={name} className="h-auto max-h-full w-full rounded-md" onError={() => setFailed(src)} />
 			: <audio src={src} controls preload="metadata" aria-label={name} className="w-full" onError={() => setFailed(src)} />}
 	</div>;
+}
+
+const LazyMeshPreview = lazy(() => import("./MeshPreview").then(mod => ({ default: mod.MeshPreview })));
+
+/** Lazy 3D mesh viewer wrapper so callers of media.tsx never pull 3D parsers or WebGL2 eagerly. */
+export function MeshPreviewFrame({ path, revision = 0, name, compact = false }: { path: string; revision?: number; name?: string; compact?: boolean }) {
+	const { t } = useTranslation("panes");
+	return (
+		<Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center gap-2 bg-inset p-4 text-sm text-fg-muted"><Spinner /> <span>{t("files.mesh.loading")}</span></div>}>
+			<LazyMeshPreview path={path} revision={revision} name={name} compact={compact} />
+		</Suspense>
+	);
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────────────────────────

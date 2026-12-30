@@ -5,7 +5,7 @@ import { isHookNode, isKnownAction, menuEntryActions, TSP_ACTIONS, TSP_ROLES } f
 import { isKnownRole } from "@shared/tsp/known-roles";
 import { HookDialog } from "../interactive/HookDialog";
 import { CaretDown, CheckCircle, Circle, Clock, CodeSimple, DotsThree, File, Globe, Image, Info, Minus, Newspaper, Robot, StopCircle, TerminalWindow, Warning, Wrench, X, XCircle } from "@phosphor-icons/react";
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../../../transcript/Markdown";
 import { DiffBlock } from "../../../tool-render/parts";
@@ -145,11 +145,16 @@ const colRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.swipeDone]: "tsp-swipe-done",
 	[TSP_ROLES.swipeDoneKeys]: "tsp-swipe-done-keys",
 	[TSP_ROLES.btwAside]: "tsp-btw-aside",
+	[TSP_ROLES.setupChangedDefault]: "tsp-changed-default",
+	[TSP_ROLES.setupChangedDefaultIntro]: "tsp-changed-default-intro",
+	[TSP_ROLES.setupChangedDefaultCard]: "tsp-changed-default-card",
 };
 const rowRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.askCardHead]: "tsp-ask-head",
 	[TSP_ROLES.swipeButtons]: "tsp-swipe-buttons",
 	[TSP_ROLES.actions]: "tsp-actions",
+	[TSP_ROLES.setupChangedDefaultCards]: "tsp-changed-default-cards",
+	[TSP_ROLES.setupChangedDefaultFoot]: "tsp-changed-default-foot",
 };
 const textRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.askLegend]: "whitespace-pre-wrap break-words font-semibold",
@@ -158,6 +163,10 @@ const textRoleClasses: Readonly<Record<string, string>> = {
 	[TSP_ROLES.swipeDoneTitle]: "tsp-swipe-done-title whitespace-pre-wrap break-words",
 	[TSP_ROLES.swipeDoneTally]: "tsp-swipe-done-tally whitespace-pre-wrap break-words",
 	[TSP_ROLES.title]: "text-xl font-semibold tracking-tight text-fg whitespace-pre-wrap break-words",
+	[TSP_ROLES.setupChangedDefaultTitle]: "tsp-changed-default-title whitespace-pre-wrap break-words",
+	[TSP_ROLES.setupChangedDefaultWhy]: "tsp-changed-default-why whitespace-pre-wrap break-words",
+	[TSP_ROLES.setupChangedDefaultTag]: "tsp-changed-default-tag whitespace-pre-wrap break-words",
+	[TSP_ROLES.setupChangedDefaultValue]: "tsp-changed-default-value whitespace-pre-wrap break-words",
 };
 const spanClasses: Readonly<Record<string, string>> = {
 	strong: "font-semibold",
@@ -213,7 +222,26 @@ function Body({ node, context }: NodeProps) {
 	}
 	const children = node.c?.map(child => context.render(child));
 	switch (node.k) {
-		case "col": return <div className={(role && colRoleClasses[role]) ?? "space-y-stack"}>{children}</div>;
+		case "col":
+			if (role === TSP_ROLES.setupChangedDefault) {
+				return (
+					<div
+						className="tsp-changed-default"
+						onKeyDown={event => {
+							if (context.readOnly || event.defaultPrevented || event.repeat || event.key !== "Escape" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+							event.preventDefault();
+							event.stopPropagation();
+							context.keys("\x1b");
+						}}
+					>
+						{children}
+					</div>
+				);
+			}
+			if (role === TSP_ROLES.setupChangedDefaultCard) {
+				return <div className="tsp-changed-default-card" data-tone={node.p?.tone}>{children}</div>;
+			}
+			return <div className={(role && colRoleClasses[role]) ?? "space-y-stack"}>{children}</div>;
 		case "row": return <div className={(role && rowRoleClasses[role]) ?? "flex flex-wrap items-center gap-3"}>{children}</div>;
 		case "card": case "section": {
 			const p = node.p;
@@ -454,6 +482,84 @@ function Body({ node, context }: NodeProps) {
 		default: warnOnce(`kind:${(node as TspNode).k}`); return <Fallback node={node} context={context} />;
 	}
 }
+function ChangedDefaultCard({
+	node,
+	context,
+	readOnly,
+	activate,
+	dblclick,
+}: {
+	node: TspNode;
+	context: NodeContext;
+	readOnly: boolean;
+	activate: () => void;
+	dblclick?: string;
+}) {
+	const spacePressedRef = useRef(false);
+	const picked = node.p?.tone === "accent";
+	const canDblClick = !!dblclick && isKnownAction(dblclick);
+	return (
+		<div
+			role="button"
+			tabIndex={readOnly ? -1 : 0}
+			aria-pressed={picked}
+			aria-disabled={readOnly || undefined}
+			data-tsp-kind={node.k}
+			data-tsp-id={node.id}
+			data-tsp-role={node.p?.role}
+			data-tone={node.p?.tone}
+			className={cn("tsp-changed-default-card min-w-0", readOnly && "tsp-changed-default-card-disabled")}
+			onClick={() => {
+				if (!readOnly) activate();
+			}}
+			onDoubleClick={() => {
+				if (!readOnly && canDblClick && dblclick) {
+					context.send({ ev: "action", sf: context.sf, id: node.id, act: dblclick });
+				}
+			}}
+			onBlur={() => {
+				spacePressedRef.current = false;
+			}}
+			onKeyDown={event => {
+				if (readOnly || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+				if (event.key === "Escape" && !event.repeat && !event.shiftKey) {
+					event.preventDefault();
+					event.stopPropagation();
+					context.keys("\x1b");
+					return;
+				}
+				if (event.target !== event.currentTarget || event.shiftKey) return;
+				if (event.key === "Enter" && !event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+					if (picked && canDblClick && dblclick) {
+						context.send({ ev: "action", sf: context.sf, id: node.id, act: dblclick });
+					} else {
+						activate();
+					}
+					return;
+				}
+				if (event.key === " " || event.key === "Spacebar") {
+					event.preventDefault();
+					event.stopPropagation();
+					if (!event.repeat) spacePressedRef.current = true;
+				}
+			}}
+			onKeyUp={event => {
+				if (readOnly || event.defaultPrevented || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+				if (event.key === " " || event.key === "Spacebar") {
+					if (!spacePressedRef.current) return;
+					spacePressedRef.current = false;
+					event.preventDefault();
+					event.stopPropagation();
+					activate();
+				}
+			}}
+		>
+			{node.c?.map(child => context.render(child))}
+		</div>
+	);
+}
 export function NodeView({ node, context }: NodeProps) {
 	const { t } = useTranslation("palette");
 	// HookDialog supplies a scoped context on the recursive render.
@@ -468,6 +574,7 @@ export function NodeView({ node, context }: NodeProps) {
 	const readOnly = context.readOnly;
 	const childContext: NodeContext = { ...context, role, inSwipeButtons, readOnly, render: (child, ro = readOnly) => <NodeView key={child.id} node={child} context={{ ...context, role, inSwipeButtons, readOnly: ro }} /> };
 	const click = !Array.isArray(actions) ? actions?.click : undefined;
+	const dblclick = !Array.isArray(actions) ? actions?.dblclick : undefined;
 	const unsupportedClick = !!click && !isKnownAction(click);
 	const content = <Body node={node} context={childContext} />;
 	const actionable = click && !["button", "buttons", "menu", "list", "picker", "tree", "item", "tool", "agent", "json", "shell", "attachment"].includes(node.k);
@@ -488,6 +595,10 @@ export function NodeView({ node, context }: NodeProps) {
 			<div className="tsp-ask-fold-head"><div className="min-w-0">{head && childContext.render(head)}</div><Button size="sm" variant="ghost" disabled={readOnly} onClick={activate}>{node.p?.title ?? t("tsp.openAction")}</Button></div>
 			{summary.map(child => childContext.render(child))}
 		</div>;
+	}
+	const isChangedDefaultCard = node.p?.role === TSP_ROLES.setupChangedDefaultCard;
+	if (actionable && isChangedDefaultCard && !hasOwnControls(node)) {
+		return <ChangedDefaultCard node={node} context={childContext} readOnly={readOnly} activate={activate} dblclick={dblclick} />;
 	}
 	// A button inside a button would send both clicks and hide the inner one from assistive technology, so a container
 	// with its own controls keeps them and offers its click as a separate button named by omp's title.

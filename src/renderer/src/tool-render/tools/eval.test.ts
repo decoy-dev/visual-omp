@@ -45,4 +45,22 @@ describe("eval pretty output", () => {
 		expect(html).not.toContain("4%");
 		expect(renderToStaticMarkup(createElement(evalRenderer.Body!, { ...props, running: false }))).not.toContain("Fetching records");
 	});
+	it("renders details.mediaPaths entries including lazy 3D preview and audio/video slots", () => {
+		const html = renderToStaticMarkup(createElement(evalRenderer.Body!, {
+			name: "eval",
+			args: { language: "python", code: "render_all()" },
+			result: {
+				content: [],
+				details: {
+					cells: [{ index: 0, output: "", status: "complete" }],
+					mediaPaths: ["/tmp/voice.wav", "/tmp/clip.mp4", "/tmp/scene.glb"],
+				},
+			},
+		}));
+		expect(html).toContain("/tmp/voice.wav");
+		expect(html).toContain("/tmp/clip.mp4");
+		expect(html).toContain("Loading 3D preview…");
+		expect(html).not.toContain('loading="lazy"');
+	});
 });
+

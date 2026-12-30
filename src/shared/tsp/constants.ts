@@ -60,10 +60,18 @@ export const TSP_ROLES = {
 	btwAsideTurn: "omp.btw.aside.turn",
 	btwBody: "omp.btw.body", btwReader: "omp.btw.reader", btwHistoryList: "omp.btw.history",
 	btwEmpty: "omp.btw.empty", btwEmptyTitle: "omp.btw.empty.title", btwEmptyHint: "omp.btw.empty.hint",
+	btwFigure: "omp.btw.figure",
+	embed: "omp.embed",
 	overlayHints: "omp.overlay.hints", retryHint: "omp.hint.retry",
 	composerFact: "omp.composer.fact", composerCache: "omp.composer.cache", composerCacheCard: "omp.composer.cache.card",
 	report: "omp.overlay.report", reportBody: "omp.report.body", omfg: "omp.overlay.omfg", cleanse: "omp.overlay.cleanse", sheetHead: "omp.sheet.head",
-	pause: "omp.overlay.pause", consoleOverlay: "omp.overlay.console",
+	pause: "omp.overlay.pause", pauseUnsettledTurnCount: "omp.pause.unsettled-turn-count", pauseUnfinishedJobCount: "omp.pause.unfinished-job-count",
+	consoleOverlay: "omp.overlay.console",
+	setupChangedDefault: "omp.setup.changed-default", setupChangedDefaultIntro: "omp.setup.changed-default.intro",
+	setupChangedDefaultTitle: "omp.setup.changed-default.title", setupChangedDefaultWhy: "omp.setup.changed-default.why",
+	setupChangedDefaultCards: "omp.setup.changed-default.cards", setupChangedDefaultCard: "omp.setup.changed-default.card",
+	setupChangedDefaultTag: "omp.setup.changed-default.tag", setupChangedDefaultValue: "omp.setup.changed-default.value",
+	setupChangedDefaultFoot: "omp.setup.changed-default.foot",
 	wrapped: "omp.overlay.wrapped", appScreen: "omp.app.screen", appLive: "omp.app.live", title: "omp.title",
 } as const;
 const nativeHookRoles: ReadonlySet<string> = new Set([TSP_ROLES.hookSelect, TSP_ROLES.hookConfirm, TSP_ROLES.hookInput, TSP_ROLES.hookEditor]);
@@ -75,6 +83,7 @@ export const TSP_ACTIONS = {
 	thinkingCycle: "thinking.cycle", use: "use",
 	copyPlan: "copyPlan", externalEditor: "externalEditor", save: "save",
 	btwFollowUp: "follow-up", btwSend: "send", btwDiscard: "discard", btwStop: "stop", btwCopy: "copy-answer", btwInject: "inject",
+	btwExpand: "btw-expand", btwFold: "btw-fold",
 	asideToggle: "aside-toggle",
 	context: "status.context", cost: "status.cost", model: "status.model", path: "status.path", usage: "status.usage", tree: "status.tree",
 	unpin: "unpin", follow: "follow",
@@ -84,6 +93,7 @@ export const TSP_ACTIONS = {
 	closeTab: "close-tab",
 	compactionCancel: "compaction.cancel",
 	play: "play", later: "later",
+	pick: "pick",
 	liveMic: "mic", liveSpeaker: "speaker", liveModel: "model", liveMute: "mute", liveEnd: "end",
 	consoleMinimize: "minimize", consoleKill: "kill",
 } as const;
@@ -139,9 +149,9 @@ export function isKnownAction(action: string): boolean {
 /** Recorded actions without an app interaction path stay display-only. */
 // The BTW note controls (omp 18.21.0+) stay omp's own: the app opens the side-question history with `/btw` instead.
 export const TSP_READ_ONLY_ACTIONS: Readonly<Record<string, true>> = {
-	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-copy-conversation": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-fold": true, "btw-expand": true, "btw-focus": true, "btw-reply": true, "btw-steer": true, "btw-inject": true, "btw-stop": true,
+	external: true, expand: true, interrupt: true, "copy-message": true, rewind: true, task: true, approve: true, deny: true, note: true, "save-note": true, "queue.edit": true, "status.git": true, "status.cache": true, "jobs.open": true, edit: true, add: true, delete: true, "btw-copy": true, "btw-copy-conversation": true, "btw-branch": true, "btw-blur": true, "btw-history": true, "btw-focus": true, "btw-reply": true, "btw-steer": true, "btw-inject": true, "btw-stop": true,
 	"agents.open": true, "fleet.tape": true, "fleet.thread": true, "tray.open": true, "tray.peek": true, "tray.stop": true, "tray.retry": true, "tray.kill": true, "tray.dismiss": true, "tray.thread": true, "tray.switchModel": true, "tray.batch.steer": true, "tray.batch.stop": true, "tray.batch.kill": true, "tray.batch.switchModel": true, "agent.fold": true, "agent.steer": true,
-	preview: true, "open-editor": true,
+	preview: true, "open-editor": true, "composer.back": true,
 };
 /**
  * omp 19.0.0's ask card in the transcript opens a folded question (`open:<question>`) and picks or flips an option pill

@@ -39,6 +39,29 @@ function questionKey(question: string): string {
 	return question.replace(/\s+/g, " ").trim();
 }
 
+function sameTurns(
+	left: TspBtwAside["turns"],
+	right: TspBtwAside["turns"],
+): boolean {
+	if (left === right) return true;
+	if (!left || !right || left.length !== right.length) return false;
+	for (let index = 0; index < left.length; index++) {
+		const a = left[index]!;
+		const b = right[index]!;
+		if (
+			a.question !== b.question
+			|| a.answer !== b.answer
+			|| a.request !== b.request
+			|| a.error !== b.error
+			|| a.note?.text !== b.note?.text
+			|| a.note?.tone !== b.note?.tone
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function sameCard(left: TspBtwAside, right: TspBtwAside): boolean {
 	return left.surfaceId === right.surfaceId
 		&& left.nodeId === right.nodeId
@@ -50,8 +73,10 @@ function sameCard(left: TspBtwAside, right: TspBtwAside): boolean {
 		&& left.passed === right.passed
 		&& left.folded === right.folded
 		&& left.toggleNodeId === right.toggleNodeId
+		&& left.toggleAction === right.toggleAction
 		&& left.note?.text === right.note?.text
-		&& left.note?.tone === right.note?.tone;
+		&& left.note?.tone === right.note?.tone
+		&& sameTurns(left.turns, right.turns);
 }
 
 /** Extract only live inline `omp.btw.aside` cards so unrelated TSP patches skip Transcript re-renders. */

@@ -7,7 +7,21 @@ import { useApp } from "../../state/app";
 import type { SessionController } from "../../state/session";
 import { markSlashCommandsChanged } from "../session-tools/slashCache";
 
-export type ContextBreakdownCategory = "system" | "tools" | "messages" | "thinking" | "media" | "other";
+export type ContextBreakdownCategory =
+	| "system"
+	| "instruction-files"
+	| "skills"
+	| "built-in-tools"
+	| "custom-tools"
+	| "tools"
+	| "user-messages"
+	| "assistant-messages"
+	| "messages"
+	| "thinking"
+	| "tool-calls"
+	| "tool-output"
+	| "media"
+	| "other";
 
 export interface ContextBreakdownSegment {
 	id: ContextBreakdownCategory;
@@ -19,15 +33,41 @@ export interface NormalizedContextBreakdown {
 	segments: readonly ContextBreakdownSegment[];
 	totalTokens: number;
 	contextWindow: number | null;
+	freeTokens: number | null;
+	autoCompactBufferTokens: number | null;
+	thresholdTokens: number | null;
 }
 
-const SEGMENT_ORDER: readonly ContextBreakdownCategory[] = ["system", "tools", "messages", "thinking", "media", "other"];
+const SEGMENT_ORDER: readonly ContextBreakdownCategory[] = [
+	"system",
+	"instruction-files",
+	"skills",
+	"built-in-tools",
+	"custom-tools",
+	"tools",
+	"user-messages",
+	"assistant-messages",
+	"messages",
+	"thinking",
+	"tool-calls",
+	"tool-output",
+	"media",
+	"other",
+];
 
 const SEGMENT_FILLS: Record<ContextBreakdownCategory, string> = {
 	system: "var(--accent)",
+	"instruction-files": "var(--info)",
+	skills: "var(--ok)",
+	"built-in-tools": "var(--spectrum-2)",
+	"custom-tools": "var(--syn-type)",
 	tools: "var(--spectrum-2)",
+	"user-messages": "var(--spectrum-3)",
+	"assistant-messages": "var(--syn-function)",
 	messages: "var(--spectrum-3)",
 	thinking: "var(--spectrum-1)",
+	"tool-calls": "var(--warn)",
+	"tool-output": "var(--syn-operator)",
 	media: "var(--fg-muted)",
 	other: "var(--border-strong)",
 };
@@ -58,17 +98,88 @@ function firstNumber(record: Record<string, unknown>, keys: readonly string[]): 
 	return null;
 }
 
+const EXACT_CATEGORY_MAP: Readonly<Record<string, ContextBreakdownCategory>> = {
+	"system-prompt": "system",
+	systemprompt: "system",
+	systemcontext: "system",
+	"system-context": "system",
+	system: "system",
+	"instruction-files": "instruction-files",
+	instructionfiles: "instruction-files",
+	skills: "skills",
+	skill: "skills",
+	"built-in-tools": "built-in-tools",
+	builtintools: "built-in-tools",
+	"custom-tools": "custom-tools",
+	customtools: "custom-tools",
+	systemtools: "tools",
+	"system-tools": "tools",
+	tools: "tools",
+	tooldefinitions: "tools",
+	"user-messages": "user-messages",
+	usermessages: "user-messages",
+	"assistant-messages": "assistant-messages",
+	assistantmessages: "assistant-messages",
+	messages: "messages",
+	conversation: "messages",
+	history: "messages",
+	"assistant-thinking": "thinking",
+	assistantthinking: "thinking",
+	thinking: "thinking",
+	reasoning: "thinking",
+	"tool-calls": "tool-calls",
+	toolcalls: "tool-calls",
+	"tool-output": "tool-output",
+	tooloutput: "tool-output",
+	media: "media",
+	images: "media",
+	attachments: "media",
+	other: "other",
+};
+
 function categoryForName(name: string): ContextBreakdownCategory {
-	const lower = name.trim().toLowerCase();
-	if (lower.includes("system") || lower.includes("instruction") || lower.includes("prompt")) return "system";
-	if (lower.includes("tool")) return "tools";
-	if (lower.includes("think") || lower.includes("reason")) return "thinking";
-	if (lower.includes("media") || lower.includes("image") || lower.includes("attach")) return "media";
-	if (lower.includes("message") || lower.includes("conversation") || lower.includes("history")) return "messages";
+	const trimmed = name.trim().toLowerCase();
+	const exact = EXACT_CATEGORY_MAP[trimmed] ?? EXACT_CATEGORY_MAP[trimmed.replace(/[\s_/-]+/g, "")];
+	if (exact) return exact;
+	if (trimmed.includes("instruction")) return "instruction-files";
+	if (trimmed.includes("skill")) return "skills";
+	// Check tool before system so legacy `systemTools` maps to tools rather than system.
+	if (trimmed.includes("tool")) {
+		if (trimmed.includes("call")) return "tool-calls";
+		if (trimmed.includes("output") || trimmed.includes("result")) return "tool-output";
+		if (trimmed.includes("built")) return "built-in-tools";
+		if (trimmed.includes("custom")) return "custom-tools";
+		return "tools";
+	}
+	if (trimmed.includes("think") || trimmed.includes("reason")) return "thinking";
+	if (trimmed.includes("media") || trimmed.includes("image") || trimmed.includes("attach")) return "media";
+	if (trimmed.includes("user") && (trimmed.includes("message") || trimmed.includes("developer"))) return "user-messages";
+	if (trimmed.includes("assistant") && trimmed.includes("message")) return "assistant-messages";
+	if (trimmed.includes("system") || trimmed.includes("prompt")) return "system";
+	if (trimmed.includes("message") || trimmed.includes("conversation") || trimmed.includes("history")) return "messages";
 	return "other";
 }
 
-/** Normalize omp's `getContextBreakdown()` payload into ordered segments and totals. */
+function emptyCounts(): Record<ContextBreakdownCategory, number> {
+	return {
+		system: 0,
+		"instruction-files": 0,
+		skills: 0,
+		"built-in-tools": 0,
+		"custom-tools": 0,
+		tools: 0,
+		"user-messages": 0,
+		"assistant-messages": 0,
+		messages: 0,
+		thinking: 0,
+		"tool-calls": 0,
+		"tool-output": 0,
+		media: 0,
+		other: 0,
+	};
+}
+
+/** Normalize omp's `getContextBreakdown()` payload into ordered segments, totals, and compaction metadata. */
 export function normalizeContextBreakdown(raw: unknown, fallbackWindow: number | null = null): NormalizedContextBreakdown | null {
 	const root = asRecord(raw);
 	if (!root) return null;
@@ -76,14 +187,7 @@ export function normalizeContextBreakdown(raw: unknown, fallbackWindow: number |
 		if (root.ok !== true) return null;
 		return normalizeContextBreakdown(root.breakdown, fallbackWindow);
 	}
-	const counts: Record<ContextBreakdownCategory, number> = {
-		system: 0,
-		tools: 0,
-		messages: 0,
-		thinking: 0,
-		media: 0,
-		other: 0,
-	};
+	const counts = emptyCounts();
 	const arraySource = Array.isArray(root.segments)
 		? root.segments
 		: Array.isArray(root.categories)
@@ -112,16 +216,25 @@ export function normalizeContextBreakdown(raw: unknown, fallbackWindow: number |
 	} else {
 		const nested = asRecord(root.categories) ?? asRecord(root.breakdown) ?? root;
 		const pairs: readonly [ContextBreakdownCategory, readonly string[]][] = [
-			["system", ["system", "systemTokens", "systemPrompt", "systemPromptTokens"]],
-			["tools", ["tools", "toolTokens", "toolsTokens", "toolDefinitions", "toolDefinitionsTokens"]],
+			["system", ["system", "systemTokens", "systemPrompt", "systemPromptTokens", "system-prompt"]],
+			["system", ["systemContext", "systemContextTokens", "system-context"]],
+			["instruction-files", ["instructionFiles", "instructionFilesTokens", "instruction-files"]],
+			["skills", ["skills", "skillTokens", "skillsTokens"]],
+			["built-in-tools", ["builtInTools", "builtInToolsTokens", "built-in-tools"]],
+			["custom-tools", ["customTools", "customToolsTokens", "custom-tools"]],
+			["tools", ["tools", "toolTokens", "toolsTokens", "systemTools", "systemToolsTokens", "toolDefinitions", "toolDefinitionsTokens"]],
+			["user-messages", ["userMessages", "userMessagesTokens", "user-messages"]],
+			["assistant-messages", ["assistantMessages", "assistantMessagesTokens", "assistant-messages"]],
 			["messages", ["messages", "messageTokens", "conversation", "conversationTokens", "history", "historyTokens"]],
-			["thinking", ["thinking", "thinkingTokens", "reasoning", "reasoningTokens"]],
+			["thinking", ["thinking", "thinkingTokens", "assistantThinking", "assistant-thinking", "reasoning", "reasoningTokens"]],
+			["tool-calls", ["toolCalls", "toolCallsTokens", "tool-calls"]],
+			["tool-output", ["toolOutput", "toolOutputTokens", "tool-output"]],
 			["media", ["media", "mediaTokens", "images", "imageTokens", "attachments"]],
 			["other", ["other", "otherTokens", "overhead"]],
 		];
 		for (const [category, keys] of pairs) {
 			const n = firstNumber(nested, keys);
-			if (n !== null && n > 0) counts[category] = n;
+			if (n !== null && n > 0) counts[category] += n;
 		}
 	}
 	const sum = SEGMENT_ORDER.reduce((acc, id) => acc + counts[id], 0);
@@ -143,8 +256,11 @@ export function normalizeContextBreakdown(raw: unknown, fallbackWindow: number |
 		});
 	}
 	const contextWindow = firstNumber(root, ["contextWindow", "window", "limit", "maxTokens"]) ?? fallbackWindow;
+	const freeTokens = firstNumber(root, ["freeTokens"]);
+	const autoCompactBufferTokens = firstNumber(root, ["autoCompactBufferTokens"]);
+	const thresholdTokens = firstNumber(root, ["thresholdTokens"]);
 	if (segments.length === 0 && totalTokens <= 0) return null;
-	return { segments, totalTokens, contextWindow };
+	return { segments, totalTokens, contextWindow, freeTokens, autoCompactBufferTokens, thresholdTokens };
 }
 
 function formatTokens(tokens: number): string {
@@ -399,6 +515,28 @@ export function ContextControls({
 							))}
 						</ul>
 					</div>
+				)}
+				{breakdown && (breakdown.freeTokens !== null || breakdown.autoCompactBufferTokens !== null || breakdown.thresholdTokens !== null) && (
+					<dl data-breakdown-meta="" className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-border pt-2 text-xs">
+						{breakdown.freeTokens !== null && (
+							<div className="min-w-0">
+								<dt className="text-fg-faint">{t("context.breakdown.meta.free")}</dt>
+								<dd className="font-mono tabular-nums text-fg">{formatTokens(breakdown.freeTokens)}</dd>
+							</div>
+						)}
+						{breakdown.autoCompactBufferTokens !== null && (
+							<div className="min-w-0">
+								<dt className="text-fg-faint">{t("context.breakdown.meta.buffer")}</dt>
+								<dd className="font-mono tabular-nums text-fg">{formatTokens(breakdown.autoCompactBufferTokens)}</dd>
+							</div>
+						)}
+						{breakdown.thresholdTokens !== null && (
+							<div className="min-w-0">
+								<dt className="text-fg-faint">{t("context.breakdown.meta.threshold")}</dt>
+								<dd className="font-mono tabular-nums text-fg">{formatTokens(breakdown.thresholdTokens)}</dd>
+							</div>
+						)}
+					</dl>
 				)}
 			</section>
 

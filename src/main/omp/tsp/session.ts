@@ -17,7 +17,7 @@ import { encodeTspJson } from "./encode";
 import type { TspMessage } from "./stream";
 import { composerFacts, editorSuggestions } from "./composer";
 import { assertBtwEvent, BTW_SEND_BLOCKED_REASON, projectBtw } from "../../../shared/tsp/btw";
-import { isBtwAsideCard } from "../../../shared/tsp/btw-aside";
+import { isAsideToggleAction, isBtwAsideCard } from "../../../shared/tsp/btw-aside";
 import { assertShellEvent, shellProps } from "../../../shared/tsp/shell";
 import { bracketedPaste } from "../../../shared/bracketed-paste";
 
@@ -425,11 +425,18 @@ export class TspSession {
 					const card = [...walkNodes(surface.doc.snapshot())].find(root => root.p?.role === TSP_ROLES.askCard && !root.p?.hidden && [...walkNodes(root)].some(child => child.id === node.id));
 					if (!card || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) throw new TspInputStateError("omp screen: The question card no longer offers this action.");
 				}
-				if (event.ev === "action" && event.act === TSP_ACTIONS.asideToggle) {
+				if (event.ev === "action" && isAsideToggleAction(event.act)) {
 					const doc = surface.doc.snapshot();
 					const validAside = [...walkNodes(doc)].some(root => isBtwAsideCard(root) && visibleDescendant(root, node.id));
-					if (!validAside || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || node.p?.actions?.click !== TSP_ACTIONS.asideToggle || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
+					if (!validAside || !visibleDescendant(doc, node.id) || Array.isArray(node.p?.actions) || node.p?.actions?.click !== event.act || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
 						throw new TspInputStateError("omp screen: That side answer can no longer be toggled.");
+					}
+				}
+				if (event.ev === "action" && event.act === TSP_ACTIONS.pick) {
+					const doc = surface.doc.snapshot();
+					const validPick = [...walkNodes(doc)].some(root => root.p?.role === TSP_ROLES.setupChangedDefault && !root.p?.hidden && visibleDescendant(root, node.id));
+					if (!validPick || !visibleDescendant(doc, node.id) || node.p?.role !== TSP_ROLES.setupChangedDefaultCard || Array.isArray(node.p?.actions) || node.p?.actions?.click !== TSP_ACTIONS.pick || node.k === "button" && (node.p?.disabled === true || typeof node.p?.disabled === "string" || node.p?.busy)) {
+						throw new TspInputStateError("omp screen: That choice can no longer be picked.");
 					}
 				}
 				if (event.ev === "action" && isLiveVoiceAction(event.act)) {

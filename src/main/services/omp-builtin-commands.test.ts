@@ -53,37 +53,45 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect([offered("reload", "19.7.0"), offered("reload", "19.7.1")]).toEqual([false, true]);
 		expect([offered("reload-plugins", "19.7.0"), offered("reload-plugins", "19.7.1")]).toEqual([true, false]);
 		expect([offered("wrapped", "19.7.0"), offered("wrapped", "19.7.1"), offered("wrapped", "19.8.3"), offered("wrapped", "19.8.4"), offered("wrapped", "19.8.9")]).toEqual([false, true, true, false, false]);
+		expect([offered("text-tools", "19.8.11"), offered("text-tools", "19.8.12"), offered("text-tools", "19.9.0")]).toEqual([false, true, true]);
+		expect([offered("dose", "19.8.12"), offered("dose", "19.8.13"), offered("dose", "19.9.0")]).toEqual([false, true, true]);
 		expect([offered("seance", "18.15.0"), offered("seance", "18.20.2"), offered("seance", "18.20.3"), offered("seance", "18.22.0")]).toEqual([true, true, false, false]);
 		// A version omp did not report keeps the whole catalog.
+		expect(OMP_BUILTIN_COMMANDS).toHaveLength(101);
 		expect(builtinCommandsFor(null)).toEqual(OMP_BUILTIN_COMMANDS);
-		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 10);
-		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 9);
-		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
-		expect(builtinCommandsFor("19.4.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
-		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
-		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
-		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
-		expect(builtinCommandsFor("19.4.8")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
-		expect(builtinCommandsFor("19.4.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
-		expect(builtinCommandsFor("19.4.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
-		expect(builtinCommandsFor("19.4.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
-		expect(builtinCommandsFor("19.5.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
-		expect(builtinCommandsFor("19.5.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
-		expect(builtinCommandsFor("19.6.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.6.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.7.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.7.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.8.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.8.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 3);
-		expect(builtinCommandsFor("19.8.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.8.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.8.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
-		expect(builtinCommandsFor("19.8.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("18.22.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 12);
+		expect(builtinCommandsFor("19.3.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 11);
+		expect(builtinCommandsFor("19.4.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 10);
+		expect(builtinCommandsFor("19.4.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 10);
+		expect(builtinCommandsFor("19.4.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
+		expect(builtinCommandsFor("19.4.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
+		expect(builtinCommandsFor("19.4.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
+		expect(builtinCommandsFor("19.4.8")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
+		expect(builtinCommandsFor("19.4.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 8);
+		expect(builtinCommandsFor("19.4.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 7);
+		expect(builtinCommandsFor("19.4.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 7);
+		expect(builtinCommandsFor("19.5.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 7);
+		expect(builtinCommandsFor("19.5.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 7);
+		expect(builtinCommandsFor("19.6.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.6.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.7.0")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.7.1")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.8.2")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.8.3")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.8.4")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.8.9")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.8.10")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.8.11")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 6);
+		expect(builtinCommandsFor("19.8.12")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 5);
+		expect(builtinCommandsFor("19.8.13")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.8.15")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
+		expect(builtinCommandsFor("19.9.0")).toHaveLength(97);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
 		expect(names.indexOf("sampling")).toBe(names.indexOf("modelpreset") + 1);
-		expect(names.indexOf("effort")).toBe(names.indexOf("sampling") + 1);
+		expect(names.indexOf("dose")).toBe(names.indexOf("sampling") + 1);
+		expect(names.indexOf("effort")).toBe(names.indexOf("dose") + 1);
 		expect(names.indexOf("secrets")).toBe(names.indexOf("open") + 1);
 		expect(names.indexOf("schedule")).toBe(names.indexOf("secrets") + 1);
 
@@ -274,10 +282,50 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(findIn("19.8.9", "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
 			"[provider/credential-id|provider/active]",
 		);
-		for (const version of ["19.8.10", "19.8.11", null] as const) {
+		for (const version of ["19.8.10", "19.8.11", "19.9.0", null] as const) {
 			expect(findIn(version, "usage").hint).toBe("[show|reset [provider/credential-id|provider/active][:credit-id]]");
 			expect(findIn(version, "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
 				"[provider/credential-id|provider/active][:credit-id]",
+			);
+		}
+		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
+		expect(names.indexOf("text-tools")).toBe(names.indexOf("skillful") + 1);
+		expect(names.indexOf("extended-context")).toBe(names.indexOf("text-tools") + 1);
+		expect(findIn("19.8.12", "text-tools")).toEqual({
+			name: "text-tools",
+			aliases: [],
+			description: "Dangerously allow the current model to call tools by writing them as text (saved per model)",
+			hint: "[on|off|reset|status]",
+			subcommands: [
+				{ name: "on", description: "Dangerous: run calls this model writes as text, injected ones included", usage: null },
+				{ name: "off", description: "Refuse them without notices", usage: null },
+				{ name: "reset", description: "Forget what is saved for this model", usage: null },
+				{ name: "status", description: "Show whether they run", usage: null },
+			],
+			source: "builtin",
+		});
+		expect(findIn("19.8.13", "dose")).toEqual({
+			name: "dose",
+			aliases: [],
+			description: "Dose the model's neurons for this session, by preset or like L43N1087+0.2",
+			hint: "[preset[*scale] | L<layer>N<neuron>±<dose> ... | off]",
+			subcommands: [],
+			source: "builtin",
+		});
+		expect(findIn("19.8.14", "extended-context").description).toBe("Toggle extended context windows");
+		expect(findIn("19.8.14", "reload").description).toBe(
+			"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
+		);
+		expect(findIn("19.8.14", "reload").subcommands.find(sub => sub.name === "keep")?.description).toBe(
+			"Reload without breaking the prompt cache; changes apply at the next prompt refresh",
+		);
+		for (const version of ["19.8.15", "19.9.0", null] as const) {
+			expect(findIn(version, "extended-context").description).toBe("Toggle extended context windows for this session");
+			expect(findIn(version, "reload").description).toBe(
+				"Reload extensions and everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once",
+			);
+			expect(findIn(version, "reload").subcommands.find(sub => sub.name === "keep")?.description).toBe(
+				"Reload without breaking the prompt cache; tools update now where possible, the rest at the next prompt refresh",
 			);
 		}
 	});

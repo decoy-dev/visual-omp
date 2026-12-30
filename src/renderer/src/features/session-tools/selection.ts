@@ -1,7 +1,6 @@
-import type { AssistantMessage, WireModel } from '@oh-my-pi/pi-wire';
+import type { AssistantMessage, ModelPresetsState, SessionEntry, WireModel } from '@oh-my-pi/pi-wire';
 import type { SessionHistory } from '../../state/history';
 import { liveEntries, type SessionView, type SessionMode } from '../../state/session';
-import type { SessionEntry } from '@oh-my-pi/pi-wire';
 
 export const selectReadOnly = (view: SessionView) => view.readOnly;
 export const selectCurrentModel = (view: SessionView) => view.guest?.state?.model;
@@ -12,10 +11,26 @@ export interface ModelSelection {
 	history: SessionHistory | null;
 	leaf: string | null;
 	live: WireModel | undefined;
+	modelPresets: ModelPresetsState | undefined;
 	stream: AssistantMessage | null;
 }
+
+export function sameModelPresets(left: ModelPresetsState | undefined, right: ModelPresetsState | undefined): boolean {
+	if (left === right) return true;
+	if (!left || !right) return false;
+	return left.active === right.active && left.names.length === right.names.length && left.names.every((name, index) => name === right.names[index]);
+}
+
 export function selectModel(view: SessionView): ModelSelection {
-	return { readOnly: view.readOnly, entries: liveEntries(view), history: view.history, leaf: view.displayLeaf, live: view.guest?.state?.model, stream: view.guest?.stream ?? null };
+	return {
+		readOnly: view.readOnly,
+		entries: liveEntries(view),
+		history: view.history,
+		leaf: view.displayLeaf,
+		live: view.guest?.state?.model,
+		modelPresets: view.mode === 'live' ? view.guest?.state?.modelPresets : undefined,
+		stream: view.guest?.stream ?? null,
+	};
 }
 
 /** Text and thinking tokens cannot change the model button; fallback metadata can. */
@@ -34,7 +49,7 @@ export function sameStreamModel(left: AssistantMessage | null, right: AssistantM
 	}
 }
 export function sameModelSelection(left: ModelSelection, right: ModelSelection): boolean {
-	return left.readOnly === right.readOnly && left.entries === right.entries && left.history === right.history && left.leaf === right.leaf && left.live === right.live && sameStreamModel(left.stream, right.stream);
+	return left.readOnly === right.readOnly && left.entries === right.entries && left.history === right.history && left.leaf === right.leaf && left.live === right.live && sameModelPresets(left.modelPresets, right.modelPresets) && sameStreamModel(left.stream, right.stream);
 }
 
 export function selectThinking(view: SessionView) {

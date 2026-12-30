@@ -1345,3 +1345,103 @@ it("sends surface-less transport errors for in-place resync and reports frame ro
 	await session.drain();
 	expect(errors).toEqual([{ msg: "write failed", detail: undefined }]);
 });
+
+it("guards omp 19.8.15-19.9.0 btw-expand/btw-fold, changed-default pick, and read-only composer.back actions", async () => {
+	const h = harness();
+	h.hello();
+	h.open();
+	h.frame(1, [
+		["add", "aside-open", "s:1", null, {
+			id: "aside-open",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [
+				{
+					id: "aside-open.head",
+					k: "row",
+					p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+					c: [
+						{ id: "aside-open.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  Status?" }] } },
+						{ id: "aside-open.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+					],
+				},
+				{ id: "aside-open.t0", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+			],
+		}],
+		["add", "aside-folded", "s:1", null, {
+			id: "aside-folded",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [{
+				id: "aside-folded.bar",
+				k: "row",
+				p: { role: TSP_ROLES.btwAsideFolded, actions: { click: "btw-expand" } },
+				c: [{ id: "aside-folded.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  Status?" }] } }],
+			}],
+		}],
+		["add", "btw-note", "s:1", null, {
+			id: "btw-note",
+			k: "col",
+			p: { role: TSP_ROLES.btwAside },
+			c: [
+				{
+					id: "btw-note.head",
+					k: "row",
+					p: { role: TSP_ROLES.btwAsideHead, actions: { click: "btw-focus" } },
+					c: [
+						{ id: "btw-note.q", k: "text", p: { role: TSP_ROLES.btwAsideQuestion, spans: [{ s: "accent", t: "◆ btw" }, { s: "muted", t: "  Why?" }] } },
+						{ id: "btw-note.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+					],
+				},
+				{ id: "btw-note.t0", k: "col", p: { role: TSP_ROLES.btwAsideTurn } },
+			],
+		}],
+		["add", "changed", "s:1", null, {
+			id: "changed",
+			k: "col",
+			p: { role: TSP_ROLES.setupChangedDefault },
+			c: [{
+				id: "changed.cards",
+				k: "row",
+				p: { role: TSP_ROLES.setupChangedDefaultCards },
+				c: [
+					{ id: "changed.keep", k: "col", p: { role: TSP_ROLES.setupChangedDefaultCard, tone: "accent", actions: { click: "pick", dblclick: "confirm" } } },
+					{ id: "changed.new", k: "col", p: { role: TSP_ROLES.setupChangedDefaultCard, actions: { click: "pick", dblclick: "confirm" } } },
+					{ id: "changed.wrong-role", k: "col", p: { actions: { click: "pick" } } },
+					{ id: "changed.wrong-act", k: "col", p: { role: TSP_ROLES.setupChangedDefaultCard, actions: { click: "confirm" } } },
+				],
+			}],
+		}],
+		["add", "changed-hidden", "s:1", null, {
+			id: "changed-hidden",
+			k: "col",
+			p: { role: TSP_ROLES.setupChangedDefault, hidden: true },
+			c: [{ id: "changed-hidden.card", k: "col", p: { role: TSP_ROLES.setupChangedDefaultCard, actions: { click: "pick" } } }],
+		}],
+		["add", "outside-pick", "s:1", null, { id: "outside-pick", k: "col", p: { role: TSP_ROLES.setupChangedDefaultCard, actions: { click: "pick" } } }],
+		["add", "back-chip", "s:1", null, { id: "back-chip", k: "button", p: { text: "Back", actions: { click: "composer.back" } } }],
+	]);
+	await h.flush();
+	h.messages.length = 0;
+
+	await h.session.send({ ev: "action", sf: "s:1", id: "aside-open.chev", act: "btw-fold" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "aside-folded.bar", act: "btw-expand" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "changed.new", act: "pick" });
+	await h.session.send({ ev: "action", sf: "s:1", id: "changed.keep", act: "confirm" });
+	expect(h.bodies()).toEqual([
+		{ ev: "action", sf: "s:1", id: "aside-open.chev", act: "btw-fold" },
+		{ ev: "action", sf: "s:1", id: "aside-folded.bar", act: "btw-expand" },
+		{ ev: "action", sf: "s:1", id: "changed.new", act: "pick" },
+		{ ev: "action", sf: "s:1", id: "changed.keep", act: "confirm" },
+	]);
+	h.messages.length = 0;
+
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "aside-open.chev", act: "btw-expand" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "btw-note.chev", act: "btw-fold" })).rejects.toThrow("no longer be toggled");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "changed.wrong-role", act: "pick" })).rejects.toThrow("no longer be picked");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "changed.wrong-act", act: "pick" })).rejects.toThrow("no longer be picked");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "changed-hidden.card", act: "pick" })).rejects.toThrow("no longer be picked");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "outside-pick", act: "pick" })).rejects.toThrow("no longer be picked");
+	await expect(h.session.send({ ev: "action", sf: "s:1", id: "back-chip", act: "composer.back" })).rejects.toThrow("not supported");
+	expect(h.bodies()).toEqual([]);
+});

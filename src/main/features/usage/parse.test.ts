@@ -305,4 +305,76 @@ describe("omp usage reset --json", () => {
 			}],
 		});
 	});
+
+	it("parses omp 19.9.0 purchased credits with all funding verdicts and null balances", () => {
+		const baseReport = (credits: unknown) => ({
+			generatedAt: 1,
+			reports: [{
+				provider: "openai-codex",
+				fetchedAt: 1,
+				limits: [{
+					id: "openai-codex:7d",
+					label: "7 days",
+					scope: { provider: "openai-codex", windowId: "7d", shared: true },
+					amount: { usedFraction: 1, unit: "percent" },
+					status: "exhausted",
+				}],
+				credits,
+			}],
+			accountsWithoutUsage: [],
+			disabledCredentials: [],
+			capacity: {},
+		});
+
+		const fullCredits = {
+			balance: "1234.56",
+			unit: "credits",
+			hasCredits: true,
+			unlimited: false,
+			overageLimitReached: false,
+			spendCapReached: false,
+			includedUsageAllowed: false,
+			funding: "credits",
+		};
+		expect(UsageLimitsSnapshotSchema.parse(baseReport(fullCredits)).reports[0]?.credits).toEqual(fullCredits);
+
+		for (const funding of ["included", "credits", "blocked", "unknown"] as const) {
+			const parsed = UsageLimitsSnapshotSchema.parse(baseReport({ balance: null, unit: "credits", funding }));
+			expect(parsed.reports[0]?.credits).toEqual({ balance: null, unit: "credits", funding });
+		}
+	});
+
+	it("degrades malformed credits objects to undefined instead of rejecting the report", () => {
+		const malformedCases: unknown[] = [
+			null,
+			"100",
+			{ balance: 100, unit: "credits", funding: "credits" },
+			{ balance: "100", unit: "usd", funding: "credits" },
+			{ balance: "100", unit: "credits", funding: "future-verdict" },
+			{ balance: "100", unit: "credits", hasCredits: "yes", funding: "credits" },
+			{},
+		];
+		for (const credits of malformedCases) {
+			const parsed = UsageLimitsSnapshotSchema.parse({
+				generatedAt: 1,
+				reports: [{
+					provider: "openai-codex",
+					fetchedAt: 1,
+					limits: [{
+						id: "openai-codex:7d",
+						label: "7 days",
+						scope: { provider: "openai-codex", windowId: "7d", shared: true },
+						amount: { usedFraction: 0.4, unit: "percent" },
+						status: "ok",
+					}],
+					credits,
+				}],
+				accountsWithoutUsage: [],
+				disabledCredentials: [],
+				capacity: {},
+			});
+			expect(parsed.reports[0]?.limits).toHaveLength(1);
+			expect(parsed.reports[0]?.credits).toBeUndefined();
+		}
+	});
 });

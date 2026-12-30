@@ -11,6 +11,7 @@ import { Markdown } from "../../transcript/Markdown";
 import { DataTable, FieldTree } from "../structured";
 import { evalMcpProgress, McpProgressLine } from "./mcp";
 import { Badges, CodeBlock, InvalidArg, Note, Output, ResultImages, ResultText } from "../parts";
+import { ResultMediaList } from "../ResultMediaList";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { argsDigest, detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
 
@@ -424,6 +425,7 @@ function Body({ name, args, result, running }: ToolRenderProps): ReactNode {
 	const details = detailsRecord(result);
 	const detailCells = detailCellsOf(details);
 	const cells = renderCells(args, name, detailCells);
+	const mediaPaths = Array.isArray(details?.mediaPaths) ? details.mediaPaths.filter((p): p is string => typeof p === "string") : [];
 
 	if (cells.length === 0) {
 		const badArgs = !Array.isArray(args.cells) && str(args.input) === null && str(args.code) === null;
@@ -431,6 +433,7 @@ function Body({ name, args, result, running }: ToolRenderProps): ReactNode {
 			<>
 				{badArgs && <InvalidArg what="cells" />}
 				<ResultImages result={result} />
+				<ResultMediaList paths={mediaPaths} />
 				<ResultText result={result} maxLines={12} />
 			</>
 		);
@@ -467,6 +470,7 @@ function Body({ name, args, result, running }: ToolRenderProps): ReactNode {
 			{running && detailCells.every(cell => evalMcpProgress(cell.statusEvents).length === 0) && evalMcpProgress(details?.statusEvents).map(event => <McpProgressLine key={event.id} value={event.value} tool={event.tool} />)}
 			{notice && <Note>{notice}</Note>}
 			<ResultImages result={result} />
+			<ResultMediaList paths={mediaPaths} />
 			{detailCells.length === 0 && <ResultText result={result} maxLines={12} />}
 		</>
 	);

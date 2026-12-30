@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { ArrowClockwise, CaretRight, CheckCircle, Circle, Copy, Info, Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Warning, XCircle } from "@phosphor-icons/react";
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { ArrowClockwise, CaretRight, CheckCircle, Circle, Copy, Info, Pause, Play, SkipBack, SkipForward, SlidersHorizontal, XCircle } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { shellPresentation, type ShellVizPresentation, type TspShellProps } from "@shared/tsp/shell";
 import { Button, IconButton } from "../../ui/Button";
@@ -32,12 +32,11 @@ function syntax(segment: Segment, color: boolean): string | undefined {
 	if (tokens.includes("var") || tokens.includes("secret")) return "type";
 	if (tokens.includes("str") || tokens.includes("path")) return "string";
 	if (tokens.includes("num")) return "number";
-	if (tokens.includes("op")) return "operator";
+	if (tokens.includes("op") || tokens.includes("flag")) return "operator";
 	if (tokens.includes("cmd") || tokens.includes("fn")) return "function";
 	if (tokens.includes("chip") || tokens.includes("badge")) return "accent";
 	return undefined;
 }
-function nodeKey(row: Row): string | undefined { return row.node ?? row.segments.find(segment => segment.node)?.node; }
 function rowCommands(row: Row): string[] {
 	return [...new Set([row.node, ...row.segments.map(segment => segment.node)].filter((key): key is string => key !== undefined))];
 }
@@ -119,19 +118,38 @@ function Rows({ rows, label, showLabel = false, presentation, limit, start = 0, 
 	return <section className="shell-pane" aria-label={label}>{showLabel && <h4 className="shell-pane-label">{label}</h4>}<p id={hintId} className="sr-only">{t("commandNavigation")}</p><div ref={list} role="listbox" aria-label={t("commandRows", { label })} aria-disabled={disabled} onMouseLeave={steps ? () => setHoveredStep(undefined) : undefined}>
 		{visible.map(row => {
 			const picked = localRow ? localRow === row.id : selected !== undefined && (row.node === selected || row.segments.some(segment => segment.node === selected || (steps && segment.executionNode === selected)));
+			const muted = presentation.running === true && !row.active;
+			const failedInSegments = row.segments.some(segment => segment.state === "fail");
+			const failedStatement = row.state === "fail" && !failedInSegments && row.role !== "head" && row.role !== "mid" && row.role !== "tail";
+			const runningActive = presentation.running === true && row.segments.some(segment => segment.active);
+			const statusMarker = failedStatement
+				? { symbol: "×", kind: "fail" as const, label: t("state.fail") }
+				: runningActive
+					? { symbol: "▶", kind: "running" as const, label: t("state.running") }
+					: picked
+						? { symbol: "◀", kind: "selected" as const, label: undefined }
+						: undefined;
+			const srState =
+				row.state && !(row.state === "fail" && failedInSegments) && statusMarker?.kind !== "fail" && statusMarker?.kind !== "running"
+					? t(`state.${row.state}`)
+					: undefined;
 			const annotations = (row.annotations ?? []).slice(0, annotationsLeft);
 			annotationsLeft -= annotations.length;
+			const moreAnnotations = (row.annotations?.length ?? 0) > annotations.length;
+			const hasEffects = presentation.preferences.layers.effects && row.effects.length > 0;
+			const hasTrailing = Boolean(row.meta || annotations.length > 0 || moreAnnotations || hasEffects || statusMarker);
 			let failedExecutions: Set<string> | undefined;
 			const keys = rowTargets(row);
 			const target = activeTarget(row);
 			const targetText = row.segments.filter(segment => segmentAction(row, segment) === target).map(segment => segment.text).join("").trim() || row.segments.map(segment => segment.text).join("");
-			return <div key={row.id} data-shell-row={row.id} role="option" aria-selected={picked} aria-describedby={hintId} aria-label={keys.length > 1 ? t("commandTarget", { position: Math.max(1, keys.indexOf(target!) + 1), total: keys.length, command: targetText, state: row.state ? t(`state.${row.state}`) : "" }) : undefined} tabIndex={row === focusRow ? 0 : -1} className="shell-row" data-selected={picked || undefined} data-inactive={presentation.running && !row.active || row.state === "skipped" || undefined} onFocus={() => setFocus(row.id)} onKeyDown={event => navigate(event, row)} onPointerDown={event => { dragged.current = false; pointer.current = { x: event.clientX, y: event.clientY }; }} onPointerMove={event => { if (pointer.current && event.buttons && Math.hypot(event.clientX - pointer.current.x, event.clientY - pointer.current.y) > 4) dragged.current = true; }} onClick={steps ? undefined : () => choose(row)}>
-				<Status state={row.state === "fail" && row.segments.some(segment => segment.state === "fail") ? undefined : row.state} t={t} /><div className="shell-row-body" style={{ "--shell-depth": Math.min(row.depth, 24) } as CSSProperties}><code dir="auto">{row.segments.map((segment, index) => {
+			return <div key={row.id} data-shell-row={row.id} role="option" aria-selected={picked} aria-describedby={hintId} aria-label={keys.length > 1 ? t("commandTarget", { position: Math.max(1, keys.indexOf(target!) + 1), total: keys.length, command: targetText, state: row.state ? t(`state.${row.state}`) : "" }) : undefined} tabIndex={row === focusRow ? 0 : -1} className="shell-row" style={{ "--shell-depth": Math.min(row.depth, 24) } as CSSProperties} data-selected={picked || undefined} data-inactive={muted || row.state === "skipped" || undefined} onFocus={() => setFocus(row.id)} onKeyDown={event => navigate(event, row)} onPointerDown={event => { dragged.current = false; pointer.current = { x: event.clientX, y: event.clientY }; }} onPointerMove={event => { if (pointer.current && event.buttons && Math.hypot(event.clientX - pointer.current.x, event.clientY - pointer.current.y) > 4) dragged.current = true; }} onClick={steps ? undefined : () => choose(row)}>
+				<div className="shell-row-main"><code dir="auto">{row.segments.map((segment, index) => {
 					const execution = segment.executionNode ?? segment.node ?? row.node ?? row.id;
 					const stepKey = stepKeyOf(row, segment);
 					const segmentTarget = segmentAction(row, segment);
 					const failed = segment.state === "fail" && !failedExecutions?.has(execution);
 					if (failed) (failedExecutions ??= new Set()).add(execution);
+					const segmentInactive = (presentation.running === true && !(segment.active ?? row.active)) || (segment.state ?? row.state) === "skipped";
 					return <span
 						key={index}
 						role={steps && segmentTarget ? "button" : undefined}
@@ -141,7 +159,7 @@ function Rows({ rows, label, showLabel = false, presentation, limit, start = 0, 
 						data-step-focus={stepKey && focusedSteps?.has(stepKey) ? "true" : undefined}
 						data-step-hover={steps && stepKey && hoveredStep === stepKey ? "true" : undefined}
 						data-keyboard-target={commandFocus?.row === row.id && segmentTarget === target || undefined}
-						data-inactive={presentation.running && !(segment.active ?? row.active) || segment.state === "skipped" || undefined}
+						data-inactive={segmentInactive || undefined}
 						title={segment.tip}
 						onMouseEnter={steps && stepKey ? () => setHoveredStep(stepKey) : undefined}
 						onClick={event => {
@@ -149,11 +167,16 @@ function Rows({ rows, label, showLabel = false, presentation, limit, start = 0, 
 							event.stopPropagation();
 							choose(row, segmentTarget);
 						}}
-					>{failed && <span className="shell-segment-failure"><XCircle aria-hidden /><span className="sr-only">{t("segmentFailed")}</span></span>}{segment.text}</span>;
-				})}</code>{row.meta && <span className="shell-meta"> {row.meta}</span>}
-					{annotations.map((watch, index) => <div key={index} className="shell-annotation"><Value watch={watch} t={t} /></div>)}{(row.annotations?.length ?? 0) > annotations.length && <span className="shell-meta">{t("moreValues")}</span>}
-					{presentation.preferences.layers.effects && row.effects.length > 0 && <span className="shell-effects">{row.effects.slice(0, 50).map((effect, index) => <span key={index} title={effect.why}><Warning aria-hidden />{effect.label}</span>)}{row.effects.length > 50 && <span>{t("moreEffects")}</span>}</span>}
-				</div>
+					>{failed && <span className="shell-segment-failure" data-muted={muted || undefined}><span aria-hidden>× </span><span className="sr-only">{t("segmentFailed")}</span></span>}{segment.text}</span>;
+				})}</code></div>
+				{hasTrailing && <div className="shell-row-trailing">
+					{row.meta && <span className="shell-meta shell-row-meta" data-state={row.state === "fail" ? "fail" : undefined} data-muted={muted || undefined}>{row.meta}</span>}
+					{annotations.length > 0 && <span className="shell-annotations" data-muted={muted || undefined}><span className="shell-annotation-delim" aria-hidden>‹ </span>{annotations.map((watch, index) => <Fragment key={index}>{index > 0 && <span className="shell-annotation-sep" aria-hidden> · </span>}<span className="shell-annotation"><Value watch={watch} t={t} /></span></Fragment>)}<span className="shell-annotation-delim" aria-hidden> ›</span></span>}
+					{moreAnnotations && <span className="shell-meta">{t("moreValues")}</span>}
+					{hasEffects && <span className="shell-effects" data-muted={muted || undefined}>{row.effects.slice(0, 50).map((effect, index) => <span key={index} className="shell-effect-glyph" title={effect.why}><span aria-hidden>{effect.glyph}</span><span className="sr-only">{effect.label}</span></span>)}{row.effects.length > 50 && <span className="shell-meta">{t("moreEffects")}</span>}</span>}
+					{statusMarker && <span className="shell-marker" data-marker={statusMarker.kind} data-muted={muted && statusMarker.kind === "fail" || undefined} title={statusMarker.label}><span aria-hidden>{statusMarker.symbol}</span>{statusMarker.label && <span className="sr-only">{statusMarker.label}</span>}</span>}
+				</div>}
+				{srState && <span className="sr-only">{srState}</span>}
 			</div>;
 		})}
 	</div></section>;

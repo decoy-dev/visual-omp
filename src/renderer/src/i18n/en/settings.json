@@ -292,7 +292,8 @@
 			"web_search": "Search the web",
 			"browser": "Control a web browser",
 			"task": "Start helpers",
-			"generate_image": "Create images"
+			"generate_image": "Create images",
+			"media": "Create media"
 		}
 	},
 	"models": {

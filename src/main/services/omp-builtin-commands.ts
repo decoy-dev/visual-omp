@@ -1,5 +1,5 @@
 /**
- * omp's builtin slash commands, reviewed against omp v19.8.11 (`packages/coding-agent/src/slash-commands/`
+ * omp's builtin slash commands, reviewed against omp v19.9.0 (`packages/coding-agent/src/slash-commands/`
  * `builtin-*.ts`, in `builtin-registry.ts` order). omp's RPC `get_available_commands`
  * lists only the builtins that also run outside its terminal UI, so this list fills in the rest
  * (settings, tree, resume and others). Descriptions are omp's own static text. omp builds three of
@@ -15,7 +15,9 @@
  * 19.6.0, `/modelpreset clear` in omp 19.6.1, `/refresh` in omp 19.7.0, `/reload` (replacing
  * `/refresh` and `/reload-plugins` while keeping `/refresh` as an alias and adding `tree` and `keep`)
  * alongside `/wrapped` in omp 19.7.1, `/live` updated its description for Codex or Stencil Cloud
- * in omp 19.8.2, and `/usage` added `[:credit-id]` to its reset hint and subcommand usage in omp 19.8.10.
+ * in omp 19.8.2, `/usage` added `[:credit-id]` to its reset hint and subcommand usage in omp 19.8.10,
+ * `/text-tools` arrived in omp 19.8.12, `/dose` arrived in omp 19.8.13, and `/extended-context` and
+ * `/reload` (including its `keep` subcommand) updated their descriptions in omp 19.8.15.
  * omp 18.20.3 removed `/seance`, omp 19.4.2 removed `/slow` `status`, added `[model]` to
  * `/model`, and added `:speed` to `/switch`, omp 19.7.1 removed `/refresh` and `/reload-plugins`, and
  * omp 19.8.4 removed `/wrapped`.
@@ -187,8 +189,21 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		],
 	},
 	{
+		name: "text-tools",
+		description: "Dangerously allow the current model to call tools by writing them as text (saved per model)",
+		hint: "[on|off|reset|status]",
+		addedIn: "19.8.12",
+		subcommands: [
+			{ name: "on", description: "Dangerous: run calls this model writes as text, injected ones included" },
+			{ name: "off", description: "Refuse them without notices" },
+			{ name: "reset", description: "Forget what is saved for this model" },
+			{ name: "status", description: "Show whether they run" },
+		],
+	},
+	{
 		name: "extended-context",
 		description: "Toggle extended context windows",
+		descriptionSince: [{ version: "19.8.15", description: "Toggle extended context windows for this session" }],
 		hint: "[on|off|status]",
 		subcommands: [
 			{ name: "on", description: "Enable larger context windows" },
@@ -238,6 +253,12 @@ const BUILTINS: readonly BuiltinSpec[] = [
 			{ name: "top_p", description: "a number from 0 to 1", usage: "[value|default]" },
 			{ name: "top_k", description: "a non-negative integer", usage: "[value|default]" },
 		],
+	},
+	{
+		name: "dose",
+		description: "Dose the model's neurons for this session, by preset or like L43N1087+0.2",
+		hint: "[preset[*scale] | L<layer>N<neuron>±<dose> ... | off]",
+		addedIn: "19.8.13",
 	},
 	{
 		name: "effort",
@@ -493,10 +514,25 @@ const BUILTINS: readonly BuiltinSpec[] = [
 		addedIn: "19.7.1",
 		aliases: ["refresh"],
 		description: "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
+		descriptionSince: [
+			{
+				version: "19.8.15",
+				description: "Reload extensions and everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once",
+			},
+		],
 		hint: "[tree] [keep]",
 		subcommands: [
 			{ name: "tree", description: "Also reload every live subagent below this session" },
-			{ name: "keep", description: "Reload without breaking the prompt cache; changes apply at the next prompt refresh" },
+			{
+				name: "keep",
+				description: "Reload without breaking the prompt cache; changes apply at the next prompt refresh",
+				descriptionSince: [
+					{
+						version: "19.8.15",
+						description: "Reload without breaking the prompt cache; tools update now where possible, the rest at the next prompt refresh",
+					},
+				],
+			},
 		],
 	},
 	{
