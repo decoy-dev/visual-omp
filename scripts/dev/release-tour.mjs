@@ -6,10 +6,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { fixtureEnvironment, requireFixture } from "../live-preview-fixture/environment.mjs";
 import { startFixture } from "../live-preview-fixture/server.mjs";
-import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
+import { configureTour, padSession, prepareUpdateFixture, seedPendingUpdate, appendRecordedPrompts, validateRecordedPrompts, appendRecordedTools, resolveRecordedTools, validateRecordedTools, seedExpiredSignIn } from "./tour-fixtures.mjs";
 
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-export const defaultRelease = "1.0.7";
+export const defaultRelease = "1.1.0";
 
 export function tourLayout(chats) {
   if (!chats.length) throw new Error("A release tour needs at least one chat.");
@@ -160,11 +160,12 @@ export async function prepareTour({ root, binary, manifest, signal }) {
     const generated = await generateChat({ root, env, binary, chat, signal });
     await appendRecordedPrompts(generated.sessionFile, await readTourSession(generated.sessionFile), chat.recordedPrompts);
     validateRecordedPrompts(await readTourSession(generated.sessionFile), chat.recordedPrompts);
-    await appendRecordedTools(generated.sessionFile, await readTourSession(generated.sessionFile), chat.recordedTools);
-    validateRecordedTools(await readTourSession(generated.sessionFile), chat.recordedTools);
+    const recordedTools = resolveRecordedTools(chat.recordedTools, generated.projectPath);
+    await appendRecordedTools(generated.sessionFile, await readTourSession(generated.sessionFile), recordedTools);
+    validateRecordedTools(await readTourSession(generated.sessionFile), recordedTools);
     await padSession(root, generated.sessionFile, await readTourSession(generated.sessionFile), chat.padBytes);
-    if (chat.recordedTools) generated.tools.push(...chat.recordedTools.map(tool => tool.name));
-    chats.push(generated);
+    if (recordedTools) generated.tools.push(...recordedTools.map(tool => tool.name));
+    chats.push({ ...generated, recordedTools });
     console.log(`Prepared ${chat.title}`);
   }
   if (manifest.expiredSignIn) await seedExpiredSignIn(root, env, binary);

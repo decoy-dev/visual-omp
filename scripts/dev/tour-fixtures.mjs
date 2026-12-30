@@ -111,6 +111,20 @@ export async function seedPendingUpdate(profile, pending, now = Date.now()) {
   return path;
 }
 
+export function resolveRecordedTools(recordings, cwd) {
+  if (!recordings?.length || !cwd) return recordings;
+  const abs = value => (typeof value === "string" && value.trim().length > 0 && !isAbsolute(value) ? resolve(cwd, value) : value);
+  return recordings.map(recording => {
+    const details = recording.result?.details;
+    if (!details || typeof details !== "object" || Array.isArray(details)) return recording;
+    const nextDetails = { ...details };
+    if ("resolvedPath" in nextDetails) nextDetails.resolvedPath = abs(nextDetails.resolvedPath);
+    if ("mediaPath" in nextDetails) nextDetails.mediaPath = abs(nextDetails.mediaPath);
+    if (Array.isArray(nextDetails.mediaPaths)) nextDetails.mediaPaths = nextDetails.mediaPaths.map(abs);
+    return { ...recording, result: { ...recording.result, details: nextDetails } };
+  });
+}
+
 export async function appendRecordedTools(file, entries, recordings) {
   if (!recordings?.length) return;
   const template = entries.findLast(entry => entry.message?.role === "assistant").message;
