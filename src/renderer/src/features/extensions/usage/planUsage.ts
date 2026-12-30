@@ -4,7 +4,19 @@
  * and per provider account for the Usage & limits page ({@link planLimits}).
  */
 import type { SessionEntry, WireModel } from "@oh-my-pi/pi-wire";
-import type { DisabledCredential, ProviderWindowStat, UsageLimit, UsageLimitsSnapshot, UsagePolicy, UsageReport, UsageStatus } from "@shared/contracts/usage";
+import type { TFunction } from "i18next";
+import {
+	type DisabledCredential,
+	MEDIA_USAGE_TIER,
+	type ProviderWindowStat,
+	type UsageCreditFunding,
+	type UsageCredits,
+	type UsageLimit,
+	type UsageLimitsSnapshot,
+	type UsagePolicy,
+	type UsageReport,
+	type UsageStatus,
+} from "@shared/contracts/usage";
 import { formatDuration } from "../format";
 import { limitTone, usedFraction } from "./model";
 
@@ -42,6 +54,8 @@ export interface ProviderUsage {
 	windows: WindowUsage[];
 	/** The window the status bar shows (see {@link pickBinding}). */
 	top: WindowUsage;
+	/** Purchased credit state when a single account is paying with credits or blocked by a credit cap. */
+	credits?: UsageCredits;
 	/** Epoch ms of the oldest report behind these figures (omp caches provider reports). */
 	fetchedAt: number;
 }
@@ -71,6 +85,10 @@ const PROVIDER_NAMES: Record<string, string> = {
 	moonshot: "Moonshot",
 	perplexity: "Perplexity",
 	stencil: "Stencil",
+	stepfun: "StepFun",
+	"stepfun-cn": "StepFun (China)",
+	"stepfun-plan": "Step Plan",
+	"stepfun-plan-cn": "Step Plan (China)",
 	vllm: "vLLM",
 	"wafer-serverless": "Wafer Serverless",
 	zai: "Z.ai",
@@ -194,12 +212,13 @@ function claudeKind(modelId: string): string | undefined {
 }
 
 /**
- * Whether a limit binds any of the provider's models in use. A `scope.modelId` limit counts only for
- * that model. Anthropic rows follow omp's own scoping (`scopeClaudeLimitsForModel`): shared windows
- * always count, tier rows (Fable, Opus weekly) only for the matching Claude family, and the remaining
- * rows (extra usage spend) are left out.
+ * Whether a limit binds any of the provider's models in use. Media-only budgets (`scope.tier === "media"`)
+ * never gate chat. A `scope.modelId` limit counts only for that model. Anthropic rows follow omp's own
+ * scoping (`scopeClaudeLimitsForModel`): shared windows always count, tier rows (Fable, Opus weekly)
+ * only for the matching Claude family, and the remaining rows (extra usage spend) are left out.
  */
 export function limitApplies(limit: UsageLimit, modelIds: readonly string[]): boolean {
+	if (limit.scope.tier === MEDIA_USAGE_TIER) return false;
 	const scoped = limit.scope.modelId;
 	if (scoped !== undefined) return modelIds.some(id => bareModelId(id) === bareModelId(scoped));
 	if (limit.scope.provider !== "anthropic") return true;
@@ -334,12 +353,13 @@ function providerWindows(reports: readonly UsageReport[], modelIds: readonly str
 		const resets = limits.map(limit => limit.window?.resetsAt).filter((at): at is number => at !== undefined);
 		const name = names[index] ?? first.label;
 		const clash = names.some((other, otherIndex) => otherIndex !== index && other === name);
-		const readable = /\s/.test(first.label) && parseWindowDuration(first.label) === null;
+		const readable = isReadableLabel(first.label);
+		const detail = clash && readable ? devinLabelWithUnit(first.scope.provider, first.label, first.amount.unit) : undefined;
 		const usage: WindowUsage = {
 			id: first.id,
 			label: first.label,
 			window: name,
-			detail: clash && readable ? first.label : undefined,
+			detail,
 			fraction,
 			status,
 			tone: limitTone(fraction, status),
@@ -347,6 +367,16 @@ function providerWindows(reports: readonly UsageReport[], modelIds: readonly str
 		};
 		return { usage, preference: windowPreference(first) };
 	});
+}
+
+/** Human-readable label that is not a bare duration or machine identifier such as `limit_7d` or `anthropic:5h`. */
+function isReadableLabel(label: string): boolean {
+	return parseWindowDuration(label) === null && !/[_:]/.test(label) && /[a-z]/i.test(label);
+}
+
+/** Keep Devin's `ACU` (`credits`) and `Spend` (`usd`) labels distinct on plan-period rows. */
+function devinLabelWithUnit(provider: string, label: string, unit: UsageLimit["amount"]["unit"]): string {
+	return provider === "devin" && unit === "usd" && !/\busd\b/i.test(label) ? `${label} (USD)` : label;
 }
 
 /** What {@link pickBinding} reads from a window. */
@@ -388,7 +418,17 @@ export function planUsage(snapshot: UsageLimitsSnapshot | null, models: readonly
 		const windows = providerWindows(reports, modelIds, snapshot.capacity[provider] ?? []);
 		const top = pickBinding(windows, window => ({ fraction: window.usage.fraction, exhausted: window.usage.status === "exhausted", preference: window.preference }))?.usage;
 		if (!top) continue;
-		out.push({ provider, accounts: reports.length, windows: windows.map(window => window.usage), top, fetchedAt: Math.min(...reports.map(report => report.fetchedAt)) });
+		const singleReport = reports.length === 1 ? reports[0] : undefined;
+		const creditSummary = singleReport ? summarizeUsageCredits(singleReport) : undefined;
+		const activeCredits = creditSummary && (creditSummary.funding === "credits" || creditSummary.funding === "blocked") ? singleReport?.credits : undefined;
+		out.push({
+			provider,
+			accounts: reports.length,
+			windows: windows.map(window => window.usage),
+			top,
+			...(activeCredits ? { credits: activeCredits } : {}),
+			fetchedAt: Math.min(...reports.map(report => report.fetchedAt)),
+		});
 	}
 	return out;
 }
@@ -415,6 +455,8 @@ export interface LimitRow {
 	label: string;
 	/** Tells rows of one window apart: the tier or model, plus a readable omp label when names still clash. */
 	qualifier: string | null;
+	/** True for media-only budgets (`scope.tier === "media"`) that never gate chat. */
+	media?: boolean;
 	/** 0..1 (above 1 means overage); null when the provider reports nothing usable. */
 	fraction: number | null;
 	/** Structured non-percentage amount (such as add-on credits or prepaid spend) when `fraction` is null. */
@@ -447,6 +489,137 @@ export interface SavedResets {
 	clears: string[];
 }
 
+/** Purchased credits as every usage display words them (mirrors upstream `summarizeUsageCredits`). */
+export interface UsageCreditsSummary {
+	/** `1,234.5 credits`, `<0.01 credits`, `unlimited credits`, `credits available`, `no credits`, or `credit balance unknown`. */
+	balance: string;
+	funding: UsageCreditFunding;
+	/** Line text: the balance plus what it means for the next request. */
+	text: string;
+	/** Narrow text: `paying` or `capped` in place of the explanation. */
+	short: string;
+	/** `warning` while credits pay, `error` when a cap stops them. */
+	tone?: "warning" | "error";
+}
+
+export interface ClassifiedUsageCredits {
+	funding: UsageCreditFunding;
+	balanceKind: "unlimited" | "number" | "available" | "none" | "unknown";
+	balanceValue?: number;
+	stopReason?: "overage" | "spend";
+	tone?: "warning" | "error";
+}
+
+const CREDIT_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+/** Classify purchased credits for display; returns undefined when there is nothing worth showing. */
+export function classifyUsageCredits(credits: UsageCredits | undefined): ClassifiedUsageCredits | undefined {
+	if (!credits) return undefined;
+	const funding = credits.funding;
+	const parsed = credits.balance?.trim() ? Number(credits.balance) : Number.NaN;
+	const balanceValue = Number.isFinite(parsed) ? parsed : undefined;
+	const holds = credits.unlimited === true || credits.hasCredits === true || (balanceValue !== undefined && balanceValue > 0);
+	if (!holds && funding !== "credits" && funding !== "blocked") return undefined;
+	const balanceKind =
+		credits.unlimited === true
+			? "unlimited"
+			: balanceValue !== undefined
+				? "number"
+				: credits.hasCredits === true
+					? "available"
+					: credits.hasCredits === false
+						? "none"
+						: "unknown";
+	const stopReason =
+		holds && credits.overageLimitReached === true
+			? "overage"
+			: holds && credits.spendCapReached === true
+				? "spend"
+				: undefined;
+	const tone = funding === "credits" ? "warning" : stopReason && funding === "blocked" ? "error" : undefined;
+	return { funding, balanceKind, balanceValue, stopReason, tone };
+}
+
+function formatCreditBalance(value: number): string {
+	if (value > 0 && value < 0.01) return "<0.01 credits";
+	if (value < 0 && value > -0.01) return ">-0.01 credits";
+	return `${CREDIT_FORMAT.format(value || 0)} credits`;
+}
+
+/**
+ * Purchased credits worth showing: any the account holds, or the reason they cannot pay
+ * once included usage is spent. An account with none and allowance left returns undefined.
+ */
+export function summarizeUsageCredits(report: Pick<UsageReport, "credits">): UsageCreditsSummary | undefined {
+	const info = classifyUsageCredits(report.credits);
+	if (!info) return undefined;
+	const balance =
+		info.balanceKind === "unlimited"
+			? "unlimited credits"
+			: info.balanceKind === "number" && info.balanceValue !== undefined
+				? formatCreditBalance(info.balanceValue)
+				: info.balanceKind === "available"
+					? "credits available"
+					: info.balanceKind === "none"
+						? "no credits"
+						: "credit balance unknown";
+	if (info.funding === "credits") {
+		return { balance, funding: info.funding, text: `${balance} · paying for requests`, short: `${balance} · paying`, tone: "warning" };
+	}
+	if (!info.stopReason) return { balance, funding: info.funding, text: balance, short: balance };
+	const stopped = info.stopReason === "overage" ? "overage cap reached" : "spend cap reached";
+	return {
+		balance,
+		funding: info.funding,
+		text: `${balance} · ${stopped}`,
+		short: `${balance} · capped`,
+		...(info.tone ? { tone: info.tone } : {}),
+	};
+}
+
+/** Localized purchased-credit summary for React components. */
+export function formatPurchasedCredits(credits: UsageCredits | undefined, language: string, t: TFunction<"extensions">): UsageCreditsSummary | undefined {
+	const info = classifyUsageCredits(credits);
+	if (!info) return undefined;
+	let balance: string;
+	if (info.balanceKind === "unlimited") {
+		balance = t("usage.limits.credits.unlimited");
+	} else if (info.balanceKind === "number" && info.balanceValue !== undefined) {
+		if (info.balanceValue > 0 && info.balanceValue < 0.01) {
+			balance = t("usage.limits.credits.lessThan");
+		} else if (info.balanceValue < 0 && info.balanceValue > -0.01) {
+			balance = t("usage.limits.credits.greaterThanNeg");
+		} else {
+			const formatted = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(info.balanceValue || 0);
+			balance = t("usage.limits.credits.balance", { amount: formatted });
+		}
+	} else if (info.balanceKind === "available") {
+		balance = t("usage.limits.credits.available");
+	} else if (info.balanceKind === "none") {
+		balance = t("usage.limits.credits.none");
+	} else {
+		balance = t("usage.limits.credits.unknown");
+	}
+	if (info.funding === "credits") {
+		return {
+			balance,
+			funding: info.funding,
+			text: t("usage.limits.credits.paying", { balance }),
+			short: t("usage.limits.credits.payingShort", { balance }),
+			tone: "warning",
+		};
+	}
+	if (!info.stopReason) return { balance, funding: info.funding, text: balance, short: balance };
+	const textKey = info.stopReason === "overage" ? "usage.limits.credits.overageCap" : "usage.limits.credits.spendCap";
+	return {
+		balance,
+		funding: info.funding,
+		text: t(textKey, { balance }),
+		short: t("usage.limits.credits.cappedShort", { balance }),
+		...(info.tone ? { tone: info.tone } : {}),
+	};
+}
+
 /** Who an account is, as omp's report or credential names it. */
 export interface AccountIdentity {
 	accountId?: string;
@@ -472,6 +645,8 @@ export interface AccountLimits {
 	rows: LimitRow[];
 	/** Saved resets the report lists; null without any. */
 	resets: SavedResets | null;
+	/** Purchased credit balance and funding state reported by omp; null when absent. */
+	credits: UsageCredits | null;
 	disabled: DisabledCredential[];
 	/** Account-wide routing state reported by omp, independent of this page's warning thresholds. */
 	policy?: UsagePolicy;
@@ -546,6 +721,7 @@ function limitRows(report: UsageReport): LimitRow[] {
 			preference,
 			label: limit.label.startsWith(prefix) ? limit.label.slice(prefix.length) : limit.label,
 			qualifier: tier ? tier.charAt(0).toUpperCase() + tier.slice(1) : modelId ? bareModelId(modelId) : null,
+			...(tier === MEDIA_USAGE_TIER ? { media: true } : {}),
 			fraction,
 			amount,
 			state: reached ? "reached" : near ? "near" : fraction === null && amount === null ? "unavailable" : "ok",
@@ -555,14 +731,21 @@ function limitRows(report: UsageReport): LimitRow[] {
 			notes: limit.notes ?? [],
 		};
 	});
-	// Rows whose names still match (Kimi's `Weekly limit` and `limit_7d`, both 7 days) add omp's label when it reads as words.
+	// Rows whose names still match (Kimi's `Weekly limit` and `limit_7d`, both 7 days) or Devin's plan-period
+	// ACU (`credits`) and Spend (`usd`) buckets add omp's label when it reads as words.
 	const nameOf = (row: LimitRow) => `${row.durationMs ?? (row.monthly ? "monthly" : row.label)}|${row.qualifier ?? ""}`;
 	const names = rows.map(nameOf);
 	for (const [index, row] of rows.entries()) {
+		const limit = report.limits[index];
+		const unit = limit?.amount.unit ?? "unknown";
 		const clash = names.some((name, other) => other !== index && name === names[index]);
 		const named = row.durationMs !== null || row.monthly;
-		if (clash && named && /\s/.test(row.label) && parseWindowDuration(row.label) === null) {
-			row.qualifier = row.qualifier ? `${row.qualifier}, ${row.label}` : row.label;
+		const devinTypedBucket = report.provider === "devin" && (unit === "credits" || unit === "usd");
+		if ((clash || devinTypedBucket) && named && isReadableLabel(row.label)) {
+			const suffix = devinLabelWithUnit(report.provider, row.label, unit);
+			if (!row.qualifier?.toLowerCase().includes(row.label.toLowerCase())) {
+				row.qualifier = row.qualifier ? `${row.qualifier}, ${suffix}` : suffix;
+			}
 		}
 	}
 	return rows;
@@ -607,6 +790,7 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 			fetchedAt: report.fetchedAt,
 			rows: limitRows(report),
 			resets: savedResets(report),
+			credits: report.credits ?? null,
 			policy: report.policy,
 			disabled: [],
 			notes: report.notes ?? [],
@@ -621,6 +805,7 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 			fetchedAt: null,
 			rows: [],
 			resets: null,
+			credits: null,
 			policy: account.policy,
 			disabled: [],
 			notes: [],
@@ -640,6 +825,7 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 			fetchedAt: null,
 			rows: [],
 			resets: null,
+			credits: null,
 			disabled: [credential],
 			notes: [],
 			ids: ids(credential.provider, credential),
@@ -663,8 +849,9 @@ export interface AccountRow {
 /** A provider's collapsed row on the Usage & limits page. */
 export interface ProviderSummary {
 	/**
-	 * The binding window across the provider's accounts ({@link pickBinding}, a reached window counting
-	 * as exhausted); null when no window reports a usable figure.
+	 * The binding window across the provider's accounts ({@link pickBinding}, preferring non-media chat
+	 * windows and falling back to all rows only when no non-media window has a usable figure); null when
+	 * no window reports a usable figure.
 	 */
 	binding: AccountRow | null;
 	/** Other windows near or at their limit, most severe first; they stay visible while the row is collapsed. */
@@ -677,7 +864,9 @@ export interface ProviderSummary {
 
 export function providerSummary(provider: ProviderLimits): ProviderSummary {
 	const rows = provider.accounts.flatMap(account => account.rows.map((row): AccountRow => ({ account, row })));
-	const binding = pickBinding(rows, ({ row }) => ({ fraction: row.fraction, exhausted: row.state === "reached", preference: row.preference })) ?? null;
+	const chatRows = rows.filter(({ row }) => !row.media);
+	const readBinding = ({ row }: AccountRow) => ({ fraction: row.fraction, exhausted: row.state === "reached", preference: row.preference });
+	const binding = pickBinding(chatRows, readBinding) ?? pickBinding(rows, readBinding) ?? null;
 	return {
 		binding,
 		alerts: rows.filter(entry => entry !== binding && (entry.row.state === "reached" || entry.row.state === "near")).sort((a, b) => rowSeverity(a.row) - rowSeverity(b.row)),

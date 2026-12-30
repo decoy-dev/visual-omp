@@ -44,6 +44,9 @@ export interface UsageAmount {
 	unit: UsageUnit;
 }
 
+/** `UsageScope.tier` of a budget that meters only media (image, speech, video) requests; it never gates chat. */
+export const MEDIA_USAGE_TIER = "media";
+
 /** What a limit applies to. */
 export interface UsageScope {
 	provider: string;
@@ -124,6 +127,31 @@ export interface UsageResetCredits {
 	credits?: UsageResetCreditDetail[];
 }
 
+/** Where an account's next ordinary request is paid from, as the provider reports it. */
+export type UsageCreditFunding = "included" | "credits" | "blocked" | "unknown";
+
+/**
+ * Purchased usage credits an account can spend once its included allowance is spent.
+ * Provider credit units, not USD, and separate from saved resets ({@link UsageResetCredits}).
+ */
+export interface UsageCredits {
+	/** Provider's exact decimal balance; `null` when absent or non-decimal (unknown, not zero). */
+	balance: string | null;
+	unit: "credits";
+	/** The account holds credits it can spend. */
+	hasCredits?: boolean;
+	/** Credits never run out for this account. */
+	unlimited?: boolean;
+	/** The account's credit overage cap is reached; credits cannot fund more requests. */
+	overageLimitReached?: boolean;
+	/** The workspace spend control is reached; credits cannot fund more requests. */
+	spendCapReached?: boolean;
+	/** Provider verdict on included plan usage alone, before credits fund any overage. */
+	includedUsageAllowed?: boolean;
+	/** Where the account's next ordinary request is paid from. */
+	funding: UsageCreditFunding;
+}
+
 /** Account-wide routing diagnostics supplied by omp, without a model or session context. */
 export interface UsagePolicy {
 	priority: number;
@@ -142,6 +170,8 @@ export interface UsageReport {
 	fetchedAt: number;
 	limits: UsageLimit[];
 	resetCredits?: UsageResetCredits;
+	/** Purchased credit balance and spend state, when the provider reports them. */
+	credits?: UsageCredits;
 	policy?: UsagePolicy;
 	/** Provider-wide disclaimers shown once above the account's limits. */
 	notes?: string[];

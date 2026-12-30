@@ -315,7 +315,7 @@ export function buildChatOutputs(entries: readonly SessionEntry[], context: Outp
 		// Null keeps a details image whose data is unreadable aligned with its saved path.
 		const images: (InlineImage | null)[] = [];
 		let paths: (string | null)[] = [];
-		if (name === "generate_image" && details) {
+		if ((name === "generate_image" || name === "generate_media") && details) {
 			// Generated images travel in details (out of model context); `imagePaths[i]` is where image i was saved.
 			if (Array.isArray(details.images)) for (const image of details.images) images.push(inlineImage(image));
 			if (Array.isArray(details.imagePaths)) paths = details.imagePaths.map(path => (typeof path === "string" ? resolveOutputPath(path, context) : null));
@@ -324,19 +324,24 @@ export function buildChatOutputs(entries: readonly SessionEntry[], context: Outp
 		if (name === "read") {
 			const raw = readPath(details, args);
 			const path = raw ? resolveOutputPath(raw, context) : null;
+			const rawMedia = str(details?.mediaPath);
+			const mediaPath = rawMedia ? resolveOutputPath(rawMedia, context) : null;
 			if (path && !message.isError) read.add(outputPathKey(path, context.platform));
 			if (path && PDF_EXT.test(path)) {
 				// Rendered pages belong to the PDF, which the pane previews itself.
 				images.length = 0;
 				if (!message.isError) add({ key: path, kind: "pdf", path, tool: name, action: "viewed", time, inline: null });
 			} else if (images.length === 1) paths = [path];
+			if (mediaPath && !message.isError && !PDF_EXT.test(mediaPath) && !(images.length === 1 && paths[0] && outputPathKey(paths[0], context.platform) === outputPathKey(mediaPath, context.platform))) {
+				addFile(mediaPath, name, "viewed", time, context);
+			}
 		} else if (name === "bash" && !item.fromToolCommand && images.length > 0) {
 			// Pair bash kitty/sixel image blocks with omp 19.1's `Image saved: <path>` lines so Outputs does not duplicate them.
 			// Only pair when counts match 1:1 (so a call mixing `generate_image` with another terminal image cannot mislabel it).
 			const saved = extractSavedImagePaths(resultText(message)).map(raw => resolveOutputPath(raw, context));
 			if (saved.length === images.length) paths = saved;
 		}
-		const imageAction: OutputAction = name === "read" ? "viewed" : name === "generate_image" ? "generated" : "captured";
+		const imageAction: OutputAction = name === "read" ? "viewed" : name === "generate_image" || name === "generate_media" ? "generated" : "captured";
 		for (let n = 0; n < Math.max(images.length, paths.length); n++) {
 			const inline = images[n] ?? null;
 			const path = paths[n] ?? null;
@@ -344,6 +349,11 @@ export function buildChatOutputs(entries: readonly SessionEntry[], context: Outp
 			// A video frame shares its file's path, so only image files merge by path.
 			const key = path && IMAGE_EXT.test(path) ? path : `${message.toolCallId}#${n}`;
 			add({ key, kind: "image", path, tool: name, action: imageAction, time, inline });
+		}
+		if (name === "eval" && !message.isError && Array.isArray(details?.mediaPaths)) {
+			for (const raw of details.mediaPaths) {
+				if (typeof raw === "string") addFile(raw, name, "made", time, context);
+			}
 		}
 		// Main returns a call's files newest first; adding them oldest first keeps that order in the result.
 		if (!item.fromToolCommand) {

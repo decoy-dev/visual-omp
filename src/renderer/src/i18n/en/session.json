@@ -72,7 +72,18 @@
     "unavailable": "omp cannot use this model for the current chat.",
     "vision": "Reads images",
     "contextWindow": "Context window: {{size}}",
-    "reasoning": "Supports thinking levels"
+    "reasoning": "Supports thinking levels",
+    "presets": {
+      "title": "Presets",
+      "active": "Active",
+      "activeAria": "{{name}}, active preset",
+      "switchAria": "Switch to preset {{name}}",
+      "clear": "Clear",
+      "clearAria": "Clear active preset",
+      "switched": "Switched to preset {{name}}.",
+      "cleared": "Cleared the active preset.",
+      "failed": "Couldn't change the model preset."
+    }
   },
   "account": {
     "title": "Choose an account",

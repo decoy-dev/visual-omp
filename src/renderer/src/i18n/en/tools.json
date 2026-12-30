@@ -64,6 +64,14 @@
 	"ask": { "running": "Waiting for your answer…", "ok": "Asked you a question", "error": "Question was skipped", "formCancelled": "Form was cancelled", "closed": "Question closed after a message", "closedLabel": "Closed" },
 	"github": { "running": "Working with GitHub…", "ok": "Used GitHub", "error": "GitHub step failed" },
 	"image": { "running": "Creating an image…", "ok": "Created an image", "error": "Couldn't create the image" },
+	"media": {
+		"running": "Working with media…",
+		"ok": "Finished media task",
+		"error": "Media task failed",
+		"loading": "Loading media preview…",
+		"loadingMesh": "Loading 3D preview…",
+		"unavailable": "This media file could not be displayed."
+	},
 	"remember": { "running": "Saving a memory…", "ok": "Saved a memory", "error": "Couldn't save the memory" },
 	"recall": { "running": "Searching memories…", "ok": "Searched memories", "error": "Couldn't search memories" },
 	"checkpoint": { "running": "Saving a checkpoint…", "ok": "Saved a checkpoint", "error": "Couldn't save a checkpoint" },

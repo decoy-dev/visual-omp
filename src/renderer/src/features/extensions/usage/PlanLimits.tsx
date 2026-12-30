@@ -4,7 +4,7 @@
  * its account, meter, percent, reset and state; other windows near or at their limit, stopped sign-ins
  * and accounts without figures stay listed under it. Opening the row shows every account and window.
  */
-import { ArrowCounterClockwise, CaretRight, Gauge, Question, Warning, WarningCircle } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, CaretRight, Coins, Gauge, Question, Warning, WarningCircle } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ import {
 	type AccountLimits,
 	type AccountRow,
 	type BarlessLimitAmount,
+	formatPurchasedCredits,
 	type LimitRow,
 	planLimits,
 	type ProviderLimits,
@@ -26,6 +27,7 @@ import {
 	RESET_EXPIRY_WARN_MS,
 	type SavedResets,
 	soonestExpiry,
+	type UsageCreditsSummary,
 } from "./planUsage";
 import { ResetDialog } from "./ResetDialog";
 import { useUsageView } from "./viewStore";
@@ -168,6 +170,15 @@ function ProviderRow({ provider, now }: { provider: ProviderLimits; now: number 
 	const regionId = `usage-limits-${provider.provider}`;
 	const reporting = provider.accounts.filter(account => account.kind === "report").length;
 	const savedResets = provider.accounts.reduce((sum, account) => sum + (account.resets?.count ?? 0), 0);
+	const creditRows = provider.accounts.flatMap(account => {
+		const creditSummary = formatPurchasedCredits(account.credits ?? undefined, i18n.language, t);
+		return creditSummary ? [{ account, summary: creditSummary }] : [];
+	});
+	const creditTone = creditRows.some(({ summary: credit }) => credit.tone === "error")
+		? "err"
+		: creditRows.some(({ summary: credit }) => credit.tone === "warning")
+			? "warn"
+			: "neutral";
 	// omp itself warns when a saved reset expires within a day, since an unspent reset is lost.
 	const expiring = provider.accounts.flatMap(account => {
 		const at = account.resets ? soonestExpiry(account.resets, now) : null;
@@ -184,6 +195,13 @@ function ProviderRow({ provider, now }: { provider: ProviderLimits; now: number 
 						text: t("usage.limits.alert.disabled", { account: accountName(account, t), cause: credential.cause }),
 					})),
 				),
+				...creditRows
+					.filter(({ summary: credit }) => credit.tone === "warning" || credit.tone === "error")
+					.map(({ account, summary: credit }) => ({
+						key: `credits:${account.key}`,
+						tone: credit.tone === "error" ? ("err" as const) : ("warn" as const),
+						text: t("usage.limits.credits.alert", { account: accountName(account, t), summary: credit.text }),
+					})),
 				...expiring.map(({ account, at }) => ({
 					key: `reset:${account.key}`,
 					tone: "warn" as const,
@@ -236,6 +254,16 @@ function ProviderRow({ provider, now }: { provider: ProviderLimits; now: number 
 						{savedResets > 0 && (
 							<Chip tone={expiring.length > 0 ? "warn" : "neutral"} icon={<ArrowCounterClockwise aria-hidden />} className="h-5 px-2">
 								{t("usage.limits.resets.count", { count: savedResets })}
+							</Chip>
+						)}
+						{creditRows.length === 1 && creditRows[0] && (
+							<Chip tone={creditTone} icon={<Coins aria-hidden />} className="h-5 px-2">
+								{creditRows[0].summary.short}
+							</Chip>
+						)}
+						{creditRows.length > 1 && (
+							<Chip tone={creditTone} icon={<Coins aria-hidden />} className="h-5 px-2">
+								{t("usage.limits.credits.accountsWithCredits", { count: creditRows.length })}
 							</Chip>
 						)}
 					</span>
@@ -292,6 +320,10 @@ function Account({ account, providerId, provider, named, now }: { account: Accou
 	const showIdentity = account.name !== null || named;
 	// The dialog stays mounted with the account, so spending the last reset doesn't close it mid-answer.
 	const [resetOpen, setResetOpen] = useState(false);
+	const purchasedCredits = useMemo(
+		() => formatPurchasedCredits(account.credits ?? undefined, i18n.language, t),
+		[account.credits, i18n.language, t],
+	);
 	const limitLabels = useMemo(
 		() => new Map(account.rows.map(row => [row.id, row.qualifier ? `${rowName(row, t)} (${row.qualifier})` : rowName(row, t)])),
 		[account.rows, t],
@@ -346,6 +378,7 @@ function Account({ account, providerId, provider, named, now }: { account: Accou
 				</div>
 			)}
 
+			{purchasedCredits && <PurchasedCreditsLine summary={purchasedCredits} />}
 			{account.resets && <SavedResetsLine resets={account.resets} now={now} onSpend={() => setResetOpen(true)} />}
 
 			{account.disabled.map(credential => (
@@ -396,6 +429,25 @@ function Account({ account, providerId, provider, named, now }: { account: Accou
 				</dl>
 			</details>
 		</div>
+	);
+}
+
+/** "Purchased credits  500 credits · paying for requests" (separate from saved rate-limit resets). */
+function PurchasedCreditsLine({ summary }: { summary: UsageCreditsSummary }) {
+	const { t } = useTranslation("extensions");
+	const toneClass = summary.tone === "error" ? "font-medium text-err" : summary.tone === "warning" ? "font-medium text-warn" : "text-fg-muted";
+	return (
+		<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+			<span className="inline-flex items-center gap-1.5 self-center font-medium text-fg">
+				<Coins aria-hidden className="size-3.5 text-fg-muted" />
+				{t("usage.limits.credits.label")}
+			</span>
+			<span className={cn("inline-flex items-center gap-1.5 tabular-nums", toneClass)}>
+				{summary.tone === "error" && <WarningCircle aria-hidden weight="fill" className="size-3.5 shrink-0 text-err" />}
+				{summary.tone === "warning" && <Warning aria-hidden weight="fill" className="size-3.5 shrink-0 text-warn" />}
+				{summary.text}
+			</span>
+		</p>
 	);
 }
 

@@ -1,9 +1,9 @@
 import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { describe, expect, it } from "vitest";
-import type { UsageLimit, UsageLimitsSnapshot, UsageReport } from "@shared/contracts/usage";
+import { MEDIA_USAGE_TIER, type UsageCredits, type UsageLimit, type UsageLimitsSnapshot, type UsageReport } from "@shared/contracts/usage";
 import realSnapshot from "../../../../../main/features/usage/fixtures/usage-limits.json";
 import litellmSnapshot from "../../../../../main/features/usage/fixtures/usage-litellm-18.18.7.json";
-import { chatModel, modelsInUse, parseModelSelector, parseWindowDuration, planLimits, planUsage, providerName, providerSummary, rememberModels, type SeenModels, soonestExpiry, withSeenProviders } from "./planUsage";
+import { chatModel, formatPurchasedCredits, limitApplies, modelsInUse, parseModelSelector, parseWindowDuration, planLimits, planUsage, providerName, providerSummary, rememberModels, type SeenModels, soonestExpiry, summarizeUsageCredits, withSeenProviders } from "./planUsage";
 import { formatBarlessAmount } from "./PlanLimits";
 import { i18n } from "@/i18n";
 
@@ -680,5 +680,181 @@ describe("providerSummary", () => {
 		]);
 		const [overUsage] = planUsage(allOver, [{ provider: "fireworks-nexus", modelId: "auto" }]);
 		expect(overUsage?.top.fraction).toBeCloseTo(1.135);
+	});
+});
+
+describe("omp 19.9.0 usage reporting", () => {
+	it("names StepFun providers", () => {
+		expect(providerName("stepfun")).toBe("StepFun");
+		expect(providerName("stepfun-cn")).toBe("StepFun (China)");
+		expect(providerName("stepfun-plan")).toBe("Step Plan");
+		expect(providerName("stepfun-plan-cn")).toBe("Step Plan (China)");
+	});
+
+	it("summarizes purchased credits across balances, funding verdicts, and caps", () => {
+		const summarize = (credits?: UsageCredits) => summarizeUsageCredits({ credits });
+		expect(summarize(undefined)).toBeUndefined();
+		expect(summarize({ balance: "0", unit: "credits", hasCredits: false, funding: "included" })).toBeUndefined();
+		expect(summarize({ balance: null, unit: "credits", funding: "unknown" })).toBeUndefined();
+
+		expect(summarize({ balance: null, unit: "credits", unlimited: true, funding: "included" })).toEqual({
+			balance: "unlimited credits",
+			funding: "included",
+			text: "unlimited credits",
+			short: "unlimited credits",
+		});
+		expect(summarize({ balance: "1234.567", unit: "credits", hasCredits: true, funding: "credits" })).toEqual({
+			balance: "1,234.57 credits",
+			funding: "credits",
+			text: "1,234.57 credits · paying for requests",
+			short: "1,234.57 credits · paying",
+			tone: "warning",
+		});
+		expect(summarize({ balance: "0.004", unit: "credits", hasCredits: true, funding: "included" })).toEqual({
+			balance: "<0.01 credits",
+			funding: "included",
+			text: "<0.01 credits",
+			short: "<0.01 credits",
+		});
+		expect(summarize({ balance: "-0.004", unit: "credits", funding: "blocked" })).toEqual({
+			balance: ">-0.01 credits",
+			funding: "blocked",
+			text: ">-0.01 credits",
+			short: ">-0.01 credits",
+		});
+		expect(summarize({ balance: null, unit: "credits", hasCredits: true, funding: "included" })).toEqual({
+			balance: "credits available",
+			funding: "included",
+			text: "credits available",
+			short: "credits available",
+		});
+		expect(summarize({ balance: null, unit: "credits", hasCredits: false, funding: "blocked" })).toEqual({
+			balance: "no credits",
+			funding: "blocked",
+			text: "no credits",
+			short: "no credits",
+		});
+		expect(summarize({ balance: "  ", unit: "credits", funding: "blocked" })).toEqual({
+			balance: "credit balance unknown",
+			funding: "blocked",
+			text: "credit balance unknown",
+			short: "credit balance unknown",
+		});
+		expect(summarize({ balance: "50", unit: "credits", hasCredits: true, overageLimitReached: true, funding: "included" })).toEqual({
+			balance: "50 credits",
+			funding: "included",
+			text: "50 credits · overage cap reached",
+			short: "50 credits · capped",
+		});
+		expect(summarize({ balance: "50", unit: "credits", hasCredits: true, overageLimitReached: true, funding: "blocked" })).toEqual({
+			balance: "50 credits",
+			funding: "blocked",
+			text: "50 credits · overage cap reached",
+			short: "50 credits · capped",
+			tone: "error",
+		});
+		expect(summarize({ balance: "50", unit: "credits", hasCredits: true, spendCapReached: true, funding: "blocked" })).toEqual({
+			balance: "50 credits",
+			funding: "blocked",
+			text: "50 credits · spend cap reached",
+			short: "50 credits · capped",
+			tone: "error",
+		});
+
+		const t = i18n.getFixedT("en", "extensions");
+		expect(formatPurchasedCredits({ balance: "50", unit: "credits", hasCredits: true, spendCapReached: true, funding: "blocked" }, "en-US", t)).toEqual({
+			balance: "50 credits",
+			funding: "blocked",
+			text: "50 credits · spend cap reached",
+			short: "50 credits · capped",
+			tone: "error",
+		});
+	});
+
+	it("attaches active credits only for unambiguous single-account planUsage results", () => {
+		const credits: UsageCredits = { balance: "250", unit: "credits", hasCredits: true, funding: "credits" };
+		const single = snapshot([{ ...report("openai-codex", [limit("openai-codex:7d", 1, { status: "exhausted" })]), credits }]);
+		expect(planUsage(single, [{ provider: "openai-codex", modelId: "gpt-5.6-luna" }])[0]?.credits).toEqual(credits);
+
+		const included = snapshot([{ ...report("openai-codex", [limit("openai-codex:7d", 0.2)]), credits: { ...credits, funding: "included" } }]);
+		expect(planUsage(included, [{ provider: "openai-codex", modelId: "gpt-5.6-luna" }])[0]?.credits).toBeUndefined();
+
+		const pooled = snapshot([
+			{ ...report("openai-codex", [limit("openai-codex:7d", 1, { status: "exhausted" })]), credits },
+			report("openai-codex", [limit("openai-codex:7d", 0.2)]),
+		]);
+		expect(planUsage(pooled, [{ provider: "openai-codex", modelId: "gpt-5.6-luna" }])[0]?.credits).toBeUndefined();
+	});
+
+	it("excludes media tier budgets from status-bar gating and preferred binding while keeping them in Usage & limits", () => {
+		const media = limit("stencil:30d", 1, {
+			label: "omp pass media",
+			scope: { provider: "stencil", windowId: "30d", tier: MEDIA_USAGE_TIER },
+			window: { id: "30d", label: "30 Day", durationMs: 30 * 86_400_000, resetsAt: 5_000 },
+			status: "exhausted",
+		});
+		const fiveHour = limit("stencil:5h", 0.25, {
+			label: "omp pass",
+			scope: { provider: "stencil", windowId: "5h", shared: true },
+			window: { id: "5h", label: "5 Hour", durationMs: 5 * 3_600_000, resetsAt: 2_000 },
+		});
+		expect(limitApplies(media, ["pass-model"])).toBe(false);
+		expect(limitApplies({ ...media, scope: { ...media.scope, provider: "anthropic", modelId: "claude-opus-5-5", shared: true } }, ["claude-opus-5-5"])).toBe(false);
+
+		const data = snapshot([report("stencil", [fiveHour, media])]);
+		const [status] = planUsage(data, [{ provider: "stencil", modelId: "pass-model" }]);
+		expect(status?.windows.map(window => window.id)).toEqual(["stencil:5h"]);
+		expect(status?.top.id).toBe("stencil:5h");
+		expect(planUsage(snapshot([report("stencil", [media])]), [{ provider: "stencil", modelId: "pass-model" }])).toEqual([]);
+
+		const [provider] = planLimits(data);
+		if (!provider) throw new Error("Expected stencil provider");
+		expect(provider.accounts[0]?.rows.map(row => [row.id, row.qualifier, row.media])).toEqual([
+			["stencil:5h", null, undefined],
+			["stencil:30d", "Media", true],
+		]);
+		const summary = providerSummary(provider);
+		expect(summary.binding?.row.id).toBe("stencil:5h");
+		expect(summary.alerts.map(alert => alert.row.id)).toEqual(["stencil:30d"]);
+
+		// A report containing only a media window still displays it instead of claiming no figure.
+		const [mediaOnly] = planLimits(snapshot([report("stencil", [media])]));
+		if (!mediaOnly) throw new Error("Expected media-only stencil provider");
+		expect(providerSummary(mediaOnly).binding?.row.id).toBe("stencil:30d");
+	});
+
+	it("preserves Devin ACU and Spend qualifiers on plan-period buckets", () => {
+		const planWindow = { id: "monthly", label: "Plan Period", durationMs: 30 * 86_400_000, resetsAt: 9_000 };
+		const acu: UsageLimit = {
+			id: "devin:acu",
+			label: "ACU",
+			scope: { provider: "devin", windowId: "monthly", tier: "Enterprise" },
+			window: planWindow,
+			amount: { used: 40, limit: 100, remaining: 60, usedFraction: 0.4, unit: "credits" },
+			status: "ok",
+		};
+		const dollars: UsageLimit = {
+			id: "devin:dollars",
+			label: "Spend",
+			scope: { provider: "devin", windowId: "monthly", tier: "Enterprise" },
+			window: planWindow,
+			amount: { used: 250, limit: 1000, remaining: 750, usedFraction: 0.25, unit: "usd" },
+			status: "ok",
+		};
+		const [both] = planLimits(snapshot([report("devin", [acu, dollars])]));
+		expect(both?.accounts[0]?.rows.map(row => [row.id, row.qualifier])).toEqual([
+			["devin:acu", "Enterprise, ACU"],
+			["devin:dollars", "Enterprise, Spend (USD)"],
+		]);
+
+		const [usage] = planUsage(snapshot([report("devin", [acu, dollars])]), [{ provider: "devin", modelId: "swe-1" }]);
+		expect(usage?.windows.map(window => [window.id, window.detail])).toEqual([
+			["devin:acu", "ACU"],
+			["devin:dollars", "Spend (USD)"],
+		]);
+
+		// Even without a clashing sibling bucket, ACU/Spend remain labeled on a monthly/30d window.
+		const [singleDollars] = planLimits(snapshot([report("devin", [{ ...dollars, scope: { provider: "devin", windowId: "monthly" } }])]));
+		expect(singleDollars?.accounts[0]?.rows[0]?.qualifier).toBe("Spend (USD)");
 	});
 });

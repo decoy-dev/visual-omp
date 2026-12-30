@@ -1,5 +1,5 @@
 import { ArrowBendDownRight, CaretRight, ChatCircleText, Minus } from "@phosphor-icons/react";
-import { TSP_ACTIONS } from "@shared/tsp/constants";
+import type { TspBtwAsideNote } from "@shared/tsp/btw-aside";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "../../state/app";
@@ -9,6 +9,67 @@ import { cn, Spinner, toast } from "../../ui";
 import { focusRing } from "../../ui/styles";
 import { cardClass } from "./NoticeRow";
 import type { PlacedBtwAside } from "./btwAsides";
+
+function asideNoteToneClass(note: TspBtwAsideNote | null): string {
+	return note?.tone === "error"
+		? "text-err"
+		: note?.tone === "success"
+			? "text-ok"
+			: note?.tone === "warning"
+				? "text-warn"
+				: "text-fg-faint";
+}
+
+function BtwAsideTurnContent({
+	question,
+	answer,
+	request,
+	error,
+	note,
+	requestLabel,
+	followUp,
+}: {
+	question: string | null;
+	answer: string;
+	request: string | null;
+	error: string | null;
+	note: TspBtwAsideNote | null;
+	requestLabel: string;
+	followUp: boolean;
+}): ReactNode {
+	return (
+		<div className={cn(followUp && "mt-2.5 border-t border-border pt-2")}>
+			{question && (
+				<div className="selectable flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-6 text-sm text-fg-muted">
+					<span className="min-w-0 font-medium [overflow-wrap:anywhere]">{question}</span>
+					{note && <span className={cn("shrink-0 text-xs", asideNoteToneClass(note))}>{note.text}</span>}
+				</div>
+			)}
+			{answer && (
+				<div className="selectable mt-1.5 pl-6">
+					<Markdown text={answer} />
+				</div>
+			)}
+			{request && (
+				<div
+					className="selectable mt-2 flex items-start gap-1.5 pl-6 text-sm text-fg-muted"
+					aria-label={requestLabel}
+				>
+					<ArrowBendDownRight className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />
+					<span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{request}</span>
+				</div>
+			)}
+			{error && (
+				<p className="selectable mt-1.5 pl-6 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-err">
+					{error}
+				</p>
+			)}
+			{!question && note && (
+				<p className={cn("mt-1.5 pl-6 text-xs", asideNoteToneClass(note))}>{note.text}</p>
+			)}
+		</div>
+	);
+}
 
 function BtwAsideCardView({ item, active, readOnly }: { item: PlacedBtwAside; active: boolean; readOnly: boolean }): ReactNode {
 	const { t } = useTranslation("chat");
@@ -23,9 +84,10 @@ function BtwAsideCardView({ item, active, readOnly }: { item: PlacedBtwAside; ac
 			mountedRef.current = false;
 		};
 	}, []);
-	const canToggle = !readOnly && card.toggleNodeId !== null;
+	const toggleAction = card.toggleAction;
+	const canToggle = !readOnly && card.toggleNodeId !== null && toggleAction !== null;
 	const handleToggle = () => {
-		if (!canToggle || !card.toggleNodeId || togglingRef.current) return;
+		if (!canToggle || !card.toggleNodeId || !toggleAction || togglingRef.current) return;
 		togglingRef.current = true;
 		setToggling(true);
 		void window.vomp
@@ -33,7 +95,7 @@ function BtwAsideCardView({ item, active, readOnly }: { item: PlacedBtwAside; ac
 				"host:tsp-event",
 				item.target.hostId,
 				item.generation,
-				{ ev: "action", sf: card.surfaceId, id: card.toggleNodeId, act: TSP_ACTIONS.asideToggle },
+				{ ev: "action", sf: card.surfaceId, id: card.toggleNodeId, act: toggleAction },
 				item.target.epoch,
 			)
 			.catch((error: unknown) => {
@@ -50,14 +112,7 @@ function BtwAsideCardView({ item, active, readOnly }: { item: PlacedBtwAside; ac
 				if (mountedRef.current) setToggling(false);
 			});
 	};
-	const noteToneClass =
-		card.note?.tone === "error"
-			? "text-err"
-			: card.note?.tone === "success"
-				? "text-ok"
-				: card.note?.tone === "warning"
-					? "text-warn"
-					: "text-fg-faint";
+	const noteToneClass = asideNoteToneClass(card.note);
 	const borderClass = card.passed ? "border-ok/35" : "border-accent/35";
 	if (card.folded) {
 		const headerContent = (
@@ -145,27 +200,34 @@ function BtwAsideCardView({ item, active, readOnly }: { item: PlacedBtwAside; ac
 						</button>
 					)}
 				</div>
-				{card.answer && (
-					<div className="selectable mt-1.5 pl-6">
-						<Markdown text={card.answer} />
-					</div>
-				)}
-				{card.request && (
-					<div
-						className="selectable mt-2 flex items-start gap-1.5 pl-6 text-sm text-fg-muted"
-						aria-label={t("btwAside.requestLabel")}
-					>
-						<ArrowBendDownRight className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />
-						<span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{card.request}</span>
-					</div>
-				)}
-				{card.error && (
-					<p className="selectable mt-1.5 pl-6 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-err">
-						{card.error}
-					</p>
-				)}
-				{card.note && (
-					<p className={cn("mt-1.5 pl-6 text-xs", noteToneClass)}>{card.note.text}</p>
+				{card.turns && card.turns.length > 0 ? (
+					<>
+						{card.turns.map((turn, index) => (
+							<BtwAsideTurnContent
+								key={index}
+								question={turn.question}
+								answer={turn.answer}
+								request={turn.request}
+								error={turn.error}
+								note={turn.note}
+								requestLabel={t("btwAside.requestLabel")}
+								followUp={index > 0}
+							/>
+						))}
+						{card.note && (
+							<p className={cn("mt-1.5 pl-6 text-xs", noteToneClass)}>{card.note.text}</p>
+						)}
+					</>
+				) : (
+					<BtwAsideTurnContent
+						question={null}
+						answer={card.answer}
+						request={card.request}
+						error={card.error}
+						note={card.note}
+						requestLabel={t("btwAside.requestLabel")}
+						followUp={false}
+					/>
 				)}
 			</div>
 		</div>

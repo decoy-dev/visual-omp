@@ -17,6 +17,7 @@ import { markHtmlChange } from "./preview-html-follow";
 import { onSenderReset, senderResetGeneration } from "./sender-reset";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
+const MESH_LIMIT = 32 * 1024 * 1024;
 const VIDEO_BUFFER_SIZE = 64 * 1024;
 // Four requests allow playback, metadata and overlapping seeks; sixteen bound all media players together.
 const VIDEO_REQUESTS_PER_GRANT = 4;
@@ -35,6 +36,9 @@ const text = (type: string): ResponseType => ({ type, cap: TEXT_LIMIT, cors: fal
 const image = (type: string): ResponseType => ({ type, cap: Infinity, cors: true });
 const font = (type: string): ResponseType => ({ type, cap: TEXT_LIMIT, cors: true });
 const video = (type: string): ResponseType => ({ type, cap: Infinity, cors: false });
+const mesh = (type: string): ResponseType => ({ type, cap: MESH_LIMIT, cors: true });
+/** Inner extensions permitted when wrapped in `.gz`, matching upstream TERN_MODEL_GZ_EXTENSIONS. */
+const MODEL_GZ_EXTENSIONS = new Set(["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds"]);
 const TYPES: Record<string, ResponseType> = {
 	".html": text("text/html; charset=utf-8"), ".htm": text("text/html; charset=utf-8"),
 	".css": text("text/css; charset=utf-8"), ".svg": image("image/svg+xml"),
@@ -47,8 +51,25 @@ const TYPES: Record<string, ResponseType> = {
 	".mp4": video("video/mp4"), ".m4v": video("video/mp4"), ".webm": video("video/webm"), ".mov": video("video/quicktime"),
 	".mp3": video("audio/mpeg"), ".m4a": video("audio/mp4"), ".aac": video("audio/aac"),
 	".wav": video("audio/wav"), ".ogg": video("audio/ogg"), ".oga": video("audio/ogg"), ".opus": video("audio/ogg"), ".flac": video("audio/flac"),
+	".stl": mesh("model/stl"), ".obj": mesh("model/obj"), ".ply": mesh("application/octet-stream"),
+	".glb": mesh("model/gltf-binary"), ".gltf": mesh("model/gltf+json"),
+	".fbx": mesh("application/octet-stream"), ".usd": mesh("application/octet-stream"),
+	".usda": mesh("application/octet-stream"), ".usdc": mesh("application/octet-stream"),
+	".usdz": mesh("model/vnd.usdz+zip"), ".wrl": mesh("model/vrml"), ".vrml": mesh("model/vrml"),
+	".wrz": mesh("application/octet-stream"), ".x3dv": mesh("model/x3d+vrml"),
+	".x3dvz": mesh("model/x3d+vrml"), ".3ds": mesh("application/octet-stream"),
 	".woff": font("font/woff"), ".woff2": font("font/woff2"), ".ttf": font("font/ttf"), ".otf": font("font/otf"), ".eot": text("application/vnd.ms-fontobject"),
 };
+
+function previewResponseType(path: string): ResponseType | undefined {
+	const name = basename(path).toLowerCase();
+	const ext = extname(name);
+	if (ext !== ".gz") return TYPES[ext];
+	const stem = name.slice(0, -ext.length);
+	const inner = extname(stem);
+	if (!inner || stem.length === inner.length) return undefined;
+	return MODEL_GZ_EXTENSIONS.has(inner.slice(1)) ? mesh("application/gzip") : undefined;
+}
 
 interface PdfRequest {
 	revision: number;
@@ -481,7 +502,7 @@ export async function handlePreviewRequest(request: Request): Promise<Response> 
 	if (request.method !== "GET" && request.method !== "HEAD") return refused(405);
 	const path = grant.root ? resolve(grant.base, ...address.segments) : grant.files.get(address.path);
 	if (!path || (grant.root && !inside(grant.root, path))) return refused(403);
-	const type = path === grant.subject && grant.subjectType ? grant.subjectType : TYPES[extname(path).toLowerCase()];
+	const type = path === grant.subject && grant.subjectType ? grant.subjectType : previewResponseType(path);
 	if (!type) return refused(415);
 	if (type.type.startsWith("video/") || type.type.startsWith("audio/")) {
 		return streamPreviewFile(request, address.token, grant, path, type, "media");

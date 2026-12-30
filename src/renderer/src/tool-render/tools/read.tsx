@@ -1,12 +1,14 @@
 /** `read` — file/URL/archive reads: path + selector summary, highlighted content, image thumbnails. */
 import type { ReactNode } from "react";
 import { Badge, Badges, Kv, KvGrid, PathText, ResultImages, ResultText } from "../parts";
+import { ResultMediaList } from "../ResultMediaList";
 import type { ToolRenderer, ToolRenderProps } from "../types";
-import { detailsRecord, isRecord, languageFromPath, num, shortenPath, splitReadQuery, str } from "../util";
+import { detailsRecord, isRecord, languageFromPath, num, resultImagesOf, shortenPath, splitReadQuery, str } from "../util";
 
 /** Fields of `ReadToolDetails` the web view surfaces (untrusted wire JSON). */
 interface ReadDetails {
 	resolvedPath: string | null;
+	mediaPath: string | null;
 	suffixTo: string | null;
 	suffixFrom: string | null;
 	elidedSpans: number | null;
@@ -19,6 +21,7 @@ function readDetails(details: Record<string, unknown> | null): ReadDetails {
 	const summary = details && isRecord(details.summary) ? details.summary : null;
 	return {
 		resolvedPath: details ? str(details.resolvedPath) : null,
+		mediaPath: details ? str(details.mediaPath) : null,
 		suffixTo: suffix ? str(suffix.to) : null,
 		suffixFrom: suffix ? str(suffix.from) : null,
 		elidedSpans: summary ? num(summary.elidedSpans) : null,
@@ -157,6 +160,7 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 			)}
 			<Badges items={[conflictBadge, elidedBadge, truncatedBadge]} />
 			<ResultImages result={result} paths={[resolved ?? path]} literalPaths={resolved !== null} />
+			{d.mediaPath && <ResultMediaList paths={[d.mediaPath]} skipImages={resultImagesOf(result).length > 0} />}
 			<ResultText result={result} maxLines={12} lang={languageFromPath(path)} variant="code" />
 		</>
 	);

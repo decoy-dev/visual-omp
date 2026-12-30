@@ -204,6 +204,16 @@
 			"reset": "Use default",
 			"discard": "Cancel"
 		},
+		"boundaries": {
+			"threshold": "Auto-compacts at {{percent}}%",
+			"speculation": "Summary starts at {{percent}}%",
+			"speculationActive": "Summary running (started at {{percent}}%)",
+			"both": "Summary starts at {{speculation}}%. Auto-compacts at {{threshold}}%.",
+			"bothActive": "Summary running (started at {{speculation}}%). Auto-compacts at {{threshold}}%.",
+			"thresholdOnly": "Auto-compacts at {{threshold}}%.",
+			"speculationOnly": "Summary starts at {{speculation}}%.",
+			"speculationOnlyActive": "Summary running (started at {{speculation}}%)."
+		},
 		"breakdown": {
 			"title": "What uses context",
 			"loading": "Measuring context…",
@@ -212,11 +222,24 @@
 			"readOnly": "Read-only chat. Context changes are turned off.",
 			"categories": {
 				"system": "System prompt",
+				"instruction-files": "Instruction files",
+				"skills": "Skills",
+				"built-in-tools": "Built-in tools",
+				"custom-tools": "Custom tools",
 				"tools": "Tool definitions",
+				"user-messages": "User and developer messages",
+				"assistant-messages": "Assistant messages",
 				"messages": "Conversation",
 				"thinking": "Thinking blocks",
+				"tool-calls": "Tool calls",
+				"tool-output": "Tool output",
 				"media": "Images and media",
 				"other": "Other"
+			},
+			"meta": {
+				"free": "Free",
+				"buffer": "Auto-compact buffer",
+				"threshold": "Compact at"
 			}
 		},
 		"shake": {

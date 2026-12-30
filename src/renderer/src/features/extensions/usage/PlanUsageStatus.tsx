@@ -1,3 +1,4 @@
+import { Coins } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,7 +10,7 @@ import { cn, Tooltip } from "@/ui";
 import { focusRing } from "@/ui/styles";
 import { formatAge, formatDuration } from "../format";
 import { refreshUsageLimits, useUsageLimits } from "./limitsStore";
-import { chatModel, type ModelRef, modelsInUse, planUsage, type ProviderUsage, providerName, rememberModels, type SeenModels, type WindowUsage, withSeenProviders } from "./planUsage";
+import { chatModel, formatPurchasedCredits, type ModelRef, modelsInUse, planUsage, type ProviderUsage, providerName, rememberModels, type SeenModels, type WindowUsage, withSeenProviders } from "./planUsage";
 
 /**
  * Every model the status bar has shown since this renderer loaded, across all chats. It lives only in
@@ -173,26 +174,34 @@ function PlanTooltip({ usage, now }: { usage: ProviderUsage[]; now: number }) {
 	return (
 		<span className="flex flex-col gap-2 py-1 leading-normal">
 			<span className="grid grid-cols-[auto_auto_1fr] gap-x-3 gap-y-1 font-normal">
-				{usage.map((provider, index) => (
-					<span key={provider.provider} className="contents">
-						<span className={cn("col-span-3 font-semibold", index > 0 && "mt-2")}>
-							{providerName(provider.provider)}
-							{provider.accounts > 1 && <span className="font-normal text-fg-muted"> {t("usage.plan.pooled", { count: provider.accounts })}</span>}
-						</span>
-						{provider.windows.map(window => (
-							<span key={window.id} className="contents">
-								<span>
-									<span className="font-mono">{window.window}</span>
-									{window.detail && <span className="text-fg-muted"> {window.detail}</span>}
-								</span>
-								<span className={cn("font-mono tabular-nums", inks[window.tone])}>
-									{window.fraction === null ? t("usage.plan.unknown") : t("usage.used", { percent: percentOf(window) })}
-								</span>
-								<span className="text-fg-muted">{resetText(window, now, t)}</span>
+				{usage.map((provider, index) => {
+					const credits = formatPurchasedCredits(provider.credits, i18n.language, t);
+					return (
+						<span key={provider.provider} className="contents">
+							<span className={cn("col-span-3 font-semibold", index > 0 && "mt-2")}>
+								{providerName(provider.provider)}
+								{provider.accounts > 1 && <span className="font-normal text-fg-muted"> {t("usage.plan.pooled", { count: provider.accounts })}</span>}
 							</span>
-						))}
-					</span>
-				))}
+							{provider.windows.map(window => (
+								<span key={window.id} className="contents">
+									<span>
+										<span className="font-mono">{window.window}</span>
+										{window.detail && <span className="text-fg-muted"> {window.detail}</span>}
+									</span>
+									<span className={cn("font-mono tabular-nums", inks[window.tone])}>
+										{window.fraction === null ? t("usage.plan.unknown") : t("usage.used", { percent: percentOf(window) })}
+									</span>
+									<span className="text-fg-muted">{resetText(window, now, t)}</span>
+								</span>
+							))}
+							{credits && (
+								<span className={cn("col-span-3", credits.tone === "error" ? "text-err" : credits.tone === "warning" ? "text-warn" : "text-fg-muted")}>
+									{t("usage.plan.purchasedCredits", { summary: credits.text })}
+								</span>
+							)}
+						</span>
+					);
+				})}
 			</span>
 			<span className="font-normal text-fg-muted">
 				{t("usage.plan.checked", { age: formatAge(fetchedAt, now, i18n.language) })} {t("usage.plan.hint")}
@@ -229,7 +238,7 @@ function sameModels(a: readonly ModelRef[], b: readonly ModelRef[]): boolean {
  * window, else 5h, else 7d, else monthly, else the most-used). Opens Usage & limits.
  */
 export function PlanUsageStatus({ session, projectPath }: PaneProps) {
-	const { t } = useTranslation("extensions");
+	const { t, i18n } = useTranslation("extensions");
 	const inUse = useSessionSelection(session, selectModelsInUse, sameModels);
 	useEffect(() => {
 		const next = rememberModels(seenModels, inUse);
@@ -265,7 +274,9 @@ export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 				const { top } = provider;
 				const reset = resetText(top, now, t);
 				const name = providerName(provider.provider);
+				const credits = formatPurchasedCredits(provider.credits, i18n.language, t);
 				const value = t("usage.plan.meterValue", { percent: percentOf(top), window: top.window });
+				const details = [value, reset, credits?.text].filter(Boolean).join(", ");
 				return (
 					<span
 						key={provider.provider}
@@ -275,7 +286,7 @@ export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 						aria-valuemin={0}
 						aria-valuemax={100}
 						aria-valuenow={Math.min(100, percentOf(top))}
-						aria-valuetext={reset ? `${value}, ${reset}.` : `${value}.`}
+						aria-valuetext={`${details}.`}
 					/>
 				);
 			})}
@@ -286,24 +297,33 @@ export function PlanUsageStatus({ session, projectPath }: PaneProps) {
 					onClick={() => openUsage({ projectPath })}
 					className={cn("inline-flex h-full items-center gap-3 rounded-sm px-1.5 text-fg-muted hover:bg-hover hover:text-fg", focusRing)}
 				>
-					{usage.map((provider, index) => (
-						<span key={provider.provider} aria-hidden className={cn("inline-flex items-center gap-1.5", index > 0 && "group-data-[fold-more]/plan:hidden")}>
-							<span className="relative h-1 w-5 shrink-0 overflow-hidden rounded-full bg-border-strong">
-								<span
-									className={cn(
-										"absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-(--dur-spring-gentle) ease-(--ease-spring)",
-										fills[provider.top.tone],
+					{usage.map((provider, index) => {
+						const credits = formatPurchasedCredits(provider.credits, i18n.language, t);
+						return (
+							<span key={provider.provider} aria-hidden className={cn("inline-flex items-center gap-1.5", index > 0 && "group-data-[fold-more]/plan:hidden")}>
+								<span className="relative h-1 w-5 shrink-0 overflow-hidden rounded-full bg-border-strong">
+									<span
+										className={cn(
+											"absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-(--dur-spring-gentle) ease-(--ease-spring)",
+											fills[provider.top.tone],
+										)}
+										style={{ width: `${Math.min(100, percentOf(provider.top))}%` }}
+									/>
+								</span>
+								<span className={cn("inline-flex items-center gap-1 whitespace-nowrap", inks[provider.top.tone])}>
+									<span className="group-data-[fold-name]/plan:hidden">{providerName(provider.provider)}</span>
+									<span className="group-data-[fold-window]/plan:hidden">{provider.top.window}</span>
+									<span className="tabular-nums group-data-[fold-text]/plan:hidden">{t("usage.plan.percent", { percent: percentOf(provider.top) })}</span>
+									{credits && (
+										<Coins
+											aria-hidden
+											className={cn("size-3 shrink-0 group-data-[fold-text]/plan:hidden", credits.tone === "error" ? "text-err" : credits.tone === "warning" ? "text-warn" : "text-fg-muted")}
+										/>
 									)}
-									style={{ width: `${Math.min(100, percentOf(provider.top))}%` }}
-								/>
+								</span>
 							</span>
-							<span className={cn("inline-flex gap-1 whitespace-nowrap", inks[provider.top.tone])}>
-								<span className="group-data-[fold-name]/plan:hidden">{providerName(provider.provider)}</span>
-								<span className="group-data-[fold-window]/plan:hidden">{provider.top.window}</span>
-								<span className="tabular-nums group-data-[fold-text]/plan:hidden">{t("usage.plan.percent", { percent: percentOf(provider.top) })}</span>
-							</span>
-						</span>
-					))}
+						);
+					})}
 					{usage.length > 1 && (
 						<span aria-hidden className="hidden group-data-[fold-more]/plan:inline">
 							{t("usage.plan.more", { count: usage.length - 1 })}

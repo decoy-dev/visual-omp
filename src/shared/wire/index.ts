@@ -308,6 +308,14 @@ export interface Participant {
 	readOnly?: boolean;
 }
 
+/** Saved model presets and the one the session is on. */
+export interface ModelPresetsState {
+	/** Saved preset names, sorted (project-layer presets included). */
+	names: string[];
+	/** The saved preset the session is on; `null` when on none or holding session edits. */
+	active: string | null;
+}
+
 /** Debounced footer snapshot broadcast by the host. */
 export interface SessionState {
 	isStreaming: boolean;
@@ -318,6 +326,8 @@ export interface SessionState {
 	model?: WireModel;
 	thinkingLevel?: string;
 	contextUsage?: ContextUsage;
+	/** Saved model presets and the active one; absent from hosts before omp 19.9.0. */
+	modelPresets?: ModelPresetsState;
 	participants: Participant[];
 	isAborting?: boolean;
 	/** Texts that, submitted alone, resume the agent instead of prompting; absent from hosts before omp 19.4.8 (where they are `.` and `c`). */

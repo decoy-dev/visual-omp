@@ -7,6 +7,7 @@ import type { ShellVizPresentation, TspShellProps } from "@shared/tsp/shell";
 import type { NodeContext } from "../tsp/nodes/context";
 import { NodeView } from "../tsp/nodes/NodeView";
 import "../../i18n";
+import shellCss from "./shell.css?raw";
 import { ShellView } from "./ShellView";
 import { TooltipProvider } from "../../ui/Tooltip";
 
@@ -502,3 +503,110 @@ describe("generic shell consumer", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 });
+
+describe("upstream shell-viz alignment", () => {
+	it("renders left-aligned rows with nesting indent, trailing meta, bracketed annotations, and effect glyphs", async () => {
+		presentation.rows = [
+			{
+				id: "nested",
+				node: "0:0:9",
+				depth: 2,
+				state: "fail",
+				meta: "1.4s exit 2",
+				segments: [
+					{ text: "rm", style: "cmd" },
+					{ text: " -rf", style: "flag" },
+				],
+				annotations: [
+					{ name: "dir", value: "build" },
+					{ name: "count", value: "3" },
+				],
+				effects: [{ kind: "destructive", glyph: "!", label: "Deletes files", why: "Removes directory recursively." }],
+			},
+		];
+		await render();
+		const row = element.querySelector<HTMLElement>('[data-shell-row="nested"]')!;
+		expect(row.style.getPropertyValue("--shell-depth")).toBe("2");
+		expect(row.querySelector(".shell-status")).toBeNull();
+		expect(row.firstElementChild?.className).toBe("shell-row-main");
+		expect(row.querySelector('[data-syntax="operator"]')?.textContent).toBe(" -rf");
+
+		const trailing = row.querySelector(".shell-row-trailing")!;
+		expect(trailing).not.toBeNull();
+		const meta = trailing.querySelector(".shell-row-meta")!;
+		expect(meta.textContent).toBe("1.4s exit 2");
+		expect(meta.getAttribute("data-state")).toBe("fail");
+		const annotations = trailing.querySelector(".shell-annotations")!;
+		expect(annotations.textContent).toBe("‹ dir = build · count = 3 ›");
+		const effect = trailing.querySelector(".shell-effect-glyph")!;
+		expect(effect.getAttribute("title")).toBe("Removes directory recursively.");
+		expect(effect.textContent).toContain("!");
+		expect(trailing.querySelector(".shell-marker")?.getAttribute("data-marker")).toBe("fail");
+		expect(trailing.querySelector(".shell-marker")?.textContent).toContain("×");
+		expect(trailing.querySelector(".shell-effects")?.hasAttribute("data-muted")).toBe(false);
+	});
+
+	it("shows ▶ for active running rows, dims effect glyphs on inactive rows, and shows ◀ for selected rows", async () => {
+		presentation.running = true;
+		presentation.preferences.selectedNode = "0:0:2";
+		presentation.rows = [
+			{
+				id: "running",
+				node: "0:0:1",
+				depth: 0,
+				active: true,
+				state: "running",
+				segments: [{ text: "sleep 1", active: true }],
+				effects: [{ kind: "background", glyph: "&", label: "Background", why: "Runs asynchronously." }],
+			},
+			{
+				id: "waiting",
+				node: "0:0:2",
+				depth: 0,
+				active: false,
+				state: "ok",
+				segments: [{ text: "echo done" }],
+				effects: [{ kind: "write", glyph: "W", label: "Writes", why: "Writes output." }],
+			},
+			{
+				id: "compound-head",
+				node: "0:0:3",
+				role: "head",
+				depth: 0,
+				active: false,
+				state: "fail",
+				segments: [{ text: "if true; then" }],
+				effects: [],
+			},
+			{
+				id: "skipped-row",
+				node: "0:0:4",
+				depth: 1,
+				active: false,
+				state: "skipped",
+				segments: [{ text: "echo skip" }],
+				effects: [],
+			},
+		];
+		await render();
+		const running = element.querySelector('[data-shell-row="running"]')!;
+		expect(running.querySelector(".shell-marker")?.getAttribute("data-marker")).toBe("running");
+		expect(running.querySelector(".shell-marker")?.textContent).toContain("▶");
+		expect(running.querySelector(".shell-effects")?.hasAttribute("data-muted")).toBe(false);
+
+		const waiting = element.querySelector('[data-shell-row="waiting"]')!;
+		expect(waiting.hasAttribute("data-inactive")).toBe(true);
+		expect(waiting.querySelector(".shell-effects")?.hasAttribute("data-muted")).toBe(true);
+		expect(waiting.querySelector(".shell-annotations")).toBeNull();
+		expect(waiting.querySelector(".shell-marker")?.getAttribute("data-marker")).toBe("selected");
+		expect(waiting.querySelector(".shell-marker")?.textContent).toContain("◀");
+
+		const head = element.querySelector('[data-shell-row="compound-head"]')!;
+		expect(head.querySelector(".shell-marker")).toBeNull();
+
+		const skipped = element.querySelector('[data-shell-row="skipped-row"]')!;
+		expect(skipped.querySelector("code > span")?.hasAttribute("data-inactive")).toBe(true);
+		expect(element.querySelector(".shell-pane")).not.toBeNull();
+	});
+});
+

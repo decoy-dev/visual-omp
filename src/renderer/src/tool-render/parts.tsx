@@ -190,7 +190,7 @@ export function ResultText({
 const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
 
 /** Lazy-loaded on click so importing `parts.tsx` never pulls pane/store modules into lightweight callers. */
-const ResultImageViewer = lazy(() =>
+export const ResultImageViewer = lazy(() =>
 	import("../features/panes/media").then(({ ExpandPreview, ZoomImage }) => ({
 		default: function ToolResultImageViewer({ src, alt, name, path, onClose }: { src: string; alt: string; name: string; path: string | null; onClose(): void }) {
 			return (
@@ -208,7 +208,7 @@ const ResultImageViewer = lazy(() =>
 	})),
 );
 
-function imageDisplayName(path: string | null | undefined, index: number): string {
+export function imageDisplayName(path: string | null | undefined, index: number): string {
 	const base = path ? path.split(/[\\/]/).filter(Boolean).pop() : null;
 	return base || `Tool result image ${index + 1}`;
 }

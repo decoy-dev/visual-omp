@@ -80,3 +80,37 @@ describe("read selectors", () => {
 		expect(html).toContain(":20-40,85-100");
 	});
 });
+
+describe("read mediaPath", () => {
+	it("renders audio, video, and 3D mediaPath previews without loading=lazy", () => {
+		const audioHtml = renderToStaticMarkup(createElement(readRenderer.Body!, {
+			name: "read",
+			args: { path: "/tmp/voice.wav" },
+			result: { content: [{ type: "text", text: "Audio clip" }], details: { mediaPath: "/tmp/voice.wav" } },
+		}));
+		expect(audioHtml).toContain("/tmp/voice.wav");
+		expect(audioHtml).toContain("Loading media preview…");
+		expect(audioHtml).not.toContain('loading="lazy"');
+
+		const meshHtml = renderToStaticMarkup(createElement(readRenderer.Body!, {
+			name: "read",
+			args: { path: "/tmp/model.stl.gz" },
+			result: { content: [{ type: "text", text: "Mesh" }], details: { mediaPath: "/tmp/model.stl.gz" } },
+		}));
+		expect(meshHtml).toContain("Loading 3D preview…");
+	});
+
+	it("skips a duplicate image mediaPath when ResultImages already renders inline image content", () => {
+		const html = renderToStaticMarkup(createElement(readRenderer.Body!, {
+			name: "read",
+			args: { path: "/tmp/photo.png" },
+			result: {
+				content: [{ type: "image", data: "aGV5", mimeType: "image/png" }],
+				details: { mediaPath: "/tmp/photo.png" },
+			},
+		}));
+		expect(html).toContain("tv-imgs");
+		expect(html).not.toContain("tv-list");
+	});
+});
+

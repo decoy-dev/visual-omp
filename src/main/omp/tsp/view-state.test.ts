@@ -244,6 +244,7 @@ it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates Btw
 			passed: false,
 			folded: false,
 			toggleNodeId: null,
+			toggleAction: null,
 		},
 		{
 			surfaceId: "s:1",
@@ -257,6 +258,7 @@ it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates Btw
 			passed: true,
 			folded: false,
 			toggleNodeId: null,
+			toggleAction: null,
 		},
 		{
 			surfaceId: "s:1",
@@ -270,6 +272,7 @@ it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates Btw
 			passed: false,
 			folded: true,
 			toggleNodeId: "aside-folded.bar",
+			toggleAction: "aside-toggle",
 		},
 	]);
 
@@ -324,6 +327,7 @@ it("recognizes omp 19.8.2 and 19.8.9 btw.aside and app.live roles, separates Btw
 			passed: false,
 			folded: true,
 			toggleNodeId: null,
+			toggleAction: null,
 		},
 	]);
 });
@@ -343,8 +347,12 @@ it("recognizes omp 19.8.10-19.8.11 roles and actions, separates BtwNote from Btw
 		expect(isConsoleAction(act), act).toBe(true);
 	}
 	expect(isConsoleAction("close")).toBe(false);
-	for (const act of ["btw-expand", "btw-reply", "btw-steer", "btw-inject", "btw-copy-conversation"]) {
+	for (const act of ["btw-reply", "btw-steer", "btw-inject", "btw-copy-conversation"]) {
 		expect(isReadOnlyAction(act), act).toBe(true);
+	}
+	for (const act of ["btw-expand", "btw-fold"]) {
+		expect(isKnownAction(act), act).toBe(true);
+		expect(isReadOnlyAction(act), act).toBe(false);
 	}
 
 	const btwNoteOpen: TspNode = {
@@ -447,6 +455,156 @@ it("recognizes omp 19.8.10-19.8.11 roles and actions, separates BtwNote from Btw
 			passed: true,
 			folded: true,
 			toggleNodeId: "aside-btw-word.bar",
+			toggleAction: "aside-toggle",
 		},
 	]);
+});
+
+it("recognizes omp 19.8.12-19.9.0 roles/actions, parses unified multi-turn BtwCard asides, and excludes dock ask cards", async () => {
+	const { unclaimedDockPanels } = await import("../../../shared/tsp/dock-panels");
+	for (const role of [
+		"omp.btw.figure",
+		"omp.embed",
+		"omp.pause.unsettled-turn-count",
+		"omp.pause.unfinished-job-count",
+		"omp.setup.changed-default",
+		"omp.setup.changed-default.intro",
+		"omp.setup.changed-default.title",
+		"omp.setup.changed-default.why",
+		"omp.setup.changed-default.cards",
+		"omp.setup.changed-default.card",
+		"omp.setup.changed-default.tag",
+		"omp.setup.changed-default.value",
+		"omp.setup.changed-default.foot",
+	]) {
+		expect(isKnownRole(role), role).toBe(true);
+	}
+	for (const act of ["pick", "btw-expand", "btw-fold"]) {
+		expect(isKnownAction(act), act).toBe(true);
+		expect(isReadOnlyAction(act), act).toBe(false);
+	}
+	expect(isKnownAction("composer.back")).toBe(false);
+	expect(isReadOnlyAction("composer.back")).toBe(true);
+
+	const unifiedMultiTurnAside: TspNode = {
+		id: "aside-unified",
+		k: "col",
+		p: { role: "omp.btw.aside", tone: "success", gap: "sm" },
+		c: [
+			{
+				id: "aside-unified.head",
+				k: "row",
+				p: { role: "omp.btw.aside.head", actions: { click: "btw-focus" } },
+				c: [
+					{ id: "aside-unified.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "◆ aside" }, { s: "muted", t: "  Status check" }] } },
+					{ id: "aside-unified.chev", k: "icon", p: { name: "chev", actions: { click: "btw-fold" } } },
+					{ id: "aside-unified.tools", k: "row", p: { role: "omp.btw.aside.tools" }, c: [{ id: "aside-unified.reply", k: "icon", p: { name: "corner-down-right", actions: { click: "btw-reply" } } }] },
+				],
+			},
+			{
+				id: "aside-unified.t0",
+				k: "col",
+				p: { role: "omp.btw.aside.turn" },
+				c: [
+					{ id: "aside-unified.t0.a", k: "md", p: { role: "omp.btw.aside.answer", text: "Checks are green." } },
+					{ id: "aside-unified.t0.r", k: "text", p: { role: "omp.btw.aside.request", spans: [{ s: "accent", t: "→ " }, { s: "muted", t: "Skip docs" }] } },
+				],
+			},
+			{
+				id: "aside-unified.t1",
+				k: "col",
+				p: { role: "omp.btw.aside.turn" },
+				c: [
+					{
+						id: "aside-unified.t1.q",
+						k: "text",
+						p: {
+							role: "omp.btw.aside.question",
+							spans: [
+								{ s: "muted", t: "Check " },
+								{ s: "muted mono", t: "app.ts" },
+								{ s: "dim", t: "  " },
+								{ s: "success", t: "Passed to the agent" },
+							],
+						},
+					},
+					{ id: "aside-unified.t1.a", k: "md", p: { role: "omp.btw.aside.answer", text: "Running lint.", stream: true } },
+				],
+			},
+			{ id: "aside-unified.active", k: "text", p: { role: "omp.btw.aside.note", spans: [{ s: "dim", t: "Your next message goes to this side chat" }] } },
+		],
+	};
+
+	const unifiedFoldedAside: TspNode = {
+		id: "aside-folded-19",
+		k: "col",
+		p: { role: "omp.btw.aside", gap: "none" },
+		c: [{
+			id: "aside-folded-19.bar",
+			k: "row",
+			p: { role: "omp.btw.aside.folded", actions: { click: "btw-expand" } },
+			c: [{ id: "aside-folded-19.q", k: "text", p: { role: "omp.btw.aside.question", spans: [{ s: "accent", t: "▸ aside" }, { s: "muted", t: "  Build check" }] } }],
+		}],
+	};
+
+	const surface = snap().surfaces[0]!;
+	expect(isBtwNoteCard(unifiedMultiTurnAside)).toBe(false);
+	expect(isBtwAsideCard(unifiedMultiTurnAside)).toBe(true);
+	expect(isClaimable(unifiedMultiTurnAside, surface)).toBe(true);
+	expect(isBtwNoteCard(unifiedFoldedAside)).toBe(false);
+	expect(isBtwAsideCard(unifiedFoldedAside)).toBe(true);
+
+	surface.document = {
+		id: "s:1",
+		k: "col",
+		c: [
+			{ id: "main", k: "col", c: [unifiedMultiTurnAside, unifiedFoldedAside] },
+			{
+				id: "dock",
+				k: "col",
+				c: [
+					{ id: "ask-card", k: "col", p: { role: TSP_ROLES.askCard }, c: [{ id: "ask-btn", k: "button", p: { text: "Yes", actions: { click: "yes" } } }] },
+					{ id: "swipe-deck", k: "col", p: { role: TSP_ROLES.swipeDeck }, c: [{ id: "swipe-btn", k: "button", p: { text: "Skip", actions: { click: "skip" } } }] },
+					{ id: "other-panel", k: "picker", p: { title: "Models", items: [] } },
+				],
+			},
+		],
+	};
+
+	expect(extractBtwAsides([surface])).toEqual([
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-unified",
+			question: "Status check",
+			answer: "Checks are green.",
+			request: "Skip docs",
+			error: null,
+			note: { text: "Your next message goes to this side chat", tone: "muted" },
+			turns: [
+				{ question: null, answer: "Checks are green.", request: "Skip docs", error: null, note: null },
+				{ question: "Check app.ts", answer: "Running lint.", request: null, error: null, note: { text: "Passed to the agent", tone: "success" } },
+			],
+			running: true,
+			passed: true,
+			folded: false,
+			toggleNodeId: "aside-unified.chev",
+			toggleAction: "btw-fold",
+		},
+		{
+			surfaceId: "s:1",
+			nodeId: "aside-folded-19",
+			question: "Build check",
+			answer: "",
+			request: null,
+			error: null,
+			note: null,
+			running: false,
+			passed: false,
+			folded: true,
+			toggleNodeId: "aside-folded-19.bar",
+			toggleAction: "btw-expand",
+		},
+	]);
+
+	expect(unclaimedDockPanels([surface], new Map()).map(target => target.node.id)).toEqual(["other-panel"]);
 });

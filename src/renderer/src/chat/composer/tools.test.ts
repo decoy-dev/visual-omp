@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { TspHostSnapshot } from "@shared/tsp-host";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -7,12 +8,16 @@ import type { SessionController, SessionView } from "../../state/session";
 import { TooltipProvider } from "../../ui/Tooltip";
 import "../../i18n";
 
+const mockTsp = vi.hoisted(() => ({ snapshot: null as TspHostSnapshot | null }));
 const prefetch = vi.hoisted(() => vi.fn());
+vi.mock("../../state/tsp/useTsp", () => ({
+	useTspSelection: (_hostId: string | null, select: (snapshot: TspHostSnapshot | null) => unknown) => select(mockTsp.snapshot),
+}));
 vi.mock("../../features/compaction/settingsCache", () => ({ prefetchCompactionSettings: prefetch }));
 // The popover's lazy compaction section reads omp through IPC; ChatCompaction.test.ts covers it.
 vi.mock("../../features/compaction/ChatCompaction", () => ({ ChatCompaction: () => null }));
 import { setLiveHandoffActive } from "../../features/session-tools/handoffState";
-import "./tools";
+import { selectCompactionBoundaries } from "./tools";
 
 it("keeps Compact available while working and sends /compact through the app queue", async () => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -207,5 +212,139 @@ it("preserves readOnly precedence over alreadyRunning in ContextTool", async () 
 	} finally {
 		await act(async () => root.unmount()); container.remove();
 		setLiveHandoffActive("tab-readonly-handoff", false);
+	}
+});
+
+function makeTspSnapshot(marks: { at: number; icon?: string; title?: string; tone?: string }[], overrides?: { closed?: boolean; mode?: "inline" | "screen"; documentGeneration?: number }): TspHostSnapshot {
+	return {
+		hostId: "host-1",
+		generation: 2,
+		revision: 1,
+		epoch: 1,
+		negotiated: true,
+		lifecycle: "live",
+		documentGeneration: 2,
+		failure: null,
+		availability: { available: true, reason: null },
+		surfaces: [
+			{
+				open: { id: "s:1", mode: overrides?.mode ?? "inline", role: "omp.session" },
+				sequence: 1,
+				closed: overrides?.closed ?? false,
+				suspended: false,
+				focus: null,
+				settled: [],
+				documentGeneration: overrides?.documentGeneration ?? 2,
+				document: {
+					id: "s:1",
+					k: "col",
+					c: [
+						{
+							id: "g",
+							k: "col",
+							p: { role: "omp.editor" },
+							c: [
+								{
+									id: "g.context",
+									k: "meter",
+									p: { role: "omp.composer.context", value: 0.6, style: "bar", marks },
+								},
+							],
+						},
+					],
+				},
+			},
+		],
+	} as unknown as TspHostSnapshot;
+}
+
+it("extracts live TSP compaction boundaries only from current inline context meters", () => {
+	expect(selectCompactionBoundaries(null)).toBeNull();
+	expect(selectCompactionBoundaries(makeTspSnapshot([{ at: 0.85, icon: "context.compaction", title: "Auto-compact at 85%" }], { closed: true }))).toBeNull();
+	expect(selectCompactionBoundaries(makeTspSnapshot([{ at: 0.85, icon: "context.compaction", title: "Auto-compact at 85%" }], { mode: "screen" }))).toBeNull();
+	expect(selectCompactionBoundaries(makeTspSnapshot([{ at: 0.85, icon: "context.compaction", title: "Auto-compact at 85%" }], { documentGeneration: 1 }))).toBeNull();
+	expect(selectCompactionBoundaries(makeTspSnapshot([
+		{ at: 0.75, icon: "context.speculation", title: "Compaction summary starts at 75%", tone: "accent" },
+		{ at: 0.85, icon: "context.compaction", title: "Auto-compact at 85%" },
+	]))).toEqual({ thresholdPercent: 85, speculationPercent: 75, speculationActive: true });
+	expect(selectCompactionBoundaries(makeTspSnapshot([
+		{ at: 0.7, title: "Compaction summary starts at 70%" },
+		{ at: 0.9, title: "Auto-compact at 90%" },
+	]))).toEqual({ thresholdPercent: 90, speculationPercent: 70, speculationActive: false });
+	expect(selectCompactionBoundaries(makeTspSnapshot([{ at: 1.5, icon: "context.compaction" }]))).toBeNull();
+});
+
+it("renders compaction boundary ticks and aria-describedby summary without tabindex on the context bar", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	mockTsp.snapshot = makeTspSnapshot([
+		{ at: 0.75, icon: "context.speculation", title: "Compaction summary starts at 75%", tone: "accent" },
+		{ at: 0.85, icon: "context.compaction", title: "Auto-compact at 85%" },
+	]);
+	const view = {
+		working: false,
+		readOnly: false,
+		mode: "live",
+		host: { hostId: "host-1", generation: 2, phase: "live" },
+		guest: { phase: "live", entries: [], state: { contextUsage: { percent: 60, tokens: 120000, contextWindow: 200000 } } },
+	} as unknown as SessionView;
+	const session = { tabId: "tab-boundaries", projectPath: "/project", subscribe: () => () => {}, getSnapshot: () => view, send: vi.fn(), command: vi.fn() } as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")?.component;
+		if (!component) throw new Error("Missing composer.context slot");
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 60%"]');
+		if (!trigger) throw new Error("Missing context trigger");
+		await act(async () => trigger.click());
+
+		const bar = document.querySelector<HTMLElement>('[role="progressbar"]');
+		expect(bar).not.toBeNull();
+		expect(bar?.hasAttribute("tabindex")).toBe(false);
+		const describedBy = bar?.getAttribute("aria-describedby") ?? "";
+		expect(describedBy).toBeTruthy();
+		const summary = document.getElementById(describedBy);
+		expect(summary?.textContent).toBe("Summary running (started at 75%). Auto-compacts at 85%.");
+
+		const specTick = document.querySelector<HTMLElement>('[data-boundary-mark="speculation"]');
+		const thresholdTick = document.querySelector<HTMLElement>('[data-boundary-mark="threshold"]');
+		expect(specTick?.style.left).toBe("75%");
+		expect(specTick?.getAttribute("aria-hidden")).toBe("true");
+		expect(thresholdTick?.style.left).toBe("85%");
+		expect(thresholdTick?.getAttribute("aria-hidden")).toBe("true");
+	} finally {
+		mockTsp.snapshot = null;
+		await act(async () => root.unmount()); container.remove();
+	}
+});
+
+it("omits boundary ticks and aria-describedby when no live TSP boundaries exist", async () => {
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	mockTsp.snapshot = null;
+	const view = {
+		working: false,
+		readOnly: false,
+		mode: "live",
+		host: { hostId: "host-1", generation: 2, phase: "live" },
+		guest: { phase: "live", entries: [], state: { contextUsage: { percent: 40, tokens: 80000, contextWindow: 200000 } } },
+	} as unknown as SessionView;
+	const session = { tabId: "tab-no-boundaries", projectPath: "/project", subscribe: () => () => {}, getSnapshot: () => view, send: vi.fn(), command: vi.fn() } as unknown as SessionController;
+	const container = document.createElement("div"); document.body.append(container);
+	const root = createRoot(container);
+	try {
+		const component = chatSlots.get("composer.context")?.component;
+		if (!component) throw new Error("Missing composer.context slot");
+		await act(async () => root.render(createElement(TooltipProvider, null, createElement(component, { session }))));
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Context used: 40%"]');
+		if (!trigger) throw new Error("Missing context trigger");
+		await act(async () => trigger.click());
+
+		const bar = document.querySelector<HTMLElement>('[role="progressbar"]');
+		expect(bar?.hasAttribute("tabindex")).toBe(false);
+		expect(bar?.hasAttribute("aria-describedby")).toBe(false);
+		expect(document.querySelector("[data-boundary-mark]")).toBeNull();
+		expect(document.querySelector("[data-context-boundaries]")).toBeNull();
+	} finally {
+		await act(async () => root.unmount()); container.remove();
 	}
 });
