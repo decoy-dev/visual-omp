@@ -460,7 +460,7 @@ it("recognizes omp 19.8.10-19.8.11 roles and actions, separates BtwNote from Btw
 	]);
 });
 
-it("recognizes omp 19.8.12-19.9.0 roles/actions, parses unified multi-turn BtwCard asides, and excludes dock ask cards", async () => {
+it("recognizes omp 19.8.12-19.9.1 roles/actions, parses unified multi-turn BtwCard asides, and excludes dock ask cards", async () => {
 	const { unclaimedDockPanels } = await import("../../../shared/tsp/dock-panels");
 	for (const role of [
 		"omp.btw.figure",
@@ -476,6 +476,8 @@ it("recognizes omp 19.8.12-19.9.0 roles/actions, parses unified multi-turn BtwCa
 		"omp.setup.changed-default.tag",
 		"omp.setup.changed-default.value",
 		"omp.setup.changed-default.foot",
+		"omp.mcp.line",
+		"omp.mcp.auth-link",
 	]) {
 		expect(isKnownRole(role), role).toBe(true);
 	}

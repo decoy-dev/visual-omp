@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { type FileSource, sourceForGrant } from "../features/panes/file-source";
 import { imageDisplayName, PathText, ResultImageViewer, Row } from "./parts";
 
@@ -52,6 +53,7 @@ function useScopedMediaSrc(path: string): { src: string | null; failed: boolean 
 }
 
 function ResultAvMedia({ path, kind }: { path: string; kind: "video" | "audio" }): ReactNode {
+	const { t } = useTranslation("tools");
 	const { src, failed } = useScopedMediaSrc(path);
 	const [mediaError, setMediaError] = useState(false);
 	const name = imageDisplayName(path, 0);
@@ -61,7 +63,7 @@ function ResultAvMedia({ path, kind }: { path: string; kind: "video" | "audio" }
 				<PathText path={path} literal />
 			</Row>
 			{failed || mediaError ? (
-				<span className="tv-muted">This media file could not be displayed.</span>
+				<span className="tv-muted">{t("media.unavailable", "This media file could not be displayed.")}</span>
 			) : src ? (
 				kind === "video" ? (
 					<video
@@ -85,7 +87,7 @@ function ResultAvMedia({ path, kind }: { path: string; kind: "video" | "audio" }
 					/>
 				)
 			) : (
-				<span className="tv-muted">Loading media preview…</span>
+				<span className="tv-muted">{t("media.loading", "Loading media preview…")}</span>
 			)}
 		</div>
 	);
@@ -113,6 +115,7 @@ function ResultPathImage({ path }: { path: string }): ReactNode {
 
 /** Inline previews for `read` (`details.mediaPath`) and `eval` (`details.mediaPaths`). */
 export function ResultMediaList({ paths, skipImages = false }: { paths: readonly string[]; skipImages?: boolean }): ReactNode {
+	const { t } = useTranslation("tools");
 	const unique = [...new Set(paths.filter(p => typeof p === "string" && p.trim().length > 0))];
 	const visible = skipImages ? unique.filter(p => mediaKindOf(p) !== "image") : unique;
 	if (visible.length === 0) return null;
@@ -122,7 +125,7 @@ export function ResultMediaList({ paths, skipImages = false }: { paths: readonly
 				const kind = mediaKindOf(path);
 				if (kind === "model") {
 					return (
-						<Suspense key={path} fallback={<Row k="3d"><span className="tv-muted">Loading 3D preview…</span></Row>}>
+						<Suspense key={path} fallback={<Row k="3d"><span className="tv-muted">{t("media.loadingMesh", "Loading 3D preview…")}</span></Row>}>
 							<LazyMeshPreview path={path} compact />
 						</Suspense>
 					);

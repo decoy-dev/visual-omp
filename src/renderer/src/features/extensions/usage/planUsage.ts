@@ -774,11 +774,14 @@ export function planLimits(snapshot: UsageLimitsSnapshot): ProviderLimits[] {
 		...(identity.orgId ? [{ key: "org" as const, value: identity.orgId }] : []),
 		...(plan ? [{ key: "plan" as const, value: plan }] : []),
 	];
-	const known = ({ accountId, email, orgId, orgName }: AccountIdentity) => ({
-		identity: { accountId, email, orgId, orgName },
-		name: email ?? orgName ?? null,
-		detail: email ? (orgName ?? null) : null,
-	});
+	const known = ({ accountId, email, orgId, orgName }: AccountIdentity) => {
+		const meaningfulOrg = orgName && (!email || (orgName !== email && orgName !== `${email}'s Organization`)) ? orgName : null;
+		return {
+			identity: { accountId, email, orgId, orgName },
+			name: email ?? orgName ?? null,
+			detail: email ? meaningfulOrg : null,
+		};
+	};
 
 	for (const [index, report] of snapshot.reports.entries()) {
 		const meta = report.metadata ?? {};

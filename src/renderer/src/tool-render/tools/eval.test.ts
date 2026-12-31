@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import "../../i18n";
 import { evalOutputParts, evalRenderer } from "./eval";
 
 // Math readiness is a browser subscription; exercise the actual Markdown renderer with math still loading.

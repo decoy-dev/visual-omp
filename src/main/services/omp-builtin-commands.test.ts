@@ -53,8 +53,8 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect([offered("reload", "19.7.0"), offered("reload", "19.7.1")]).toEqual([false, true]);
 		expect([offered("reload-plugins", "19.7.0"), offered("reload-plugins", "19.7.1")]).toEqual([true, false]);
 		expect([offered("wrapped", "19.7.0"), offered("wrapped", "19.7.1"), offered("wrapped", "19.8.3"), offered("wrapped", "19.8.4"), offered("wrapped", "19.8.9")]).toEqual([false, true, true, false, false]);
-		expect([offered("text-tools", "19.8.11"), offered("text-tools", "19.8.12"), offered("text-tools", "19.9.0")]).toEqual([false, true, true]);
-		expect([offered("dose", "19.8.12"), offered("dose", "19.8.13"), offered("dose", "19.9.0")]).toEqual([false, true, true]);
+		expect([offered("text-tools", "19.8.11"), offered("text-tools", "19.8.12"), offered("text-tools", "19.9.0"), offered("text-tools", "19.9.1")]).toEqual([false, true, true, true]);
+		expect([offered("dose", "19.8.12"), offered("dose", "19.8.13"), offered("dose", "19.9.0"), offered("dose", "19.9.1")]).toEqual([false, true, true, true]);
 		expect([offered("seance", "18.15.0"), offered("seance", "18.20.2"), offered("seance", "18.20.3"), offered("seance", "18.22.0")]).toEqual([true, true, false, false]);
 		// A version omp did not report keeps the whole catalog.
 		expect(OMP_BUILTIN_COMMANDS).toHaveLength(101);
@@ -86,6 +86,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(builtinCommandsFor("19.8.13")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
 		expect(builtinCommandsFor("19.8.15")).toHaveLength(OMP_BUILTIN_COMMANDS.length - 4);
 		expect(builtinCommandsFor("19.9.0")).toHaveLength(97);
+		expect(builtinCommandsFor("19.9.1")).toHaveLength(97);
 	});
 	it("reflects omp 19.4.2-19.4.4 sampling, secrets, switch, model, slow and session specs by version", () => {
 		const names = OMP_BUILTIN_COMMANDS.map(entry => entry.name);
@@ -282,7 +283,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(findIn("19.8.9", "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
 			"[provider/credential-id|provider/active]",
 		);
-		for (const version of ["19.8.10", "19.8.11", "19.9.0", null] as const) {
+		for (const version of ["19.8.10", "19.8.11", "19.9.0", "19.9.1", null] as const) {
 			expect(findIn(version, "usage").hint).toBe("[show|reset [provider/credential-id|provider/active][:credit-id]]");
 			expect(findIn(version, "usage").subcommands.find(sub => sub.name === "reset")?.usage).toBe(
 				"[provider/credential-id|provider/active][:credit-id]",
@@ -319,7 +320,7 @@ describe("OMP_BUILTIN_COMMANDS", () => {
 		expect(findIn("19.8.14", "reload").subcommands.find(sub => sub.name === "keep")?.description).toBe(
 			"Reload without breaking the prompt cache; changes apply at the next prompt refresh",
 		);
-		for (const version of ["19.8.15", "19.9.0", null] as const) {
+		for (const version of ["19.8.15", "19.9.0", "19.9.1", null] as const) {
 			expect(findIn(version, "extended-context").description).toBe("Toggle extended context windows for this session");
 			expect(findIn(version, "reload").description).toBe(
 				"Reload extensions and everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once",
