@@ -651,16 +651,16 @@ test("1.0.7 remains available and covers TSP stream verb filtering and bounded i
   assert.equal(layout.docks["tour-tsp-stream-recovery"].pane, "diff");
 });
 
-test("1.1.0 is the default and covers omp 19.9.0 compatibility, media/3D previews, UI parity, and usage updates", () => {
+test("1.1.0 is the default and covers omp 19.9.1 compatibility, media/3D previews, UI parity, and usage updates", () => {
   assert.equal(defaultRelease, "1.1.0");
   assert.equal(release110.version, "1.1.0");
   assert.deepEqual(release110.updateFixture, { ompUpdate: false });
   assert.deepEqual(release110.chats.map(chat => chat.id), ["omp-1990-compat-presets", "media-3d-permissions", "ui-parity-usage-notes"]);
   assert.deepEqual(release110.chats[1].files, ["README.md", "assets/tetra.obj", "assets/triangle.stl"]);
   assert.deepEqual(release110.chats[1].recordedTools.map(tool => tool.name), ["generate_media", "read", "eval"]);
-  assert.match(release110.chats[0].prompts[0], /v1\.1\.0.*omp 19\.9\.0.*19\.4\.0.*\/text-tools.*\/dose.*\/extended-context.*\/reload.*97 active.*101 catalog.*\/modelpreset switch.*\/modelpreset clear.*ContextCategoryBreakdown.*aria-describedby.*paste\.autoFileThreshold.*text-tool-call-consent/s);
+  assert.match(release110.chats[0].prompts[0], /v1\.1\.0.*omp 19\.9\.1.*19\.4\.0.*\/text-tools.*\/dose.*\/extended-context.*\/reload.*97 active.*101 catalog.*\/modelpreset switch.*\/modelpreset clear.*ContextCategoryBreakdown.*aria-describedby.*paste\.autoFileThreshold.*text-tool-call-consent/s);
   assert.match(release110.chats[1].prompts[0], /generate_media.*generate_image.*MeshPreview.*tetra\.obj.*triangle\.stl.*UnsupportedMeshCard.*preload="metadata".*vomp-preview:.*relatedPaths.*Settings > Permissions.*19\.9\.0.*32 MiB/s);
-  assert.match(release110.chats[2].prompts[0], /ThinkingBlock\.test\.tsx.*ShellView.*480px.*BtwCard.*btw-expand.*btw-fold.*omp\.ask\.card.*omp\.swipe-deck.*changed-default.*purchased credits.*tier: "media".*StepFun.*ACU.*Spend \(USD\).*Read release notes.*v1\.1\.0/s);
+  assert.match(release110.chats[2].prompts[0], /ThinkingBlock\.test\.tsx.*ShellView.*480px.*BtwCard.*btw-expand.*btw-fold.*omp\.ask\.card.*omp\.swipe-deck.*changed-default.*omp\.mcp\.line.*omp\.mcp\.auth-link.*purchased credits.*tier: "media".*StepFun.*ACU.*Spend \(USD\).*Organization.*Read release notes.*v1\.1\.0/s);
   for (const chat of release110.chats) {
     assert.ok(chat.prompts[0].startsWith("fixture notes\n"), chat.id);
     assert.doesNotMatch(chat.prompts[0], /\bsurface\b/i);
