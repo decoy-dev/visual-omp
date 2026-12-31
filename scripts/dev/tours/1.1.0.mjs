@@ -1,7 +1,7 @@
-// Release tour for visual-omp 1.1.0 (omp 19.9.0 compatibility, model presets,
+// Release tour for visual-omp 1.1.0 (omp 19.9.1 compatibility, model presets,
 // 10-category context breakdown, media/3D previews, usage credits, thinking headlines,
 // left-aligned ShellView, unified BtwCard asides, and changed-default cards):
-// 1. omp 19.9.0 compatibility, commands, model presets, 10-category context breakdown, compaction boundaries, and default TSP prompts
+// 1. omp 19.9.1 compatibility, commands, model presets, 10-category context breakdown, compaction boundaries, and default TSP prompts
 // 2. generate_media, eval/read inline media and 3D mesh previews, Outputs, and PermissionsSection version gating
 // 3. Thinking headlines, left-aligned ShellView, unified BtwCard asides, ask-in-dock exclusion, changed-default cards, usage credits, and v1.1.0 release notes
 
@@ -10,7 +10,7 @@ const text = value => value ? [{ type: "text", text: value }] : [];
 const compatSetup = [
   "git init -q",
   "git checkout -q -b main",
-  "printf '# omp 19.9.0 compatibility checks\\n\\nCovers version ceiling 19.9.0, /dose, /text-tools, /extended-context, /reload, model presets, 10-category context breakdown, and live compaction boundary marks.\\n' > README.md",
+  "printf '# omp 19.9.1 compatibility checks\\n\\nCovers version ceiling 19.9.1, /dose, /text-tools, /extended-context, /reload, model presets, 10-category context breakdown, and live compaction boundary marks.\\n' > README.md",
   "git add README.md",
   "git -c user.name=Tour -c user.email=tour@example.invalid commit -q -m 'Initial commit'",
 ].join(" && ");
@@ -85,15 +85,15 @@ export default {
   chats: [
     {
       id: "omp-1990-compat-presets",
-      title: "01 omp 19.9.0 commands, presets, and context",
+      title: "01 omp 19.9.1 commands, presets, and context",
       pane: "files",
       setup: compatSetup,
       files: ["README.md"],
       prompts: [[
         "fixture notes",
-        "Verify visual-omp 1.1.0 compatibility with omp 19.9.0, model presets, the 10-category context breakdown, and live compaction boundaries.",
+        "Verify visual-omp 1.1.0 compatibility with omp 19.9.1, model presets, the 10-category context breakdown, and live compaction boundaries.",
         "",
-        "1. Open **Settings > About** to confirm `v1.1.0`, `omp 19.9.0`, and the `19.4.0` minimum floor.",
+        "1. Open **Settings > About** to confirm `v1.1.0`, `omp 19.9.1`, and the `19.4.0` minimum floor.",
         "2. Type `/` in the composer to verify `/text-tools` (`[on|off|reset|status]`, added in 19.8.12), `/dose` (added in 19.8.13), and updated 19.8.15 descriptions for `/extended-context` and `/reload` (97 active builtins out of 101 catalog entries).",
         "3. Open the composer model picker with saved presets configured in omp to check the Presets section spacing, active preset indicator, switching via `/modelpreset switch <name>`, and clearing via `/modelpreset clear`.",
         "4. Open the context ring popover to inspect omp 19.9.0's 10-category `ContextCategoryBreakdown` (`system-prompt` through `tool-output`), `freeTokens`, `autoCompactBufferTokens`, and `thresholdTokens`, while legacy 6-category payloads still classify `systemTools` under tools. Check live compaction threshold and speculation tick marks and their `aria-describedby` summary on the composer meter.",
@@ -130,8 +130,8 @@ export default {
         "",
         "1. Confirm OpenAI headline-only reasoning summaries merge consecutive headline blocks into one flowing paragraph, highlight the trailing headline while streaming, and keep full disclosures and non-headline thoughts unchanged (`ThinkingBlock.test.tsx`).",
         "2. Confirm `ShellView` aligns rows to the left with trailing timing/exit metadata, `‹ ... ›` variable annotations, dimmed effect glyphs while another step runs, right-side status markers (`▶`, `×`, `◀`), and container-query wrapping below `480px` (`ShellView.test.ts`).",
-        "3. Verify unified `BtwCard` mid-turn asides classify by header accent badge first, parse multi-turn threads, and dispatch `btw-expand`/`btw-fold` or legacy `aside-toggle`; verify `omp.ask.card` and `omp.swipe-deck` stay excluded from `unclaimedDockPanels`; and verify `omp.setup.changed-default*` cards scope `Enter`, `Space`, and `Escape` strictly to changed-default cards without altering generic clickable containers (`btwAsides.test.ts`, `NodeView.test.ts`).",
-        "4. Open **Usage & limits** to verify Codex purchased credits appear separately from saved resets (warning when paying, error when blocked by a cap), Stencil 30-day `tier: \"media\"` budgets appear in Usage while staying excluded from chat status-bar binding, StepFun provider names (`StepFun`, `StepFun (China)`, `Step Plan`, `Step Plan (China)`), and Devin `ACU` and `Spend (USD)` qualifiers (`parse.test.ts`, `planUsage.test.ts`, `PlanLimits.test.tsx`, `PlanUsageStatus.test.tsx`).",
+        "3. Verify unified `BtwCard` mid-turn asides classify by header accent badge first, parse multi-turn threads, and dispatch `btw-expand`/`btw-fold` or legacy `aside-toggle`; verify `omp.ask.card` and `omp.swipe-deck` stay excluded from `unclaimedDockPanels`; verify `omp.setup.changed-default*` cards scope `Enter`, `Space`, and `Escape` strictly to changed-default cards without altering generic clickable containers; and verify `omp.mcp.line` and `omp.mcp.auth-link` are recognized (`btwAsides.test.ts`, `NodeView.test.ts`, `view-state.test.ts`).",
+        "4. Open **Usage & limits** to verify Codex purchased credits appear separately from saved resets (warning when paying, error when blocked by a cap), Stencil 30-day `tier: \"media\"` budgets appear in Usage while staying excluded from chat status-bar binding, StepFun provider names (`StepFun`, `StepFun (China)`, `Step Plan`, `Step Plan (China)`), Devin `ACU` and `Spend (USD)` qualifiers, and suppression of redundant default `<email>'s Organization` details (`parse.test.ts`, `planUsage.test.ts`, `PlanLimits.test.tsx`, `PlanUsageStatus.test.tsx`).",
         "5. Open **Settings > About > Read release notes** to confirm `v1.1.0` renders the overview, Highlights, and Detailed changes (`releaseHighlights.test.ts`, `release-notes.test.mjs`).",
       ].join("\n")],
     },
