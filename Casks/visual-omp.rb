@@ -1,6 +1,6 @@
 cask "visual-omp" do
-  version "1.0.7"
-  sha256 "fa5a102b275c45afbfd728a504a6cdf4e92fdc2f730434abe7510bca9def674f"
+  version "1.1.0"
+  sha256 "fcc103a9aa9677acf14372cf40c7a2b8b66db9b67894351e3c902b036a785762"
 
   url "https://github.com/decoy-dev/visual-omp/releases/download/v#{version}/visual-omp-#{version}-mac-arm64.dmg"
   name "visual-omp"
@@ -19,7 +19,7 @@ cask "visual-omp" do
   end
 
   on_intel do
-    sha256 "3f41ed3c4e24bf3f0f36ac0f21c9ec870299b447fa4b6fc5be120061c0a2704a"
+    sha256 "d2a093d20ce37273c9b7d3848b41488f3b76848f72cf8d019f313916b5f94267"
     url "https://github.com/decoy-dev/visual-omp/releases/download/v#{version}/visual-omp-#{version}-mac-x64.dmg"
   end
 end
