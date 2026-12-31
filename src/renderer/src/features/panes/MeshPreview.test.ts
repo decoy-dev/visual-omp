@@ -335,6 +335,82 @@ end_header
 		expect(() => parsePly(zeroBuf, { maxVertices: 100 })).toThrow(MeshSizeLimitError);
 	});
 
+	it("rejects oversized binary PLY face lists before allocation", () => {
+		const header = [
+			"ply",
+			"format binary_little_endian 1.0",
+			"element vertex 3",
+			"property float x",
+			"property float y",
+			"property float z",
+			"element face 1",
+			"property list uchar uchar vertex_indices",
+			"end_header\n",
+		].join("\n");
+		const headerBytes = asciiBytes(header);
+		const faceLen = 20;
+		const body = new Uint8Array(3 * 12 + 1 + faceLen);
+		body[36] = faceLen;
+		const buf = new Uint8Array(headerBytes.length + body.byteLength);
+		buf.set(headerBytes, 0);
+		buf.set(body, headerBytes.length);
+		expect(() => parsePly(buf, { maxTriangles: 5 })).toThrow(MeshSizeLimitError);
+	});
+
+	it("bounds OBJ vertex normals and polygon face vertex lists against configured limits", () => {
+		const normalsObj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nf 1//1 2//2 3//3\n";
+		expect(() => parseObj(asciiBytes(normalsObj), { maxVertices: 3 })).toThrow(MeshSizeLimitError);
+
+		const giantFace = `v 0 0 0\nv 1 0 0\nv 0 1 0\nf ${Array.from({ length: 10 }, () => "1").join(" ")}\n`;
+		expect(() => parseObj(asciiBytes(giantFace), { maxTriangles: 5 })).toThrow(MeshSizeLimitError);
+	});
+
+	it("ignores Object.prototype keys in PLY and glTF lookup tables", () => {
+		const protoPly = [
+			"ply",
+			"format ascii 1.0",
+			"element vertex 3",
+			"property constructor x",
+			"property float y",
+			"property float z",
+			"element face 1",
+			"property list uchar int vertex_indices",
+			"end_header\n",
+		].join("\n");
+		expect(() => parsePly(asciiBytes(protoPly))).toThrow(UnsupportedMeshError);
+
+		const { doc, bin } = makeSharedAccessorGltfBin();
+		const badTypeDoc = structuredClone(doc) as { accessors: Array<{ type: string; componentType: number | string }> };
+		badTypeDoc.accessors[0]!.type = "toString";
+		expect(() => parseGlb(makeGlb(badTypeDoc, bin))).toThrow(UnsupportedMeshError);
+
+		const badCompDoc = structuredClone(doc) as { accessors: Array<{ type: string; componentType: number | string }> };
+		badCompDoc.accessors[0]!.componentType = "constructor";
+		expect(() => parseGlb(makeGlb(badCompDoc, bin))).toThrow(UnsupportedMeshError);
+	});
+
+	it("rejects non-integer, negative, and NaN glTF bufferView and accessor offsets", () => {
+		const { doc, bin } = makeSharedAccessorGltfBin();
+		const binBase64 = btoa(String.fromCharCode(...bin));
+		const mutations: Array<(clone: { bufferViews: Array<Record<string, unknown>>; accessors: Array<Record<string, unknown>> }) => void> = [
+			c => { c.bufferViews[0]!.byteLength = 12.5; },
+			c => { c.bufferViews[0]!.byteLength = -1; },
+			c => { c.bufferViews[0]!.byteLength = Number.NaN; },
+			c => { c.bufferViews[0]!.byteOffset = 1.5; },
+			c => { c.bufferViews[0]!.byteStride = 12.5; },
+			c => { c.accessors[0]!.byteOffset = 0.5; },
+			c => { c.accessors[0]!.byteOffset = -4; },
+		];
+		for (const mutate of mutations) {
+			const clone = structuredClone(doc) as { bufferViews: Array<Record<string, unknown>>; accessors: Array<Record<string, unknown>> };
+			mutate(clone);
+			expect(() => parseGltf(asciiBytes(JSON.stringify({
+				...clone,
+				buffers: [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${binBase64}` }],
+			})))).toThrow(/glTF|bufferView|accessor/i);
+		}
+	});
+
 	it("decompresses gzipped meshes within bounds and cancels the reader on overflow", async () => {
 		const stl = makeBinaryStl([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]]);
 		const gz = await gzipBytes(stl);

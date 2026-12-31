@@ -366,6 +366,9 @@ export function parseObj(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 				vColors.push(0.75, 0.78, 0.8);
 			}
 		} else if (head === "vn" && parts.length >= 4) {
+			if (norms.length / 3 + 1 > maxVertices) {
+				throw new MeshSizeLimitError(`Mesh exceeds the ${maxVertices.toLocaleString()} vertex limit.`);
+			}
 			const [nx, ny, nz] = normalize3(Number(parts[1]), Number(parts[2]), Number(parts[3]));
 			norms.push(nx, ny, nz);
 		} else if (head === "f" && parts.length >= 4) {
@@ -378,8 +381,12 @@ export function parseObj(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 				if (vIdx < 0) continue;
 				const nIdx = seg.length >= 3 && seg[2] ? resolveObjIndex(seg[2], normalCount) : -1;
 				faceVerts.push({ v: vIdx, n: nIdx });
+				if (faceVerts.length > maxTriangles + 2) {
+					throw new MeshSizeLimitError(`Mesh exceeds the ${maxTriangles.toLocaleString()} triangle limit.`);
+				}
 			}
 			if (faceVerts.length < 3) continue;
+			checkTriangleBudget(triCount + (faceVerts.length - 2), maxTriangles, maxVertices);
 			for (let i = 1; i < faceVerts.length - 1; i++) {
 				triCount++;
 				checkTriangleBudget(triCount, maxTriangles, maxVertices);
@@ -432,16 +439,16 @@ interface PlyElement {
 	properties: PlyProp[];
 }
 
-const PLY_TYPE_SIZE: Record<string, number> = {
-	char: 1, int8: 1,
-	uchar: 1, uint8: 1,
-	short: 2, int16: 2,
-	ushort: 2, uint16: 2,
-	int: 4, int32: 4,
-	uint: 4, uint32: 4,
-	float: 4, float32: 4,
-	double: 8, float64: 8,
-};
+const PLY_TYPE_SIZE = new Map<string, number>([
+	["char", 1], ["int8", 1],
+	["uchar", 1], ["uint8", 1],
+	["short", 2], ["int16", 2],
+	["ushort", 2], ["uint16", 2],
+	["int", 4], ["int32", 4],
+	["uint", 4], ["uint32", 4],
+	["float", 4], ["float32", 4],
+	["double", 8], ["float64", 8],
+]);
 
 function readPlyScalar(view: DataView, offset: number, type: string): number {
 	switch (type) {
@@ -506,12 +513,12 @@ export function parsePly(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 		} else if (parts[0] === "property" && current) {
 			if (parts[1] === "list" && parts.length >= 5) {
 				const countType = parts[2]!, itemType = parts[3]!, name = parts[4]!;
-				const countSize = PLY_TYPE_SIZE[countType], itemSize = PLY_TYPE_SIZE[itemType];
+				const countSize = PLY_TYPE_SIZE.get(countType), itemSize = PLY_TYPE_SIZE.get(itemType);
 				if (!countSize || !itemSize) throw new UnsupportedMeshError("Unsupported PLY list type.");
 				current.properties.push({ kind: "list", name, countType, countSize, itemType, itemSize });
 			} else if (parts.length >= 3) {
 				const type = parts[1]!, name = parts[2]!;
-				const size = PLY_TYPE_SIZE[type];
+				const size = PLY_TYPE_SIZE.get(type);
 				if (!size) throw new UnsupportedMeshError(`Unsupported PLY property type: ${type}`);
 				current.properties.push({ kind: "scalar", name, type, size });
 			}
@@ -655,6 +662,9 @@ export function parsePly(bytes: Uint8Array, limits?: MeshLimits): MeshGeometry {
 						if (!Number.isSafeInteger(len) || len < 0) throw new MeshParseError("Invalid PLY list length.");
 						ensure(len * prop.itemSize);
 						if (el === faceEl && p === faceListIdx) {
+							if (len > maxTriangles + 2) {
+								throw new MeshSizeLimitError(`Mesh exceeds the ${maxTriangles.toLocaleString()} triangle limit.`);
+							}
 							const idxs: number[] = [];
 							for (let k = 0; k < len; k++) {
 								idxs.push(readPlyScalar(view, offset + k * prop.itemSize, prop.itemType));
@@ -723,8 +733,8 @@ interface GltfDoc {
 	buffers?: GltfBuffer[];
 }
 
-const GLTF_TYPE_COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
-const GLTF_COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const GLTF_TYPE_COMPONENTS = new Map<string, number>([["SCALAR", 1], ["VEC2", 2], ["VEC3", 3], ["VEC4", 4], ["MAT2", 4], ["MAT3", 9], ["MAT4", 16]]);
+const GLTF_COMPONENT_BYTES = new Map<number, number>([[5120, 1], [5121, 1], [5122, 2], [5123, 2], [5125, 4], [5126, 4]]);
 
 interface DecodedAccessor {
 	values: Float32Array | Uint32Array;
@@ -877,8 +887,8 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 		if (!viewDef) throw new MeshParseError(`Missing glTF bufferView ${accessor.bufferView}.`);
 		const buffer = buffers[viewDef.buffer];
 		if (!buffer) throw new MeshParseError(`Missing glTF buffer ${viewDef.buffer}.`);
-		const components = GLTF_TYPE_COMPONENTS[accessor.type];
-		const compBytes = GLTF_COMPONENT_BYTES[accessor.componentType];
+		const components = GLTF_TYPE_COMPONENTS.get(accessor.type);
+		const compBytes = GLTF_COMPONENT_BYTES.get(accessor.componentType);
 		if (!components || !compBytes) throw new UnsupportedMeshError(`Unsupported glTF accessor type: ${accessor.type}`);
 		if (!Number.isSafeInteger(accessor.count) || accessor.count < 0) throw new MeshParseError("Invalid glTF accessor count.");
 		if (asIndices) {
@@ -904,10 +914,15 @@ function parseGltfDocument(format: "glb" | "gltf", doc: GltfDoc, binChunk: Uint8
 		}
 		const elemBytes = compBytes * components;
 		const stride = viewDef.byteStride ?? elemBytes;
-		if (stride < elemBytes || stride > 255) throw new MeshParseError("Invalid glTF bufferView byteStride.");
+		if (!Number.isSafeInteger(stride) || stride < elemBytes || stride > 255) throw new MeshParseError("Invalid glTF bufferView byteStride.");
 		const viewOffset = viewDef.byteOffset ?? 0;
 		const accOffset = accessor.byteOffset ?? 0;
-		if (viewOffset < 0 || accOffset < 0 || viewOffset + viewDef.byteLength > buffer.byteLength) {
+		if (
+			!Number.isSafeInteger(viewDef.byteLength) || viewDef.byteLength < 0 ||
+			!Number.isSafeInteger(viewOffset) || viewOffset < 0 ||
+			!Number.isSafeInteger(accOffset) || accOffset < 0 ||
+			viewOffset + viewDef.byteLength > buffer.byteLength
+		) {
 			throw new MeshParseError("glTF bufferView out of bounds.");
 		}
 		if (accessor.count > 0 && accOffset + (accessor.count - 1) * stride + elemBytes > viewDef.byteLength) {

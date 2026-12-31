@@ -116,6 +116,17 @@ describe("ContextControls (A-52)", () => {
 		]);
 	});
 
+	it("maps Object.prototype segment names to other instead of returning functions", () => {
+		const normalized = normalizeContextBreakdown({
+			contextWindow: 100_000,
+			categories: [
+				{ id: "constructor", label: "constructor", tokens: 1_000 },
+				{ id: "toString", label: "toString", tokens: 2_000 },
+			],
+		});
+		expect(normalized?.segments.map(s => [s.id, s.tokens])).toEqual([["other", 3_000]]);
+	});
+
 	it("classifies legacy 6-category payloads including systemTools and skills without misclassifying", () => {
 		const fromArray = normalizeContextBreakdown({
 			contextWindow: 200_000,

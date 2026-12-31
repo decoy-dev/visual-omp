@@ -857,4 +857,23 @@ describe("omp 19.9.0 usage reporting", () => {
 		const [singleDollars] = planLimits(snapshot([report("devin", [{ ...dollars, scope: { provider: "devin", windowId: "monthly" } }])]));
 		expect(singleDollars?.accounts[0]?.rows[0]?.qualifier).toBe("Spend (USD)");
 	});
+
+	it("suppresses redundant default organization names in account details while keeping identity.orgName", () => {
+		const accountReport = (email: string | undefined, orgName: string | undefined, accountId: string) => ({
+			...report("anthropic", [limit("anthropic:7d", 0.4)]),
+			metadata: { accountId, ...(email ? { email } : {}), ...(orgName ? { orgName } : {}) },
+		});
+		const [anthropic] = planLimits(snapshot([
+			accountReport("me@test", "me@test's Organization", "a1"),
+			accountReport("me@test", "me@test", "a2"),
+			accountReport("me@test", "Team Org", "a3"),
+			accountReport(undefined, "Solo Org", "a4"),
+		]));
+		expect(anthropic?.accounts.map(acc => [acc.identity.accountId, acc.name, acc.detail, acc.identity.orgName])).toEqual([
+			["a1", "me@test", null, "me@test's Organization"],
+			["a2", "me@test", null, "me@test"],
+			["a3", "me@test", "Team Org", "Team Org"],
+			["a4", "Solo Org", null, "Solo Org"],
+		]);
+	});
 });

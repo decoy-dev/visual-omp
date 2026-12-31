@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { i18n } from "../../i18n";
 import { languageFromPath, splitReadQuery } from "../util";
 import { readRenderer, splitPathSel } from "./read";
 import { friendlySummary, resolveToolCall, toolContextReference } from "../../chat/friendly";
@@ -111,6 +112,31 @@ describe("read mediaPath", () => {
 		}));
 		expect(html).toContain("tv-imgs");
 		expect(html).not.toContain("tv-list");
+	});
+
+	it("reads media loading labels from the tools i18n namespace", async () => {
+		await i18n.loadNamespaces("tools");
+		const origLoading = i18n.t("media.loading", { ns: "tools" });
+		const origMesh = i18n.t("media.loadingMesh", { ns: "tools" });
+		i18n.addResource("en", "tools", "media.loading", "Custom audio wait");
+		i18n.addResource("en", "tools", "media.loadingMesh", "Custom 3D wait");
+		try {
+			const audioHtml = renderToStaticMarkup(createElement(readRenderer.Body!, {
+				name: "read",
+				args: { path: "/tmp/voice.wav" },
+				result: { content: [], details: { mediaPath: "/tmp/voice.wav" } },
+			}));
+			const meshHtml = renderToStaticMarkup(createElement(readRenderer.Body!, {
+				name: "read",
+				args: { path: "/tmp/model.stl.gz" },
+				result: { content: [], details: { mediaPath: "/tmp/model.stl.gz" } },
+			}));
+			expect(audioHtml).toContain("Custom audio wait");
+			expect(meshHtml).toContain("Custom 3D wait");
+		} finally {
+			i18n.addResource("en", "tools", "media.loading", origLoading);
+			i18n.addResource("en", "tools", "media.loadingMesh", origMesh);
+		}
 	});
 });
 
